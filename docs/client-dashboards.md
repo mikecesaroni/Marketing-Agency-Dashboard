@@ -237,5 +237,35 @@ How it is wired (`supabase/client-revenue-months.sql`):
 
 Where the team sees it: on the Reports page, each card under "Client dashboards" shows what that client has logged and whether last month is in, with a line above the cards for the whole book. To log a month for a client (on a call, say), open their dashboard and type it in: there is one place to enter it, and it is the same place they use.
 
-Not built: asking for it by email or text, and a figure for the business's total revenue (the onboarding form asks for that once, as a starting point).
+Not built: asking for it by email or text. (A figure for the business's total revenue was not built either until 2026-11-30; see the next section.)
+
+## Whole-business revenue and the growth graph
+
+Added 2026-11-30, after "I also want them to be able to track entire business revenue so we can see they are growing. We can have a graph too to see monthly growth, because we are going to be doing a lot to bring in more revenue organically."
+
+The tracker above asks what the jobs from our ads were worth. This asks the other number: everything the business brought in that month, from every source. Ads are only part of what we do for a client now (content, profiles, reviews), and the one figure that shows all of it working is the whole business growing.
+
+What the client sees, first on the Revenue Tracking tab (`src/components/reports/BusinessRevenue.jsx`, the maths in `src/lib/businessRevenue.js`):
+
+- **The ask**: "What did the business bring in during October 2026?" One box, for last month, until it is in.
+- **Three headlines**, once anything is logged: the newest month with its change on the logged month before and on the same month last year; the average month; and "Since we started", the last three logged months against the monthly revenue they gave on the onboarding form (`onboarding_intake.revenue_at_start`), or their best month when they gave none.
+- **The growth graph**, once two months are logged: a column a month for the last twelve finished months (the last six on a phone), on a round scale. The newest and the best month carry their figure; pointing at, tabbing to or tapping a month reads it out above the graph. A line across marks where they started, named under the graph. One series, one colour (`#0ea5e9`, checked against the panel for contrast and lightness).
+- **Month by month**: the last 24 finished months, each with its total, its change, and "Log" or "Change". Six show; the rest are behind "Show all 24 months". A month whose lead revenue is also logged says how much of the total came from ad leads.
+
+The rules, pinned in `scripts/check-business-revenue.mjs`:
+
+- **Only a finished month counts.** A month still running is a part month, and on a growth graph a part month reads as a fall. The save function refuses it too.
+- **A month is logged or it is not.** $0 is an answer. A month nobody touched is a gap on the graph, never a zero, and is never compared with.
+- **Growth is always against a named month**: the logged month before it (however far back), or the same month a year earlier. The second matters in a seasonal trade, which is why the page asks for last year's months.
+- The starting line is drawn only when it sits inside the scale the months make, so one odd onboarding answer cannot flatten the graph. The "Since we started" headline still says it.
+
+How it is wired (`supabase/client-business-revenue.sql`, applied 2026-11-30):
+
+- `client_business_revenue`: one row per client per month. The team has full access; the anon key has none.
+- `client_business_revenue_load(token)`: the months and the starting figure. Its own read, so a problem here leaves the lead tracker working (the section is simply left out).
+- `client_business_revenue_save(token, month, revenue)`: the only write. Refuses a month that is not over, anything older than three years, negatives and blanks.
+
+Where the team sees it: Reports, "Client dashboards". Each card shows the client's newest month, its change on the month before, a warning when last month is not in, and the last twelve months as a row of small bars. A line above the cards counts who logs it and who is up or down. To log it for a client, open their link and fill it in with them.
+
+Not built: a team-side chart bigger than the row of bars, a reminder by email or text, and a part-month "so far" figure.
 

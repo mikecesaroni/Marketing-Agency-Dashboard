@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import PortalTabs from '../components/PortalTabs'
 import PortalSidebar from '../components/PortalSidebar'
+import BusinessRevenue from '../components/reports/BusinessRevenue'
 import RevenueTracker from '../components/reports/RevenueTracker'
+import { mergeBusinessMonth } from '../lib/businessRevenue'
 import { mergeRevenueMonth, monthToLog, revenueExample, revenueMonths } from '../lib/clientDashboard'
 import { supabase } from '../lib/supabaseClient'
 
@@ -21,6 +23,12 @@ import { supabase } from '../lib/supabaseClient'
  * The months come through client_dashboard_load, the same read the numbers
  * use, so the two tabs can never disagree. The tracker is the only thing
  * that writes, through client_revenue_save with the token.
+ *
+ * Above it sits the whole business ("I also want them to be able to track
+ * entire business revenue so we can see they are growing", the same day):
+ * one total a month and the growth graph drawn from it, read through
+ * client_business_revenue_load and saved through client_business_revenue_save.
+ * If that read fails the section is left out and the tracker still works.
  */
 
 const AGENCY = 'The Working Class Marketing'
@@ -29,6 +37,19 @@ export default function ClientRevenuePage() {
   const { token } = useParams()
   const [data, setData] = useState(undefined)
   const [error, setError] = useState('')
+  // The whole-business months and the starting figure. null until they
+  // load, and when they cannot be read.
+  const [business, setBusiness] = useState(null)
+
+  useEffect(() => {
+    let alive = true
+    supabase.rpc('client_business_revenue_load', { p_token: token }).then(({ data: row, error: err }) => {
+      if (alive && !err && row) setBusiness(row)
+    })
+    return () => {
+      alive = false
+    }
+  }, [token])
 
   useEffect(() => {
     let alive = true
@@ -60,6 +81,10 @@ export default function ClientRevenuePage() {
 
   // The "what if" under an empty tracker, in their own numbers: the month
   // being asked about, else this month so far.
+  // The lead tracker's months, so a month of the whole business can say how
+  // much of it came from the ads.
+  const leadRows = useMemo(() => (data ? revenueMonths(data.months) : []), [data])
+
   const example = useMemo(() => {
     if (!data) return ''
     const rows = revenueMonths(data.months)
@@ -96,9 +121,22 @@ export default function ClientRevenuePage() {
           <p className="text-[12px] font-bold uppercase tracking-[0.18em] text-orange-400">Revenue Tracking</p>
           <h1 className="mt-1 break-words text-2xl font-semibold tracking-tight text-white sm:text-3xl">{name}</h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-400">
-            What your leads turned into. Once a month, tell us how many became jobs and what those jobs were worth, and this page shows what every ad dollar brought back.
+            Two things, once a month: what the whole business brought in, and what the jobs from our ads were worth. This page shows the business growing and what every ad dollar
+            brought back.
           </p>
         </header>
+
+        {business && (
+          <div className="mt-6">
+            <BusinessRevenue
+              months={business.months}
+              start={business.start}
+              leadRows={leadRows}
+              token={token}
+              onSaved={(saved) => setBusiness((b) => ({ ...b, months: mergeBusinessMonth(b.months, saved) }))}
+            />
+          </div>
+        )}
 
         <div className="mt-6">
           <RevenueTracker

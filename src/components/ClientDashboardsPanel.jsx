@@ -1,11 +1,34 @@
 import { useEffect, useState } from 'react'
 import { ChannelDot, DarkButton, Panel, Pill, SectionTitle } from './reports/kit'
+import { businessBook, businessLogSummary, growthWords } from '../lib/businessRevenue'
 import { dashboardLink, money, newToken, revenueLogSummary } from '../lib/clientDashboard'
 import { cleanPublicUrl, getPublicAppUrl, publicLink } from '../lib/publicSite'
 import { portalPath } from '../lib/clientPortal'
 import { contentMessage } from '../lib/clientContent'
 import { loadPublicAppUrl, savePublicAppUrl } from '../lib/publicSiteStore'
 import { supabase } from '../lib/supabaseClient'
+
+/**
+ * A client's whole-business revenue for the last twelve finished months as
+ * a row of little columns, oldest on the left. Shape only: the line beside
+ * it carries the figure. A month they did not log is a faint mark, never a
+ * column of nothing.
+ */
+function MiniBars({ series }) {
+  const max = Math.max(1, ...series.map((v) => v || 0))
+  const logged = series.filter((v) => v !== null).length
+  return (
+    <div className="mt-1.5 flex h-6 items-end gap-[2px]" role="img" aria-label={`Whole-business revenue, last 12 months: ${logged} logged`} data-business-mini>
+      {series.map((v, i) =>
+        v === null ? (
+          <span key={i} className="h-[2px] w-1.5 rounded-full bg-white/15" />
+        ) : (
+          <span key={i} className="w-1.5 rounded-t-[2px]" style={{ height: `${Math.max(v > 0 ? 8 : 0, Math.round((v / max) * 100))}%`, minHeight: 2, background: '#0ea5e9' }} title={money(v)} />
+        )
+      )}
+    </div>
+  )
+}
 
 /**
  * The address every client link goes out on ("can we change the URL of
@@ -118,6 +141,9 @@ export default function ClientDashboardsPanel() {
   // What each client has logged on their dashboard's revenue tracker, by
   // client id. Empty until it loads, and the cards say nothing until then.
   const [revenue, setRevenue] = useState(null)
+  // What each client has logged for the business as a whole, by client id:
+  // the growth we are after. Empty until it loads.
+  const [business, setBusiness] = useState(null)
   // Bumped when the link address changes, so the cards re-read their links.
   const [, setLinkBase] = useState('')
   // The owner's name from the onboarding form, by client id, for the
@@ -145,6 +171,15 @@ export default function ClientDashboardsPanel() {
         const by = {}
         for (const r of data || []) (by[r.client_id] ||= []).push(r)
         setRevenue(by)
+      })
+    supabase
+      .from('client_business_revenue')
+      .select('client_id, month, revenue')
+      .then(({ data, error: err }) => {
+        if (err) return
+        const by = {}
+        for (const r of data || []) (by[r.client_id] ||= []).push(r)
+        setBusiness(by)
       })
     supabase
       .from('onboarding_intake')
@@ -192,6 +227,8 @@ export default function ClientDashboardsPanel() {
   // Across the book: how many clients have logged anything, and how much.
   const logging = revenue ? clients.filter((c) => (revenue[c.id] || []).length > 0) : []
   const loggedTotal = logging.reduce((s, c) => s + revenueLogSummary(revenue[c.id]).revenue, 0)
+  // And for the business as a whole: who logs it, and which way their newest month went.
+  const book = business ? businessBook(clients.map((c) => businessLogSummary(business[c.id]))) : null
 
   return (
     <section data-client-dashboards>
@@ -203,6 +240,13 @@ export default function ClientDashboardsPanel() {
           {logging.length > 0
             ? `${logging.length} of ${clients.length} clients have logged revenue from their leads: ${money(loggedTotal)} so far.`
             : 'No client has logged revenue from their leads yet. Open a client’s dashboard on your next call and fill last month in with them: the tracker is on the page.'}
+        </p>
+      )}
+      {book && (
+        <p className="mb-3 text-sm text-slate-300" data-business-book>
+          {book.logging > 0
+            ? `${book.logging} of ${clients.length} clients log their whole-business revenue. Newest month: ${book.up} up, ${book.down} down${book.level ? `, ${book.level} level` : ''}.`
+            : 'No client has logged their whole-business revenue yet. It is the first thing on their Revenue Tracking tab: one total a month, and the page draws their growth.'}
         </p>
       )}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -242,6 +286,31 @@ export default function ClientDashboardsPanel() {
                   ) : (
                     <p className="mt-2 text-xs text-slate-500" data-revenue-logged>
                       No revenue logged yet
+                    </p>
+                  )
+                })()}
+              {business &&
+                (() => {
+                  const b = businessLogSummary(business[c.id])
+                  return b.months > 0 ? (
+                    <div className="mt-2" data-business-logged>
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-300">
+                        <span>
+                          Whole business: <span className="font-semibold text-white">{money(b.latest.revenue)}</span> in {b.latest.label}
+                        </span>
+                        {b.latest.change && b.latest.change.pct !== null && (
+                          <Pill tone={b.latest.change.pct > 0 ? 'success' : b.latest.change.pct < 0 ? 'danger' : 'neutral'}>
+                            {b.latest.change.pct > 0 ? '▲ ' : b.latest.change.pct < 0 ? '▼ ' : ''}
+                            {growthWords(b.latest.change)}
+                          </Pill>
+                        )}
+                        {!b.lastMonthLogged && <Pill tone="warning">{b.lastMonthLabel} not logged</Pill>}
+                      </div>
+                      <MiniBars series={b.series} />
+                    </div>
+                  ) : (
+                    <p className="mt-1 text-xs text-slate-500" data-business-logged>
+                      No whole-business revenue logged yet
                     </p>
                   )
                 })()}
