@@ -1,5 +1,7 @@
+import { useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { PORTAL_TABS, portalPath } from '../lib/clientPortal'
+import { prefetchPortal } from '../lib/portalData'
 
 /**
  * The tab bar on every client page, on a phone or a tablet: the same
@@ -51,6 +53,16 @@ export const PORTAL_ICONS = {
 }
 
 export default function PortalTabs({ token, active, dark = false }) {
+  // A moment after a tab has drawn itself it reads what the other tabs open
+  // on (src/lib/portalData.js), so by the time one is tapped it is there:
+  // no "Loading" line between tabs. Video scripts was the slow one, a
+  // couple of seconds each time.
+  useEffect(() => {
+    if (!token) return undefined
+    const id = setTimeout(() => prefetchPortal(token, active), 300)
+    return () => clearTimeout(id)
+  }, [token, active])
+
   const bar = dark ? 'bg-[#070b14]/90 supports-[backdrop-filter]:bg-[#070b14]/75' : 'bg-[#FBFBF8]/95 supports-[backdrop-filter]:bg-[#FBFBF8]/80'
   const shell = dark ? 'border-white/15 bg-white/[0.06]' : 'border-slate-200 bg-white shadow-sm'
   const on = 'bg-orange-500 text-white shadow-lg shadow-orange-900/30'

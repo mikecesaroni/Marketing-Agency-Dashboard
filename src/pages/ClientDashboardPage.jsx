@@ -9,7 +9,9 @@ import { CHANNELS, channelMix, compactMoney, rangeLabel } from '../lib/channels'
 import { DEFAULT_DAYS, METRIC_GUIDE, RANGES, VERDICT_LEGEND, adVerdict, adsFor, between, dailySeries, guideFor, landingLabel, lsaFor, money, pctChange, perDay, previewFrame, revenueMonths, revenueTotals, sumDays, windowFor } from '../lib/clientDashboard'
 import { portalPath } from '../lib/clientPortal'
 import { downloadName, mergeClientVideos } from '../lib/clientVideos'
-import { downloadUrl, loadClientVideos } from '../lib/clientVideoStore'
+import { downloadUrl } from '../lib/clientVideoStore'
+import { SIGNED_LINK_AGE, portalRead } from '../lib/portalData'
+import { useCachedRead } from '../lib/useCachedRead'
 import { supabase } from '../lib/supabaseClient'
 
 /**
@@ -230,67 +232,31 @@ export default function ClientDashboardPage() {
   const days = RANGES.some((r) => r.value === Number(params.get('days'))) ? Number(params.get('days')) : DEFAULT_DAYS
   const setDays = (d) => setParams({ days: String(d) }, { replace: true })
 
-  const [data, setData] = useState(undefined)
-  const [error, setError] = useState('')
+  // The numbers, through the cache (src/lib/portalCache.js): the page opens
+  // on what was read last and reads again behind it, so coming back to this
+  // tab does not wait.
+  const dashRead = portalRead('dashboard', token)
+  const { data, error } = useCachedRead(dashRead.key, dashRead.loader)
   const [openMetric, setOpenMetric] = useState(null)
   const [openTerm, setOpenTerm] = useState(null)
   const [stackKey, setStackKey] = useState('leads')
-  const [creatives, setCreatives] = useState(new Map())
-  const [creativesReady, setCreativesReady] = useState(false)
-  // The client's video ads by ad id (client_videos_load): which ones have
-  // a clip of ours to download. Empty until it lands; the cards manage.
-  const [videos, setVideos] = useState(new Map())
+  // What the ads look like. Meta's picture and video links are signed and
+  // expire, so they are never stored: they are asked for once the numbers
+  // are in, kept in memory for ten minutes, then asked for again.
+  const picsRead = portalRead('creatives', token)
+  const { data: creativeList } = useCachedRead(data ? picsRead.key : null, picsRead.loader, { maxAge: SIGNED_LINK_AGE })
+  const creatives = useMemo(() => new Map((creativeList || []).map((c) => [String(c.ad_id), c])), [creativeList])
+  const creativesReady = Boolean(data) && creativeList !== undefined
+  // The client's video ads by ad id (client_videos_load, the Content tab's
+  // read): which ones have a clip of ours to download. Empty until it
+  // lands; the cards manage.
+  const clipsRead = portalRead('videos', token)
+  const { data: clips } = useCachedRead(data ? clipsRead.key : null, clipsRead.loader)
+  const videos = useMemo(() => new Map(mergeClientVideos(clips?.videos).map((v) => [v.adId, v])), [clips])
   const [lightbox, setLightbox] = useState(null)
   // Meta's rendered preview, asked for when a video's own file is not
   // readable: { adId, frame | null, loading }.
   const [preview, setPreview] = useState(null)
-
-  useEffect(() => {
-    supabase
-      .rpc('client_dashboard_load', { p_token: token })
-      .then(({ data: row, error: err }) => {
-        if (err) {
-          setError(err.message)
-          setData(null)
-          return
-        }
-        setData(row || null)
-      })
-  }, [token])
-
-  // What the ads look like. Meta's picture and video links are signed and
-  // expire, so they are fetched when the page opens, after the numbers.
-  useEffect(() => {
-    if (!data) return
-    let alive = true
-    setCreativesReady(false)
-    supabase.functions
-      .invoke('client-dashboard', { body: { token } })
-      .then(({ data: res }) => {
-        if (!alive) return
-        setCreatives(new Map(((res && res.creatives) || []).map((c) => [String(c.ad_id), c])))
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (alive) setCreativesReady(true)
-      })
-    return () => {
-      alive = false
-    }
-  }, [data, token])
-
-  useEffect(() => {
-    if (!data) return
-    let alive = true
-    loadClientVideos(token)
-      .then((res) => {
-        if (alive) setVideos(new Map(mergeClientVideos(res?.videos).map((v) => [v.adId, v])))
-      })
-      .catch(() => {})
-    return () => {
-      alive = false
-    }
-  }, [data, token])
 
   useEffect(() => {
     if (!lightbox) return
@@ -323,12 +289,13 @@ export default function ClientDashboardPage() {
     }
   }, [lightbox, token])
 
-  // The page is dark to the edges, including the overscroll on a phone, and
+  // The paper of the page to the edges, including the overscroll on a phone
+  // (it was navy until the tabs went light, 2026-11-30), and
   // the tab is named for the client, not the CRM.
   useEffect(() => {
     const was = document.body.style.background
     const title = document.title
-    document.body.style.background = '#0d1b23'
+    document.body.style.background = '#f8f7f5'
     document.title = data?.client?.name ? `Live KPI Dashboard for ${data.client.name}` : 'Live KPI Dashboard'
     return () => {
       document.body.style.background = was
@@ -349,10 +316,10 @@ export default function ClientDashboardPage() {
   // logged, for the one-line summary. The tracker itself is on the Revenue Tracking tab.
   const revenue = useMemo(() => revenueTotals(revenueMonths(data?.months)), [data])
 
-  if (data === undefined) return <div className="min-h-screen bg-[#070b14] p-6 text-sm text-slate-400">Loading your dashboard…</div>
+  if (data === undefined) return <div data-portal-page className="min-h-screen bg-[#070b14] p-6 text-sm text-slate-400">Loading your dashboard…</div>
   if (data === null)
     return (
-      <div className="min-h-screen bg-[#070b14] p-6">
+      <div data-portal-page className="min-h-screen bg-[#070b14] p-6">
         <div className="mx-auto max-w-md rounded-2xl border border-white/10 bg-[#0f1626] p-6 text-sm text-slate-300">
           This link is not valid or has been replaced. Reply to your weekly email and we will send a fresh one.
           {error && <p className="mt-2 text-xs text-slate-500">{error}</p>}
@@ -396,7 +363,7 @@ export default function ClientDashboardPage() {
   const spendMix = channelMix({ meta: now.meta.spend, google: now.google.spend, lsa: lsa.spend })
   const stackMetric = STACK_METRICS.find((m) => m.value === stackKey)
   return (
-    <div className="min-h-screen bg-[#070b14] text-slate-200 lg:pl-64" data-client-dashboard>
+    <div data-portal-page className="min-h-screen bg-[#070b14] text-slate-200 lg:pl-64" data-client-dashboard>
       {/* One link, several tabs: this is the numbers tab. Down the left on
           a computer, stuck to the top on a phone, so the way to the scripts
           is always one tap away. */}

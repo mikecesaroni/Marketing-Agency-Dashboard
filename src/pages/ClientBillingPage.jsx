@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import PortalTabs from '../components/PortalTabs'
 import PortalSidebar from '../components/PortalSidebar'
 import { Panel } from '../components/reports/kit'
 import { billingPlan } from '../lib/clientBilling'
-import { loadClientBilling } from '../lib/clientBillingStore'
+import { portalRead } from '../lib/portalData'
+import { useCachedRead } from '../lib/useCachedRead'
 
 /**
  * A client's billing, from the private token in their link: the "Billing"
@@ -205,29 +206,18 @@ function HistoryCard({ history }) {
 
 export default function ClientBillingPage() {
   const { token } = useParams()
-  const [data, setData] = useState(undefined)
-  const [error, setError] = useState('')
+  // Through the cache (src/lib/portalCache.js): the page opens on what was
+  // read last and reads again behind it. "Check again" reads it now.
+  const billRead = portalRead('billing', token)
+  const { data, error, reload: load } = useCachedRead(billRead.key, billRead.loader)
   const [refreshing, setRefreshing] = useState(false)
 
-  const load = useCallback(async () => {
-    try {
-      const row = await loadClientBilling(token)
-      setData(row || null)
-    } catch (err) {
-      setError(err.message)
-      setData(null)
-    }
-  }, [token])
-
-  useEffect(() => {
-    load()
-  }, [load])
-
-  // Dark to the edges on a phone, and the tab named for the client.
+  // The paper of the page to the edges of a phone (it was navy until the
+  // tabs went light, 2026-11-30), and the tab named for the client.
   useEffect(() => {
     const was = document.body.style.background
     const title = document.title
-    document.body.style.background = '#0d1b23'
+    document.body.style.background = '#f8f7f5'
     document.title = data?.client?.name ? `Billing for ${data.client.name}` : 'Billing'
     return () => {
       document.body.style.background = was
@@ -246,10 +236,10 @@ export default function ClientBillingPage() {
     setRefreshing(false)
   }
 
-  if (data === undefined) return <div className="min-h-screen bg-[#070b14] p-6 text-sm text-slate-400">Opening your billing…</div>
+  if (data === undefined) return <div data-portal-page className="min-h-screen bg-[#070b14] p-6 text-sm text-slate-400">Opening your billing…</div>
   if (data === null)
     return (
-      <div className="min-h-screen bg-[#070b14] p-6">
+      <div data-portal-page className="min-h-screen bg-[#070b14] p-6">
         <div className="mx-auto max-w-md rounded-2xl border border-white/10 bg-[#0f1626] p-6 text-sm text-slate-300">
           This link is not valid or has been replaced. Reply to your weekly email and we will send a fresh one.
           {error && <p className="mt-2 text-xs text-slate-500">{error}</p>}
@@ -260,7 +250,7 @@ export default function ClientBillingPage() {
   const name = data.client?.name || 'your company'
 
   return (
-    <div className="min-h-screen bg-[#070b14] text-slate-200 lg:pl-64" data-client-billing>
+    <div data-portal-page className="min-h-screen bg-[#070b14] text-slate-200 lg:pl-64" data-client-billing>
       {/* One link, several tabs: this is the billing tab. */}
       <PortalSidebar token={token} active="billing" name={name} />
       <div className="mx-auto max-w-4xl px-4 pb-6 pt-2 md:px-8 md:pb-8 md:pt-3 lg:pt-6">

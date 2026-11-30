@@ -5,7 +5,9 @@ import PortalSidebar from '../components/PortalSidebar'
 import { Panel } from '../components/reports/kit'
 import { detailLine, downloadName, driveFileUrl, idsNeedingMeta, mergeClientVideos, wayToGet } from '../lib/clientVideos'
 import { contentCounts, contentSummary, mainFile, mergeClientStatics, otherFiles, sectionsFor, staticDetail, staticDownloadName } from '../lib/clientContent'
-import { downloadUrl, loadClientVideos, metaVideoLinks, publicUrl } from '../lib/clientVideoStore'
+import { downloadUrl, publicUrl } from '../lib/clientVideoStore'
+import { SIGNED_LINK_AGE, metaLinksRead, portalRead } from '../lib/portalData'
+import { useCachedRead } from '../lib/useCachedRead'
 import { canShareFiles, fetchAsFile, shareFile } from '../lib/shareFile'
 
 /**
@@ -234,55 +236,27 @@ function SectionHeading({ children, count }) {
 
 export default function ClientVideosPage() {
   const { token } = useParams()
-  const [data, setData] = useState(undefined)
-  const [error, setError] = useState('')
-  const [meta, setMeta] = useState(new Map())
-  const [metaReady, setMetaReady] = useState(false)
+  // The list, through the cache (src/lib/portalCache.js): the page opens
+  // on what was read last and reads again behind it.
+  const listRead = portalRead('videos', token)
+  const { data, error } = useCachedRead(listRead.key, listRead.loader)
   const [filter, setFilter] = useState('all')
-
-  useEffect(() => {
-    let alive = true
-    loadClientVideos(token)
-      .then((row) => {
-        if (alive) setData(row || null)
-      })
-      .catch((err) => {
-        if (!alive) return
-        setError(err.message)
-        setData(null)
-      })
-    return () => {
-      alive = false
-    }
-  }, [token])
 
   // Meta's copy of the clips we do not hold, fetched after the list so the
   // page is up at once. Its links are signed and expire, so they are never
-  // stored.
-  useEffect(() => {
-    if (!data) return
-    const ids = idsNeedingMeta(mergeClientVideos(data.videos))
-    if (!ids.length) {
-      setMetaReady(true)
-      return
-    }
-    let alive = true
-    setMetaReady(false)
-    metaVideoLinks(token, ids).then((m) => {
-      if (!alive) return
-      setMeta(m)
-      setMetaReady(true)
-    })
-    return () => {
-      alive = false
-    }
-  }, [data, token])
+  // stored: kept in memory for ten minutes, then asked for again.
+  const needMeta = useMemo(() => (data ? idsNeedingMeta(mergeClientVideos(data.videos)) : []), [data])
+  const linksRead = metaLinksRead(token, needMeta)
+  const { data: metaLinks } = useCachedRead(needMeta.length ? linksRead.key : null, linksRead.loader, { maxAge: SIGNED_LINK_AGE })
+  const meta = useMemo(() => metaLinks || new Map(), [metaLinks])
+  const metaReady = Boolean(data) && (!needMeta.length || metaLinks !== undefined)
 
-  // Dark to the edges on a phone, and the tab named for the client.
+  // The paper of the page to the edges of a phone (it was navy until the
+  // tabs went light, 2026-11-30), and the tab named for the client.
   useEffect(() => {
     const was = document.body.style.background
     const title = document.title
-    document.body.style.background = '#0d1b23'
+    document.body.style.background = '#f8f7f5'
     document.title = data?.client?.name ? `Content for ${data.client.name}` : 'Content'
     return () => {
       document.body.style.background = was
@@ -295,10 +269,10 @@ export default function ClientVideosPage() {
   // Asked once: whether this phone's share menu takes a file of each kind.
   const share = useMemo(() => ({ video: canShareFiles('video/mp4'), image: canShareFiles('image/png') }), [])
 
-  if (data === undefined) return <div className="min-h-screen bg-[#070b14] p-6 text-sm text-slate-400">Opening your content…</div>
+  if (data === undefined) return <div data-portal-page className="min-h-screen bg-[#070b14] p-6 text-sm text-slate-400">Opening your content…</div>
   if (data === null)
     return (
-      <div className="min-h-screen bg-[#070b14] p-6">
+      <div data-portal-page className="min-h-screen bg-[#070b14] p-6">
         <div className="mx-auto max-w-md rounded-2xl border border-white/10 bg-[#0f1626] p-6 text-sm text-slate-300">
           This link is not valid or has been replaced. Reply to your weekly email and we will send a fresh one.
           {error && <p className="mt-2 text-xs text-slate-500">{error}</p>}
@@ -314,7 +288,7 @@ export default function ClientVideosPage() {
   const grid = 'grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'
 
   return (
-    <div className="min-h-screen bg-[#070b14] text-slate-200 lg:pl-64" data-client-videos>
+    <div data-portal-page className="min-h-screen bg-[#070b14] text-slate-200 lg:pl-64" data-client-videos>
       {/* One link, several tabs: this is the content tab. */}
       <PortalSidebar token={token} active="videos" name={name} />
       <div className="mx-auto max-w-6xl px-4 pb-6 pt-2 md:px-8 md:pb-8 md:pt-3 lg:pt-6">

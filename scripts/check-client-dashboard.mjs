@@ -195,7 +195,9 @@ check('the text version carries it too', renderWeeklyText(model, { reportUrl: 'h
 const page = readFileSync(new URL('../src/pages/ClientDashboardPage.jsx', import.meta.url), 'utf8')
 const panel = readFileSync(new URL('../src/components/ClientDashboardsPanel.jsx', import.meta.url), 'utf8')
 check('page and panel import the lib', [page.includes("from '../lib/clientDashboard'"), panel.includes("from '../lib/clientDashboard'")], [true, true])
-check('the page reads through the RPC only', page.includes("rpc('client_dashboard_load'") && !page.includes(".from('"), true)
+// The reads go through the cache since 2026-11-30 (src/lib/portalData.js names them).
+const portalData = readFileSync(new URL('../src/lib/portalData.js', import.meta.url), 'utf8')
+check('the page reads through the RPC only', [page.includes("portalRead('dashboard', token)"), portalData.includes("dashboard: (token) => rpc('client_dashboard_load', token)"), page.includes(".from('"), portalData.includes(".from('")], [true, true, false, false])
 
 // The one thing a client's page can write, and how.
 const tracker = readFileSync(new URL('../src/components/reports/RevenueTracker.jsx', import.meta.url), 'utf8')
@@ -206,7 +208,7 @@ const loaderSql = readFileSync(new URL('../supabase/client-dashboard.sql', impor
 const revenuePage = readFileSync(new URL('../src/pages/ClientRevenuePage.jsx', import.meta.url), 'utf8')
 check('the tracker is on the Revenue page, not the numbers page', [revenuePage.includes('<RevenueTracker'), page.includes('<RevenueTracker')], [true, false])
 check('the numbers page points at the Revenue tab', [page.includes('data-revenue-pointer'), page.includes("portalPath('revenue', token)")], [true, true])
-check('the Revenue page reads through the same loader and touches no table', revenuePage.includes("rpc('client_dashboard_load'") && !revenuePage.includes(".from('"), true)
+check('the Revenue page reads through the same loader and touches no table', revenuePage.includes("portalRead('dashboard', token)") && !revenuePage.includes(".from('"), true)
 check('a save on the Revenue page lands in the months it shows', revenuePage.includes('mergeRevenueMonth(d.months, saved)'), true)
 // The "what if" under an empty tracker, in the client's own numbers.
 const EX = { label: 'October 2026', leads: 28, spend: 1335.92 }

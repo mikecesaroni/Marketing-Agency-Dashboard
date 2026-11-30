@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo } from 'react'
 import { useParams } from 'react-router-dom'
 import PortalTabs from '../components/PortalTabs'
 import PortalSidebar from '../components/PortalSidebar'
@@ -6,7 +6,8 @@ import BusinessRevenue from '../components/reports/BusinessRevenue'
 import RevenueTracker from '../components/reports/RevenueTracker'
 import { mergeBusinessMonth } from '../lib/businessRevenue'
 import { mergeRevenueMonth, monthToLog, revenueExample, revenueMonths } from '../lib/clientDashboard'
-import { supabase } from '../lib/supabaseClient'
+import { portalRead } from '../lib/portalData'
+import { useCachedRead } from '../lib/useCachedRead'
 
 /**
  * A client's revenue tracker, from the private token in their link: what
@@ -35,43 +36,22 @@ const AGENCY = 'The Working Class Marketing'
 
 export default function ClientRevenuePage() {
   const { token } = useParams()
-  const [data, setData] = useState(undefined)
-  const [error, setError] = useState('')
-  // The whole-business months and the starting figure. null until they
-  // load, and when they cannot be read.
-  const [business, setBusiness] = useState(null)
+  // Both reads come through the cache (src/lib/portalCache.js): the page
+  // opens on what was read last and reads again behind it. The numbers are
+  // the same read the Live KPIs tab uses, so a month saved here is on that
+  // tab too. The whole-business months are their own read: undefined until
+  // they load, null when they cannot be read, and the section waits on them.
+  const dashRead = portalRead('dashboard', token)
+  const { data, error, update: setData } = useCachedRead(dashRead.key, dashRead.loader)
+  const businessRead = portalRead('business', token)
+  const { data: business, update: setBusiness } = useCachedRead(businessRead.key, businessRead.loader)
 
-  useEffect(() => {
-    let alive = true
-    supabase.rpc('client_business_revenue_load', { p_token: token }).then(({ data: row, error: err }) => {
-      if (alive && !err && row) setBusiness(row)
-    })
-    return () => {
-      alive = false
-    }
-  }, [token])
-
-  useEffect(() => {
-    let alive = true
-    supabase.rpc('client_dashboard_load', { p_token: token }).then(({ data: row, error: err }) => {
-      if (!alive) return
-      if (err) {
-        setError(err.message)
-        setData(null)
-        return
-      }
-      setData(row || null)
-    })
-    return () => {
-      alive = false
-    }
-  }, [token])
-
-  // Dark to the edges on a phone, and the tab named for the client.
+  // The paper of the page to the edges of a phone (it was navy until the
+  // tabs went light, 2026-11-30), and the tab named for the client.
   useEffect(() => {
     const was = document.body.style.background
     const title = document.title
-    document.body.style.background = '#0d1b23'
+    document.body.style.background = '#f8f7f5'
     document.title = data?.client?.name ? `Revenue Tracking for ${data.client.name}` : 'Revenue Tracking'
     return () => {
       document.body.style.background = was
@@ -92,10 +72,10 @@ export default function ClientRevenuePage() {
     return revenueExample(monthToLog(rows) || rows.find((r) => r.leads > 0) || null, avg)
   }, [data])
 
-  if (data === undefined) return <div className="min-h-screen bg-[#070b14] p-6 text-sm text-slate-400">Opening your revenue…</div>
+  if (data === undefined) return <div data-portal-page className="min-h-screen bg-[#070b14] p-6 text-sm text-slate-400">Opening your revenue…</div>
   if (data === null)
     return (
-      <div className="min-h-screen bg-[#070b14] p-6">
+      <div data-portal-page className="min-h-screen bg-[#070b14] p-6">
         <div className="mx-auto max-w-md rounded-2xl border border-white/10 bg-[#0f1626] p-6 text-sm text-slate-300">
           This link is not valid or has been replaced. Reply to your weekly email and we will send a fresh one.
           {error && <p className="mt-2 text-xs text-slate-500">{error}</p>}
@@ -106,7 +86,7 @@ export default function ClientRevenuePage() {
   const name = data.client?.name || 'your company'
 
   return (
-    <div className="min-h-screen bg-[#070b14] text-slate-200 lg:pl-64" data-client-revenue>
+    <div data-portal-page className="min-h-screen bg-[#070b14] text-slate-200 lg:pl-64" data-client-revenue>
       {/* One link, several tabs: this is the revenue tab. */}
       <PortalSidebar token={token} active="revenue" name={name} />
       <div className="mx-auto max-w-5xl px-4 pb-6 pt-2 md:px-8 md:pb-8 md:pt-3 lg:pt-6">

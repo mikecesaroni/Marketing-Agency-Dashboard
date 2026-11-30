@@ -22,7 +22,42 @@ async function call(body) {
   return data
 }
 
-export const loadStudio = (token) => call({ token, action: 'load' })
+// The studio's opening read is the slow one: the function reads three
+// months of ad rows to say what is working, which takes a couple of
+// seconds. "Are you able to get rid of the couple second loading time
+// every time I click on the video scripts tab" (2026-11-30): the answer is
+// kept for the life of the browser tab, so coming back to the page shows it
+// at once and refreshes behind it, and any other tab of the client's link
+// asks for it ahead of time (prefetchStudio, from PortalTabs).
+const studioCache = new Map() // token -> the last load answer
+const studioPending = new Map() // token -> the load in flight
+
+/** The last answer for this link, or null when it has not been read yet. */
+export const cachedStudio = (token) => studioCache.get(token) || null
+
+/** Keeps the page's current state, so a script written a moment ago is there on the way back. */
+export function rememberStudio(token, data) {
+  if (token && data) studioCache.set(token, data)
+}
+
+/** The opening read. Two callers at once share one request. */
+export function loadStudio(token) {
+  if (studioPending.has(token)) return studioPending.get(token)
+  const run = call({ token, action: 'load' })
+    .then((d) => {
+      rememberStudio(token, d)
+      return d
+    })
+    .finally(() => studioPending.delete(token))
+  studioPending.set(token, run)
+  return run
+}
+
+/** Asks ahead of time, quietly: a failure here is the page's to report when it is opened. */
+export function prefetchStudio(token) {
+  if (!token || studioCache.has(token) || studioPending.has(token)) return
+  loadStudio(token).catch(() => {})
+}
 export const writeScript = (token, ask, playbook) => call({ token, action: 'write', ask, playbook })
 export const reviseScript = (token, id, change, playbook, extra = '') => call({ token, action: 'revise', id, change, extra, playbook })
 export const setScriptStatus = (token, id, status) => call({ token, action: 'status', id, status })

@@ -121,7 +121,7 @@ check('the section writes through its one function and touches no table', part.i
 check('the graph is one series in one colour, with a readout and a list under it', [part.includes('data-business-chart'), part.includes('data-business-readout'), part.includes('data-business-list'), (part.match(/#0ea5e9/g) || []).length >= 1], [true, true, true, true])
 check('no em dashes in what a client reads', /[—–]/.test(part.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '')), false)
 const page = read('src/pages/ClientRevenuePage.jsx')
-check('the Revenue Tracking page shows it, read through its own function', [page.includes('<BusinessRevenue'), page.includes("rpc('client_business_revenue_load'"), page.includes(".from('")], [true, true, false])
+check('the Revenue Tracking page shows it, read through its own function', [page.includes('<BusinessRevenue'), page.includes("portalRead('business', token)"), read('src/lib/portalData.js').includes("business: (token) => rpc('client_business_revenue_load', token)"), page.includes(".from('")], [true, true, true, false])
 const panel = read('src/components/ClientDashboardsPanel.jsx')
 check('the team sees it on each client card', [panel.includes("from('client_business_revenue')"), panel.includes('data-business-logged'), panel.includes('data-business-book')], [true, true, true])
 

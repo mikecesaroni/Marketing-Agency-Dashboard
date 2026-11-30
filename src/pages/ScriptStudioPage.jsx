@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { LENGTHS, SETTINGS, SPEAKERS, TONES, TOPICS, askLabel, ideasFor } from '../../supabase/functions/_shared/scriptStudio.js'
 import { TRADE_WORDS, phaseOf, playbookText } from '../lib/seasonPlaybook'
-import { loadStudio, reviseScript, saveVoice, setScriptStatus, topicsUsedRecently, writeScript } from '../lib/scriptStudioStore'
+import { cachedStudio, loadStudio, rememberStudio, reviseScript, saveVoice, setScriptStatus, topicsUsedRecently, writeScript } from '../lib/scriptStudioStore'
 import ScriptView from '../components/scripts/ScriptView'
 import VoiceSheet from '../components/scripts/VoiceSheet'
 import PortalTabs from '../components/PortalTabs'
@@ -252,8 +252,14 @@ function SendUs({ driveUrl }) {
 
 export default function ScriptStudioPage() {
   const { token } = useParams()
-  const [data, setData] = useState(null)
-  const [loading, setLoading] = useState(true)
+  // What this link last loaded, when it has been read before in this
+  // browser tab (or ahead of time from another tab of the link): the page
+  // opens on it at once and the read below brings it up to date.
+  const [data, setData] = useState(() => cachedStudio(token))
+  const [loading, setLoading] = useState(() => !cachedStudio(token))
+  // Set once the person has changed anything here, so a read that set off
+  // before the change cannot land after it and undo it on screen.
+  const touched = useRef(false)
   const [error, setError] = useState('')
   const [view, setView] = useState('home')
   const [current, setCurrent] = useState(null)
@@ -264,19 +270,27 @@ export default function ScriptStudioPage() {
 
   useEffect(() => {
     let cancelled = false
-    setLoading(true)
+    const had = cachedStudio(token)
+    if (had) document.title = `${had.client?.name || 'Your'} video scripts`
+    setLoading(!had)
     loadStudio(token)
       .then((d) => {
-        if (cancelled) return
+        if (cancelled || touched.current) return
         setData(d)
         document.title = `${d.client?.name || 'Your'} video scripts`
       })
-      .catch((err) => !cancelled && setError(err.message))
+      // With something already on screen, a refresh that failed is not worth an error.
+      .catch((err) => !cancelled && !had && setError(err.message))
       .finally(() => !cancelled && setLoading(false))
     return () => {
       cancelled = true
     }
   }, [token])
+
+  // Whatever is on screen is what the next visit opens on.
+  useEffect(() => {
+    rememberStudio(token, data)
+  }, [token, data])
 
   const industry = data?.client?.industry || ''
   const market = data?.client?.market || ''
@@ -300,6 +314,7 @@ export default function ScriptStudioPage() {
     })
   }
   const landed = (row, limitLeft) => {
+    touched.current = true
     setData((d) => ({ ...d, scripts: [row, ...(d?.scripts || []).filter((r) => r.id !== row.id)], ...(limitLeft !== undefined ? { limit_left: limitLeft } : {}) }))
     setCurrent(row)
     setView('script')
@@ -340,6 +355,7 @@ export default function ScriptStudioPage() {
     if (!current) return
     try {
       const out = await setScriptStatus(token, current.id, s)
+      touched.current = true
       setData((d) => ({ ...d, scripts: (d?.scripts || []).map((r) => (r.id === out.script.id ? out.script : r)) }))
       setCurrent(out.script)
       if (s === 'archived') setView('home')
@@ -352,6 +368,7 @@ export default function ScriptStudioPage() {
     setError('')
     try {
       const out = await saveVoice(token, v)
+      touched.current = true
       setData((d) => ({ ...d, voice: out.voice }))
       setView('home')
     } catch (err) {

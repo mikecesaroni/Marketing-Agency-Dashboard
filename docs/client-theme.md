@@ -10,7 +10,7 @@ Read off the site's own stylesheet that day:
 
 | | |
 |---|---|
-| Page | navy `#0d1b23`, deeper `#0a141a` for the sidebar, `#12212b` for cards |
+| Page | paper `#f8f7f5` with white cards; the sidebar is navy `#0a141a`. The signup page, which has no sidebar, is the site's navy `#0d1b23` |
 | Accent | gold `#e0a02a`, with near-black ink `#0b0f14` on it (never white) |
 | Header | paper `#f8f7f5` with a 3px gold rule under it |
 | Headings and buttons | Anton, upper case |
@@ -29,13 +29,21 @@ On the pages:
   eyebrow. Section titles too.
 - **Primary buttons** (Save, Pay, Open Revenue Tracking) are the site's gold
   button. Links are gold.
-- **The thing a client is asked to do** (log last month) is the site's card:
-  lifted navy with a gold left edge.
-- **The growth graph** is gold: `#c98d1f`, the step of the site's gold that
-  passes the chart checks on the navy card (the site's own gold is too light).
-- **The light pages** (video scripts, weekly report, ad approval, the
-  onboarding form) keep their light ground, now the paper of the site's
-  header, with the same headings, gold buttons (ink shadow) and corners.
+- **The thing a client is asked to do** (log last month) is the site's card
+  with a gold left edge.
+- **The growth graph** is gold: `#bd841c` on a white card and `#c98d1f` on
+  navy, the steps of the site's gold that pass the chart checks on each (the
+  site's own gold is too light for a bar).
+- **Every tab is light.** The first pass (earlier the same day) made Live
+  KPIs, Content, Revenue Tracking and Billing navy like the site's hero.
+  Then: "I like the white background here so we can decipher side tab from
+  screen area. Make all tabs like that", about Video scripts. So all five
+  tabs sit on paper with white cards, and the navy sidebar reads as a
+  separate thing beside them.
+- **The other light pages** (weekly report, ad approval, the onboarding
+  form) have the same headings, gold buttons (ink shadow) and corners.
+- **What stays dark on a light tab**: a picture or video on black, the
+  full-size view of an ad, and a chart's readout.
 
 Status colours are not branded: green still means up or good, red down or
 bad, and Meta and Google keep their own colours on the charts.
@@ -58,6 +66,14 @@ One stylesheet, `src/client-theme.css`, and one class.
 - The rest is a short list of rules for what a remap cannot say: the hex
   backgrounds written into classes, gold needing dark text, Anton on
   headings, the gold button, the paper tab bar.
+- **The light tabs are the same trick, turned over.** Those four pages are
+  built from the CRM's dark report kit (white type, white hairlines, white
+  washes). Their roots carry `data-portal-page`, and inside the content
+  (never the sidebar) the palette is turned over: "white" is the ink, the
+  slate greys swap ends, and the light greens, reds and golds become their
+  dark steps. Inside anything that stays dark (`data-lightbox`, a `bg-black`
+  class, the chart readout's `bg-[#0b1220]`) it is turned back. The check
+  makes sure every colour turned over is also turned back.
 - The fonts load from Google Fonts in both shells (`client.html`,
   `index.html`), as Anton already did.
 
@@ -74,6 +90,8 @@ One stylesheet, `src/client-theme.css`, and one class.
 
 Checked in a browser on 2026-11-30 at phone and desktop widths on all nine
 client pages (KPIs, video scripts, Content, Revenue Tracking, Billing,
-signup, weekly report, ad approval, onboarding form), with made-up data. The
-Reports page of the CRM was checked beside them and is unchanged. Not checked
-on a real phone, and not with a real client's data.
+signup, weekly report, ad approval, onboarding form), with made-up data, and
+again on the four tabs after they went light, with the full-size ad view and
+the chart readout open. The Reports page of the CRM was checked beside them
+and is unchanged. Not checked on a real phone, and not with a real client's
+data.

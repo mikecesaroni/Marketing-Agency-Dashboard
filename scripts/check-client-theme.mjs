@@ -75,6 +75,7 @@ check('the keyboard focus ring is the site\'s', /:focus-visible \{\s*outline: 3p
 // The growth graph's one colour: the site's gold fails the chart checks on
 // the navy card (too light), so the bars use the step of it that passes.
 check('the growth graph takes its colour from the skin, with the CRM\'s as the fallback', [token('--wc-bar'), read('src/components/reports/BusinessRevenue.jsx').includes("const BAR = 'var(--wc-bar, #0ea5e9)'")], ['#c98d1f', true])
+check('and on a white card it takes the next step down, which passes there', /\[data-portal-page\] \{[^}]*--wc-bar: #bd841c;/.test(bare), true)
 
 // --------------------------------------------- what the skin leans on
 // The skin restyles by the classes and hooks the pages already carry. If a
@@ -84,9 +85,24 @@ const all = pages.map(read).join('\n')
 for (const hook of ['bg-[#070b14]', 'bg-[#0f1626]', 'bg-[#FBFBF8]', 'bg-[#f8f7f5]', 'bg-orange-500', 'bg-orange-600', 'text-orange-400', 'text-orange-700', 'text-orange-100', 'border-sky-400/30', 'tracking-[0.18em]', 'rounded-[10px]', 'data-portal-tabs', 'data-portal-tab=', 'data-portal-side=', 'data-portal-sidebar']) {
   check(`a client page still carries ${hook}`, all.includes(hook), true)
 }
-const dark = ['src/pages/ClientDashboardPage.jsx', 'src/pages/ClientRevenuePage.jsx', 'src/pages/ClientVideosPage.jsx', 'src/pages/ClientBillingPage.jsx', 'src/pages/ClientJoinPage.jsx']
-check('the dark pages paint the body the site\'s navy, to the edges of a phone', dark.map((f) => read(f).includes("document.body.style.background = '#0d1b23'")), dark.map(() => true))
-check('and the browser bar on a phone is the same navy', /<meta name="theme-color" content="#0d1b23" \/>/.test(read('client.html')), true)
+
+// ------------------------------------------------- the tabs, on paper
+// "I like the white background here so we can decipher side tab from screen
+// area. Make all tabs like that" (2026-11-30): the four tabs built from the
+// dark kit sit on paper like Video scripts, with the navy sidebar beside.
+const tabPages = ['src/pages/ClientDashboardPage.jsx', 'src/pages/ClientRevenuePage.jsx', 'src/pages/ClientVideosPage.jsx', 'src/pages/ClientBillingPage.jsx']
+check('each tab marks all three of its roots (loading, not valid, the page)', tabPages.map((f) => read(f).split('data-portal-page className="min-h-screen bg-[#070b14]').length - 1), [3, 3, 3, 3])
+check('and paints the body paper, to the edges of a phone', tabPages.map((f) => read(f).includes("document.body.style.background = '#f8f7f5'")), tabPages.map(() => true))
+check('the signup page has no sidebar and stays navy', [read('src/pages/ClientJoinPage.jsx').includes('data-portal-page'), read('src/pages/ClientJoinPage.jsx').includes("document.body.style.background = '#0d1b23'")], [false, true])
+check('the browser bar on a phone is the paper of the tab bar', /<meta name="theme-color" content="#f8f7f5" \/>/.test(read('client.html')), true)
+check('a tab page is paper, its cards white', [/html\.wc-client \[data-portal-page\] \{\s*background-color: var\(--wc-paper\);/.test(bare), /\[data-portal-page\] \.bg-\\\[\\#0f1626\\\] \{\s*background-color: #ffffff;/.test(bare)], [true, true])
+const turn = bare.match(/\[data-portal-page\] > :not\(\[data-portal-sidebar\]\) \{([^}]*)\}/)?.[1] || ''
+check('the palette is turned over in the content, never in the sidebar', [/--color-white: #0b0f14;/.test(turn), /--color-slate-200: #1e293b;/.test(turn), /--color-emerald-300: #047857;/.test(turn), /--color-sky-300: #8a5a06;/.test(turn)], [true, true, true, true])
+const back = bare.match(/:is\(\[data-lightbox\], \[class\*='bg-black'\], \[class\*='bg-\[#0b1220\]'\]\) \{([^}]*)\}/)?.[1] || ''
+check('and turned back inside what stays dark: pictures, the full-size view, a chart readout', [/--color-white: #ffffff;/.test(back), /--color-slate-200: #e2e8f0;/.test(back), /--color-emerald-300: #6ee7b7;/.test(back)], [true, true, true])
+check('every colour turned over is turned back', (turn.match(/--color-[a-z]+-?\d*/g) || []).filter((v) => !back.includes(`${v}:`)), [])
+check('the pages still carry what the turn-back looks for', [read('src/pages/ClientDashboardPage.jsx').includes('data-lightbox'), read('src/pages/ClientDashboardPage.jsx').includes('bg-black/'), read('src/pages/ClientVideosPage.jsx').includes('bg-black'), read('src/components/reports/ChannelDailyChart.jsx').includes('bg-[#0b1220]/95')], [true, true, true, true])
+check('the daily chart\'s dark grid is lightened on a white card', [/svg line\[stroke='#1e293b'\]/.test(bare), read('src/lib/channels.js').includes("grid: '#1e293b'")], [true, true])
 
 console.log(failures === 0 ? '\nAll client theme checks pass' : `\n${failures} FAILED`)
 process.exit(failures ? 1 : 0)

@@ -324,3 +324,81 @@ html.wc-client [data-portal-sidebar] > div:first-child > span:last-child {
 html.wc-client [data-portal-side][aria-current='page'] {
   box-shadow: none;
 }
+
+/* ------------------------------------------------- the tabs, on paper */
+
+/*
+ * "I like the white background here so we can decipher side tab from screen
+ * area. Make all tabs like that" (2026-11-30, about Video scripts). So Live
+ * KPIs, Content, Revenue Tracking and Billing sit on the same paper as the
+ * scripts page, with the navy sidebar beside them. Their roots carry
+ * data-portal-page; the signup page has no sidebar and stays navy.
+ *
+ * These pages are built from the CRM's dark report kit: white type, white
+ * hairlines, white washes. Rather than rewrite them, the palette is turned
+ * over inside the content: "white" becomes the ink, the slate greys swap
+ * ends, and the tints that were light for a dark ground (the greens and
+ * reds of a change, the gold of a link) become their dark steps. The
+ * sidebar is outside the turn, so it keeps its own.
+ */
+html.wc-client [data-portal-page] {
+  background-color: var(--wc-paper);
+  color: #334155;
+  --wc-shadow: rgba(11, 15, 20, 0.9);
+  --wc-lift: #fdf6e7;
+  /* On a white card the bars need the next step down to pass the chart checks. */
+  --wc-bar: #bd841c;
+}
+html.wc-client [data-portal-page] > :not([data-portal-sidebar]) {
+  --color-white: #0b0f14;
+  --color-slate-100: #1e293b;
+  --color-slate-200: #1e293b;
+  --color-slate-300: #334155;
+  --color-slate-400: #475569;
+  --color-slate-500: #64748b;
+  --color-slate-600: #64748b;
+  --color-emerald-200: #065f46;
+  --color-emerald-300: #047857;
+  --color-rose-300: #be123c;
+  --color-amber-300: #b45309;
+  --color-orange-300: #8a5a06;
+  --color-orange-400: #8a5a06;
+  --color-sky-200: #6b4605;
+  --color-sky-300: #8a5a06;
+}
+/* Cards are white on the paper, with a line and a little lift to say so. */
+html.wc-client [data-portal-page] .bg-\[\#0f1626\] {
+  background-color: #ffffff;
+  border-color: rgba(11, 15, 20, 0.12);
+  box-shadow:
+    0 1px 2px rgba(11, 15, 20, 0.05),
+    0 10px 24px -18px rgba(11, 15, 20, 0.28);
+}
+/* The daily chart draws its grid in a dark slate meant for a dark card. */
+html.wc-client [data-portal-page] svg line[stroke='#1e293b'] {
+  stroke: rgba(11, 15, 20, 0.1);
+}
+html.wc-client [data-portal-page] svg rect[fill='#ffffff'] {
+  fill: #0b0f14;
+}
+/* What stays dark: a picture or a video on black, the full-size view, a
+   chart's readout. Inside these the palette is turned back, so their white
+   type is white again. */
+html.wc-client [data-portal-page] :is([data-lightbox], [class*='bg-black'], [class*='bg-[#0b1220]']) {
+  color: #e2e8f0;
+  --color-white: #ffffff;
+  --color-slate-100: #f1f5f9;
+  --color-slate-200: #e2e8f0;
+  --color-slate-300: #cbd5e1;
+  --color-slate-400: #94a3b8;
+  --color-slate-500: #64748b;
+  --color-slate-600: #475569;
+  --color-emerald-200: #a7f3d0;
+  --color-emerald-300: #6ee7b7;
+  --color-rose-300: #fda4af;
+  --color-amber-300: #fcd34d;
+  --color-orange-300: #edc56b;
+  --color-orange-400: #e6b456;
+  --color-sky-200: #f1d595;
+  --color-sky-300: #e6b456;
+}
