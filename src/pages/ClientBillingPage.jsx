@@ -227,7 +227,7 @@ export default function ClientBillingPage() {
   useEffect(() => {
     const was = document.body.style.background
     const title = document.title
-    document.body.style.background = '#070b14'
+    document.body.style.background = '#0d1b23'
     document.title = data?.client?.name ? `Billing for ${data.client.name}` : 'Billing'
     return () => {
       document.body.style.background = was

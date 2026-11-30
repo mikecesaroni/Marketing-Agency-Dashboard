@@ -1,4 +1,7 @@
 @import "tailwindcss";
+/* The client-facing pages wear the agency website's look: a scoped skin
+   that applies only while <html> has the wc-client class (App.jsx). */
+@import "./client-theme.css";
 
 html,
 body,

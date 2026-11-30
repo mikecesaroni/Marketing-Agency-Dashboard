@@ -1,0 +1,326 @@
+/*
+ * The client-facing pages wear the look of the agency's website.
+ *
+ * "Make the client facing CRM match the vibe and scheme colors etc of our
+ * website workingclassgroup.com" (2026-11-30). docs/client-theme.md.
+ *
+ * Every value here is read off the site's own stylesheet: the navy page, the
+ * gold accent with near-black ink on it, the paper header with a gold rule,
+ * Anton for headings and buttons, DM Sans for everything else, 4px corners
+ * and hard offset shadows instead of soft glows.
+ *
+ * HOW IT WORKS. App.jsx puts `wc-client` on <html> while a client page is
+ * open (the token pages in src/lib/publicSite.js, and every page of the
+ * client-facing site). Nothing in here applies without it, so the team's
+ * CRM, which shares components with these pages (the report kit, the
+ * revenue tracker), keeps its own look.
+ *
+ * Tailwind 4 writes its palette, radii and fonts as CSS variables, so most
+ * of the skin is a REMAP: inside the scope "orange" (the CRM's accent) is
+ * the site's gold, "sky" (the CRM's link blue) is gold too, and the corner
+ * radii are the site's. The rest is a short list of rules for the things a
+ * remap cannot say (a hex written into a class, gold needing dark text, the
+ * heading face). These rules sit outside Tailwind's layers on purpose:
+ * unlayered CSS wins over the utilities whatever their specificity.
+ *
+ * scripts/check-client-theme.mjs pins the values to the site's and checks
+ * that every class this file leans on is still used by a client page.
+ */
+
+html.wc-client {
+  /* The site's own tokens (its <style id="theme"> block). */
+  --wc-page: #0d1b23;
+  --wc-deep: #0a141a;
+  --wc-card: #12212b;
+  --wc-lift: #172e3d;
+  --wc-line: #345f7a;
+  --wc-gold: #e0a02a;
+  --wc-gold-text: #e6b456;
+  --wc-gold-lift: #ebb347;
+  --wc-ink: #0b0f14;
+  --wc-paper: #f8f7f5;
+  --wc-focus: #ffd166;
+  --wc-head: 'Anton', Impact, 'Arial Narrow Bold', 'Arial Narrow', sans-serif;
+  /* The hard shadow under a gold button: ink on a light page, white on navy. */
+  --wc-shadow: rgba(11, 15, 20, 0.9);
+  /* The one series on the revenue growth graph. The site's gold is too
+     light to pass the chart checks on the navy card; this step of it does. */
+  --wc-bar: #c98d1f;
+
+  --font-sans: 'DM Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  --default-font-family: var(--font-sans);
+
+  /* Orange is the CRM's accent. Here it is the site's gold. 600 is a fill
+     on the light pages and 700 is text on them, so 700 is the bronze that
+     reads on paper. */
+  --color-orange-50: #fdf6e7;
+  --color-orange-100: #faebc8;
+  --color-orange-200: #f4d99a;
+  --color-orange-300: #edc56b;
+  --color-orange-400: #e6b456;
+  --color-orange-500: #e0a02a;
+  --color-orange-600: #e0a02a;
+  --color-orange-700: #8a5a06;
+  --color-orange-800: #6b4605;
+  --color-orange-900: #4a3003;
+  /* Sky is the CRM's link and focus blue. The site has no blue in its type. */
+  --color-sky-200: #f1d595;
+  --color-sky-300: #e6b456;
+  --color-sky-400: #e0a02a;
+  /* The sidebar. */
+  --color-slate-950: #0a141a;
+
+  /* The site's corners: 3px and 4px, nothing rounder but a true circle. */
+  --radius-md: 2px;
+  --radius-lg: 3px;
+  --radius-xl: 4px;
+  --radius-2xl: 4px;
+  --radius-3xl: 4px;
+}
+
+/* The body's colour is left to the page: a dark page paints it navy itself
+   (to the edges of a phone), and a light page must not flash navy when it
+   is pulled past its end. */
+html.wc-client body {
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+html.wc-client ::selection {
+  background: var(--wc-gold);
+  color: var(--wc-ink);
+}
+
+html.wc-client :is(a, button, summary):focus-visible {
+  outline: 3px solid var(--wc-focus);
+  outline-offset: 2px;
+}
+
+/* ------------------------------------------------------------ surfaces */
+
+/* The dark pages: the site's navy, and its card colour for every panel. */
+html.wc-client .bg-\[\#070b14\] {
+  background-color: var(--wc-page);
+  --wc-shadow: rgba(255, 255, 255, 0.9);
+}
+html.wc-client .bg-\[\#0f1626\] {
+  background-color: var(--wc-card);
+  border-color: rgba(52, 95, 122, 0.55);
+}
+html.wc-client .bg-\[\#0b1220\] {
+  background-color: var(--wc-deep);
+}
+/* The light pages sit on the paper of the site's header. */
+html.wc-client .bg-\[\#FBFBF8\] {
+  background-color: var(--wc-paper);
+}
+html.wc-client .rounded-\[10px\] {
+  border-radius: 3px;
+}
+
+/* ------------------------------------------------------------ headings */
+
+/* Anton, upper case, tight: the site's headline. A heading that is set as
+   a small spaced label (tracking-[0.14em] and the like) stays a label. */
+html.wc-client :is(h1, h2, h3):not([class*='tracking-[0']) {
+  font-family: var(--wc-head);
+  font-weight: 400;
+  font-synthesis: none;
+  text-transform: uppercase;
+  letter-spacing: 0.005em;
+  line-height: 1.02;
+}
+html.wc-client h1:not([class*='tracking-[0']) {
+  font-size: clamp(2.25rem, 1.5rem + 3.4vw, 3.5rem);
+  line-height: 0.95;
+}
+/* A section title in the report kit is set at body size for the CRM. */
+html.wc-client h2.text-base {
+  font-size: 1.375rem;
+}
+html.wc-client h2.text-base + p {
+  margin-top: 0.3rem;
+}
+
+/* The eyebrow over a page title: the site's gold square and spaced caps. */
+html.wc-client p[class*='tracking-[0.18em]']:is(.text-orange-400, .text-orange-700)::before {
+  content: '';
+  display: inline-block;
+  width: 0.85em;
+  height: 0.85em;
+  margin-right: 0.6em;
+  vertical-align: -0.06em;
+  background: var(--wc-gold);
+}
+
+/* The agency's name beside the mark reads as the site's wordmark. */
+html.wc-client header .bg-\[\#f8f7f5\] + span,
+html.wc-client [data-portal-sidebar] > div:first-child > span:last-child {
+  font-family: var(--wc-head);
+  font-weight: 400;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 1.05rem;
+}
+
+/* ------------------------------------------------ gold, and what sits on it */
+
+/* Gold carries ink, never white: the site's --on-secondary. */
+html.wc-client :is(.bg-orange-500, .bg-orange-600) {
+  color: var(--wc-ink);
+}
+html.wc-client :is(.bg-orange-500, .bg-orange-600) .text-orange-100 {
+  color: rgba(11, 15, 20, 0.72);
+}
+html.wc-client :is(.hover\:bg-orange-400, .hover\:bg-orange-700):hover {
+  background-color: var(--wc-gold-lift);
+  color: var(--wc-ink);
+}
+/* Gold as text on paper would not read. On the light pages it is bronze. */
+html.wc-client .text-orange-600 {
+  color: var(--color-orange-700);
+}
+
+/* The site's button: gold, Anton, a hard shadow that it lifts off on hover
+   and presses into on click. The same for the primary (white) buttons of
+   the dark pages. A tab or a toggle is gold when it is on, with no shadow. */
+html.wc-client :is(a, button):is(.bg-orange-500, .bg-orange-600):not([data-portal-tab], [data-portal-side]),
+html.wc-client button[class*='from-orange-600'],
+html.wc-client .bg-\[\#070b14\] :is(a, button).bg-white:not([aria-pressed], [role='tab']) {
+  background-color: var(--wc-gold);
+  /* The onboarding form's Continue is an orange gradient in the CRM's colours. */
+  background-image: none;
+  color: var(--wc-ink);
+  font-family: var(--wc-head);
+  font-weight: 400;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 1.0625rem;
+  line-height: 1.1;
+  border-radius: 4px;
+  box-shadow: 4px 4px 0 var(--wc-shadow);
+  transition:
+    transform 0.12s ease,
+    box-shadow 0.12s ease,
+    background-color 0.12s ease;
+}
+html.wc-client :is(a, button):is(.bg-orange-500, .bg-orange-600):not([data-portal-tab], [data-portal-side]):hover,
+html.wc-client button[class*='from-orange-600']:hover,
+html.wc-client .bg-\[\#070b14\] :is(a, button).bg-white:not([aria-pressed], [role='tab']):hover {
+  background-color: var(--wc-gold-lift);
+  transform: translate(-1px, -1px);
+  box-shadow: 6px 6px 0 var(--wc-shadow);
+}
+html.wc-client :is(a, button):is(.bg-orange-500, .bg-orange-600):not([data-portal-tab], [data-portal-side]):active,
+html.wc-client button[class*='from-orange-600']:active,
+html.wc-client .bg-\[\#070b14\] :is(a, button).bg-white:not([aria-pressed], [role='tab']):active {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0 var(--wc-shadow);
+}
+html.wc-client :is(a, button):is(.bg-orange-500, .bg-orange-600):disabled,
+html.wc-client .bg-\[\#070b14\] button.bg-white:disabled {
+  transform: none;
+  box-shadow: 4px 4px 0 var(--wc-shadow);
+}
+html.wc-client .bg-\[\#070b14\] button.bg-white:is([aria-pressed], [role='tab']) {
+  background-color: var(--wc-gold);
+  color: var(--wc-ink);
+  box-shadow: none;
+}
+
+/* The thing a client is asked to do gets the site's card: the lifted navy
+   and the gold edge. (A gold tint over navy turns to mud.) */
+html.wc-client .border-sky-400\/30 {
+  border-left: 5px solid var(--wc-gold);
+}
+html.wc-client .bg-sky-400\/10 {
+  background-color: var(--wc-lift);
+}
+html.wc-client [data-revenue-pointer] {
+  border-left: 5px solid var(--wc-gold);
+}
+
+/* ------------------------------------------------------------ the tabs */
+
+/* On a phone the tab bar is the site's header: paper, edge to edge, with
+   the gold rule under it. The page behind it starts navy straight after. */
+html.wc-client [data-portal-tabs] {
+  background-color: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+html.wc-client [data-portal-tabs]::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  top: -1rem;
+  bottom: 0;
+  left: 50%;
+  width: 100vw;
+  transform: translateX(-50%);
+  background: var(--wc-paper);
+  border-bottom: 3px solid var(--wc-gold);
+}
+html.wc-client [data-portal-tabs] > div {
+  border-color: transparent;
+  background-color: transparent;
+  box-shadow: none;
+  padding: 0 0 3px;
+}
+html.wc-client [data-portal-tab] {
+  color: var(--wc-ink);
+}
+html.wc-client [data-portal-tab]:hover {
+  background-color: rgba(11, 15, 20, 0.07);
+  color: var(--wc-ink);
+}
+html.wc-client [data-portal-tab][aria-current='page'] {
+  background-color: var(--wc-gold);
+  color: var(--wc-ink);
+  box-shadow: none;
+}
+
+/* Tab and sidebar names in the site's button face. Anton is narrow, so the
+   two-word tab fits a size up from the CRM's. */
+html.wc-client :is([data-portal-tab], [data-portal-side]) .font-bold {
+  font-family: var(--wc-head);
+  font-weight: 400;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  line-height: 1.08;
+}
+html.wc-client [data-portal-tab] .font-bold {
+  height: auto;
+  min-height: 2.16em;
+  font-size: 13px;
+}
+@media (min-width: 360px) {
+  html.wc-client [data-portal-tab] .font-bold {
+    font-size: 14px;
+  }
+}
+@media (min-width: 640px) {
+  html.wc-client [data-portal-tab] .font-bold {
+    font-size: 18px;
+  }
+}
+html.wc-client [data-portal-side] .font-bold {
+  font-size: 1.125rem;
+}
+
+/* On a computer the sidebar opens with the same paper header. */
+html.wc-client [data-portal-sidebar] {
+  border-right: 1px solid rgba(52, 95, 122, 0.45);
+}
+html.wc-client [data-portal-sidebar] > div:first-child {
+  background: var(--wc-paper);
+  border-bottom: 3px solid var(--wc-gold);
+  padding: 14px 20px;
+  color: var(--wc-ink);
+}
+html.wc-client [data-portal-sidebar] > div:first-child > span:last-child {
+  color: var(--wc-ink);
+}
+html.wc-client [data-portal-side][aria-current='page'] {
+  box-shadow: none;
+}

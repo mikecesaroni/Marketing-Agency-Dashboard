@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect } from 'react'
+import { Suspense, lazy, useEffect, useLayoutEffect } from 'react'
 import { loadPublicAppUrl } from './lib/publicSiteStore'
 import { Navigate, Routes, Route, useLocation } from 'react-router-dom'
 // The pages a client opens load with the first file: a phone on a slow
@@ -78,6 +78,15 @@ function PageLoading() {
 
 export default function App() {
   const { pathname } = useLocation()
+
+  // A client's page wears the agency website's look (src/client-theme.css):
+  // navy, gold, Anton. The skin is scoped to this class on <html>, so the
+  // CRM, which shares components with those pages, keeps its own. Set before
+  // the first paint, and again whenever the address changes.
+  const clientFacing = onPublicSite() || isPublicPath(pathname)
+  useLayoutEffect(() => {
+    document.documentElement.classList.toggle('wc-client', clientFacing)
+  }, [clientFacing])
 
   // The address client links go out on (app_settings.public_app_url), read
   // once so every Copy link, every onboarding message and every approval

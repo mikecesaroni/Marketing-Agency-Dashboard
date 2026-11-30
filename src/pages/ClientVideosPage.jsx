@@ -282,7 +282,7 @@ export default function ClientVideosPage() {
   useEffect(() => {
     const was = document.body.style.background
     const title = document.title
-    document.body.style.background = '#070b14'
+    document.body.style.background = '#0d1b23'
     document.title = data?.client?.name ? `Content for ${data.client.name}` : 'Content'
     return () => {
       document.body.style.background = was

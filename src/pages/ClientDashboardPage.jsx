@@ -328,7 +328,7 @@ export default function ClientDashboardPage() {
   useEffect(() => {
     const was = document.body.style.background
     const title = document.title
-    document.body.style.background = '#070b14'
+    document.body.style.background = '#0d1b23'
     document.title = data?.client?.name ? `Live KPI Dashboard for ${data.client.name}` : 'Live KPI Dashboard'
     return () => {
       document.body.style.background = was

@@ -25,8 +25,9 @@ import { Panel, SectionTitle } from './kit'
  */
 
 // The one series on the graph. Checked against the dark panel for contrast
-// and lightness; text never wears it.
-const BAR = '#0ea5e9'
+// and lightness; text never wears it. A client's page sets --wc-bar to a
+// gold that passes the same checks on its navy card (src/client-theme.css).
+const BAR = 'var(--wc-bar, #0ea5e9)'
 const plural = (n, one, many) => (Number(n) === 1 ? one : many)
 const INPUT =
   'min-h-[44px] w-full rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:border-sky-400/60 focus:outline-none focus:ring-2 focus:ring-sky-400/30'

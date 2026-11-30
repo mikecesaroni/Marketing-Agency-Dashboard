@@ -372,7 +372,7 @@ What you can do:
 
 Client dashboard   /dashboard/:token
 ------------------------------------
-NOT part of the CRM. A client's own dashboard, from the private token in their link (Reports page, "Client dashboards"; the client page header as "Client page"; the bottom of every weekly report email). It is the "Live KPIs" tab of the client's one link: the client's pages run down the left on a computer (a dark sidebar like the CRM's own) and sit in a bar stuck to the top on a phone, switching to "Video scripts" (/scripts/<token>), "Content" (/videos/<token>) and "Revenue Tracking" (/revenue/<token>, the same token) and back, each tab keeping its own address. Cut down to what an owner needs, with the reason every number matters one click away. Read through client_dashboard_load; nothing on the page can change anything.
+NOT part of the CRM. A client's own dashboard, from the private token in their link (Reports page, "Client dashboards"; the client page header as "Client page"; the bottom of every weekly report email). It is the "Live KPIs" tab of the client's one link: the client's pages run down the left on a computer and sit in a bar stuck to the top on a phone, switching to "Video scripts" (/scripts/<token>), "Content" (/videos/<token>) and "Revenue Tracking" (/revenue/<token>, the same token) and back, each tab keeping its own address. Cut down to what an owner needs, with the reason every number matters one click away. Every client page wears the agency website's look (navy, gold, Anton headings), not the CRM's: docs/client-theme.md. Read through client_dashboard_load; nothing on the page can change anything.
 
 What is on it:
   - Leads, ad spend and cost per lead for the last 7, 30 or 90 days against the same length of time before, with leads and spend split by channel.
@@ -399,7 +399,7 @@ What you can do:
 
 Nothing here (client-facing site only)   *
 ------------------------------------------
-Only on the client-facing site (the build running with VITE_PUBLIC_ONLY=true, or on a host named in VITE_PUBLIC_HOST): every address that is not a client page (/dashboard/<token>, /report/<token> and the rest) lands here. On the CRM itself this route does not exist; the CRM has no catch-all.
+Only on the client-facing site (the build running with VITE_PUBLIC_ONLY=true, or on a host named in VITE_PUBLIC_HOST): every address that is not a client page (/dashboard/<token>, /report/<token> and the rest) lands here. The CRM itself has no catch-all.
 
 What is on it:
   - One line: nothing here, open the link exactly as it was sent, or reply to the email it came in.
@@ -424,7 +424,7 @@ What you can do:
 
 Client content   /videos/:token
 -------------------------------
-NOT part of the CRM. The "Content" tab of a client's one link (the address stays /videos/), on their dashboard token: every video ad and every image ad published for them, newest first, to download or share and post on their own pages. Both lists come through client_videos_load (supabase/client-content.sql). Videos: the ones the CRM published, with the clip in the client-files bucket when the CRM uploaded it, and the ones made in Ads Manager that the sync knows from their plays (for those the page asks the client-dashboard function for Meta's own copy). Images: the statics the CRM published, once each, with their saved sizes; a draft nobody published is not shown. Nothing on the page can change anything. See docs/client-videos.md.
+NOT part of the CRM. The "Content" tab of a client's one link (the address stays /videos/), on their dashboard token: every video ad and every image ad published for them, newest first, to download or share and post on their own pages. Both lists come through client_videos_load (supabase/client-content.sql). Videos: the ones the CRM published, with the clip in the client-files bucket when the CRM uploaded it, and the ones made in Ads Manager that the sync knows from their plays (for those the page asks the client-dashboard function for Meta's own copy). Images: the statics the CRM published, once each, with their saved sizes; a draft nobody published is not shown. Nothing on the page can change anything.
 
 What is on it:
   - Filter buttons All, Videos, Images with counts, when there is some of each.

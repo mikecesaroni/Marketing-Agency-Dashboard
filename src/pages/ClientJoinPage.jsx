@@ -132,7 +132,7 @@ export default function ClientJoinPage() {
   useEffect(() => {
     const was = document.body.style.background
     const title = document.title
-    document.body.style.background = '#070b14'
+    document.body.style.background = '#0d1b23'
     document.title = plan?.name ? `Get started: ${plan.name}` : 'Get started'
     return () => {
       document.body.style.background = was
