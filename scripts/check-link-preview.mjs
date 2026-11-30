@@ -25,7 +25,7 @@ check('the report has its own words', previewMeta({ kind: 'report', name: 'Belk'
 check('a scripts link', matchClientPath('/scripts/abcdefghijklmnopqrstuvwx'), { kind: 'scripts', token: 'abcdefghijklmnopqrstuvwx' })
 check('the scripts page has its own words and card', [previewMeta({ kind: 'scripts', name: 'Belk', origin: 'https://x', pathname: '/s' }).title, previewMeta({ kind: 'scripts', name: '', origin: 'https://x', pathname: '/s' }).image], ['Video scripts for Belk', 'https://x/og-video-scripts.png'])
 check('a videos link', matchClientPath('/videos/abcdefghijklmnopqrstuvwx'), { kind: 'videos', token: 'abcdefghijklmnopqrstuvwx' })
-check('the videos page has its own words and card', [previewMeta({ kind: 'videos', name: 'Belk', origin: 'https://x', pathname: '/v' }).title, previewMeta({ kind: 'videos', name: '', origin: 'https://x', pathname: '/v' }).image], ['Your videos for Belk', 'https://x/og-your-videos.png'])
+check('the videos page has its own words and card', [previewMeta({ kind: 'videos', name: 'Belk', origin: 'https://x', pathname: '/v' }).title, previewMeta({ kind: 'videos', name: '', origin: 'https://x', pathname: '/v' }).image], ['Your content for Belk', 'https://x/og-your-content.png'])
 check('a billing link', matchClientPath('/pay/abcdefghijklmnopqrstuvwx'), { kind: 'pay', token: 'abcdefghijklmnopqrstuvwx' })
 check('the billing page has its own words and card', [previewMeta({ kind: 'pay', name: 'Belk', origin: 'https://x', pathname: '/p' }).title, previewMeta({ kind: 'pay', name: '', origin: 'https://x', pathname: '/p' }).image], ['Billing for Belk', 'https://x/og-billing.png'])
 check('no em dashes in the preview words', /[—–]/.test(Object.values(KINDS).map((k) => `${k.title('X')} ${k.description}`).join(' ')), false)

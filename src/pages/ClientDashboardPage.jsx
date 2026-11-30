@@ -592,7 +592,7 @@ export default function ClientDashboardPage() {
               sub={`Every ad that ran in the last ${days} days, most leads first. Tap one to see it full size or play it. A video ad downloads from its card.`}
               right={
                 <Link to={portalPath('videos', token)} className="inline-flex min-h-[40px] items-center rounded-lg border border-white/15 px-3 text-xs font-semibold text-slate-200 hover:bg-white/10" data-all-videos>
-                  All your videos
+                  All your content
                 </Link>
               }
             />

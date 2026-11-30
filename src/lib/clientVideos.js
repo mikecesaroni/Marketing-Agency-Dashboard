@@ -1,6 +1,7 @@
 // The client's videos, the pure half.
 //
-// A client's own link has a "Your videos" tab: every video ad that went
+// A client's own link has a Content tab (it was "Your videos" until
+// 2026-11-30; the images' half is clientContent.js): every video ad that went
 // live on their account, to watch and to download and post on their own
 // pages. The rows come from client_videos_load (supabase/client-videos.sql):
 // the ads published through the CRM, with the clip's path in the bucket
@@ -38,6 +39,9 @@ export function shapeVideo(row, creative) {
     width: Number(row?.width) || 0,
     height: Number(row?.height) || 0,
     videoId: String(row?.video_id || creative?.video_id || ''),
+    // The words written for the ad, to paste under their own post. Only on
+    // a video the CRM published and wrote copy for.
+    caption: String(row?.caption || '').trim(),
   }
 }
 

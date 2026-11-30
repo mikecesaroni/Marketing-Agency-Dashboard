@@ -1,5 +1,50 @@
 # The client's videos
 
+## 2026-11-30: the tab is Content, with the images too
+
+"Make the client facing CRM videos tab Content, and also have all the
+statics there. We want them to easily be able to post all videos and statics
+organically as well. So make them easy to download or whatever."
+
+- **The name.** The tab reads **Content** in the bar and the sidebar, the
+  page says Content, a saved home-screen icon is "My Content" and a pasted
+  link previews as "Your content for <business>" (`public/og-your-content.png`).
+  The address is still `/videos/<token>` and the tab's key is still `videos`,
+  so every link already sent keeps working. (A `/content/` address would
+  also collide with the CRM's own Content page.)
+- **The images.** Under the videos, every static the CRM published for the
+  client: one card each (the same picture often runs in several ad sets and
+  shows once), newest first, with its headline, the day it first went out
+  and how many sizes it has. A client says "images", so that is the word on
+  the page. Only published ones: a draft nobody sent is never shown to a
+  client. Statics made straight in Ads Manager are not listed, because we
+  hold no file for them.
+- **Download.** The big button downloads the **Portrait** size (the feed
+  file, what a Facebook or Instagram post wants) under the ad's headline;
+  "Other sizes: Square · Story" download the rest.
+- **Share.** On a phone whose browser can share files, a **Share** button
+  beside Download on every image and on every video we hold the file for.
+  It opens the phone's own share menu, where Instagram, Facebook and Save
+  to Photos are, which is the shortest road to posting. The file is fetched
+  on the tap and kept; a browser only opens the menu straight after a tap,
+  so when a large video takes longer the button turns into "Tap to share"
+  and the second tap shares at once. No Share where the browser cannot
+  (most desktops): Download is still there.
+- **Copy the caption.** Where we wrote copy for the ad (every published
+  static; a video the CRM wrote copy for), one button copies the primary
+  text to paste under their own post.
+- **Filter.** All, Videos, Images with counts, shown only when a client
+  has some of each.
+
+How it is wired: `client_videos_load` gained `statics` (and `caption` on a
+video) and is defined in `supabase/client-content.sql` from now on (applied
+live 2026-11-30). A static's files are the `client_files` rows under
+`ads/<client>/<stamp>-<size>.png` for each stamp in `published_ads` with a
+`size_key`; its name is the saved ad's hook, its caption the saved ad's
+primary text. The pure half is `src/lib/clientContent.js`, the share menu
+`src/lib/shareFile.js`, the page still `src/pages/ClientVideosPage.jsx`.
+Pinned by `scripts/check-client-content.mjs`.
+
 Every video ad that has gone live on a client's ad account, on their own
 link, to watch and to download and post on their own pages. It is the
 "Your videos" tab of the client's one link (`/videos/<token>`, the same

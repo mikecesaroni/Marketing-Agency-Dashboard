@@ -3,7 +3,7 @@
 Added 2026-11-09: "make a branded payments page from the client portal
 where clients can pay the setup fee and subscribe to the Stripe payment".
 The client's one private link grew a fourth tab, **Billing** (`/pay/<token>`,
-the same dashboard token as their Live KPIs, Video scripts and Your videos
+the same dashboard token as their Live KPIs, Video scripts and Content (then Your videos)
 tabs), on the same dark surface with the Working Class mark: their plan and
 what it includes, whether the setup fee is paid, whether the subscription
 has started, and one button each to pay or to subscribe. The button opens

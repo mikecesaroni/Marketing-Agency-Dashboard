@@ -28,7 +28,7 @@ const LABELS = {
   '/approve/': 'Ad Approval',
   '/onboarding/': 'Onboarding',
   '/scripts/': 'Video Scripts',
-  '/videos/': 'My Videos',
+  '/videos/': 'My Content',
   '/pay/': 'Billing',
   '/join/': 'Get Started',
 }

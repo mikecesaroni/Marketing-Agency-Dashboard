@@ -34,9 +34,10 @@ export const KINDS = {
   },
   videos: {
     prefix: '/videos/',
-    title: (name) => (name ? `Your videos for ${name}` : 'Your videos'),
-    description: 'Every video ad that has gone live on your account, to watch here and download to post on your own pages.',
-    image: '/og-your-videos.png',
+    // The Content tab (it was "Your videos" until 2026-11-30; the address stays).
+    title: (name) => (name ? `Your content for ${name}` : 'Your content'),
+    description: 'Every video and image from your ads, to watch here and download or share to post on your own pages.',
+    image: '/og-your-content.png',
   },
   pay: {
     prefix: '/pay/',

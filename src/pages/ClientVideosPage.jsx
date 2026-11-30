@@ -1,47 +1,130 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import PortalTabs from '../components/PortalTabs'
 import PortalSidebar from '../components/PortalSidebar'
 import { Panel } from '../components/reports/kit'
-import { detailLine, downloadName, driveFileUrl, idsNeedingMeta, mergeClientVideos, summaryLine, wayToGet } from '../lib/clientVideos'
+import { detailLine, downloadName, driveFileUrl, idsNeedingMeta, mergeClientVideos, wayToGet } from '../lib/clientVideos'
+import { contentCounts, contentSummary, mainFile, mergeClientStatics, otherFiles, sectionsFor, staticDetail, staticDownloadName } from '../lib/clientContent'
 import { downloadUrl, loadClientVideos, metaVideoLinks, publicUrl } from '../lib/clientVideoStore'
+import { canShareFiles, fetchAsFile, shareFile } from '../lib/shareFile'
 
 /**
- * A client's videos, from the private token in their link: every video ad
- * that went live on their account, to watch here and to download and post
- * on their own pages. The "Your videos" tab of the client's one link, on
- * the same dark surface as their numbers. No login and no agency chrome;
- * nothing here can change anything. The list comes through
- * client_videos_load; the clips we hold play and download from the bucket,
- * the rest play from Meta's own copy, fetched when the page opens.
+ * A client's content, from the private token in their link: every video ad
+ * and every image ad that went live on their account, to watch here and to
+ * download or share and post on their own pages. The "Content" tab of the
+ * client's one link (it was "Your videos" until 2026-11-30, and keeps the
+ * /videos/<token> address so links already sent still work), on the same
+ * dark surface as their numbers. No login and no agency chrome; nothing
+ * here can change anything. Both lists come through client_videos_load;
+ * the files we hold play and download from the bucket, the rest of the
+ * videos play from Meta's own copy, fetched when the page opens.
  */
 
 const AGENCY = 'The Working Class Marketing'
+const BIG = 'inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl px-3 text-[15px] font-bold transition'
+const ORANGE = 'bg-orange-500 text-white shadow-lg shadow-orange-900/30 hover:bg-orange-400'
+const OUTLINE = 'border border-white/20 bg-white/[0.04] text-white hover:bg-white/10'
 
 function DownloadIcon() {
   return (
-    <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg viewBox="0 0 24 24" className="h-5 w-5 flex-shrink-0" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M12 4v11M7 10l5 5 5-5M4 19h16" />
     </svg>
   )
 }
 
-/** The one button under a video: our file as a download, else Meta's copy or their Drive, else a word. */
-function GetIt({ v, metaReady }) {
+function ShareIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-5 w-5 flex-shrink-0" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 15V3M8 7l4-4 4 4M5 12v7a1 1 0 001 1h12a1 1 0 001-1v-7" />
+    </svg>
+  )
+}
+
+/**
+ * Share: the file goes to the phone's own share menu, where Instagram,
+ * Facebook and "Save to Photos" are. The file is fetched on the first tap
+ * and kept, because a browser only opens the menu straight after a tap: a
+ * large video can take longer than that, and then the button asks for one
+ * more tap, which shares at once.
+ */
+function ShareButton({ url, name, type, title }) {
+  const [state, setState] = useState('idle')
+  const file = useRef(null)
+  const go = async () => {
+    if (state === 'loading') return
+    try {
+      if (!file.current) {
+        setState('loading')
+        file.current = await fetchAsFile(url, name, type)
+      }
+      const out = await shareFile(file.current, title)
+      setState(out === 'blocked' ? 'ready' : 'idle')
+    } catch {
+      setState('error')
+    }
+  }
+  if (state === 'error')
+    return (
+      <p className="flex min-h-[44px] items-center text-[13px] leading-snug text-slate-400" data-share-error>
+        Could not share it. Use Download.
+      </p>
+    )
+  return (
+    <button type="button" onClick={go} className={`${BIG} ${state === 'ready' ? ORANGE : OUTLINE}`} data-share data-share-state={state}>
+      <ShareIcon />
+      {state === 'loading' ? 'Getting it…' : state === 'ready' ? 'Tap to share' : 'Share'}
+    </button>
+  )
+}
+
+/** The words we wrote for the ad, to paste under their own post. */
+function CaptionButton({ text }) {
+  const [copied, setCopied] = useState(false)
+  if (!text) return null
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text)
+    } catch {
+      // An older browser, or no permission: the selection way.
+      const el = document.createElement('textarea')
+      el.value = text
+      el.setAttribute('readonly', '')
+      el.style.position = 'fixed'
+      el.style.opacity = '0'
+      document.body.appendChild(el)
+      el.select()
+      document.execCommand('copy')
+      el.remove()
+    }
+    setCopied(true)
+    setTimeout(() => setCopied(false), 1800)
+  }
+  return (
+    <button type="button" onClick={copy} title={text} className="mt-2 inline-flex min-h-[40px] w-full items-center justify-center rounded-xl px-3 text-[13px] font-semibold text-slate-300 ring-1 ring-inset ring-white/10 transition hover:bg-white/5" data-caption-copy>
+      {copied ? 'Caption copied' : 'Copy the caption'}
+    </button>
+  )
+}
+
+/** The buttons under a video: our file as a download (and a share), else Meta's copy or their Drive, else a word. */
+function GetIt({ v, metaReady, canShare }) {
   const way = wayToGet(v)
-  const big = 'inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl px-4 text-[15px] font-bold transition'
   if (way === 'download') {
     const name = downloadName(v)
     return (
-      <a href={downloadUrl(v.path, name)} download={name} className={`${big} bg-orange-500 text-white shadow-lg shadow-orange-900/30 hover:bg-orange-400`} data-video-download>
-        <DownloadIcon />
-        Download
-      </a>
+      <div className={canShare ? 'grid grid-cols-2 gap-2' : ''}>
+        <a href={downloadUrl(v.path, name)} download={name} className={`${BIG} ${ORANGE}`} data-video-download>
+          <DownloadIcon />
+          Download
+        </a>
+        {canShare && <ShareButton url={publicUrl(v.path)} name={name} type="video/mp4" title={v.name} />}
+      </div>
     )
   }
   if (way === 'meta') {
     return (
-      <a href={v.metaUrl} target="_blank" rel="noreferrer" className={`${big} border border-white/20 bg-white/[0.04] text-white hover:bg-white/10`} data-video-open>
+      <a href={v.metaUrl} target="_blank" rel="noreferrer" className={`${BIG} ${OUTLINE}`} data-video-open>
         <DownloadIcon />
         Open the file
       </a>
@@ -49,7 +132,7 @@ function GetIt({ v, metaReady }) {
   }
   if (way === 'drive') {
     return (
-      <a href={driveFileUrl(v.driveId)} target="_blank" rel="noreferrer" className={`${big} border border-white/20 bg-white/[0.04] text-white hover:bg-white/10`} data-video-drive>
+      <a href={driveFileUrl(v.driveId)} target="_blank" rel="noreferrer" className={`${BIG} ${OUTLINE}`} data-video-drive>
         Open in your Google Drive
       </a>
     )
@@ -61,7 +144,7 @@ function GetIt({ v, metaReady }) {
   )
 }
 
-function VideoCard({ v, metaReady }) {
+function VideoCard({ v, metaReady, canShare }) {
   const src = v.path ? publicUrl(v.path) : v.metaUrl || ''
   return (
     <Panel as="article" className="overflow-hidden" data-video-card={v.adId}>
@@ -84,10 +167,68 @@ function VideoCard({ v, metaReady }) {
           {detailLine(v)}
         </p>
         <div className="mt-3">
-          <GetIt v={v} metaReady={metaReady} />
+          <GetIt v={v} metaReady={metaReady} canShare={canShare} />
         </div>
+        <CaptionButton text={v.caption} />
       </div>
     </Panel>
+  )
+}
+
+/** One image ad: the picture, a download and a share of the portrait size, the other sizes, the caption. */
+function ImageCard({ s, canShare }) {
+  const main = mainFile(s)
+  const rest = otherFiles(s)
+  const name = staticDownloadName(s, main)
+  return (
+    <Panel as="article" className="overflow-hidden" data-image-card={s.stamp}>
+      <div className="relative aspect-[4/5] bg-black">
+        <img src={publicUrl(main.path)} alt={s.name} loading="lazy" className="h-full w-full object-contain" />
+      </div>
+      <div className="p-3">
+        <p className="break-words text-sm font-semibold leading-snug text-white" data-image-name>
+          {s.name}
+        </p>
+        <p className="mt-0.5 text-[12px] text-slate-500" data-image-detail>
+          {staticDetail(s)}
+        </p>
+        <div className={`mt-3 ${canShare ? 'grid grid-cols-2 gap-2' : ''}`}>
+          <a href={downloadUrl(main.path, name)} download={name} className={`${BIG} ${ORANGE}`} data-image-download>
+            <DownloadIcon />
+            Download
+          </a>
+          {canShare && <ShareButton url={publicUrl(main.path)} name={name} type="image/png" title={s.name} />}
+        </div>
+        {rest.length > 0 && (
+          <p className="mt-2 text-[13px] leading-relaxed text-slate-400" data-image-sizes>
+            Other sizes:{' '}
+            {rest.map((f, i) => (
+              <span key={f.path}>
+                {i > 0 && ' · '}
+                <a href={downloadUrl(f.path, staticDownloadName(s, f))} download={staticDownloadName(s, f)} className="font-semibold text-slate-200 underline decoration-white/30 underline-offset-2 hover:text-white" data-image-size={f.size}>
+                  {f.label}
+                </a>
+              </span>
+            ))}
+          </p>
+        )}
+        <CaptionButton text={s.caption} />
+      </div>
+    </Panel>
+  )
+}
+
+const FILTERS = [
+  ['all', 'All'],
+  ['videos', 'Videos'],
+  ['images', 'Images'],
+]
+
+function SectionHeading({ children, count }) {
+  return (
+    <h2 className="mb-3 text-[12px] font-bold uppercase tracking-[0.18em] text-slate-400">
+      {children} <span className="font-semibold tabular-nums text-slate-600">{count}</span>
+    </h2>
   )
 }
 
@@ -97,6 +238,7 @@ export default function ClientVideosPage() {
   const [error, setError] = useState('')
   const [meta, setMeta] = useState(new Map())
   const [metaReady, setMetaReady] = useState(false)
+  const [filter, setFilter] = useState('all')
 
   useEffect(() => {
     let alive = true
@@ -141,7 +283,7 @@ export default function ClientVideosPage() {
     const was = document.body.style.background
     const title = document.title
     document.body.style.background = '#070b14'
-    document.title = data?.client?.name ? `Your videos for ${data.client.name}` : 'Your videos'
+    document.title = data?.client?.name ? `Content for ${data.client.name}` : 'Content'
     return () => {
       document.body.style.background = was
       document.title = title
@@ -149,8 +291,11 @@ export default function ClientVideosPage() {
   }, [data])
 
   const list = useMemo(() => mergeClientVideos(data?.videos, meta), [data, meta])
+  const images = useMemo(() => mergeClientStatics(data?.statics), [data])
+  // Asked once: whether this phone's share menu takes a file of each kind.
+  const share = useMemo(() => ({ video: canShareFiles('video/mp4'), image: canShareFiles('image/png') }), [])
 
-  if (data === undefined) return <div className="min-h-screen bg-[#070b14] p-6 text-sm text-slate-400">Opening your videos…</div>
+  if (data === undefined) return <div className="min-h-screen bg-[#070b14] p-6 text-sm text-slate-400">Opening your content…</div>
   if (data === null)
     return (
       <div className="min-h-screen bg-[#070b14] p-6">
@@ -162,10 +307,15 @@ export default function ClientVideosPage() {
     )
 
   const name = data.client?.name || 'your company'
+  const counts = contentCounts(list, images)
+  const show = sectionsFor(filter)
+  const showVideos = show.videos && list.length > 0
+  const showImages = show.images && images.length > 0
+  const grid = 'grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'
 
   return (
     <div className="min-h-screen bg-[#070b14] text-slate-200 lg:pl-64" data-client-videos>
-      {/* One link, several tabs: this is the videos tab. */}
+      {/* One link, several tabs: this is the content tab. */}
       <PortalSidebar token={token} active="videos" name={name} />
       <div className="mx-auto max-w-6xl px-4 pb-6 pt-2 md:px-8 md:pb-8 md:pt-3 lg:pt-6">
         <PortalTabs token={token} active="videos" dark />
@@ -176,36 +326,74 @@ export default function ClientVideosPage() {
             </span>
             <span className="text-sm font-semibold tracking-tight text-slate-200">{AGENCY}</span>
           </div>
-          <p className="text-[12px] font-bold uppercase tracking-[0.18em] text-orange-400">Your videos</p>
+          <p className="text-[12px] font-bold uppercase tracking-[0.18em] text-orange-400">Content</p>
           <h1 className="mt-1 break-words text-2xl font-semibold tracking-tight text-white sm:text-3xl">{name}</h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-400" data-videos-summary>
-            {summaryLine(list)} Post them on your own Facebook, Instagram, Google profile or website: they are yours.
+            {contentSummary(list, images)}
+            {list.length + images.length > 0 ? ' Post them on your own Facebook, Instagram, Google profile or website: they are yours.' : ''}
           </p>
         </header>
 
-        <section className="mt-6" data-videos>
-          {list.length === 0 ? (
-            <Panel className="p-6 text-sm leading-relaxed text-slate-400" data-videos-empty>
-              When we publish a video ad for you it shows up here the same day, to watch and to download. Want one sooner? Film a script from the Video scripts tab and send it over.
-            </Panel>
-          ) : (
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-              {list.map((v) => (
-                <VideoCard key={v.adId} v={v} metaReady={metaReady} />
-              ))}
-            </div>
-          )}
-        </section>
-
-        {list.length > 0 && (
-          <Panel className="mt-6 p-5 text-sm leading-relaxed text-slate-400" data-videos-help>
-            <p className="font-semibold text-slate-200">Getting a video onto your phone</p>
-            <p className="mt-1">Download puts the file in your Files app on an iPhone or your Downloads on Android, ready to post. Open the file shows Meta&apos;s copy in a new tab: press and hold the video, or use the player&apos;s menu, to save it.</p>
+        {counts.all === 0 ? (
+          <Panel className="mt-6 p-6 text-sm leading-relaxed text-slate-400" data-videos-empty>
+            When we publish a video or an image ad for you it shows up here the same day, to watch, download and post. Want a video sooner? Film a script from the Video scripts tab and send it over.
           </Panel>
+        ) : (
+          <>
+            {/* Only worth a filter when there is some of each. */}
+            {counts.videos > 0 && counts.images > 0 && (
+              <div className="mt-5 flex gap-2" role="tablist" aria-label="What to show" data-content-filter>
+                {FILTERS.map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    aria-selected={filter === key}
+                    onClick={() => setFilter(key)}
+                    className={`min-h-[40px] rounded-full px-4 text-sm font-semibold transition ${filter === key ? 'bg-white text-slate-900' : 'bg-white/[0.06] text-slate-300 hover:bg-white/10'}`}
+                    data-filter={key}
+                  >
+                    {label} <span className="tabular-nums opacity-60">{counts[key]}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {showVideos && (
+              <section className="mt-6" data-videos>
+                <SectionHeading count={list.length}>Videos</SectionHeading>
+                <div className={grid}>
+                  {list.map((v) => (
+                    <VideoCard key={v.adId} v={v} metaReady={metaReady} canShare={share.video} />
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {showImages && (
+              <section className="mt-8" data-images>
+                <SectionHeading count={images.length}>Images</SectionHeading>
+                <div className={grid}>
+                  {images.map((s) => (
+                    <ImageCard key={s.stamp} s={s} canShare={share.image} />
+                  ))}
+                </div>
+              </section>
+            )}
+
+            <Panel className="mt-6 p-5 text-sm leading-relaxed text-slate-400" data-videos-help>
+              <p className="font-semibold text-slate-200">Posting from your phone</p>
+              <p className="mt-1">
+                {share.image || share.video ? 'Share opens your phone’s share menu: pick Instagram or Facebook to post it, or Save to put it in your Photos. ' : ''}
+                Download puts the file in your Files app on an iPhone or your Downloads on Android. Copy the caption gives you the words we wrote for the ad, ready to paste under your post.
+              </p>
+              <p className="mt-2">Images come in up to three sizes: Portrait for Facebook and Instagram posts, Square for your Google profile, Story for Stories. Open the file on an older video shows Meta&apos;s copy in a new tab: press and hold the video to save it.</p>
+            </Panel>
+          </>
         )}
 
         <footer className="mt-6 px-1 pb-6 text-xs leading-relaxed text-slate-500">
-          Every video ad that has gone live on your ad account, newest first. Questions? Reply to your Monday email and a real person answers.
+          Every video and image ad we have published on your ad account, newest first. Questions? Reply to your Monday email and a real person answers.
           <div className="mt-1 text-slate-600">{AGENCY}</div>
         </footer>
       </div>

@@ -2,7 +2,7 @@
 //
 // A client gets one link (their dashboard token). The pages behind it are
 // tabs of the same place: their numbers (/dashboard/<token>), their video
-// scripts (/scripts/<token>), their videos (/videos/<token>) and their
+// scripts (/scripts/<token>), their content (/videos/<token>) and their
 // billing (/pay/<token>), with room for more. Each tab keeps its own address, so a deep link, a link preview
 // and the browser's back button all keep working; the tab bar just moves
 // between them.
@@ -17,7 +17,9 @@
 export const PORTAL_TABS = [
   { key: 'numbers', label: 'Live KPIs', prefix: '/dashboard/', hint: 'Leads, spend and what they mean' },
   { key: 'scripts', label: 'Video scripts', prefix: '/scripts/', hint: 'What to film this week' },
-  { key: 'videos', label: 'Your videos', prefix: '/videos/', hint: 'Watch and download your ads' },
+  // The Content tab: their videos and their images. It was "Your videos"
+  // until 2026-11-30; the key and the address stay so sent links still work.
+  { key: 'videos', label: 'Content', prefix: '/videos/', hint: 'Videos and images to post' },
   { key: 'billing', label: 'Billing', prefix: '/pay/', hint: 'Your plan and payments' },
 ]
 
