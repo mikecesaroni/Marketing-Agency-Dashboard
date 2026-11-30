@@ -24,7 +24,10 @@ On the pages:
 - **Phone**: the tab bar is the site's header, paper from edge to edge with
   the gold rule, the tab that is open in gold.
 - **Computer**: the sidebar opens with the same paper header; the open page
-  is gold.
+  is gold. Under the header the client's name sits on a band of its own, a
+  step lighter than the sidebar (`#172e3d`), shown whole on two lines if it
+  needs them, so it reads as a label and the tabs under it read as the
+  things to click.
 - **Titles** are Anton capitals with the site's gold square before the
   eyebrow. Section titles too.
 - **Primary buttons** (Save, Pay, Open Revenue Tracking) are the site's gold

@@ -70,6 +70,8 @@ check('a gold button has the site\'s hard shadow, white on navy and ink on paper
 check('a tab or toggle that is on is gold with no shadow', /:is\(\[aria-pressed\], \[role='tab'\]\) \{[^}]*box-shadow: none/.test(bare), true)
 check('headings are Anton in capitals; a spaced label stays a label', /html\.wc-client :is\(h1, h2, h3\):not\(\[class\*='tracking-\[0'\]\) \{[^}]*font-family: var\(--wc-head\);[^}]*text-transform: uppercase/.test(bare), true)
 check('the phone tab bar is the site\'s header: paper with a gold rule', /\[data-portal-tabs\]::before \{[^}]*background: var\(--wc-paper\);[^}]*border-bottom: 3px solid var\(--wc-gold\)/.test(bare), true)
+// "A different background colour for the client business name area so the tabs are clearly deciphered as tabs" (2026-11-30).
+check('the client\'s name sits on its own band in the sidebar, shown whole', [token('--wc-band'), /\[data-portal-client\] \{\s*background: var\(--wc-band\);/.test(bare), /\[data-portal-client\] > p \+ p \{[^}]*white-space: normal;/.test(bare), read('src/components/PortalSidebar.jsx').includes('data-portal-client')], ['#172e3d', true, true, true])
 check('the keyboard focus ring is the site\'s', /:focus-visible \{\s*outline: 3px solid var\(--wc-focus\)/.test(bare), true)
 
 // The growth graph's one colour: the site's gold fails the chart checks on

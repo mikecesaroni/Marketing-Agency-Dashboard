@@ -21,7 +21,9 @@ export default function PortalSidebar({ token, active, name = '' }) {
         </span>
         <span className="text-sm font-semibold tracking-tight text-slate-100">The Working Class</span>
       </div>
-      <div className="px-5 pb-4 pt-5">
+      {/* Whose page this is. On a client's page the skin sets it on its own
+          band (src/client-theme.css), so the tabs under it read as tabs. */}
+      <div className="px-5 pb-4 pt-5" data-portal-client>
         <p className="text-[11px] font-semibold uppercase tracking-widest text-slate-500">Your page</p>
         {name && <p className="mt-1 truncate text-[15px] font-semibold text-white">{name}</p>}
       </div>
