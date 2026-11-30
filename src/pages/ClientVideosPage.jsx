@@ -3,7 +3,7 @@ import { useParams } from 'react-router-dom'
 import PortalTabs from '../components/PortalTabs'
 import PortalSidebar from '../components/PortalSidebar'
 import { Panel } from '../components/reports/kit'
-import { detailLine, downloadName, driveFileUrl, idsNeedingMeta, mergeClientVideos, wayToGet } from '../lib/clientVideos'
+import { detailLine, downloadName, driveFileUrl, frameSrc, idsNeedingMeta, mergeClientVideos, usablePoster, wayToGet } from '../lib/clientVideos'
 import { contentCounts, contentFeed, contentSummary, mainFile, mergeClientStatics, otherFiles, sectionsFor, staticDetail, staticDownloadName } from '../lib/clientContent'
 import { downloadUrl, publicUrl } from '../lib/clientVideoStore'
 import { SIGNED_LINK_AGE, metaLinksRead, portalRead } from '../lib/portalData'
@@ -146,17 +146,71 @@ function GetIt({ v, metaReady, canShare }) {
   )
 }
 
+/** The thing that scrolls an element: the nearest ancestor that does, or null for the window. On this app it is the body, not the window. */
+function scrollerOf(el) {
+  for (let p = el?.parentElement; p; p = p.parentElement) {
+    const flow = getComputedStyle(p).overflowY
+    if ((flow === 'auto' || flow === 'scroll') && p.scrollHeight > p.clientHeight + 1) return p
+  }
+  return null
+}
+
+/** True once the element is on screen or close to it, and from then on. So a long page does not open every clip at once. */
+function useNear(ref) {
+  const [near, setNear] = useState(false)
+  useEffect(() => {
+    const el = ref.current
+    if (!el || near) return undefined
+    if (typeof IntersectionObserver === 'undefined') {
+      setNear(true)
+      return undefined
+    }
+    // The margin only reaches past the edge of the thing that scrolls, so it has to be named.
+    const io = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && setNear(true), { root: scrollerOf(el), rootMargin: '600px 0px' })
+    io.observe(el)
+    return () => io.disconnect()
+  }, [ref, near])
+  return near
+}
+
 function VideoCard({ v, metaReady, canShare }) {
   const src = v.path ? publicUrl(v.path) : v.metaUrl || ''
+  // The still before it plays. The cover saved with a video is a link Meta
+  // signs for a few days, so most have run out: one that has (by its own
+  // stamp, or by failing to load) is dropped, and the card shows a frame of
+  // the clip itself instead, which cannot run out.
+  const [coverFailed, setCoverFailed] = useState(false)
+  const cover = coverFailed ? '' : usablePoster(v)
+  useEffect(() => {
+    if (!cover) return undefined
+    let alive = true
+    const img = new Image()
+    img.onerror = () => alive && setCoverFailed(true)
+    img.src = cover
+    return () => {
+      alive = false
+    }
+  }, [cover])
+  const frame = useRef(null)
+  const near = useNear(frame)
+  // The frame is taken half a second in; the first press of play still starts the clip from its start.
+  const started = useRef(false)
+  const fromTheStart = (e) => {
+    if (started.current) return
+    started.current = true
+    if (e.currentTarget.currentTime < 1) e.currentTarget.currentTime = 0
+  }
   return (
     <Panel as="article" className="overflow-hidden" data-video-card={v.adId}>
       {/* The whole clip, whatever its shape: a vertical Reel and a square
           feed clip both sit inside the frame rather than being cropped. */}
-      <div className="relative aspect-[4/5] bg-black">
-        {src ? (
-          <video src={src} poster={v.poster || undefined} controls preload={v.poster ? 'none' : 'metadata'} playsInline className="h-full w-full object-contain" aria-label={v.name} />
-        ) : v.poster ? (
-          <img src={v.poster} alt="" loading="lazy" className="h-full w-full object-contain" />
+      <div ref={frame} className="relative aspect-[4/5] bg-black" data-video-still={!src ? (cover ? 'cover' : 'none') : cover ? 'cover' : 'frame'}>
+        {src && cover ? (
+          <video src={src} poster={cover} controls preload="none" playsInline className="h-full w-full object-contain" aria-label={v.name} />
+        ) : src ? (
+          near && <video src={frameSrc(src)} controls preload="metadata" playsInline onPlay={fromTheStart} className="h-full w-full object-contain" aria-label={v.name} />
+        ) : cover ? (
+          <img src={cover} alt="" loading="lazy" className="h-full w-full object-contain" />
         ) : (
           <div className="flex h-full items-center justify-center px-4 text-center text-xs text-slate-500">{metaReady ? 'Preview not available' : ''}</div>
         )}

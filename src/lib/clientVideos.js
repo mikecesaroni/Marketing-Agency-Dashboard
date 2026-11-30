@@ -45,6 +45,33 @@ export function shapeVideo(row, creative) {
   }
 }
 
+/**
+ * Meta signs its picture links and writes the moment they stop working into
+ * them (oe=, seconds since 1970 in hex). True once that moment has passed.
+ * A link with no such stamp is taken to be good.
+ *
+ * This is why video cards went black ("are we able to get previews for all
+ * videos, some are showing up as black", 2026-11-30): the cover saved with a
+ * video we published is one of these links, good for about four days, and
+ * 126 of the 129 saved had run out.
+ */
+export function linkExpired(url, now = Date.now()) {
+  const m = String(url || '').match(/[?&]oe=([0-9a-f]{8})(?:&|$)/i)
+  return m ? parseInt(m[1], 16) * 1000 <= now : false
+}
+
+/** The saved cover when its link still works, else '' (the card then shows a frame of the clip itself). */
+export const usablePoster = (v, now = Date.now()) => (v?.poster && !linkExpired(v.poster, now) ? v.poster : '')
+
+/**
+ * A clip's address opened half a second in. A browser asked for only the
+ * start of a file (preload="metadata") draws that frame as the still, with
+ * no cover picture needed: the preview comes from the clip, so it cannot
+ * run out. Half a second, not the first frame, because an ad often opens
+ * on black.
+ */
+export const frameSrc = (src) => (src ? `${String(src).split('#')[0]}#t=0.5` : '')
+
 /** Every row shaped, in the order the database gave them (newest first). `creatives` is a Map or an object by ad id. */
 export function mergeClientVideos(rows, creatives) {
   const lookup = (id) => (creatives instanceof Map ? creatives.get(id) : creatives?.[id]) || null

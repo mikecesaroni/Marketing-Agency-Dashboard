@@ -1,5 +1,41 @@
 # The client's videos
 
+## 2026-11-30: a preview on every clip we can play
+
+"Are we able to get previews for all videos? Some are showing up as black."
+
+Why they were black: the cover saved with a video we publish
+(`ad_videos.thumb_url`) is a link Meta signs, and the link stops working
+about four days after it is saved. On the day this was looked at, 126 of the
+129 saved covers had run out. A card with a dead cover drew nothing but
+black, because a cover was "there" and so the clip itself was never opened.
+
+Now (`VideoCard` in `src/pages/ClientVideosPage.jsx`, the rules in
+`src/lib/clientVideos.js`):
+
+- A cover is used only while its link still works. Meta writes the moment a
+  link runs out into the link itself (`oe=`), so a dead one is skipped
+  without asking for it; one that fails to load anyway is dropped too.
+- With no usable cover, **the card shows a frame of the clip itself**, half
+  a second in (an ad often opens on black). That comes from our own file or
+  Meta's copy of it, so it cannot run out. The first press of play still
+  starts the clip from the start.
+- Clips are opened only as their card comes near the screen, so a long page
+  does not start thirty downloads at once.
+
+What still has no preview: a video with no file anywhere (made in Ads
+Manager long enough ago that Meta no longer hands it out). The card says so
+and how to get the file from us.
+
+Not changed: the covers the team sees in the CRM's own video lists use the
+same saved link and go blank the same way. The lasting fix there is to save
+a cover of our own in the bucket when a video is uploaded.
+
+Checked in a browser with a test clip that opens on black: expired cover,
+broken cover, no cover and Meta's copy with no picture all show a frame; a
+good cover is used; pressing play starts at 0:00. Not checked on an iPhone,
+where browsers are stricter about loading video before a tap.
+
 ## 2026-11-30: one list, newest first
 
 "Can we have the content page be organized by most recently published even

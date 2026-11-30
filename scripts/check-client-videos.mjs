@@ -3,7 +3,7 @@
 // page, the dashboard, the function and the SQL.
 // Run: node scripts/check-client-videos.mjs
 import { readFileSync } from 'node:fs'
-import { detailLine, downloadName, driveFileUrl, durationLabel, idsNeedingMeta, mergeClientVideos, shapeLabel, shapeVideo, summaryLine, wayToGet, whenLabel } from '../src/lib/clientVideos.js'
+import { detailLine, downloadName, driveFileUrl, durationLabel, frameSrc, idsNeedingMeta, linkExpired, mergeClientVideos, shapeLabel, shapeVideo, summaryLine, usablePoster, wayToGet, whenLabel } from '../src/lib/clientVideos.js'
 import { KINDS } from '../netlify/lib/preview.js'
 
 let failures = 0
@@ -64,6 +64,22 @@ check('the videos page plays, downloads, opens Meta\'s copy or the Drive file, a
 const dash = read('src/pages/ClientDashboardPage.jsx')
 check('the dashboard\'s ad cards and lightbox carry the download, and point at the tab', [dash.split('data-ad-download').length - 1 >= 1, dash.includes("link={videoLink(videos.get(String(a.key)), creatives.get(String(a.key)))}"), dash.includes('<VideoLink link={videoLink(videos.get(String(lightbox.ad.key)), lightbox.creative)} />'), dash.includes("portalPath('videos', token)")], [true, true, true, true])
 check('the help chat stays off the videos page', /videos/.test(read('src/components/HelpChat.jsx')), true)
+
+// ------------------------------------------------- a still for every clip
+// "Are we able to get previews for all videos, some are showing up as black"
+// (2026-11-30). The cover saved with a video is a link Meta signs for a few
+// days; 126 of the 129 saved had run out, and a dead cover is a black card.
+const NOW = Date.UTC(2026, 10, 30, 12)
+const stamp = (ms) => Math.floor(ms / 1000).toString(16)
+const signed = (ms) => `https://scontent.example.fbcdn.net/v/t15/thumb.jpg?_nc_cat=1&oh=00_abc&oe=${stamp(ms)}`
+check('a signed link past its stamp has run out', [linkExpired(signed(NOW - 86400000), NOW), linkExpired(signed(NOW - 1000), NOW), linkExpired(signed(NOW), NOW)], [true, true, true])
+check('one still inside its stamp has not', [linkExpired(signed(NOW + 60000), NOW), linkExpired(signed(NOW + 4 * 86400000), NOW)], [false, false])
+check('the stamp is read wherever it sits in the link, in either case', [linkExpired(`https://x.fbcdn.net/a.jpg?oe=${stamp(NOW - 5000).toUpperCase()}&oh=1`, NOW), linkExpired(`https://x.fbcdn.net/a.jpg?oh=1&oe=${stamp(NOW - 5000)}`, NOW)], [true, true])
+check('a link with no stamp is taken to be good', [linkExpired('https://example.com/poster.jpg', NOW), linkExpired('https://example.com/p.jpg?code=abcdef12', NOW), linkExpired('', NOW), linkExpired(null, NOW)], [false, false, false, false])
+check('a cover that has run out is not used; a good one is', [usablePoster({ poster: signed(NOW - 86400000) }, NOW), usablePoster({ poster: signed(NOW + 86400000) }, NOW) !== '', usablePoster({ poster: '' }, NOW), usablePoster(null, NOW)], ['', true, '', ''])
+check('a frame of the clip itself, half a second in', [frameSrc('https://x.supabase.co/storage/v1/object/public/client-files/c1/clip.mp4'), frameSrc('https://video.example/v.mp4?oe=abc#t=9'), frameSrc('')], ['https://x.supabase.co/storage/v1/object/public/client-files/c1/clip.mp4#t=0.5', 'https://video.example/v.mp4?oe=abc#t=0.5', ''])
+check('the card uses the cover while it works, else the frame, and opens a clip only near the screen', [/const cover = coverFailed \? '' : usablePoster\(v\)/.test(page), /img\.onerror = \(\) => alive && setCoverFailed\(true\)/.test(page), /near && <video src=\{frameSrc\(src\)\} controls preload="metadata" playsInline onPlay=\{fromTheStart\}/.test(page), /new IntersectionObserver\(/.test(page)], [true, true, true, true])
+check('the first press of play still starts from the start', /if \(e\.currentTarget\.currentTime < 1\) e\.currentTarget\.currentTime = 0/.test(page), true)
 
 console.log(failures === 0 ? '\nAll client videos checks pass' : `\n${failures} FAILED`)
 process.exit(failures ? 1 : 0)
