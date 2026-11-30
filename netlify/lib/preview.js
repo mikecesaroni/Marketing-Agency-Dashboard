@@ -48,7 +48,7 @@ export const KINDS = {
   // The revenue tracker: a tab of its own since 2026-11-30.
   revenue: {
     prefix: '/revenue/',
-    title: (name) => (name ? `Revenue tracker for ${name}` : 'Revenue tracker'),
+    title: (name) => (name ? `Revenue Tracking for ${name}` : 'Revenue Tracking'),
     description: 'What your leads turned into: the jobs they became and what those jobs were worth, month by month, against what the ads cost.',
     image: '/og-revenue.png',
   },

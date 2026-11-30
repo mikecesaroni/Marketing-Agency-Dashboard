@@ -67,7 +67,7 @@ check('the lookup names a signup by its own token', readFileSync(new URL('../sup
 // The Revenue tab (2026-11-30): its own address, words and card, named by the
 // same dashboard token as the other tabs.
 check('a revenue link', matchClientPath('/revenue/abcdefghijklmnopqrstuvwx'), { kind: 'revenue', token: 'abcdefghijklmnopqrstuvwx' })
-check('the revenue page has its own words and card', [previewMeta({ kind: 'revenue', name: 'Acme Air', origin: 'https://x', pathname: '/r' }).title, previewMeta({ kind: 'revenue', name: '', origin: 'https://x', pathname: '/r' }).title, previewMeta({ kind: 'revenue', name: '', origin: 'https://x', pathname: '/r' }).image], ['Revenue tracker for Acme Air', 'Revenue tracker', 'https://x/og-revenue.png'])
+check('the revenue page has its own words and card', [previewMeta({ kind: 'revenue', name: 'Acme Air', origin: 'https://x', pathname: '/r' }).title, previewMeta({ kind: 'revenue', name: '', origin: 'https://x', pathname: '/r' }).title, previewMeta({ kind: 'revenue', name: '', origin: 'https://x', pathname: '/r' }).image], ['Revenue Tracking for Acme Air', 'Revenue Tracking', 'https://x/og-revenue.png'])
 check('the lookup names a revenue link by the dashboard token', readFileSync(new URL('../supabase/client-revenue-tab.sql', import.meta.url), 'utf8').includes("p_kind in ('dashboard', 'scripts', 'videos', 'pay', 'revenue')"), true)
 check('and that file keeps the report and signup branches whole', [/when p_kind = 'report' then/.test(readFileSync(new URL('../supabase/client-revenue-tab.sql', import.meta.url), 'utf8')), /when p_kind = 'join' then \(select business_name from client_signups/.test(readFileSync(new URL('../supabase/client-revenue-tab.sql', import.meta.url), 'utf8'))], [true, true])
 

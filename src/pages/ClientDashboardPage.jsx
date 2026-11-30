@@ -346,7 +346,7 @@ export default function ClientDashboardPage() {
   const spendSeries = useMemo(() => dailySeries(rows, win.from, win.to, 'spend'), [rows, win])
   const ads = useMemo(() => adsFor(data?.ads, days), [data, days])
   // What the client has logged about their jobs, over the months they have
-  // logged, for the one-line summary. The tracker itself is on the Revenue tab.
+  // logged, for the one-line summary. The tracker itself is on the Revenue Tracking tab.
   const revenue = useMemo(() => revenueTotals(revenueMonths(data?.months)), [data])
 
   if (data === undefined) return <div className="min-h-screen bg-[#070b14] p-6 text-sm text-slate-400">Loading your dashboard…</div>
@@ -484,7 +484,7 @@ export default function ClientDashboardPage() {
                   : `${money(all.spend)} in ads and no leads yet in this range.`}{' '}
                 {revenue.months > 0 && revenue.back !== null
                   ? `Over the ${revenue.months} ${plural(revenue.months, 'month', 'months')} you have logged, the ads came back ${money(revenue.back)} for every $1.`
-                  : 'Log what each month’s jobs were worth on the Revenue tab and this line shows your return on the ads.'}
+                  : 'Log what each month’s jobs were worth on the Revenue Tracking tab and this line shows your return on the ads.'}
               </p>
             </Panel>
 
@@ -615,12 +615,12 @@ export default function ClientDashboardPage() {
                 <p className="text-base font-semibold text-white">What did your leads turn into?</p>
                 <p className="mt-1 text-sm leading-relaxed text-slate-400">
                   {revenue.months > 0
-                    ? `${money(revenue.revenue)} logged over ${revenue.months} ${plural(revenue.months, 'month', 'months')}. Add this month on the Revenue tab.`
-                    : 'Log what each month’s jobs were worth on the Revenue tab, and see what every ad dollar brought back.'}
+                    ? `${money(revenue.revenue)} logged over ${revenue.months} ${plural(revenue.months, 'month', 'months')}. Add this month on the Revenue Tracking tab.`
+                    : 'Log what each month’s jobs were worth on the Revenue Tracking tab, and see what every ad dollar brought back.'}
                 </p>
               </div>
               <Link to={portalPath('revenue', token)} className="inline-flex min-h-[44px] flex-shrink-0 items-center rounded-xl bg-orange-500 px-4 text-sm font-bold text-white shadow-lg shadow-orange-900/30 transition hover:bg-orange-400">
-                Open Revenue
+                Open Revenue Tracking
               </Link>
             </div>
           </Panel>

@@ -38,8 +38,12 @@ check('the sidebar is for computers, the bar for phones', [/hidden lg:fixed .*lg
 // Five tabs fit a 360px phone: one column each, the icon over a short word.
 const tabs = read('src/components/PortalTabs.jsx')
 check('the bar gives each of the five tabs a column, the icon over the word', [tabs.includes("5: 'grid-cols-5'"), /flex min-h-\[56px\] flex-col items-center/.test(tabs), /sm:flex-row/.test(tabs)], [true, true, false])
-check('a phone shows the short word, and the full name is still read out', [/\{t\.short \|\| t\.label\}/.test(tabs), /aria-label=\{t\.label\}/.test(tabs), /whitespace-nowrap/.test(tabs)], [true, true, true])
-check('every short word fits a fifth of a small phone', PORTAL_TABS.every((t) => (t.short || t.label).length <= 8), true)
+check('a phone shows the short label, and the full name is still read out', [/\{t\.short \|\| t\.label\}/.test(tabs), /aria-label=\{t\.label\}/.test(tabs)], [true, true])
+// "Revenue Tracking" stacks as two words, so every label sits in a two-line
+// box (the icons stay level) and no single word may be wider than a tab.
+check('labels may wrap, in a box two lines tall', [/whitespace-nowrap/.test(tabs), /flex h-\[26px\] max-w-full items-center/.test(tabs)], [false, true])
+check('every word of a phone label fits a fifth of a small phone', PORTAL_TABS.every((t) => (t.short || t.label).split(' ').every((w) => w.length <= 8)), true)
+check('the revenue tab reads Revenue Tracking', PORTAL_TABS.find((t) => t.key === 'revenue').label, 'Revenue Tracking')
 check('every tab has an icon', PORTAL_TABS.map((t) => tabs.includes(`${t.key}: (`)), PORTAL_TABS.map(() => true))
 
 console.log(failures === 0 ? '\nAll client portal checks pass' : `\n${failures} FAILED`)

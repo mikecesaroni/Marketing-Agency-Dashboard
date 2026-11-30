@@ -26,7 +26,7 @@ export const PORTAL_TABS = [
   // The revenue tracker, a tab of its own since 2026-11-30 ("make revenue
   // tracker its own tab on client facing CRM"); it was a section at the
   // foot of the numbers.
-  { key: 'revenue', label: 'Revenue', short: 'Revenue', prefix: '/revenue/', hint: 'What your leads brought in' },
+  { key: 'revenue', label: 'Revenue Tracking', short: 'Revenue Tracking', prefix: '/revenue/', hint: 'Your growth, month by month' },
   { key: 'billing', label: 'Billing', short: 'Billing', prefix: '/pay/', hint: 'Your plan and payments' },
 ]
 

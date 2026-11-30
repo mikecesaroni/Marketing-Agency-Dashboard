@@ -372,7 +372,7 @@ What you can do:
 
 Client dashboard   /dashboard/:token
 ------------------------------------
-NOT part of the CRM. A client's own dashboard, from the private token in their link (Reports page, "Client dashboards"; the client page header as "Client page"; the bottom of every weekly report email). It is the "Live KPIs" tab of the client's one link: the client's pages run down the left on a computer (a dark sidebar like the CRM's own) and sit in a bar stuck to the top on a phone, switching to "Video scripts" (/scripts/<token>), "Content" (/videos/<token>) and "Revenue" (/revenue/<token>, the same token) and back, each tab keeping its own address. Cut down to what an owner needs, with the reason every number matters one click away. Read through client_dashboard_load; nothing on the page can change anything.
+NOT part of the CRM. A client's own dashboard, from the private token in their link (Reports page, "Client dashboards"; the client page header as "Client page"; the bottom of every weekly report email). It is the "Live KPIs" tab of the client's one link: the client's pages run down the left on a computer (a dark sidebar like the CRM's own) and sit in a bar stuck to the top on a phone, switching to "Video scripts" (/scripts/<token>), "Content" (/videos/<token>) and "Revenue Tracking" (/revenue/<token>, the same token) and back, each tab keeping its own address. Cut down to what an owner needs, with the reason every number matters one click away. Read through client_dashboard_load; nothing on the page can change anything.
 
 What is on it:
   - Leads, ad spend and cost per lead for the last 7, 30 or 90 days against the same length of time before, with leads and spend split by channel.
@@ -380,7 +380,7 @@ What is on it:
   - An "Average daily ad spend" card beside the headline: Meta and Google each as dollars a day, averaged over the range, with the all-channels figure under them.
   - Leads or spend by day with Meta and Google stacked; a card per channel (Meta, Google, LSA when logged).
   - Your ads: every ad that ran in the range as a card with its picture (or the video's opening frame and a play button), its whole name as it is in the ad account, the date it was published (the day the CRM created it in Meta, else the first day it delivered), a verdict judged against the client's own average cost per lead for the range (Working, Fair, Costly, No leads yet, Too early), and leads, spend, cost per lead and click rate. Tapping a card opens the picture full size or plays the video. A landing page ad's card (and its full-size view) carries "Goes to belknapheating.com/fall-tune-up ↗", the page the ad sends people to as a link in a new tab, read off the creative with the picture (a link ad's link, the button on a video ad, a dynamic creative's link); an instant-form ad says "Form opens inside Facebook, no landing page" instead; a Google Search ad says nothing (since 2026-11-06). Pictures and videos come from Meta at the moment the page opens (the client-dashboard function), never stored, because Meta's links expire; Google Search ads are words, so they show no picture. A video ad's card and its full-size view carry "Download video" (the clip from the client-files bucket under the ad's name, when the CRM published it) or "Open video file" (Meta's copy, in a new tab); "All your videos" above the cards opens the videos tab.
-  - "What did your leads turn into?": what is logged so far and a button to the Revenue tab, where the tracker lives.
+  - "What did your leads turn into?": what is logged so far and a button to the Revenue Tracking tab.
   - A glossary of every term, each one click to open.
 
 What you can do:
@@ -388,7 +388,7 @@ What you can do:
 
 Client revenue   /revenue/:token
 --------------------------------
-NOT part of the CRM. The "Revenue" tab of a client's one link, on their dashboard token (its own tab since 2026-11-30): a month-by-month tracker the client fills in. Read through client_dashboard_load, saved through client_revenue_save.
+NOT part of the CRM. The "Revenue Tracking" tab of a client's one link, on their dashboard token (its own tab since 2026-11-30): a month-by-month tracker the client fills in. Read through client_dashboard_load, saved through client_revenue_save.
 
 What is on it:
   - For each month: ad spend, leads, jobs, revenue and dollars back per $1, with totals over the months logged. The newest finished month with no figure is asked about at the top ("How did October turn out?"): jobs from the leads, and what they were worth.

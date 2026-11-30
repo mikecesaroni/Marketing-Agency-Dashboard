@@ -71,8 +71,10 @@ export default function PortalTabs({ token, active, dark = false }) {
               data-portal-tab={t.key}
             >
               <span className="flex-shrink-0">{PORTAL_ICONS[t.key] || null}</span>
-              <span className="block whitespace-nowrap text-center text-[11px] font-bold leading-tight min-[360px]:text-[12px] min-[400px]:text-[13px] sm:hidden">{t.short || t.label}</span>
-              <span className="hidden whitespace-nowrap text-center text-[15px] font-bold leading-tight sm:block md:text-[17px]">{t.label}</span>
+              {/* Two words stack ("Revenue Tracking"), so every label gets a
+                  two-line box and the icons stay level across the bar. */}
+              <span className="flex h-[26px] max-w-full items-center text-center text-[11px] font-bold leading-[1.15] min-[360px]:h-[28px] min-[360px]:text-[12px] min-[400px]:h-[30px] min-[400px]:text-[13px] sm:hidden">{t.short || t.label}</span>
+              <span className="hidden h-[36px] max-w-full items-center text-center text-[15px] font-bold leading-[1.15] sm:flex md:h-[40px] md:text-[17px]">{t.label}</span>
             </Link>
           )
         })}

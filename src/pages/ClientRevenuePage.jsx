@@ -10,7 +10,8 @@ import { supabase } from '../lib/supabaseClient'
  * A client's revenue tracker, from the private token in their link: what
  * the jobs from their ads were worth, month by month, against what the ads
  * cost. The "Revenue" tab of the client's one link, on the same dark
- * surface as their numbers.
+ * surface as their numbers. The tab reads "Revenue Tracking" (the same day:
+ * "make the tab say Revenue Tracking").
  *
  * It was a section at the foot of the Live KPIs page until 2026-11-30
  * ("make revenue tracker its own tab on client facing CRM"): the one thing
@@ -50,7 +51,7 @@ export default function ClientRevenuePage() {
     const was = document.body.style.background
     const title = document.title
     document.body.style.background = '#070b14'
-    document.title = data?.client?.name ? `Revenue for ${data.client.name}` : 'Revenue'
+    document.title = data?.client?.name ? `Revenue Tracking for ${data.client.name}` : 'Revenue Tracking'
     return () => {
       document.body.style.background = was
       document.title = title
@@ -92,7 +93,7 @@ export default function ClientRevenuePage() {
             </span>
             <span className="text-sm font-semibold tracking-tight text-slate-200">{AGENCY}</span>
           </div>
-          <p className="text-[12px] font-bold uppercase tracking-[0.18em] text-orange-400">Revenue</p>
+          <p className="text-[12px] font-bold uppercase tracking-[0.18em] text-orange-400">Revenue Tracking</p>
           <h1 className="mt-1 break-words text-2xl font-semibold tracking-tight text-white sm:text-3xl">{name}</h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-400">
             What your leads turned into. Once a month, tell us how many became jobs and what those jobs were worth, and this page shows what every ad dollar brought back.
