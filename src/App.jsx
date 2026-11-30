@@ -10,6 +10,7 @@ import ScriptStudioPage from './pages/ScriptStudioPage'
 import ClientVideosPage from './pages/ClientVideosPage'
 import ClientBillingPage from './pages/ClientBillingPage'
 import ClientJoinPage from './pages/ClientJoinPage'
+import ClientRevenuePage from './pages/ClientRevenuePage'
 import ClientOnboardingPage from './pages/ClientOnboardingPage'
 import AdApprovalPage from './pages/AdApprovalPage'
 import LoginPage from './pages/LoginPage'
@@ -106,6 +107,7 @@ export default function App() {
         <Route path="/videos/:token" element={<ClientVideosPage />} />
         <Route path="/pay/:token" element={<ClientBillingPage />} />
         <Route path="/join/:token" element={<ClientJoinPage />} />
+        <Route path="/revenue/:token" element={<ClientRevenuePage />} />
         <Route path="*" element={<NothingHerePage />} />
       </Routes>
       </>
@@ -149,6 +151,9 @@ export default function App() {
           the subscription, with Stripe's checkout behind the buttons, through
           client_billing_load. */}
       <Route path="/pay/:token" element={<ClientBillingPage />} />
+      {/* Public, the same token again: the revenue tracker, what the jobs
+          from their leads were worth month by month. */}
+      <Route path="/revenue/:token" element={<ClientRevenuePage />} />
       {/* Public, with a token of its own: a new client's signup link. They
           pay, then fill in the onboarding form; the payment is what makes
           them a client (client_signup_load, docs/client-signup.md). */}

@@ -6,11 +6,13 @@ import { PORTAL_TABS, portalPath } from '../lib/clientPortal'
  * private link, the client's numbers, their video scripts and their
  * videos (and whatever comes next) as tabs. Big, full width and stuck to
  * the top of the screen, so the way across is always in view: one tap, no
- * hunting. Each tab is a real link to its own address. On a phone the icon
- * sits over the label so three tabs fit at 360px; from sm up they sit
- * side by side with a hint. `dark` matches the dashboard's surface; the
- * default matches the light pages. The current tab is orange on both. Four
- * tabs still fit a 360px phone: the icon over a 12px label, one column each.
+ * hunting. Each tab is a real link to its own address. The icon sits over
+ * the label at every width the bar shows, one column a tab, so five tabs
+ * fit a 360px phone: there the label is the tab's short name ("KPIs",
+ * "Scripts"), and from sm up its full one. The one-line hints are on the
+ * sidebar, where there is room for them. `dark` matches the dashboard's
+ * surface; the default matches the light pages. The current tab is orange
+ * on both.
  *
  * On a computer (lg and up) this bar hides and PortalSidebar takes over,
  * the way the CRM has its pages down the left.
@@ -34,6 +36,12 @@ export const PORTAL_ICONS = {
       <path d="M10 8l5 2.5-5 2.5zM8 21h8" />
     </svg>
   ),
+  revenue: (
+    <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 6.5v11M15 9.2c-.5-.9-1.6-1.4-3-1.4-1.8 0-3 .9-3 2.1 0 3 6 1.3 6 4.3 0 1.2-1.3 2.1-3 2.1-1.5 0-2.7-.6-3.2-1.6" />
+    </svg>
+  ),
   billing: (
     <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <rect x="2.5" y="5" width="19" height="14" rx="2.5" />
@@ -47,9 +55,7 @@ export default function PortalTabs({ token, active, dark = false }) {
   const shell = dark ? 'border-white/15 bg-white/[0.06]' : 'border-slate-200 bg-white shadow-sm'
   const on = 'bg-orange-500 text-white shadow-lg shadow-orange-900/30'
   const off = dark ? 'text-slate-200 hover:bg-white/10 hover:text-white' : 'text-slate-800 hover:bg-slate-100'
-  const hintOn = 'text-orange-100'
-  const hintOff = dark ? 'text-slate-400' : 'text-slate-500'
-  const cols = { 1: 'grid-cols-1', 2: 'grid-cols-2', 3: 'grid-cols-3', 4: 'grid-cols-4' }[PORTAL_TABS.length] || 'grid-cols-3'
+  const cols = { 1: 'grid-cols-1', 2: 'grid-cols-2', 3: 'grid-cols-3', 4: 'grid-cols-4', 5: 'grid-cols-5' }[PORTAL_TABS.length] || 'grid-cols-3'
   return (
     <nav aria-label="Your pages" className={`sticky top-0 z-30 -mx-4 px-4 py-2 backdrop-blur md:-mx-8 md:px-8 lg:hidden ${bar}`} data-portal-tabs>
       <div className={`grid ${cols} gap-1 rounded-2xl border p-1.5 sm:gap-1.5 ${shell}`}>
@@ -60,14 +66,13 @@ export default function PortalTabs({ token, active, dark = false }) {
               key={t.key}
               to={portalPath(t.key, token)}
               aria-current={current ? 'page' : undefined}
-              className={`flex min-h-[56px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1.5 transition sm:flex-row sm:gap-3 sm:px-3 sm:py-2.5 ${current ? on : off}`}
+              aria-label={t.label}
+              className={`flex min-h-[56px] flex-col items-center justify-center gap-0.5 rounded-xl px-0.5 py-1.5 transition sm:gap-1 sm:px-2 sm:py-2.5 ${current ? on : off}`}
               data-portal-tab={t.key}
             >
               <span className="flex-shrink-0">{PORTAL_ICONS[t.key] || null}</span>
-              <span className="min-w-0 text-center sm:text-left">
-                <span className="block whitespace-nowrap text-[12px] font-bold leading-tight min-[400px]:text-[13px] sm:text-[17px]">{t.label}</span>
-                <span className={`hidden text-[12px] font-medium leading-tight sm:block ${current ? hintOn : hintOff}`}>{current ? 'You are here' : t.hint}</span>
-              </span>
+              <span className="block whitespace-nowrap text-center text-[11px] font-bold leading-tight min-[360px]:text-[12px] min-[400px]:text-[13px] sm:hidden">{t.short || t.label}</span>
+              <span className="hidden whitespace-nowrap text-center text-[15px] font-bold leading-tight sm:block md:text-[17px]">{t.label}</span>
             </Link>
           )
         })}

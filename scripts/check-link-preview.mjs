@@ -52,7 +52,7 @@ check('a failing call gives no name rather than an error', await lookupName({ ki
 // --------------------------------------------------------------- the pieces
 check('every kind has its card image', Object.values(KINDS).map((k) => existsSync(new URL(`../public${k.image}`, import.meta.url))), Object.values(KINDS).map(() => true))
 const edge = readFileSync(new URL('../netlify/edge-functions/client-preview.ts', import.meta.url), 'utf8')
-check('the edge function covers the six paths and bypasses on error', edge.includes("path: ['/dashboard/*', '/report/*', '/scripts/*', '/videos/*', '/pay/*', '/join/*']") && edge.includes("onError: 'bypass'"), true)
+check('the edge function covers the seven paths and bypasses on error', edge.includes("path: ['/dashboard/*', '/report/*', '/scripts/*', '/videos/*', '/pay/*', '/join/*', '/revenue/*']") && edge.includes("onError: 'bypass'"), true)
 const sql = readFileSync(new URL('../supabase/client-dashboard.sql', import.meta.url), 'utf8')
 check('the name lookup is in the SQL file', sql.includes('function client_link_name(p_kind text, p_token text)'), true)
 // The lookup has grown a kind per tab since; the newest definition names them all.
@@ -63,6 +63,13 @@ check('the newest lookup knows every tab with the dashboard token', newest.inclu
 check('a signup link has its own words and card', [previewMeta({ kind: 'join', name: 'Belk', origin: 'https://x', pathname: '/j' }).title, previewMeta({ kind: 'join', name: '', origin: 'https://x', pathname: '/j' }).title, previewMeta({ kind: 'join', name: 'Belk', origin: 'https://x', pathname: '/j' }).image], ['Get started: Belk', 'Get started with The Working Class Marketing', 'https://x/og-get-started.png'])
 check('and its address is matched by its token', matchClientPath('/join/' + 'a'.repeat(36)), { kind: 'join', token: 'a'.repeat(36) })
 check('the lookup names a signup by its own token', readFileSync(new URL('../supabase/client-signups.sql', import.meta.url), 'utf8').includes("when p_kind = 'join' then (select business_name from client_signups where token = p_token and revoked = false"), true)
+
+// The Revenue tab (2026-11-30): its own address, words and card, named by the
+// same dashboard token as the other tabs.
+check('a revenue link', matchClientPath('/revenue/abcdefghijklmnopqrstuvwx'), { kind: 'revenue', token: 'abcdefghijklmnopqrstuvwx' })
+check('the revenue page has its own words and card', [previewMeta({ kind: 'revenue', name: 'Acme Air', origin: 'https://x', pathname: '/r' }).title, previewMeta({ kind: 'revenue', name: '', origin: 'https://x', pathname: '/r' }).title, previewMeta({ kind: 'revenue', name: '', origin: 'https://x', pathname: '/r' }).image], ['Revenue tracker for Acme Air', 'Revenue tracker', 'https://x/og-revenue.png'])
+check('the lookup names a revenue link by the dashboard token', readFileSync(new URL('../supabase/client-revenue-tab.sql', import.meta.url), 'utf8').includes("p_kind in ('dashboard', 'scripts', 'videos', 'pay', 'revenue')"), true)
+check('and that file keeps the report and signup branches whole', [/when p_kind = 'report' then/.test(readFileSync(new URL('../supabase/client-revenue-tab.sql', import.meta.url), 'utf8')), /when p_kind = 'join' then \(select business_name from client_signups/.test(readFileSync(new URL('../supabase/client-revenue-tab.sql', import.meta.url), 'utf8'))], [true, true])
 
 console.log(failures === 0 ? '\nAll checks passed' : `\n${failures} FAILED`)
 process.exit(failures ? 1 : 0)

@@ -37,9 +37,9 @@ owner needs, with no login and no agency chrome.
   "Form opens inside Facebook, no landing page"; a Google Search ad says
   nothing. Facebook-internal links (a Message button) are not a landing
   page and are left out.
-- **Revenue from your leads** (the revenue tracker, 2026-11-21): what the
-  jobs from these ads were worth, month by month, logged by the client on
-  the page. See "The revenue tracker" below.
+- **What did your leads turn into?**: what the client has logged so far
+  and a button to the Revenue tab, where the revenue tracker lives since
+  2026-11-30. See "The revenue tracker" below.
 - **A glossary** of every term, each one click to open.
 
 The copy lives in `src/lib/clientDashboard.js` (`METRIC_GUIDE`) and is
@@ -204,6 +204,13 @@ The page is `src/pages/ClientDashboardPage.jsx`; the Reports panel is
 `src/lib/clientDashboard.js`, checked by `scripts/check-client-dashboard.mjs`.
 
 ## The revenue tracker
+
+**It has a tab of its own since 2026-11-30** ("make revenue tracker its own tab on client facing CRM"). It was the last section of a long numbers page, and it is the one thing a client is asked to do each month. Now it is the whole of `/revenue/<token>` (`src/pages/ClientRevenuePage.jsx`), the "Revenue" tab between Content and Billing, on the same token as the rest of the link. Nothing about the tracker or its rules changed. What moved:
+
+- The numbers page keeps its one-line return under the headline and, where the tracker was, a card ("What did your leads turn into?") with what is logged so far and an "Open Revenue" button.
+- The Revenue page reads through `client_dashboard_load`, the same read as the numbers, so the two tabs cannot disagree, and saves through `client_revenue_save` as before.
+- Five tabs now share the bar on a phone, so each shows its icon over a short word (KPIs, Scripts, Content, Revenue, Billing). The sidebar on a computer keeps the full names.
+- A `/revenue/<token>` link pasted in a message shows "Revenue tracker for <client>" (`supabase/client-revenue-tab.sql` teaches `client_link_name` the new kind; applied 2026-11-30).
 
 Added 2026-11-21, after "dial in the revenue tracker on client dashboards. I want them to be able to track how much revenue leads are bringing in each month".
 

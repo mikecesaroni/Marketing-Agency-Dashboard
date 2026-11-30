@@ -3,11 +3,10 @@ import { Link, useParams, useSearchParams } from 'react-router-dom'
 import ChannelDailyChart from '../components/reports/ChannelDailyChart'
 import PortalTabs from '../components/PortalTabs'
 import PortalSidebar from '../components/PortalSidebar'
-import RevenueTracker from '../components/reports/RevenueTracker'
 import { ChannelDot, Delta, Eyebrow, MixBar, Panel, Pill, SectionTitle, Segmented, Sparkline } from '../components/reports/kit'
 import { cn } from '../components/ui/cn'
 import { CHANNELS, channelMix, compactMoney, rangeLabel } from '../lib/channels'
-import { DEFAULT_DAYS, METRIC_GUIDE, RANGES, VERDICT_LEGEND, adVerdict, adsFor, between, dailySeries, guideFor, landingLabel, lsaFor, mergeRevenueMonth, money, pctChange, perDay, previewFrame, revenueMonths, revenueTotals, sumDays, windowFor } from '../lib/clientDashboard'
+import { DEFAULT_DAYS, METRIC_GUIDE, RANGES, VERDICT_LEGEND, adVerdict, adsFor, between, dailySeries, guideFor, landingLabel, lsaFor, money, pctChange, perDay, previewFrame, revenueMonths, revenueTotals, sumDays, windowFor } from '../lib/clientDashboard'
 import { portalPath } from '../lib/clientPortal'
 import { downloadName, mergeClientVideos } from '../lib/clientVideos'
 import { downloadUrl, loadClientVideos } from '../lib/clientVideoStore'
@@ -19,8 +18,8 @@ import { supabase } from '../lib/supabaseClient'
  * owner needs: the numbers for 7, 30 or 90 days against the period before,
  * by day and by channel, the best ads, and under every number the reason
  * it matters. No login and no agency chrome. The one thing the page can
- * change is the revenue tracker: the owner logging what a month's jobs
- * were worth (RevenueTracker, through client_revenue_save).
+ * change, the revenue tracker, has a tab of its own (ClientRevenuePage);
+ * a card near the foot of this page points there.
  */
 
 const AGENCY = 'The Working Class Marketing'
@@ -347,7 +346,7 @@ export default function ClientDashboardPage() {
   const spendSeries = useMemo(() => dailySeries(rows, win.from, win.to, 'spend'), [rows, win])
   const ads = useMemo(() => adsFor(data?.ads, days), [data, days])
   // What the client has logged about their jobs, over the months they have
-  // logged, for the one-line summary. The tracker itself is further down.
+  // logged, for the one-line summary. The tracker itself is on the Revenue tab.
   const revenue = useMemo(() => revenueTotals(revenueMonths(data?.months)), [data])
 
   if (data === undefined) return <div className="min-h-screen bg-[#070b14] p-6 text-sm text-slate-400">Loading your dashboard…</div>
@@ -396,17 +395,6 @@ export default function ClientDashboardPage() {
   const leadMix = channelMix({ meta: now.meta.leads, google: now.google.leads, lsa: lsa.leads })
   const spendMix = channelMix({ meta: now.meta.spend, google: now.google.spend, lsa: lsa.spend })
   const stackMetric = STACK_METRICS.find((m) => m.value === stackKey)
-  const exampleJobs = Math.max(1, Math.round(all.leads / 5))
-  const avgJob = Number(data.avg_job_value || 0) > 0 ? Number(data.avg_job_value) : null
-  // The "what if" under an empty tracker: a fifth of this range's leads
-  // turning into jobs, in the client's own numbers.
-  const example =
-    all.leads > 0
-      ? avgJob
-        ? `For this range: if ${exampleJobs} of the ${fmtLeads(Math.round(all.leads * 10) / 10)} leads ${plural(exampleJobs, 'becomes', 'become')} a job at your usual ${money(avgJob)}, that is ${money(exampleJobs * avgJob)} of work from ${money(all.spend)} in ads.`
-        : `For this range: if ${exampleJobs} of the ${fmtLeads(Math.round(all.leads * 10) / 10)} leads ${plural(exampleJobs, 'becomes', 'become')} a job, what is that worth to you? Compare it with the ${money(all.spend)} the ads cost.`
-      : ''
-
   return (
     <div className="min-h-screen bg-[#070b14] text-slate-200 lg:pl-64" data-client-dashboard>
       {/* One link, several tabs: this is the numbers tab. Down the left on
@@ -496,7 +484,7 @@ export default function ClientDashboardPage() {
                   : `${money(all.spend)} in ads and no leads yet in this range.`}{' '}
                 {revenue.months > 0 && revenue.back !== null
                   ? `Over the ${revenue.months} ${plural(revenue.months, 'month', 'months')} you have logged, the ads came back ${money(revenue.back)} for every $1.`
-                  : 'Log what each month’s jobs were worth, further down, and this line shows your return on the ads.'}
+                  : 'Log what each month’s jobs were worth on the Revenue tab and this line shows your return on the ads.'}
               </p>
             </Panel>
 
@@ -618,14 +606,24 @@ export default function ClientDashboardPage() {
             )}
           </section>
 
-          {/* REVENUE FROM THE LEADS, month by month: the number that matters
-              most, and the one thing on this page the owner can change. */}
-          <RevenueTracker
-            months={data.months}
-            token={token}
-            example={example}
-            onSaved={(saved) => setData((d) => ({ ...d, months: mergeRevenueMonth(d.months, saved) }))}
-          />
+          {/* REVENUE FROM THE LEADS has a tab of its own now (ClientRevenuePage,
+              2026-11-30). This is the way to it, with what is logged so far. */}
+          <Panel className="p-5" data-revenue-pointer>
+            {/* Panel wraps its children, so the row is laid out in here. */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-base font-semibold text-white">What did your leads turn into?</p>
+                <p className="mt-1 text-sm leading-relaxed text-slate-400">
+                  {revenue.months > 0
+                    ? `${money(revenue.revenue)} logged over ${revenue.months} ${plural(revenue.months, 'month', 'months')}. Add this month on the Revenue tab.`
+                    : 'Log what each month’s jobs were worth on the Revenue tab, and see what every ad dollar brought back.'}
+                </p>
+              </div>
+              <Link to={portalPath('revenue', token)} className="inline-flex min-h-[44px] flex-shrink-0 items-center rounded-xl bg-orange-500 px-4 text-sm font-bold text-white shadow-lg shadow-orange-900/30 transition hover:bg-orange-400">
+                Open Revenue
+              </Link>
+            </div>
+          </Panel>
 
           {/* WHAT EACH NUMBER MEANS. */}
           <section data-glossary>

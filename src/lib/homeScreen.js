@@ -30,6 +30,7 @@ const LABELS = {
   '/scripts/': 'Video Scripts',
   '/videos/': 'My Content',
   '/pay/': 'Billing',
+  '/revenue/': 'My Revenue',
   '/join/': 'Get Started',
 }
 

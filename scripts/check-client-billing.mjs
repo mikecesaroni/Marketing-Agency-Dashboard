@@ -91,7 +91,7 @@ check('no fee at all: nothing due, nothing offered, nothing missing', billingPla
 check('junk in is quiet', billingPlan({}).monthly.status, 'not-started')
 
 // The tab and its page.
-check('the billing tab is on the portal, last, at /pay/', PORTAL_TABS[PORTAL_TABS.length - 1], { key: 'billing', label: 'Billing', prefix: '/pay/', hint: 'Your plan and payments' })
+check('the billing tab is on the portal, last, at /pay/', PORTAL_TABS[PORTAL_TABS.length - 1], { key: 'billing', label: 'Billing', short: 'Billing', prefix: '/pay/', hint: 'Your plan and payments' })
 check('the tab address', billingPath('tok'), '/pay/tok')
 const page = read('src/pages/ClientBillingPage.jsx')
 check('the page reads through the token function and paints a Stripe button in a new tab', [page.includes('loadClientBilling(token)'), /target="_blank" rel="noreferrer"/.test(page), page.includes('data-pay-button')], [true, true, true])

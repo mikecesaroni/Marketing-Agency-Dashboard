@@ -2,8 +2,9 @@
 //
 // A client gets one link (their dashboard token). The pages behind it are
 // tabs of the same place: their numbers (/dashboard/<token>), their video
-// scripts (/scripts/<token>), their content (/videos/<token>) and their
-// billing (/pay/<token>), with room for more. Each tab keeps its own address, so a deep link, a link preview
+// scripts (/scripts/<token>), their content (/videos/<token>), the revenue
+// their leads brought in (/revenue/<token>) and their billing
+// (/pay/<token>), with room for more. Each tab keeps its own address, so a deep link, a link preview
 // and the browser's back button all keep working; the tab bar just moves
 // between them.
 //
@@ -14,13 +15,19 @@
 // and client-preview.ts, the kind in client_link_name, and a page that
 // renders <PortalTabs> in its header.
 
+// `short` is the label on a phone, where five tabs share the width of the
+// screen and "Video scripts" does not fit a fifth of it.
 export const PORTAL_TABS = [
-  { key: 'numbers', label: 'Live KPIs', prefix: '/dashboard/', hint: 'Leads, spend and what they mean' },
-  { key: 'scripts', label: 'Video scripts', prefix: '/scripts/', hint: 'What to film this week' },
+  { key: 'numbers', label: 'Live KPIs', short: 'KPIs', prefix: '/dashboard/', hint: 'Leads, spend and what they mean' },
+  { key: 'scripts', label: 'Video scripts', short: 'Scripts', prefix: '/scripts/', hint: 'What to film this week' },
   // The Content tab: their videos and their images. It was "Your videos"
   // until 2026-11-30; the key and the address stay so sent links still work.
-  { key: 'videos', label: 'Content', prefix: '/videos/', hint: 'Videos and images to post' },
-  { key: 'billing', label: 'Billing', prefix: '/pay/', hint: 'Your plan and payments' },
+  { key: 'videos', label: 'Content', short: 'Content', prefix: '/videos/', hint: 'Videos and images to post' },
+  // The revenue tracker, a tab of its own since 2026-11-30 ("make revenue
+  // tracker its own tab on client facing CRM"); it was a section at the
+  // foot of the numbers.
+  { key: 'revenue', label: 'Revenue', short: 'Revenue', prefix: '/revenue/', hint: 'What your leads brought in' },
+  { key: 'billing', label: 'Billing', short: 'Billing', prefix: '/pay/', hint: 'Your plan and payments' },
 ]
 
 /** The address of one tab for a token. */

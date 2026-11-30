@@ -45,6 +45,13 @@ export const KINDS = {
     description: 'Your plan, your setup fee and your monthly subscription, with a secure Stripe checkout to pay or to start.',
     image: '/og-billing.png',
   },
+  // The revenue tracker: a tab of its own since 2026-11-30.
+  revenue: {
+    prefix: '/revenue/',
+    title: (name) => (name ? `Revenue tracker for ${name}` : 'Revenue tracker'),
+    description: 'What your leads turned into: the jobs they became and what those jobs were worth, month by month, against what the ads cost.',
+    image: '/og-revenue.png',
+  },
   // A new client's signup link: its own token (client_signups), not a
   // client's dashboard token.
   join: {

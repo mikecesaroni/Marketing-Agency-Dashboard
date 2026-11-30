@@ -27,6 +27,7 @@ import {
   parseCount,
   parseMoney,
   revenueEntryProblem,
+  revenueExample,
   revenueLogSummary,
   revenueMonths,
   revenueTotals,
@@ -200,7 +201,21 @@ check('the page reads through the RPC only', page.includes("rpc('client_dashboar
 const tracker = readFileSync(new URL('../src/components/reports/RevenueTracker.jsx', import.meta.url), 'utf8')
 const revenueSql = readFileSync(new URL('../supabase/client-revenue-months.sql', import.meta.url), 'utf8')
 const loaderSql = readFileSync(new URL('../supabase/client-dashboard.sql', import.meta.url), 'utf8')
-check('the tracker is on the page', page.includes('<RevenueTracker'), true)
+// The tracker has a tab of its own (2026-11-30): the numbers page points at
+// it, and the Revenue page is where it is filled in.
+const revenuePage = readFileSync(new URL('../src/pages/ClientRevenuePage.jsx', import.meta.url), 'utf8')
+check('the tracker is on the Revenue page, not the numbers page', [revenuePage.includes('<RevenueTracker'), page.includes('<RevenueTracker')], [true, false])
+check('the numbers page points at the Revenue tab', [page.includes('data-revenue-pointer'), page.includes("portalPath('revenue', token)")], [true, true])
+check('the Revenue page reads through the same loader and touches no table', revenuePage.includes("rpc('client_dashboard_load'") && !revenuePage.includes(".from('"), true)
+check('a save on the Revenue page lands in the months it shows', revenuePage.includes('mergeRevenueMonth(d.months, saved)'), true)
+// The "what if" under an empty tracker, in the client's own numbers.
+const EX = { label: 'October 2026', leads: 28, spend: 1335.92 }
+check('the example: a fifth of the leads at their usual job', revenueExample(EX, 3000), 'In October 2026: if 6 of the 28 leads become a job at your usual $3,000, that is $18,000 of work from $1,336 in ads.')
+check('no usual job on file: it asks, and names the cost', revenueExample(EX), 'In October 2026: if 6 of the 28 leads become a job, what is that worth to you? Compare it with the $1,336 the ads cost.')
+check('one lead reads as one', revenueExample({ label: 'May 2026', leads: 1, spend: 40 }, 500), 'In May 2026: if 1 of the 1 lead becomes a job at your usual $500, that is $500 of work from $40 in ads.')
+check('a part lead from a blended count is shown to one place', revenueExample({ label: 'May 2026', leads: 7.5, spend: 400 }).startsWith('In May 2026: if 2 of the 7.5 leads become a job'), true)
+check('no leads, no example', [revenueExample({ label: 'May 2026', leads: 0, spend: 400 }, 500), revenueExample(null, 500)], ['', ''])
+check('no em dashes in the example', /[—–]/.test(revenueExample(EX, 3000) + revenueExample(EX)), false)
 check('it writes through the one function and touches no table', tracker.includes("rpc('client_revenue_save'") && !tracker.includes(".from('"), true)
 check('the function checks the link the way the loader does', /dashboard_token = p_token and length\(p_token\) >= 20 and archived = false/.test(revenueSql), true)
 check('a month that has not started cannot be logged', /m > date_trunc\('month', current_date\)::date/.test(revenueSql), true)

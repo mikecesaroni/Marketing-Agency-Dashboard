@@ -373,6 +373,25 @@ export const money = (n) => {
 }
 
 /**
+ * The "what if" under an empty tracker: a fifth of one month's leads turning
+ * into jobs, in the client's own numbers. `row` is a revenueMonths() row
+ * (its label, leads and spend); `avgJob` their usual job value from the
+ * onboarding form, or nothing. Empty when the month had no leads.
+ */
+export function revenueExample(row, avgJob = null) {
+  const leads = Number(row?.leads) || 0
+  if (!(leads > 0)) return ''
+  const jobs = Math.max(1, Math.round(leads / 5))
+  const shown = Number.isInteger(leads) ? String(leads) : (Math.round(leads * 10) / 10).toFixed(1)
+  const verb = jobs === 1 ? 'becomes' : 'become'
+  const usual = Number(avgJob) > 0 ? Number(avgJob) : 0
+  const head = `In ${row.label}: if ${jobs} of the ${shown} ${leads === 1 ? 'lead' : 'leads'} ${verb} a job`
+  return usual
+    ? `${head} at your usual ${money(usual)}, that is ${money(jobs * usual)} of work from ${money(row.spend)} in ads.`
+    : `${head}, what is that worth to you? Compare it with the ${money(row.spend)} the ads cost.`
+}
+
+/**
  * The private link for a token. On the client-facing address when one is
  * set (VITE_PUBLIC_APP_URL), so the link never carries the CRM's own.
  */
