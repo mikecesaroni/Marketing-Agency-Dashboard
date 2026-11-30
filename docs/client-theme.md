@@ -72,7 +72,8 @@ One stylesheet, `src/client-theme.css`, and one class.
 - **A page restyled in the CRM**: if it drops a class the skin leans on, the
   check fails and names it.
 
-Checked in a browser on 2026-11-30 at phone and desktop widths on the KPIs,
-Revenue Tracking, Content and signup pages. Billing, video scripts, the
-weekly report, ad approval and the onboarding form are still being looked at.
-Not checked on a real phone.
+Checked in a browser on 2026-11-30 at phone and desktop widths on all nine
+client pages (KPIs, video scripts, Content, Revenue Tracking, Billing,
+signup, weekly report, ad approval, onboarding form), with made-up data. The
+Reports page of the CRM was checked beside them and is unchanged. Not checked
+on a real phone, and not with a real client's data.

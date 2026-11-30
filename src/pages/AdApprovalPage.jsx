@@ -80,7 +80,7 @@ export default function AdApprovalPage() {
   return (
     <Shell>
       <h1 className="text-xl font-bold text-slate-900">
-        {state.client_name} — ad approval
+        {state.client_name}: ad approval
       </h1>
       <p className="mt-1 text-sm text-slate-600">
         {items.length} {items.length === 1 ? 'ad' : 'ads'} ready to run. Approve each one, or say
@@ -94,7 +94,7 @@ export default function AdApprovalPage() {
 
       {summary.allApproved && (
         <p className="mt-3 rounded-lg border border-green-200 bg-green-50 p-2.5 text-sm font-medium text-green-900">
-          ✓ All {summary.total} approved. Nothing else needed from you — thank you.
+          ✓ All {summary.total} approved. Nothing else needed from you. Thank you.
         </p>
       )}
 
