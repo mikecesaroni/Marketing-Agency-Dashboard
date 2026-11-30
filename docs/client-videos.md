@@ -1,5 +1,15 @@
 # The client's videos
 
+## 2026-11-30: one list, newest first
+
+"Can we have the content page be organized by most recently published even
+if it is static or video." Until then All showed every video and then every
+image, so a picture published yesterday sat under a video from two months
+ago. Now **All is one list, videos and images together, newest first**
+(`contentFeed` in `src/lib/clientContent.js`). The Videos and Images buttons
+still show one kind each. Anything with no date goes last, and the order is
+by the moment it was published, whatever time zone that was written in.
+
 ## 2026-11-30: the tab is Content, with the images too
 
 "Make the client facing CRM videos tab Content, and also have all the

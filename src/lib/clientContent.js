@@ -108,11 +108,40 @@ export function contentSummary(videos, statics) {
   return `${parts.join(' and ')} from your ads, here to download and post.`
 }
 
-/** Which sections a filter shows. `filter` is 'all', 'videos' or 'images'; anything else is all. */
+/**
+ * Which sections a filter shows. `filter` is 'all', 'videos' or 'images';
+ * anything else is all. "All" is ONE list, newest first, videos and images
+ * together (`feed`), since 2026-11-30: "can we have the content page be
+ * organized by most recently published even if it is static or video".
+ * Until then it was every video, then every image.
+ */
 export function sectionsFor(filter) {
-  if (filter === 'videos') return { videos: true, images: false }
-  if (filter === 'images') return { videos: false, images: true }
-  return { videos: true, images: true }
+  if (filter === 'videos') return { feed: false, videos: true, images: false }
+  if (filter === 'images') return { feed: false, videos: false, images: true }
+  return { feed: true, videos: false, images: false }
+}
+
+const publishedMs = (iso) => {
+  const t = Date.parse(String(iso || ''))
+  return Number.isFinite(t) ? t : null
+}
+
+/**
+ * Everything published, videos and images in one list, newest first:
+ * [{ kind: 'video' | 'image', key, publishedAt, item }]. `videos` and
+ * `statics` are the shaped lists (mergeClientVideos, mergeClientStatics).
+ * Anything with no date goes last, and two things published at the same
+ * moment keep the order they came in (videos before images).
+ */
+export function contentFeed(videos, statics) {
+  const rows = [
+    ...(videos || []).map((v) => ({ kind: 'video', key: `video:${v.adId}`, publishedAt: v.publishedAt || '', item: v })),
+    ...(statics || []).map((s) => ({ kind: 'image', key: `image:${s.stamp}`, publishedAt: s.publishedAt || '', item: s })),
+  ]
+  return rows
+    .map((r, i) => ({ r, i, t: publishedMs(r.publishedAt) }))
+    .sort((a, b) => (a.t === null) - (b.t === null) || (b.t ?? 0) - (a.t ?? 0) || a.i - b.i)
+    .map((x) => x.r)
 }
 
 /**

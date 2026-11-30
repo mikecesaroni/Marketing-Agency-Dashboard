@@ -483,7 +483,7 @@ export const ROUTES = [
     purpose:
       'NOT part of the CRM. The "Content" tab of a client\'s one link (the address stays /videos/), on their dashboard token: every video ad and every image ad published for them, newest first, to download or share and post on their own pages. Both lists come through client_videos_load (supabase/client-content.sql). Videos: the ones the CRM published, with the clip in the client-files bucket when the CRM uploaded it, and the ones made in Ads Manager that the sync knows from their plays (for those the page asks the client-dashboard function for Meta\'s own copy). Images: the statics the CRM published, once each, with their saved sizes; a draft nobody published is not shown. Nothing on the page can change anything.',
     contains: [
-      'Filter buttons All, Videos, Images with counts, when there is some of each.',
+      'Filter buttons All, Videos, Images, when there is some of each. All mixes both, newest first.',
       'A card per video: it plays in place, with its ad name, "Published Oct 9" or "Live since Oct 9", length and shape. Under it Download (our file), or Open the file (Meta\'s copy), or Open in your Google Drive, or a line that it is older than Meta keeps.',
       'A card per image: the picture, its headline, "Published Nov 3 · 3 sizes", Download (the Portrait size) and "Other sizes: Square · Story".',
       'On a phone that can, Share beside Download: the phone\'s share menu (Instagram, Facebook, Save to Photos). "Copy the caption" where we wrote copy for the ad.',

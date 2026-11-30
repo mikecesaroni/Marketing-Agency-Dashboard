@@ -3,7 +3,7 @@
 // the rename (the label changes, the address does not).
 // Run: node scripts/check-client-content.mjs
 import { readFileSync, existsSync } from 'node:fs'
-import { STATIC_SIZES, contentCounts, contentMessage, contentSummary, mainFile, mergeClientStatics, otherFiles, sectionsFor, shapeStatic, sizeLabel, staticDetail, staticDownloadName } from '../src/lib/clientContent.js'
+import { STATIC_SIZES, contentCounts, contentFeed, contentMessage, contentSummary, mainFile, mergeClientStatics, otherFiles, sectionsFor, shapeStatic, sizeLabel, staticDetail, staticDownloadName } from '../src/lib/clientContent.js'
 import { shapeVideo } from '../src/lib/clientVideos.js'
 import { PORTAL_TABS, portalPath } from '../src/lib/clientPortal.js'
 import { homeScreenLabel } from '../src/lib/homeScreen.js'
@@ -45,7 +45,17 @@ check('the sentence at the top', [contentSummary([], []), contentSummary([v], []
   '2 images from your ads, here to download and post.',
   'Nothing has gone live on your account yet.',
 ])
-check('what a filter shows', [sectionsFor('all'), sectionsFor('videos'), sectionsFor('images'), sectionsFor('nope')], [{ videos: true, images: true }, { videos: true, images: false }, { videos: false, images: true }, { videos: true, images: true }])
+check('what a filter shows: All is one list, the others one kind', [sectionsFor('all'), sectionsFor('videos'), sectionsFor('images'), sectionsFor('nope')], [{ feed: true, videos: false, images: false }, { feed: false, videos: true, images: false }, { feed: false, videos: false, images: true }, { feed: true, videos: false, images: false }])
+// "Organized by most recently published even if it is static or video" (2026-11-30).
+const V = (adId, publishedAt) => ({ adId, publishedAt })
+const S = (stamp, publishedAt) => ({ stamp, publishedAt })
+const FEED = contentFeed([V('v-nov11', '2026-11-11T15:00:00+00:00'), V('v-oct14', '2026-10-14T00:00:00+00:00'), V('v-nodate', '')], [S('s-nov23', '2026-11-23T15:00:00+00:00'), S('s-nov04', '2026-11-04T09:30:00Z'), S('s-oct14', '2026-10-14T00:00:00+00:00')])
+check('videos and images in one list, newest first', FEED.map((f) => f.key), ['image:s-nov23', 'video:v-nov11', 'image:s-nov04', 'video:v-oct14', 'image:s-oct14', 'video:v-nodate'])
+check('each says what it is and carries its own card data', [FEED[0].kind, FEED[1].kind, FEED[0].item.stamp, FEED[1].item.adId], ['image', 'video', 's-nov23', 'v-nov11'])
+check('the same moment keeps the order it came in; no date goes last', [FEED[3].kind, FEED[4].kind, FEED[5].key], ['video', 'image', 'video:v-nodate'])
+check('a time zone does not fool the order', contentFeed([V('late', '2026-11-04T23:30:00-06:00')], [S('early', '2026-11-05T01:00:00+00:00')]).map((f) => f.key), ['video:late', 'image:early'])
+check('nothing in, nothing out', [contentFeed([], []), contentFeed(undefined, undefined)], [[], []])
+check('the page draws the one list for All and a kind for the others', [/show\.feed && \(\s*<section className="mt-6" data-feed>/.test(readFileSync(new URL('../src/pages/ClientVideosPage.jsx', import.meta.url), 'utf8')), /f\.kind === 'video' \? <VideoCard key=\{f\.key\}/.test(readFileSync(new URL('../src/pages/ClientVideosPage.jsx', import.meta.url), 'utf8'))], [true, true])
 const page = read('src/pages/ClientVideosPage.jsx')
 check('no em dashes in the words', /[—–]/.test([read('src/lib/clientContent.js'), page, KINDS.videos.description].join(' ')), false)
 check('a client reads "images", never "statics"', /statics?\b/i.test(page.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '').replace(/data\??\.statics|mergeClientStatics|staticDetail|staticDownloadName/g, '')), false)

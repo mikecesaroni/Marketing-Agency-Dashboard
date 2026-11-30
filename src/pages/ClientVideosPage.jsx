@@ -4,7 +4,7 @@ import PortalTabs from '../components/PortalTabs'
 import PortalSidebar from '../components/PortalSidebar'
 import { Panel } from '../components/reports/kit'
 import { detailLine, downloadName, driveFileUrl, idsNeedingMeta, mergeClientVideos, wayToGet } from '../lib/clientVideos'
-import { contentCounts, contentSummary, mainFile, mergeClientStatics, otherFiles, sectionsFor, staticDetail, staticDownloadName } from '../lib/clientContent'
+import { contentCounts, contentFeed, contentSummary, mainFile, mergeClientStatics, otherFiles, sectionsFor, staticDetail, staticDownloadName } from '../lib/clientContent'
 import { downloadUrl, publicUrl } from '../lib/clientVideoStore'
 import { SIGNED_LINK_AGE, metaLinksRead, portalRead } from '../lib/portalData'
 import { useCachedRead } from '../lib/useCachedRead'
@@ -266,6 +266,8 @@ export default function ClientVideosPage() {
 
   const list = useMemo(() => mergeClientVideos(data?.videos, meta), [data, meta])
   const images = useMemo(() => mergeClientStatics(data?.statics), [data])
+  // "All" is one list, newest first, whatever each thing is.
+  const feed = useMemo(() => contentFeed(list, images), [list, images])
   // Asked once: whether this phone's share menu takes a file of each kind.
   const share = useMemo(() => ({ video: canShareFiles('video/mp4'), image: canShareFiles('image/png') }), [])
 
@@ -333,6 +335,17 @@ export default function ClientVideosPage() {
               </div>
             )}
 
+            {show.feed && (
+              <section className="mt-6" data-feed>
+                <SectionHeading count={feed.length}>Newest first</SectionHeading>
+                <div className={grid}>
+                  {feed.map((f) =>
+                    f.kind === 'video' ? <VideoCard key={f.key} v={f.item} metaReady={metaReady} canShare={share.video} /> : <ImageCard key={f.key} s={f.item} canShare={share.image} />
+                  )}
+                </div>
+              </section>
+            )}
+
             {showVideos && (
               <section className="mt-6" data-videos>
                 <SectionHeading count={list.length}>Videos</SectionHeading>
@@ -345,7 +358,7 @@ export default function ClientVideosPage() {
             )}
 
             {showImages && (
-              <section className="mt-8" data-images>
+              <section className="mt-6" data-images>
                 <SectionHeading count={images.length}>Images</SectionHeading>
                 <div className={grid}>
                   {images.map((s) => (
