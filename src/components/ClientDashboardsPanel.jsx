@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import { ChannelDot, DarkButton, Panel, Pill, SectionTitle } from './reports/kit'
 import { dashboardLink, money, newToken, revenueLogSummary } from '../lib/clientDashboard'
-import { cleanPublicUrl, getPublicAppUrl } from '../lib/publicSite'
+import { cleanPublicUrl, getPublicAppUrl, publicLink } from '../lib/publicSite'
+import { portalPath } from '../lib/clientPortal'
+import { contentMessage } from '../lib/clientContent'
 import { loadPublicAppUrl, savePublicAppUrl } from '../lib/publicSiteStore'
 import { supabase } from '../lib/supabaseClient'
 
@@ -118,6 +120,9 @@ export default function ClientDashboardsPanel() {
   const [revenue, setRevenue] = useState(null)
   // Bumped when the link address changes, so the cards re-read their links.
   const [, setLinkBase] = useState('')
+  // The owner's name from the onboarding form, by client id, for the
+  // greeting on the content message.
+  const [owners, setOwners] = useState({})
 
   useEffect(() => {
     supabase
@@ -141,6 +146,10 @@ export default function ClientDashboardsPanel() {
         for (const r of data || []) (by[r.client_id] ||= []).push(r)
         setRevenue(by)
       })
+    supabase
+      .from('onboarding_intake')
+      .select('client_id, owner_name')
+      .then(({ data }) => setOwners(Object.fromEntries((data || []).map((r) => [r.client_id, r.owner_name || '']))))
   }, [])
 
   const copy = async (c) => {
@@ -151,6 +160,19 @@ export default function ClientDashboardsPanel() {
       window.prompt('Copy this link', link)
     }
     setCopied(c.id)
+    setTimeout(() => setCopied(''), 1800)
+  }
+
+  // The note that tells a client how to reach their Content tab and why to
+  // post what is there, with their own link and first name filled in.
+  const copyContentMessage = async (c) => {
+    const text = contentMessage({ firstName: owners[c.id], url: publicLink(portalPath('videos', c.dashboard_token)) })
+    try {
+      await navigator.clipboard.writeText(text)
+    } catch {
+      window.prompt('Copy this message', text)
+    }
+    setCopied(`msg:${c.id}`)
     setTimeout(() => setCopied(''), 1800)
   }
 
@@ -237,6 +259,11 @@ export default function ClientDashboardsPanel() {
                   </a>
                 )}
                 {link && <DarkButton onClick={() => copy(c)}>{copied === c.id ? '✓ Copied' : 'Copy link'}</DarkButton>}
+                {link && (
+                  <DarkButton onClick={() => copyContentMessage(c)} data-content-message>
+                    {copied === `msg:${c.id}` ? '✓ Copied' : 'Copy content message'}
+                  </DarkButton>
+                )}
                 {!link ? (
                   <DarkButton onClick={() => setToken(c)}>Make link</DarkButton>
                 ) : confirmId === c.id ? (

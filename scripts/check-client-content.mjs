@@ -3,7 +3,7 @@
 // the rename (the label changes, the address does not).
 // Run: node scripts/check-client-content.mjs
 import { readFileSync, existsSync } from 'node:fs'
-import { STATIC_SIZES, contentCounts, contentSummary, mainFile, mergeClientStatics, otherFiles, sectionsFor, shapeStatic, sizeLabel, staticDetail, staticDownloadName } from '../src/lib/clientContent.js'
+import { STATIC_SIZES, contentCounts, contentMessage, contentSummary, mainFile, mergeClientStatics, otherFiles, sectionsFor, shapeStatic, sizeLabel, staticDetail, staticDownloadName } from '../src/lib/clientContent.js'
 import { shapeVideo } from '../src/lib/clientVideos.js'
 import { PORTAL_TABS, portalPath } from '../src/lib/clientPortal.js'
 import { homeScreenLabel } from '../src/lib/homeScreen.js'
@@ -49,6 +49,14 @@ check('what a filter shows', [sectionsFor('all'), sectionsFor('videos'), section
 const page = read('src/pages/ClientVideosPage.jsx')
 check('no em dashes in the words', /[—–]/.test([read('src/lib/clientContent.js'), page, KINDS.videos.description].join(' ')), false)
 check('a client reads "images", never "statics"', /statics?\b/i.test(page.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '').replace(/data\??\.statics|mergeClientStatics|staticDetail|staticDownloadName/g, '')), false)
+
+// ------------------------------------------------------------- the message
+const msg = contentMessage({ firstName: 'Dana Smith', url: 'https://x/videos/tok' })
+check('the message to a client: their first name, their Content link, what to tap', [msg.startsWith('Hey Dana, '), msg.includes('Here is your Content page: https://x/videos/tok'), msg.includes('Tap Download or Share on anything there')], [true, true, true])
+check('no name on file: no name, and no gap where it would be', contentMessage({ url: 'u' }).startsWith('Hey, everything'), true)
+check('it says why to post, and has no dashes', [/check your page before they call/.test(msg), /[\u2014\u2013]/.test(msg)], [true, false])
+const panel = read('src/components/ClientDashboardsPanel.jsx')
+check('the Reports page copies it with the client\'s own Content link', [panel.includes("publicLink(portalPath('videos', c.dashboard_token))"), panel.includes('data-content-message'), panel.includes('Copy content message')], [true, true, true])
 
 // ------------------------------------------------------------- the rename
 const tab = PORTAL_TABS.find((t) => t.key === 'videos')

@@ -114,3 +114,29 @@ export function sectionsFor(filter) {
   if (filter === 'images') return { videos: false, images: true }
   return { videos: true, images: true }
 }
+
+/**
+ * The note the agency sends a client about the Content tab: how to get to
+ * it, and why posting what is there matters ("tell them how to get into the
+ * right spot to download those statics and videos, and how important it is
+ * that they be posting these organically; we want to build trust and build
+ * up their profiles", 2026-11-30). `url` is their own Content link, which
+ * opens on the Content tab, so there is no "then tap" step to explain;
+ * `firstName` the owner's first name when the onboarding form gave one.
+ * Plain words, no dashes: it goes out as a text.
+ */
+export function contentMessage({ firstName = '', url = '' } = {}) {
+  const name = String(firstName || '').trim().split(/\s+/)[0] || ''
+  return [
+    `Hey${name ? ` ${name}` : ''}, everything we've made for your ads, videos and images, is now in one place for you to download and post yourself.`,
+    '',
+    `Here is your Content page: ${url}`,
+    '',
+    'Tap Download or Share on anything there. On your phone, Share sends it straight to Facebook or Instagram. Copy the caption gives you the words to go with it.',
+    '',
+    "Please post these. When people see your ad, they check your page before they call. A page with recent posts looks like a real, busy company. An empty one doesn't. Two or three posts a week is plenty, and it's free.",
+    '',
+    'Any trouble getting in, text us.',
+  ].join('\n')
+}
+

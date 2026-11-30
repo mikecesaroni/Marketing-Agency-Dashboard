@@ -423,7 +423,7 @@ What is on it:
   - On a phone that can, Share beside Download: the phone's share menu (Instagram, Facebook, Save to Photos). "Copy the caption" where we wrote copy for the ad.
 
 What you can do:
-  - Watching, downloading, sharing, copying a caption. Nothing here reaches the CRM or another client.
+  - Watching, downloading, sharing, copying a caption. Nothing here reaches the CRM or another client. On Reports, Client dashboards, "Copy content message" copies the note to send a client (how to reach Content, why to post) with their link.
 
 Client billing   /pay/:token
 ----------------------------

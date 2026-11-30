@@ -477,7 +477,7 @@ export const ROUTES = [
       'A card per image: the picture, its headline, "Published Nov 3 · 3 sizes", Download (the Portrait size) and "Other sizes: Square · Story".',
       'On a phone that can, Share beside Download: the phone\'s share menu (Instagram, Facebook, Save to Photos). "Copy the caption" where we wrote copy for the ad.',
     ],
-    actions: ['Watching, downloading, sharing, copying a caption. Nothing here reaches the CRM or another client.'],
+    actions: ['Watching, downloading, sharing, copying a caption. Nothing here reaches the CRM or another client. On Reports, Client dashboards, "Copy content message" copies the note to send a client (how to reach Content, why to post) with their link.'],
   },
   {
     path: '/pay/:token',
