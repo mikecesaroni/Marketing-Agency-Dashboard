@@ -13,6 +13,12 @@
 // is treated as an edge function entry point, and this one has no default
 // export. Plain JavaScript so scripts/check-link-preview.mjs can load it in Node.
 
+// Message apps keep a card's picture by its address, so a redrawn card under
+// the same address goes on showing the old picture. This goes on the end of
+// every card's address: raise it whenever the cards are redrawn
+// (scripts/make-link-previews.mjs). 2 is the website's look, 2026-11-30.
+export const CARD_VERSION = '2'
+
 export const KINDS = {
   dashboard: {
     prefix: '/dashboard/',
@@ -49,7 +55,7 @@ export const KINDS = {
   revenue: {
     prefix: '/revenue/',
     title: (name) => (name ? `Revenue Tracking for ${name}` : 'Revenue Tracking'),
-    description: 'What your leads turned into: the jobs they became and what those jobs were worth, month by month, against what the ads cost.',
+    description: 'Log what your business brought in each month and what the jobs from your ads were worth, and see your growth month by month.',
     image: '/og-revenue.png',
   },
   // A new client's signup link: its own token (client_signups), not a
@@ -86,7 +92,7 @@ export function previewMeta({ kind, name, origin, pathname }) {
   return {
     title: k.title(String(name || '').trim()),
     description: k.description,
-    image: `${origin}${k.image}`,
+    image: `${origin}${k.image}?v=${CARD_VERSION}`,
     url: `${origin}${pathname}`,
   }
 }
@@ -98,6 +104,12 @@ export function rewriteHtml(html, meta) {
     `<meta property="og:title" content="${esc(meta.title)}" />`,
     `<meta property="og:description" content="${esc(meta.description)}" />`,
     `<meta property="og:image" content="${esc(meta.image)}" />`,
+    // The card's size and what it shows, so an app can lay the preview out
+    // before it has fetched the picture (scripts/make-link-previews.mjs draws them).
+    '<meta property="og:image:width" content="1200" />',
+    '<meta property="og:image:height" content="630" />',
+    `<meta property="og:image:alt" content="${esc(meta.title)}" />`,
+    '<meta property="og:site_name" content="The Working Class Marketing" />',
     `<meta property="og:url" content="${esc(meta.url)}" />`,
     `<meta name="description" content="${esc(meta.description)}" />`,
     '<meta name="twitter:card" content="summary_large_image" />',

@@ -239,6 +239,33 @@ Where the team sees it: on the Reports page, each card under "Client dashboards"
 
 Not built: asking for it by email or text. (A figure for the business's total revenue was not built either until 2026-11-30; see the next section.)
 
+## Link previews
+
+When a client link is pasted into Slack, iMessage, WhatsApp or an email, the
+app shows a title, a sentence and a card picture. Each kind of link has its
+own (`netlify/lib/preview.js`): Live KPI Dashboard, Weekly ads report, Video
+scripts, Your content, Billing, Revenue Tracking, Get started.
+
+Redrawn 2026-11-30 ("can we update the link previews to match what the link
+is for and the new theme"):
+
+- The seven cards wear the website's look: the paper header with the logo
+  and the gold rule, navy, Anton capitals with the second line in gold.
+  They are drawn by `node scripts/make-link-previews.mjs` (needs Playwright
+  and the network for the fonts; not part of `npm run check`).
+- **Laid out for a square crop.** Slack and WhatsApp often show only the
+  middle square of a card, which used to cut the words in half. Everything
+  that matters now sits in the middle; the stripes at the edges are there
+  to be cut off.
+- The Revenue Tracking sentence says both things the page is for: what the
+  business brought in each month, and what the jobs from the ads were worth.
+- Each picture's address ends in `?v=2` (`CARD_VERSION`). Apps keep a card
+  by its address, so raise the number whenever the cards are redrawn.
+
+A link already sitting in a chat keeps the preview it was given when it was
+posted. A link posted again may show the old preview for a while, because
+the app remembers the page as well as the picture.
+
 ## Whole-business revenue and the growth graph
 
 Added 2026-11-30, after "I also want them to be able to track entire business revenue so we can see they are growing. We can have a graph too to see monthly growth, because we are going to be doing a lot to bring in more revenue organically."

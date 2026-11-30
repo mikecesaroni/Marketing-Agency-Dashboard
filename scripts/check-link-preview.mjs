@@ -1,7 +1,7 @@
 // Self-check for the link previews a message app shows for a client link.
 // Run: node scripts/check-link-preview.mjs
 import { existsSync, readFileSync } from 'node:fs'
-import { KINDS, lookupName, matchClientPath, previewMeta, rewriteHtml } from '../netlify/lib/preview.js'
+import { CARD_VERSION, KINDS, lookupName, matchClientPath, previewMeta, rewriteHtml } from '../netlify/lib/preview.js'
 
 let failures = 0
 const check = (name, got, want) => {
@@ -19,15 +19,15 @@ check('not the CRM dashboard, not a short token, not anything else', [matchClien
 // ---------------------------------------------------------------- the words
 const meta = previewMeta({ kind: 'dashboard', name: 'Belk Heating and Cooling', origin: 'https://x.netlify.app', pathname: '/dashboard/tok' })
 check('Live KPI Dashboard for the business', meta.title, 'Live KPI Dashboard for Belk Heating and Cooling')
-check('with a sentence, a card image and the address', [meta.description.length > 20, meta.image, meta.url], [true, 'https://x.netlify.app/og-kpi-dashboard.png', 'https://x.netlify.app/dashboard/tok'])
+check('with a sentence, a card image and the address', [meta.description.length > 20, meta.image, meta.url], [true, 'https://x.netlify.app/og-kpi-dashboard.png?v=2', 'https://x.netlify.app/dashboard/tok'])
 check('no name, still a title', previewMeta({ kind: 'dashboard', name: '', origin: 'https://x', pathname: '/d' }).title, 'Live KPI Dashboard')
 check('the report has its own words', previewMeta({ kind: 'report', name: 'Belk', origin: 'https://x', pathname: '/r' }).title, 'Weekly ads report for Belk')
 check('a scripts link', matchClientPath('/scripts/abcdefghijklmnopqrstuvwx'), { kind: 'scripts', token: 'abcdefghijklmnopqrstuvwx' })
-check('the scripts page has its own words and card', [previewMeta({ kind: 'scripts', name: 'Belk', origin: 'https://x', pathname: '/s' }).title, previewMeta({ kind: 'scripts', name: '', origin: 'https://x', pathname: '/s' }).image], ['Video scripts for Belk', 'https://x/og-video-scripts.png'])
+check('the scripts page has its own words and card', [previewMeta({ kind: 'scripts', name: 'Belk', origin: 'https://x', pathname: '/s' }).title, previewMeta({ kind: 'scripts', name: '', origin: 'https://x', pathname: '/s' }).image], ['Video scripts for Belk', 'https://x/og-video-scripts.png?v=2'])
 check('a videos link', matchClientPath('/videos/abcdefghijklmnopqrstuvwx'), { kind: 'videos', token: 'abcdefghijklmnopqrstuvwx' })
-check('the videos page has its own words and card', [previewMeta({ kind: 'videos', name: 'Belk', origin: 'https://x', pathname: '/v' }).title, previewMeta({ kind: 'videos', name: '', origin: 'https://x', pathname: '/v' }).image], ['Your content for Belk', 'https://x/og-your-content.png'])
+check('the videos page has its own words and card', [previewMeta({ kind: 'videos', name: 'Belk', origin: 'https://x', pathname: '/v' }).title, previewMeta({ kind: 'videos', name: '', origin: 'https://x', pathname: '/v' }).image], ['Your content for Belk', 'https://x/og-your-content.png?v=2'])
 check('a billing link', matchClientPath('/pay/abcdefghijklmnopqrstuvwx'), { kind: 'pay', token: 'abcdefghijklmnopqrstuvwx' })
-check('the billing page has its own words and card', [previewMeta({ kind: 'pay', name: 'Belk', origin: 'https://x', pathname: '/p' }).title, previewMeta({ kind: 'pay', name: '', origin: 'https://x', pathname: '/p' }).image], ['Billing for Belk', 'https://x/og-billing.png'])
+check('the billing page has its own words and card', [previewMeta({ kind: 'pay', name: 'Belk', origin: 'https://x', pathname: '/p' }).title, previewMeta({ kind: 'pay', name: '', origin: 'https://x', pathname: '/p' }).image], ['Billing for Belk', 'https://x/og-billing.png?v=2'])
 check('no em dashes in the preview words', /[—–]/.test(Object.values(KINDS).map((k) => `${k.title('X')} ${k.description}`).join(' ')), false)
 
 // -------------------------------------------------------------- the rewrite
@@ -60,16 +60,34 @@ const newest = readFileSync(new URL('../supabase/client-billing.sql', import.met
 check('the newest lookup knows every tab with the dashboard token', newest.includes("p_kind in ('dashboard', 'scripts', 'videos', 'pay')"), true)
 
 // A signup link (docs/client-signup.md): its own token and its own lookup.
-check('a signup link has its own words and card', [previewMeta({ kind: 'join', name: 'Belk', origin: 'https://x', pathname: '/j' }).title, previewMeta({ kind: 'join', name: '', origin: 'https://x', pathname: '/j' }).title, previewMeta({ kind: 'join', name: 'Belk', origin: 'https://x', pathname: '/j' }).image], ['Get started: Belk', 'Get started with The Working Class Marketing', 'https://x/og-get-started.png'])
+check('a signup link has its own words and card', [previewMeta({ kind: 'join', name: 'Belk', origin: 'https://x', pathname: '/j' }).title, previewMeta({ kind: 'join', name: '', origin: 'https://x', pathname: '/j' }).title, previewMeta({ kind: 'join', name: 'Belk', origin: 'https://x', pathname: '/j' }).image], ['Get started: Belk', 'Get started with The Working Class Marketing', 'https://x/og-get-started.png?v=2'])
 check('and its address is matched by its token', matchClientPath('/join/' + 'a'.repeat(36)), { kind: 'join', token: 'a'.repeat(36) })
 check('the lookup names a signup by its own token', readFileSync(new URL('../supabase/client-signups.sql', import.meta.url), 'utf8').includes("when p_kind = 'join' then (select business_name from client_signups where token = p_token and revoked = false"), true)
 
 // The Revenue tab (2026-11-30): its own address, words and card, named by the
 // same dashboard token as the other tabs.
 check('a revenue link', matchClientPath('/revenue/abcdefghijklmnopqrstuvwx'), { kind: 'revenue', token: 'abcdefghijklmnopqrstuvwx' })
-check('the revenue page has its own words and card', [previewMeta({ kind: 'revenue', name: 'Acme Air', origin: 'https://x', pathname: '/r' }).title, previewMeta({ kind: 'revenue', name: '', origin: 'https://x', pathname: '/r' }).title, previewMeta({ kind: 'revenue', name: '', origin: 'https://x', pathname: '/r' }).image], ['Revenue Tracking for Acme Air', 'Revenue Tracking', 'https://x/og-revenue.png'])
+check('the revenue page has its own words and card', [previewMeta({ kind: 'revenue', name: 'Acme Air', origin: 'https://x', pathname: '/r' }).title, previewMeta({ kind: 'revenue', name: '', origin: 'https://x', pathname: '/r' }).title, previewMeta({ kind: 'revenue', name: '', origin: 'https://x', pathname: '/r' }).image], ['Revenue Tracking for Acme Air', 'Revenue Tracking', 'https://x/og-revenue.png?v=2'])
 check('the lookup names a revenue link by the dashboard token', readFileSync(new URL('../supabase/client-revenue-tab.sql', import.meta.url), 'utf8').includes("p_kind in ('dashboard', 'scripts', 'videos', 'pay', 'revenue')"), true)
 check('and that file keeps the report and signup branches whole', [/when p_kind = 'report' then/.test(readFileSync(new URL('../supabase/client-revenue-tab.sql', import.meta.url), 'utf8')), /when p_kind = 'join' then \(select business_name from client_signups/.test(readFileSync(new URL('../supabase/client-revenue-tab.sql', import.meta.url), 'utf8'))], [true, true])
+
+// The cards themselves (2026-11-30: "update the link previews to match what
+// the link is for and the new theme"). Drawn by scripts/make-link-previews.mjs
+// in the website's look, laid out so a square crop keeps the logo and words.
+const pngSize = (file) => {
+  const b = readFileSync(new URL(`../public${file}`, import.meta.url))
+  return b.subarray(1, 4).toString() === 'PNG' ? [b.readUInt32BE(16), b.readUInt32BE(20)] : null
+}
+check('a redrawn card gets a new address, so apps do not show the one they kept', [CARD_VERSION, previewMeta({ kind: 'revenue', name: '', origin: 'https://x', pathname: '/r' }).image], ['2', 'https://x/og-revenue.png?v=2'])
+check('every card is a 1200 by 630 picture', Object.values(KINDS).map((k) => pngSize(k.image)), Object.values(KINDS).map(() => [1200, 630]))
+check('the head says the size, what the picture shows and whose site it is', ['og:image:width" content="1200"', 'og:image:height" content="630"', 'og:image:alt" content="Live KPI Dashboard for Belk Heating and Cooling"', 'og:site_name" content="The Working Class Marketing"'].map((t) => out.includes(t)), [true, true, true, true])
+const maker = readFileSync(new URL('./make-link-previews.mjs', import.meta.url), 'utf8')
+const cardWords = maker.match(/export const CARDS = \{([\s\S]*?)\n\}/)?.[1] || ''
+check('the maker has words for every kind of link', Object.keys(KINDS).filter((k) => !new RegExp(`\\b${k}: \\{ eyebrow:`).test(cardWords)), [])
+check('no long dashes on a card', /[—–]/.test(cardWords), false)
+check('the cards wear the site\'s navy, gold, paper and Anton', ['#0d1b23', '#e0a02a', '#f8f7f5', "'Anton'"].map((v) => maker.includes(v)), [true, true, true, true])
+check('the revenue link says both things it is for', [/business brought in each month/.test(KINDS.revenue.description), /jobs from your ads/.test(KINDS.revenue.description), /growth/.test(KINDS.revenue.description)], [true, true, true])
+check('a description fits a preview (under 160 characters)', Object.values(KINDS).filter((k) => k.description.length > 160).map((k) => k.prefix), [])
 
 console.log(failures === 0 ? '\nAll checks passed' : `\n${failures} FAILED`)
 process.exit(failures ? 1 : 0)
