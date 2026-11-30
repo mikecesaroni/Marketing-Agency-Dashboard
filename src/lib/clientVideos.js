@@ -30,7 +30,10 @@ export function shapeVideo(row, creative) {
     adId: String(row?.ad_id || ''),
     name: String(row?.name || '').trim() || 'Video ad',
     publishedAt: row?.published_at || '',
-    source: row?.source === 'crm' ? 'crm' : 'synced',
+    // 'crm' an ad the CRM published, 'upload' a clip the editor put in that
+    // no ad of ours points at (published by hand, or not yet), else an ad
+    // made in Ads Manager that the sync knows from its plays.
+    source: row?.source === 'crm' ? 'crm' : row?.source === 'upload' ? 'upload' : 'synced',
     path: stored && !drive ? stored : '',
     driveId: drive ? stored.slice(DRIVE_PREFIX.length) : '',
     metaUrl: creative?.video || '',
@@ -72,10 +75,36 @@ export const usablePoster = (v, now = Date.now()) => (v?.poster && !linkExpired(
  */
 export const frameSrc = (src) => (src ? `${String(src).split('#')[0]}#t=0.5` : '')
 
-/** Every row shaped, in the order the database gave them (newest first). `creatives` is a Map or an object by ad id. */
+/**
+ * A clip the editor put in and the ad it was published as by hand are the
+ * same video, and the client should see it once. The database cannot tell
+ * (it does not know which video an Ads Manager ad uses), but Meta can: once
+ * it has said which video an ad plays, an upload with that same video id is
+ * folded into the ad. The ad keeps its name and its "Live since" date and
+ * gains our file to download; the upload's own card goes. An upload no ad
+ * matches stays, as its own card.
+ *
+ * "All videos put into the CRM from the editor show up in Content for them
+ * to download, for example if it was published manually then cleared from
+ * the new videos area" (2026-11-30).
+ */
+export function foldUploads(list) {
+  const uploads = new Map((list || []).filter((v) => v.source === 'upload' && v.videoId).map((v) => [v.videoId, v]))
+  if (!uploads.size) return list || []
+  const used = new Set()
+  const out = (list || []).map((v) => {
+    const u = v.source !== 'upload' && v.videoId && !v.path && !v.driveId ? uploads.get(v.videoId) : null
+    if (!u) return v
+    used.add(u.adId)
+    return { ...v, path: u.path, driveId: u.driveId, poster: v.poster || u.poster, seconds: v.seconds || u.seconds, width: v.width || u.width, height: v.height || u.height, caption: v.caption || u.caption }
+  })
+  return out.filter((v) => !used.has(v.adId))
+}
+
+/** Every row shaped, in the order the database gave them (newest first), with uploads folded into the ads they became. `creatives` is a Map or an object by ad id. */
 export function mergeClientVideos(rows, creatives) {
   const lookup = (id) => (creatives instanceof Map ? creatives.get(id) : creatives?.[id]) || null
-  return (rows || []).map((r) => shapeVideo(r, lookup(String(r?.ad_id || ''))))
+  return foldUploads((rows || []).map((r) => shapeVideo(r, lookup(String(r?.ad_id || '')))))
 }
 
 /**
@@ -93,7 +122,8 @@ export function wayToGet(v) {
 /** The ad ids whose clip is not in our bucket, so Meta's copy is worth asking for. At most `limit`. */
 export function idsNeedingMeta(list, limit = 60) {
   return (list || [])
-    .filter((v) => !v.path && !v.metaUrl && v.adId)
+    // An upload is not an ad, so Meta has nothing to say about its id.
+    .filter((v) => !v.path && !v.metaUrl && v.adId && v.source !== 'upload')
     .map((v) => v.adId)
     .slice(0, limit)
 }
@@ -144,7 +174,8 @@ export function whenLabel(iso, today = new Date()) {
 export function detailLine(v, today = new Date()) {
   const parts = []
   const when = whenLabel(v?.publishedAt, today)
-  if (when) parts.push(`${v?.source === 'crm' ? 'Published' : 'Live since'} ${when}`)
+  // An upload has no ad of ours behind it: the day is the day it was put in.
+  if (when) parts.push(`${v?.source === 'crm' ? 'Published' : v?.source === 'upload' ? 'Added' : 'Live since'} ${when}`)
   const len = durationLabel(v?.seconds)
   if (len) parts.push(len)
   const shape = shapeLabel(v?.width, v?.height)

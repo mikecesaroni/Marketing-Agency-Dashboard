@@ -3,7 +3,7 @@
 // page, the dashboard, the function and the SQL.
 // Run: node scripts/check-client-videos.mjs
 import { readFileSync } from 'node:fs'
-import { detailLine, downloadName, driveFileUrl, durationLabel, frameSrc, idsNeedingMeta, linkExpired, mergeClientVideos, shapeLabel, shapeVideo, summaryLine, usablePoster, wayToGet, whenLabel } from '../src/lib/clientVideos.js'
+import { detailLine, downloadName, driveFileUrl, durationLabel, foldUploads, frameSrc, idsNeedingMeta, linkExpired, mergeClientVideos, shapeLabel, shapeVideo, summaryLine, usablePoster, wayToGet, whenLabel } from '../src/lib/clientVideos.js'
 import { KINDS } from '../netlify/lib/preview.js'
 
 let failures = 0
@@ -80,6 +80,32 @@ check('a cover that has run out is not used; a good one is', [usablePoster({ pos
 check('a frame of the clip itself, half a second in', [frameSrc('https://x.supabase.co/storage/v1/object/public/client-files/c1/clip.mp4'), frameSrc('https://video.example/v.mp4?oe=abc#t=9'), frameSrc('')], ['https://x.supabase.co/storage/v1/object/public/client-files/c1/clip.mp4#t=0.5', 'https://video.example/v.mp4?oe=abc#t=0.5', ''])
 check('the card uses the cover while it works, else the frame, and opens a clip only near the screen', [/const cover = coverFailed \? '' : usablePoster\(v\)/.test(page), /img\.onerror = \(\) => alive && setCoverFailed\(true\)/.test(page), /near && <video src=\{frameSrc\(src\)\} controls preload="metadata" playsInline onPlay=\{fromTheStart\}/.test(page), /new IntersectionObserver\(/.test(page)], [true, true, true, true])
 check('the first press of play still starts from the start', /if \(e\.currentTarget\.currentTime < 1\) e\.currentTarget\.currentTime = 0/.test(page), true)
+
+// --------------------------------- every clip the editor put in is listed
+// "All videos put into the CRM from the editor show up in Content for them to
+// download, for example if it was published manually then cleared from the
+// new videos area" (2026-11-30). 58 of the 130 on file never reached a client.
+const up = (id, videoId, over = {}) => ({ ad_id: `upload-${id}`, name: `Clip ${id}`, published_at: '2026-11-04T15:00:00Z', source: 'upload', video_id: videoId, storage_path: `c1/${id}.mp4`, file_name: `${id}.mp4`, thumb: null, duration_seconds: 27, width: 1080, height: 1920, caption: `Caption ${id}`, ...over })
+const U = shapeVideo(up('a', 'vid-a'))
+check('an uploaded clip is its own kind, with our file to download', [U.source, U.adId, U.path, U.videoId, wayToGet(U)], ['upload', 'upload-a', 'c1/a.mp4', 'vid-a', 'download'])
+check('its day is the day it was put in', detailLine(U, new Date('2026-11-30T12:00:00')), 'Added Nov 4 · 0:27 · Vertical')
+check('Meta is not asked about an upload, even one in the client\'s Drive', idsNeedingMeta([shapeVideo(up('d', 'vid-d', { storage_path: 'drive:xyz' })), shapeVideo({ ad_id: '900', name: 'Old ad', source: 'synced' })]), ['900'])
+// Published by hand: the ad comes from the sync with no file, the clip from the upload.
+const hand = [{ ad_id: '900', name: 'WC_Northside | Nov 6 | Heat check', published_at: '2026-11-06T00:00:00Z', source: 'synced' }, up('a', 'vid-a'), up('b', 'vid-b')]
+const beforeMeta = mergeClientVideos(hand)
+check('until Meta says which video an ad plays, both are listed', beforeMeta.map((v) => v.adId), ['900', 'upload-a', 'upload-b'])
+const afterMeta = mergeClientVideos(hand, new Map([['900', { ad_id: '900', video: 'https://video.example/900.mp4', image: 'https://img.example/900.jpg', video_id: 'vid-a' }]]))
+check('once it has, the upload is folded into the ad: one card', afterMeta.map((v) => v.adId), ['900', 'upload-b'])
+check('the ad keeps its name and date and gains our file and caption', [afterMeta[0].name, afterMeta[0].source, afterMeta[0].path, afterMeta[0].caption, wayToGet(afterMeta[0]), detailLine(afterMeta[0], new Date('2026-11-30T12:00:00')).split(' · ')[0]], ['WC_Northside | Nov 6 | Heat check', 'synced', 'c1/a.mp4', 'Caption a', 'download', 'Live since Nov 6'])
+check('an upload no ad matches stays as its own card', [afterMeta[1].adId, afterMeta[1].source, afterMeta[1].path], ['upload-b', 'upload', 'c1/b.mp4'])
+const twoAds = foldUploads([shapeVideo({ ad_id: '1', source: 'synced' }, { video_id: 'vid-a' }), shapeVideo({ ad_id: '2', source: 'synced' }, { video_id: 'vid-a' }), shapeVideo(up('a', 'vid-a'))])
+check('the same clip in two ads gives both the file, and the upload still goes once', twoAds.map((v) => `${v.adId}:${v.path}`), ['1:c1/a.mp4', '2:c1/a.mp4'])
+check('an ad that already has a file is left alone', foldUploads([shapeVideo({ ad_id: '1', source: 'crm', video_id: 'vid-a', storage_path: 'c1/own.mp4' }), shapeVideo(up('a', 'vid-a'))]).map((v) => `${v.adId}:${v.path}`), ['1:c1/own.mp4', 'upload-a:c1/a.mp4'])
+check('no uploads, nothing changes', [foldUploads([]).length, foldUploads(undefined).length, mergeClientVideos([{ ad_id: '7', source: 'crm', storage_path: 'c1/x.mp4' }]).map((v) => v.adId)], [0, 0, ['7']])
+const contentSql = read('supabase/client-content.sql')
+check('the read lists every clip with a file that no ad of ours points at', [/uploads as \(/.test(contentSql), /coalesce\(a\.storage_path, ''\) <> ''/.test(contentSql), /not exists \(\s*select 1 from published_ads p\s*where p\.client_id = a\.client_id and p\.video_id is not null and p\.video_id = a\.meta_video_id/.test(contentSql), /'source', 'upload', 'video_id', meta_video_id/.test(contentSql)], [true, true, true, true])
+check('a clip whose upload failed is left out', /a\.status is distinct from 'error'/.test(contentSql), true)
+check('it is named for a client: the ad name or headline written for it, else its file name', /coalesce\(\s*nullif\(btrim\(a\.copy->>'ad_name'\), ''\),\s*nullif\(btrim\(a\.copy->>'headline'\), ''\),/.test(contentSql), true)
 
 console.log(failures === 0 ? '\nAll client videos checks pass' : `\n${failures} FAILED`)
 process.exit(failures ? 1 : 0)

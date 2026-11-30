@@ -424,7 +424,7 @@ What you can do:
 
 Client content   /videos/:token
 -------------------------------
-NOT part of the CRM. The "Content" tab of a client's one link (the address stays /videos/), on their dashboard token: every video ad and every image ad published for them, newest first, to download or share and post on their own pages. Both lists come through client_videos_load (supabase/client-content.sql). Videos: the ones the CRM published, with the clip in the client-files bucket when the CRM uploaded it, and the ones made in Ads Manager that the sync knows from their plays (for those the page asks the client-dashboard function for Meta's own copy). Images: the statics the CRM published, once each, with their saved sizes; a draft nobody published is not shown. Nothing on the page can change anything.
+NOT part of the CRM. The "Content" tab of a client's one link (the address stays /videos/), on their dashboard token: every video ad and every image ad published for them, newest first, to download or share and post on their own pages. Both lists come through client_videos_load (supabase/client-content.sql). Videos: the ones the CRM published (with our clip), the ones made in Ads Manager that the sync knows from their plays (Meta's own copy), and every clip the editor put in that no CRM ad uses, published by hand or not yet. Images: the statics the CRM published, once each, with their saved sizes; a draft nobody published is not shown. Nothing on the page can change anything.
 
 What is on it:
   - Filter buttons All, Videos, Images, when there is some of each. All mixes both, newest first.

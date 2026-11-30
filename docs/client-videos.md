@@ -1,5 +1,41 @@
 # The client's videos
 
+## 2026-11-30: every clip the editor put in is there to download
+
+"Can we make it, if not already, where all videos dropped into the CRM from
+the editor show up in the client facing dashboard in Content for them to
+download. For example if it was published manually then cleared from the
+Content new drop area."
+
+It was not already. A clip reached the client's Content tab only through an
+ad the CRM itself had published. One the team published by hand in Ads
+Manager and then cleared from the new videos area, or one not published
+yet, never got there: **58 of the 130 clips on file, across 16 clients**.
+
+Now `client_videos_load` (`supabase/client-content.sql`, applied that day)
+also returns every clip in `ad_videos` that has a file and that no ad of
+ours points at, as source `upload`. On the page:
+
+- It is its own card: the ad name or headline written for it (else its file
+  name, tidied), "Added Nov 4", and Download. Its caption too, where copy
+  was written.
+- **Published by hand: one card, not two.** The ad shows up through the sync
+  with no file, and the clip shows up as an upload. The database cannot tell
+  they are the same video (it does not store which video an Ads Manager ad
+  plays) but Meta can, and the page already asks Meta about those ads. Once
+  it answers, an upload with the same Meta video id is folded into the ad:
+  the ad keeps its name and "Live since" date and gains our file to
+  download (`foldUploads` in `src/lib/clientVideos.js`). For a moment
+  before Meta answers both cards are on the page.
+- An upload no ad matches stays as its own card. That includes a clip **not
+  published yet**: the client can see and download it as soon as the editor
+  puts it in. A clip whose upload to Meta failed is left out, because its
+  file may be bad.
+
+Checked against the live data after the change: all 130 clips on file are
+listed for their clients (468 videos in all, up from 410), and in a browser
+with made-up clips for the fold. Not checked by opening a real client's page.
+
 ## 2026-11-30: a preview on every clip we can play
 
 "Are we able to get previews for all videos? Some are showing up as black."
