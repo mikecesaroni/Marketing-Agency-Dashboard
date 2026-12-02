@@ -105,12 +105,18 @@ A signup posts to the Slack channel at every step, each one once:
 | Each payment through the link | "Payment in": who paid the setup fee or started the monthly plan, and what is still to come (the other payment, or the form) |
 | The onboarding form is sent | "Form in" |
 
-The payment post is sent by the signup page the moment it sees the payment
-(`signup_paid` on the team-digest function, by the signup's own token). A
-payment the page never saw, because they paid in another tab and closed
-it, is caught by the quarter-hour alert run. The form post works the same
-way from the form page. Both are logged in `team_digests`, so nothing is
-posted twice.
+The payment post is made by the database itself
+(`supabase/signup-payment-note.sql`): a trigger on the payments table posts
+the line the instant a payment for a client who came through a signup link
+becomes paid. It does not depend on anybody's page being open, it is not
+held back by quiet hours, and it can never fail a payment: anything that
+goes wrong inside it is swallowed and the payment is booked as usual. A
+setup fee paid in two parts is announced when the whole of it is in.
+
+The form post is sent by the form page the moment the form is submitted,
+and the quarter-hour alert run sweeps for any the page did not get to send.
+
+Every post is logged in `team_digests`, so nothing is posted twice.
 
 ## How a signup becomes a client
 

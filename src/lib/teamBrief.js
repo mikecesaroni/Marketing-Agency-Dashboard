@@ -888,45 +888,6 @@ export function formSubmittedSlack(items = [], { appUrl = '' } = {}) {
 }
 
 /**
- * The channel hears when a client pays through their signup link ("make
- * sure there is a CRM update message when a client pays through the
- * onboarding link and when they finish the form", 2026-12-02): one line per
- * payment, and after a client's last line, what is still to come. The form
- * has its own post (formSubmittedSlack) and the new client theirs
- * (clientAddedSlack); this is the money.
- *
- * items: [{ client: { id, name }, kind: 'setup' | 'monthly', amount, next }]
- *   next: 'monthly' (the plan has not started yet), 'setup' (the setup fee
- *   is not paid yet), 'form' (all paid, waiting on the form) or 'done'
- *   (the form is in too)
- */
-const SIGNUP_NEXT = {
-  monthly: 'Monthly plan not started yet',
-  setup: 'Setup fee not paid yet',
-  form: 'All paid. Waiting on their onboarding form',
-  done: 'All paid, and their form is in',
-}
-export function signupPaidSlack(items = [], { appUrl = '' } = {}) {
-  const list = (Array.isArray(items) ? items : []).filter(Boolean)
-  if (!list.length) return null
-  const model = { appUrl: String(appUrl || '').replace(/\/$/, '') }
-  const dollars = (n) => `$${(Number(n) || 0).toLocaleString('en-US')}`
-  const what = (it) => (it.kind === 'setup' ? `paid the ${dollars(it.amount)} setup fee` : `started the ${dollars(it.amount)}/mo plan`)
-  // What is left is said once per client, after the last of their lines.
-  const lastFor = new Map(list.map((it, i) => [it.client?.id || it.client?.name || i, i]))
-  const tail = (it, i) => (lastFor.get(it.client?.id || it.client?.name || i) === i && SIGNUP_NEXT[it.next] ? ` · ${SIGNUP_NEXT[it.next]}` : '')
-  const plain = (it, i) => `${it.client?.name || 'A client'} ${what(it)} through their signup link${tail(it, i)}`
-  const lines = list.map((it, i) => `💵 ${link(model, `/client/${it.client?.id || ''}`, slackEsc(it.client?.name || 'A client'))} ${what(it)} through their signup link${tail(it, i)}`)
-  return {
-    text: list.map(plain).join(' · '),
-    blocks: [
-      ...slackSections(list.length === 1 ? 'Payment in' : `Payments in (${list.length})`, lines),
-      { type: 'context', elements: [{ type: 'mrkdwn', text: `${link(model, '/payments', 'Payments')} · ${link(model, '/clients', 'Clients')} has their signup link and where it stands` }] },
-    ],
-  }
-}
-
-/**
  * The channel hears when a client's Drive folder is linked ("send CRM
  * update when Google Drive is linked"): which client, who linked it, and
  * the folder itself to open. One line per folder; several when the sweep

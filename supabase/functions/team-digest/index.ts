@@ -50,11 +50,6 @@
 //                      listing them, each task told once per person.
 //   ads_published      from the publish page (client_id, ad_ids, by): one
 //                      post naming who published what; each ad once.
-//   signup_paid        from the client's signup page (token) the moment it
-//                      sees a payment land: one line per payment made
-//                      through a signup link (the setup fee, the monthly
-//                      plan starting). The alerts run sweeps for any the
-//                      page did not get to send.
 //   drive_linked       from the CRM (client_id, by) the moment a Drive folder
 //                      is linked: one line per client and folder. The alerts
 //                      run sweeps the last three days too
@@ -86,12 +81,11 @@ import {
   liveClientIds,
   onboardingTasksSlack,
   payPerLeadFromRows,
-  signupPaidSlack,
   statusFromRows,
   taskAssignedSlack,
   taskDoneSlack,
   weeklyText,
-} from 'https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@463450eb5cef9337f693b1a40a05a7292470f99c/supabase/functions/team-digest/model.js'
+} from 'https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@2367c9703e6fdc93b6eab294b4d4017d6208717c/supabase/functions/team-digest/model.js'
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -478,56 +472,6 @@ Deno.serve(async (req) => {
       return json({ day, ...(await postForms(items)) })
     }
 
-    // Payments made through a signup link that the channel has not heard
-    // about ("make sure there is a CRM update message when a client pays
-    // through the onboarding link", 2026-12-02): one subject per payment
-    // (signup-pay:<signup id>:<setup|monthly>). Recorded under kind
-    // 'client', because the log's kinds are a fixed list and this is the
-    // rest of a new client's story. `only` narrows it to one signup, for
-    // the signup page's own call; otherwise every signup that became a
-    // client in the last thirty days (the second payment can come days
-    // after the first). What is paid is read the way the signup page reads
-    // it (client_signup_state).
-    type PayItem = { subject: string; client: { id: string; name: string }; kind: 'setup' | 'monthly'; amount: number; next: string }
-    const paymentsToPost = async (only?: { signupId: string }): Promise<PayItem[]> => {
-      const since = new Date(Date.now() - 30 * 86400000).toISOString()
-      let q = supabase.from('client_signups').select('id, monthly_fee, setup_fee, client_id, claimed_at, clients(id, name, archived)').not('client_id', 'is', null)
-      q = only ? q.eq('id', only.signupId) : q.gte('claimed_at', since)
-      const { data: rows } = await q
-      const items: PayItem[] = []
-      for (const s of rows || []) {
-        const c = (s as any).clients
-        if (!c || c.archived) continue
-        const { data: st } = await supabase.rpc('client_signup_state', { p_id: s.id })
-        if (!st) continue
-        const setupFee = Number(s.setup_fee) || 0
-        const setupPaid = setupFee <= 0 || Boolean(st.setup_paid)
-        const started = Boolean(st.monthly_started)
-        const next = setupPaid && started ? (st.form_submitted_at ? 'done' : 'form') : started ? 'setup' : 'monthly'
-        const client = { id: String(c.id), name: String(c.name || '') }
-        if (setupFee > 0 && st.setup_paid) items.push({ subject: `signup-pay:${s.id}:setup`, client, kind: 'setup', amount: setupFee, next })
-        if (started) items.push({ subject: `signup-pay:${s.id}:monthly`, client, kind: 'monthly', amount: Number(s.monthly_fee) || 0, next })
-      }
-      if (!items.length) return []
-      const { data: done } = await supabase.from('team_digests').select('subject').eq('kind', 'client').in('subject', items.map((i) => i.subject))
-      const seen = new Set((done || []).map((d) => d.subject))
-      return items.filter((i) => !seen.has(i.subject))
-    }
-    const postPayments = async (items: PayItem[]) => {
-      if (!items.length) return { posted: false, count: 0 }
-      return recordThenPost('client', items.map((i) => ({ subject: i.subject, model: { client: i.client, payment: i.kind, amount: i.amount, next: i.next } })), signupPaidSlack(items, { appUrl }))
-    }
-
-    if (action === 'signup_paid') {
-      const token = String(body.token || '').trim()
-      if (token.length < 20) return json({ error: 'token is needed.' }, 400)
-      const { data: signup } = await supabase.from('client_signups').select('id').eq('token', token).eq('revoked', false).maybeSingle()
-      if (!signup) return json({ error: 'No such link.' }, 404)
-      const items = await paymentsToPost({ signupId: signup.id })
-      if (!items.length) return json({ day, skipped: 'nothing new to say' })
-      return json({ day, ...(await postPayments(items)) })
-    }
-
     // Drive folders linked that the channel has not heard about ("send CRM
     // update when Google Drive is linked"): one subject per client and folder
     // (drive:<client>:<folder>). `only` narrows it to one client, for the
@@ -581,15 +525,12 @@ Deno.serve(async (req) => {
       const message = alertsSlack(diff, { appUrl })
       const forms = await formsToPost()
       const drives = await drivesToPost()
-      const payments = await paymentsToPost()
-      if (body.dry_run) return json({ day, dry_run: true, fresh: diff.fresh, cleared: diff.cleared, message, forms, drives, payments })
+      if (body.dry_run) return json({ day, dry_run: true, fresh: diff.fresh, cleared: diff.cleared, message, forms, drives })
       // Forms first: a client who just filled theirs in is the best news of
       // the quarter hour. Posted on their own, recorded per submission. Then
       // any Drive folder linked that the page did not manage to tell us.
       const formResult = await postForms(forms)
       const driveResult = await postDrives(drives)
-      // And any payment through a signup link the signup page did not tell us about.
-      const payResult = await postPayments(payments)
 
       const url = await slackUrl()
       let posted = false
@@ -621,7 +562,7 @@ Deno.serve(async (req) => {
           model: { fresh: diff.fresh, cleared: diff.cleared },
         })
       }
-      return json({ day, fresh: diff.fresh.length, cleared: diff.cleared.length, posted, forms: formResult.count, drives: driveResult.count, payments: payResult.count, error: error || formResult.error || driveResult.error || payResult.error || undefined })
+      return json({ day, fresh: diff.fresh.length, cleared: diff.cleared.length, posted, forms: formResult.count, drives: driveResult.count, error: error || formResult.error || driveResult.error || undefined })
     }
 
     // brief and preview

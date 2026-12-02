@@ -144,6 +144,23 @@ check('in the checkout window it waits for the page to steer it; alone it goes b
 check('the only thing kept on the device is which signup was open', [(page.match(/localStorage\.(setItem|getItem)\(REMEMBER_KEY/g) || []).length, /sessionStorage|indexedDB/.test(page)], [2, false])
 check('no em dash in what a client reads', /[—–]/.test(page.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')), false)
 
+// THE CHANNEL HEARS THE MONEY. "Make sure there is a CRM update message when
+// a client pays through the onboarding link and when they finish the form"
+// (2026-12-02). The payment line is posted by the database, on the payments
+// table, so it needs nobody's page open; the form line by the form page.
+const note = read('supabase/signup-payment-note.sql')
+const noteCode = note.replace(/^\s*--.*$/gm, '')
+check('a payment that has just become paid is what posts, and only that', [/if new\.status is distinct from 'paid' or new\.client_id is null then\s*return new;/.test(noteCode), /if tg_op = 'UPDATE' and old\.status = 'paid' then\s*return new;/.test(noteCode), /after insert or update of status on public\.payments\s*for each row execute function public\.signup_payment_note\(\)/.test(noteCode)], [true, true, true])
+check('only for a client who came through a signup link', /from public\.client_signups g\s*where g\.client_id = new\.client_id and g\.claimed_at > now\(\) - interval '60 days'/.test(noteCode), true)
+check('what is paid is read the way the signup page reads it', /st := public\.client_signup_state\(s\.id\);/.test(noteCode), true)
+check('one line for the setup fee and one for the plan starting, each once', [/subj := 'signup-pay:' \|\| s\.id::text \|\| ':' \|\| k;/.test(noteCode), /if exists \(select 1 from public\.team_digests d where d\.kind = 'client' and d\.subject = subj\) then\s*continue;/.test(noteCode), /foreach k in array array\['setup', 'monthly'\]::text\[\] loop/.test(noteCode)], [true, true, true])
+check('the line says who, how much, through what, and what is still to come', [/'paid the \$' \|\| to_char\(amount, 'FM999,999,990'\) \|\| ' setup fee'/.test(noteCode), /'started the \$' \|\| to_char\(amount, 'FM999,999,990'\) \|\| '\/mo plan'/.test(noteCode), /' through their signup link · ' \|\| left_to_do/.test(noteCode), ['Monthly plan not started yet', 'Setup fee not paid yet', 'All paid. Waiting on their onboarding form', 'All paid, and their form is in'].every((w) => noteCode.includes(`'${w}'`))], [true, true, true, true])
+check('IT CAN NEVER FAIL A PAYMENT: everything is inside a block that swallows any error', [/exception when others then\s*null;\s*end;\s*return new;\s*end \$\$;/.test(noteCode), (noteCode.match(/return new;/g) || []).length], [true, 3])
+check('the webhook is read from the vault at that moment, never written down', [/hook := public\.slack_webhook\(\);/.test(noteCode), /hooks\.slack\.com/.test(note)], [true, false])
+check('it is logged under a kind the log allows', /'client',\s*case when posted then 'sent'/.test(noteCode), true)
+check('nobody can call it by hand, and the file can be run again', [/revoke all on function public\.signup_payment_note\(\) from public, anon, authenticated;/.test(noteCode), /if not exists \(\s*select 1 from pg_trigger\s*where tgname = 'signup_payment_note'/.test(noteCode)], [true, true])
+check('and the form page tells the channel the moment the form is sent', /announceForm\(token, form\)\.catch\(\(\) => \{\}\)/.test(read('src/pages/ClientOnboardingPage.jsx')), true)
+
 const app = read('src/App.jsx')
 check('the route is public, on the CRM and on the client-facing site', (app.match(/<Route path="\/join\/:token" element=\{<ClientJoinPage \/>\} \/>/g) || []).length, 2)
 check('Netlify serves it from the client shell', /from = "\/join\/\*"\s*\n\s*to = "\/client\.html"/.test(read('netlify.toml')), true)
