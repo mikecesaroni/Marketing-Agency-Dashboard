@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabaseClient'
-import { TIERS, TIER_BY_NUMBER } from '../lib/clientTiers'
+import { FOUNDATION, TIERS, TIER_BY_NUMBER } from '../lib/clientTiers'
 import { announceClient } from '../lib/teamBriefClient'
 import { createOnboardingTasks, readMe } from '../lib/tasksData'
 import { ONBOARDING_OWNER } from '../lib/onboardingTasks'
@@ -47,7 +47,9 @@ export default function AddClientForm({ onSuccess, onClose }) {
     setError('')
     setLoading(true)
 
-    const picked = TIER_BY_NUMBER[Number(tier)]
+    // The Foundation is the plan with no ads: no tier number, its own column.
+    const foundation = tier === FOUNDATION.key
+    const picked = foundation ? FOUNDATION : TIER_BY_NUMBER[Number(tier)]
     if (!picked) {
       setError('Pick the package they signed for.')
       setLoading(false)
@@ -59,7 +61,8 @@ export default function AddClientForm({ onSuccess, onClose }) {
         .from('clients')
         .insert({
           name: name.trim(),
-          tier: picked.tier,
+          tier: foundation ? null : picked.tier,
+          ...(foundation ? { foundation: true } : {}),
           // The package IS the price. Changeable on their page if the deal
           // differs; the pipeline and the brief read the tier, not the fee.
           monthly_fee: picked.price,
@@ -87,10 +90,16 @@ export default function AddClientForm({ onSuccess, onClose }) {
       // automatically add tasks for Ken"). Best effort too: a client without
       // them is a client whose tasks get made by hand (the button on their
       // page under Tasks), not a failed add.
-      try {
-        await createOnboardingTasks({ id: row.id, name: name.trim(), tier: picked.tier }, readMe())
-      } catch (taskErr) {
-        notices.push(`${ONBOARDING_OWNER}'s onboarding tasks were not made (${taskErr.message}). Add them from their page, under Tasks.`)
+      // Those tasks are the ad setup (landing page, pixel), so a client with
+      // no ads gets none of them made for it.
+      if (foundation) {
+        notices.push(`They are on ${FOUNDATION.name}, so no ad setup tasks were made. Add their tasks from their page, under Tasks, and log their scorecard there each month.`)
+      } else {
+        try {
+          await createOnboardingTasks({ id: row.id, name: name.trim(), tier: picked.tier }, readMe())
+        } catch (taskErr) {
+          notices.push(`${ONBOARDING_OWNER}'s onboarding tasks were not made (${taskErr.message}). Add them from their page, under Tasks.`)
+        }
       }
 
       setName('')
@@ -156,6 +165,18 @@ export default function AddClientForm({ onSuccess, onClose }) {
               </label>
             )
           })}
+          {/* The plan with no ads, on a line of its own under the three ad packages. */}
+          <label
+            className={`cursor-pointer rounded-lg border px-3 py-2.5 text-sm transition sm:col-span-3 ${tier === FOUNDATION.key ? 'border-blue-500 bg-blue-50 ring-2 ring-blue-200' : 'border-slate-300 hover:border-slate-400'}`}
+            title={FOUNDATION.includes.join(' · ')}
+            data-tier-option={FOUNDATION.key}
+          >
+            <input type="radio" name="tier" value={FOUNDATION.key} checked={tier === FOUNDATION.key} onChange={() => setTier(FOUNDATION.key)} className="sr-only" required />
+            <span className="font-semibold text-slate-900">{FOUNDATION.short}</span>
+            <span className="ml-2 text-xs text-slate-600">
+              ${FOUNDATION.price}/mo · no ads: website, SEO, Google profile, reviews, customer list
+            </span>
+          </label>
         </div>
         <p className="text-xs text-slate-500 mt-1">
           Sets their monthly fee and the steps on their plan. The channel is told the moment they are added, and {ONBOARDING_OWNER}'s onboarding tasks are made for them: landing page with the Meta pixel (Google Ads tracking too from $2,500), GHL account and user, A2P, letting them know how to access their account.

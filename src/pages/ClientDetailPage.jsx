@@ -32,6 +32,7 @@ import SetupMessageModal from '../components/SetupMessageModal'
 import OnboardingLinkPanel from '../components/OnboardingLinkPanel'
 import ScriptStudioCard from '../components/ScriptStudioCard'
 import ClientJumpBar from '../components/ClientJumpBar'
+import ScorecardPanel from '../components/ScorecardPanel'
 import { fetchNextStepsFor } from '../lib/nextStepsData'
 import { markStepDone, undoStepDone, whoAmI } from '../lib/completeStep'
 import { Button, Card } from '../components/ui'
@@ -89,6 +90,12 @@ export default function ClientDetailPage() {
     ...(admin ? [{ id: 'payments', label: 'Payments' }] : []),
   ], [admin])
   const [client, setClient] = useState(null)
+  // A client on The Foundation has a scorecard card above the KPIs, and a
+  // pill for it. Nobody else has either.
+  const pageSections = useMemo(
+    () => (client?.foundation ? jumpSections.flatMap((s) => (s.id === 'kpis' ? [{ id: 'scorecard', label: 'Scorecard' }, s] : [s])) : jumpSections),
+    [client?.foundation, jumpSections]
+  )
   // This client's rows from the Tasks tab, as the task panel last loaded
   // them, for the open-task count up top. tasksKey remounts the panel when
   // the chat adds tasks behind its back.
@@ -510,7 +517,7 @@ export default function ClientDetailPage() {
         {/* THE JUMP BAR: one pill per section, pinned under the header, so
             Files or Payments is a click and not a scroll past everything
             above it. Every section below carries the id it names. */}
-        <ClientJumpBar sections={jumpSections} />
+        <ClientJumpBar sections={pageSections} />
 
         {client.paused_at && !client.archived && (
           <div className="mb-3 flex flex-col gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 sm:flex-row sm:items-center">
@@ -637,6 +644,9 @@ export default function ClientDetailPage() {
         <div id="tasks" className="scroll-mt-28 md:scroll-mt-32">
           <ClientTasksPanel key={tasksKey} client={client} onAsk={handleAskAboutTask} onChange={setTasks} />
         </div>
+
+        {/* THE SCORECARD: only for a client on The Foundation (no ads); nothing for anyone else. */}
+        <ScorecardPanel client={client} />
 
         {/* WEEKLY KPIs */}
         <Card id="kpis" padding="none" className="mb-6 p-4 md:mb-8 md:p-6 scroll-mt-28 md:scroll-mt-32">

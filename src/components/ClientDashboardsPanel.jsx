@@ -5,6 +5,8 @@ import { dashboardLink, money, newToken, revenueLogSummary } from '../lib/client
 import { cleanPublicUrl, getPublicAppUrl, publicLink } from '../lib/publicSite'
 import { portalPath } from '../lib/clientPortal'
 import { contentMessage } from '../lib/clientContent'
+import { onFoundation } from '../lib/clientTiers'
+import { scorecardStatus } from '../lib/scorecard'
 import { loadPublicAppUrl, savePublicAppUrl } from '../lib/publicSiteStore'
 import { supabase } from '../lib/supabaseClient'
 
@@ -144,6 +146,8 @@ export default function ClientDashboardsPanel() {
   // What each client has logged for the business as a whole, by client id:
   // the growth we are after. Empty until it loads.
   const [business, setBusiness] = useState(null)
+  // Scorecard months by client, for the clients on The Foundation. null until read.
+  const [scores, setScores] = useState(null)
   // Bumped when the link address changes, so the cards re-read their links.
   const [, setLinkBase] = useState('')
   // The owner's name from the onboarding form, by client id, for the
@@ -153,7 +157,7 @@ export default function ClientDashboardsPanel() {
   useEffect(() => {
     supabase
       .from('clients')
-      .select('id, name, archived, is_internal, paused_at, dashboard_token, meta_ad_account_id, google_ads_customer_id')
+      .select('id, name, archived, is_internal, paused_at, dashboard_token, meta_ad_account_id, google_ads_customer_id, foundation')
       .eq('archived', false)
       .eq('is_internal', false)
       .order('name')
@@ -180,6 +184,15 @@ export default function ClientDashboardsPanel() {
         const by = {}
         for (const r of data || []) (by[r.client_id] ||= []).push(r)
         setBusiness(by)
+      })
+    // The scorecard months, for the clients on The Foundation.
+    supabase
+      .from('client_scorecard')
+      .select('client_id, month, numbers, note')
+      .then(({ data }) => {
+        const by = {}
+        for (const r of data || []) (by[r.client_id] ||= []).push(r)
+        setScores(by)
       })
     supabase
       .from('onboarding_intake')
@@ -271,8 +284,19 @@ export default function ClientDashboardsPanel() {
                     Google
                   </span>
                 )}
-                {!c.meta_ad_account_id && !c.google_ads_customer_id && <span className="text-slate-500">No ad account linked yet</span>}
+                {!c.meta_ad_account_id && !c.google_ads_customer_id && <span className="text-slate-500">{onFoundation(c) ? 'The Foundation: no ads' : 'No ad account linked yet'}</span>}
               </div>
+              {onFoundation(c) &&
+                scores &&
+                (() => {
+                  const s = scorecardStatus(scores[c.id])
+                  return (
+                    <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-300" data-scorecard-logged>
+                      <span>Scorecard: {s.months > 0 ? `${s.months} ${s.months === 1 ? 'month' : 'months'} logged` : 'nothing logged yet'}</span>
+                      {s.lastMonthLogged ? <Pill tone="success">{s.lastMonthLabel} in</Pill> : <Pill tone="warning">{s.lastMonthLabel} not logged</Pill>}
+                    </div>
+                  )
+                })()}
               {revenue &&
                 (() => {
                   const r = revenueLogSummary(revenue[c.id])

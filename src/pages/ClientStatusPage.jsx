@@ -4,7 +4,7 @@ import Layout from '../components/Layout'
 import Modal from '../components/Modal'
 import { cacheBust, cached, keys } from '../lib/pageCache'
 import { fetchClientStatus, setClientTier } from '../lib/clientStatusData'
-import { TIERS, TIER_BY_NUMBER, tierPrice } from '../lib/clientTiers'
+import { FOUNDATION, TIERS, TIER_BY_NUMBER, onFoundation, tierPrice } from '../lib/clientTiers'
 import { STATE_WORDS, liveChannels, tierColumns } from '../lib/tierBoard'
 
 /**
@@ -43,7 +43,8 @@ function NameButton({ row, onOpen }) {
 }
 
 function Details({ row, onTier, saving }) {
-  const plan = TIER_BY_NUMBER[row.tier] || null
+  const foundation = onFoundation(row.client)
+  const plan = foundation ? FOUNDATION : TIER_BY_NUMBER[row.tier] || null
   const channels = liveChannels(row)
   return (
     <div className="space-y-5" data-client-details>
@@ -52,7 +53,7 @@ function Details({ row, onTier, saving }) {
         {plan ? (
           <>
             <p className="mt-1 text-base font-semibold text-slate-900">
-              {plan.name} <span className="font-normal text-slate-500">· {tierPrice(plan.tier)}</span>
+              {plan.name} <span className="font-normal text-slate-500">· {foundation ? `$${FOUNDATION.price}/mo, no ads` : tierPrice(plan.tier)}</span>
             </p>
             <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-700" data-plan-includes>
               {plan.includes.map((line) => (
@@ -86,9 +87,9 @@ function Details({ row, onTier, saving }) {
         <label className="flex items-center gap-2 text-xs text-slate-600">
           Change plan
           <select
-            value={row.tier || 0}
+            value={foundation ? 'foundation' : row.tier || 0}
             disabled={saving}
-            onChange={(e) => onTier(row.client, Number(e.target.value))}
+            onChange={(e) => onTier(row.client, e.target.value === 'foundation' ? 'foundation' : Number(e.target.value))}
             className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900"
             data-tier-select
           >
@@ -98,6 +99,7 @@ function Details({ row, onTier, saving }) {
                 {t.short}
               </option>
             ))}
+            <option value="foundation">{FOUNDATION.short} (no ads)</option>
           </select>
         </label>
         <Link to={`/client/${row.client.id}`} className="rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white transition hover:bg-slate-800">
@@ -125,6 +127,10 @@ export default function ClientStatusPage() {
   }, [])
 
   const columns = useMemo(() => tierColumns(rows || []), [rows])
+  // The Foundation has no tier number, so its clients arrive with the ones
+  // nobody has picked a plan for. They get a strip of their own.
+  const onPlan = columns[0].filter((r) => onFoundation(r.client))
+  const unset = columns[0].filter((r) => !onFoundation(r.client))
   const open = (rows || []).find((r) => r.client.id === openId) || null
 
   const changeTier = async (client, tier) => {
@@ -173,10 +179,23 @@ export default function ClientStatusPage() {
             ))}
           </div>
 
-          {columns[0].length > 0 && (
+          {onPlan.length > 0 && (
+            <section className="mt-3 flex flex-wrap items-center gap-x-1 gap-y-1 rounded-xl border border-slate-200 bg-white px-3 py-2" data-tier="foundation">
+              <span className="px-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                {FOUNDATION.short} · ${FOUNDATION.price}/mo · no ads
+              </span>
+              {onPlan.map((r) => (
+                <div key={r.client.id} className="w-auto">
+                  <NameButton row={r} onOpen={setOpenId} />
+                </div>
+              ))}
+            </section>
+          )}
+
+          {unset.length > 0 && (
             <section className="mt-3 flex flex-wrap items-center gap-x-1 gap-y-1 rounded-xl border border-dashed border-slate-300 bg-white px-3 py-2" data-tier="0">
               <span className="px-1 text-xs font-semibold uppercase tracking-wide text-slate-500">No plan set</span>
-              {columns[0].map((r) => (
+              {unset.map((r) => (
                 <div key={r.client.id} className="w-auto">
                   <NameButton row={r} onOpen={setOpenId} />
                 </div>

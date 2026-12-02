@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import ChannelDailyChart from '../components/reports/ChannelDailyChart'
+import Scorecard from '../components/reports/Scorecard'
 import PortalTabs from '../components/PortalTabs'
 import PortalSidebar from '../components/PortalSidebar'
 import { ChannelDot, Delta, Eyebrow, MixBar, Panel, Pill, SectionTitle, Segmented, Sparkline } from '../components/reports/kit'
@@ -22,6 +23,12 @@ import { supabase } from '../lib/supabaseClient'
  * it matters. No login and no agency chrome. The one thing the page can
  * change, the revenue tracker, has a tab of its own (ClientRevenuePage);
  * a card near the foot of this page points there.
+ *
+ * A client on The Foundation (the plan with no ads) has no ad numbers, so
+ * this tab is their monthly scorecard: what the website, the Google
+ * profile, the reviews and the emails did (Scorecard, src/lib/scorecard.js).
+ * The ad sections stay away unless there are ad numbers to show. Nobody
+ * else gets a scorecard.
  */
 
 const AGENCY = 'The Working Class Marketing'
@@ -253,6 +260,11 @@ export default function ClientDashboardPage() {
   const clipsRead = portalRead('videos', token)
   const { data: clips } = useCachedRead(data ? clipsRead.key : null, clipsRead.loader)
   const videos = useMemo(() => new Map(mergeClientVideos(clips?.videos).map((v) => [v.adId, v])), [clips])
+  // Whether this client is on The Foundation, and their scorecard months
+  // when they are (client_scorecard_load). The page waits for it, so a
+  // Foundation client never sees the ad layout go by first.
+  const scoreRead = portalRead('scorecard', token)
+  const { data: score } = useCachedRead(scoreRead.key, scoreRead.loader)
   const [lightbox, setLightbox] = useState(null)
   // Meta's rendered preview, asked for when a video's own file is not
   // readable: { adId, frame | null, loading }.
@@ -296,12 +308,14 @@ export default function ClientDashboardPage() {
     const was = document.body.style.background
     const title = document.title
     document.body.style.background = '#f8f7f5'
-    document.title = data?.client?.name ? `Live KPI Dashboard for ${data.client.name}` : 'Live KPI Dashboard'
+    const scoreOnly = Boolean(score?.on) && !(data?.days || []).length && !(data?.lsa || []).length
+    const what = scoreOnly ? 'Scorecard' : 'Live KPI Dashboard'
+    document.title = data?.client?.name ? `${what} for ${data.client.name}` : what
     return () => {
       document.body.style.background = was
       document.title = title
     }
-  }, [data])
+  }, [data, score])
 
   const win = useMemo(() => windowFor(days), [days])
   const rows = useMemo(() => data?.days || [], [data])
@@ -316,7 +330,8 @@ export default function ClientDashboardPage() {
   // logged, for the one-line summary. The tracker itself is on the Revenue Tracking tab.
   const revenue = useMemo(() => revenueTotals(revenueMonths(data?.months)), [data])
 
-  if (data === undefined) return <div data-portal-page className="min-h-screen bg-[#070b14] p-6 text-sm text-slate-400">Loading your dashboard…</div>
+  // Both reads, so a client on The Foundation never sees the ad layout go by first.
+  if (data === undefined || (data !== null && score === undefined)) return <div data-portal-page className="min-h-screen bg-[#070b14] p-6 text-sm text-slate-400">Loading your dashboard…</div>
   if (data === null)
     return (
       <div data-portal-page className="min-h-screen bg-[#070b14] p-6">
@@ -334,6 +349,10 @@ export default function ClientDashboardPage() {
   const allBefore = { spend: before.spend + lsaBefore.spend, leads: before.leads + lsaBefore.leads }
   allBefore.cpl = allBefore.leads > 0 ? allBefore.spend / allBefore.leads : 0
   const hasData = rows.length > 0 || (data.lsa || []).length > 0
+  // On The Foundation the page is the scorecard. The ad sections stay away
+  // unless there are ad numbers to show (a client who ran ads with us before).
+  const onFoundation = Boolean(score?.on)
+  const adsOff = onFoundation && !hasData
 
   const tiles = [
     { key: 'spend', value: money(all.spend), delta: pctChange(all.spend, allBefore.spend), neutral: true },
@@ -384,29 +403,42 @@ export default function ClientDashboardPage() {
             <div className="flex items-center gap-2.5">
               {/* The pill says it plainly: these numbers are live, not a sent
                   report. The dot pulses so it reads as live at a glance. */}
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-400/10 px-2.5 py-1 text-[11px] font-bold uppercase tracking-[0.14em] text-emerald-300 ring-1 ring-inset ring-emerald-400/30" data-live-badge>
-                <span className="relative flex h-2 w-2" aria-hidden="true">
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-70" />
-                  <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
+              {!adsOff && (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-400/10 px-2.5 py-1 text-[11px] font-bold uppercase tracking-[0.14em] text-emerald-300 ring-1 ring-inset ring-emerald-400/30" data-live-badge>
+                  <span className="relative flex h-2 w-2" aria-hidden="true">
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-70" />
+                    <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
+                  </span>
+                  Live
                 </span>
-                Live
-              </span>
-              <Eyebrow>KPI dashboard</Eyebrow>
+              )}
+              <Eyebrow>{adsOff ? 'Monthly scorecard' : 'KPI dashboard'}</Eyebrow>
             </div>
             <h1 className="mt-1 text-3xl font-semibold tracking-tight text-white md:text-4xl">{data.client?.name}</h1>
-            <p className="mt-1 max-w-2xl text-sm text-slate-400">
-              Live numbers from your ad accounts, refreshed every morning{data.last_day ? ` (data through ${rangeLabel(data.last_day, data.last_day).split(' to ')[0]})` : ''}. Showing{' '}
-              {rangeLabel(win.from, win.to)}, compared with the {days} days before.
-            </p>
+            {adsOff ? (
+              <p className="mt-1 max-w-2xl text-sm text-slate-400" data-scorecard-intro>
+                What your website, your Google profile, your reviews and your emails did, month by month. We update it after each month ends.
+              </p>
+            ) : (
+              <p className="mt-1 max-w-2xl text-sm text-slate-400">
+                Live numbers from your ad accounts, refreshed every morning{data.last_day ? ` (data through ${rangeLabel(data.last_day, data.last_day).split(' to ')[0]})` : ''}. Showing{' '}
+                {rangeLabel(win.from, win.to)}, compared with the {days} days before.
+              </p>
+            )}
           </div>
-          <Segmented options={RANGES} value={days} onChange={setDays} />
+          {!adsOff && <Segmented options={RANGES} value={days} onChange={setDays} />}
         </header>
 
-        {!hasData && (
+        {!hasData && !adsOff && (
           <Panel className="mt-6 p-5 text-sm text-slate-300">No ad data yet. Numbers appear here the morning after the first ad runs.</Panel>
         )}
 
         <div className="mt-6 space-y-6">
+          {/* THE SCORECARD, for a client on The Foundation and nobody else. */}
+          {onFoundation && <Scorecard months={score.months} />}
+
+          {!adsOff && (
+            <>
           {/* THE HEADLINE: leads, what they cost, how it splits, and the
               daily spend per channel. */}
           <div className="grid gap-4 lg:grid-cols-3 xl:grid-cols-4">
@@ -572,6 +604,8 @@ export default function ClientDashboardPage() {
               </>
             )}
           </section>
+            </>
+          )}
 
           {/* REVENUE FROM THE LEADS has a tab of its own now (ClientRevenuePage,
               2026-11-30). This is the way to it, with what is logged so far. */}
@@ -579,9 +613,11 @@ export default function ClientDashboardPage() {
             {/* Panel wraps its children, so the row is laid out in here. */}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0">
-                <p className="text-base font-semibold text-white">What did your leads turn into?</p>
+                <p className="text-base font-semibold text-white">{adsOff ? 'Is the business growing?' : 'What did your leads turn into?'}</p>
                 <p className="mt-1 text-sm leading-relaxed text-slate-400">
-                  {revenue.months > 0
+                  {adsOff
+                    ? 'Log what the business brought in each month on the Revenue Tracking tab, and see your growth month by month.'
+                    : revenue.months > 0
                     ? `${money(revenue.revenue)} logged over ${revenue.months} ${plural(revenue.months, 'month', 'months')}. Add this month on the Revenue Tracking tab.`
                     : 'Log what each month’s jobs were worth on the Revenue Tracking tab, and see what every ad dollar brought back.'}
                 </p>
@@ -593,6 +629,7 @@ export default function ClientDashboardPage() {
           </Panel>
 
           {/* WHAT EACH NUMBER MEANS. */}
+          {!adsOff && (
           <section data-glossary>
             <SectionTitle title="What each number means" sub="Click a term to open it" />
             <Panel>
@@ -619,9 +656,12 @@ export default function ClientDashboardPage() {
               })}
             </Panel>
           </section>
+          )}
 
           <footer className="px-1 pb-6 text-xs leading-relaxed text-slate-500">
-            These numbers come straight from your ad accounts and refresh every morning. Questions? Reply to your Monday email and a real person answers.
+            {adsOff
+              ? 'We read these numbers off your website, your Google profile and your email reports after each month ends. Questions? Call or text us and a real person answers.'
+              : 'These numbers come straight from your ad accounts and refresh every morning. Questions? Reply to your Monday email and a real person answers.'}
             <div className="mt-1 text-slate-600">{AGENCY}</div>
           </footer>
         </div>

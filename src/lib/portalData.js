@@ -22,6 +22,9 @@ const READS = {
   dashboard: (token) => rpc('client_dashboard_load', token),
   // Whole-business revenue and the starting figure. Revenue Tracking.
   business: (token) => rpc('client_business_revenue_load', token),
+  // Whether the client is on The Foundation, and their monthly scorecard
+  // when they are. Live KPIs waits for it before it draws.
+  scorecard: (token) => rpc('client_scorecard_load', token),
   // Published videos and images. Content, and the download links on Live KPIs.
   videos: (token) => loadClientVideos(token),
   // The plan, the payments, the Stripe links. Billing.
@@ -50,7 +53,7 @@ export function metaLinksRead(token, adIds) {
 // Read ahead from any tab so the others open at once. Not the pictures:
 // those call Meta, and are only worth asking for when the page that shows
 // them is opened.
-export const READ_AHEAD = ['dashboard', 'business', 'videos', 'billing']
+export const READ_AHEAD = ['dashboard', 'scorecard', 'business', 'videos', 'billing']
 
 /**
  * Called by the tab bar a moment after a tab has drawn itself: reads what

@@ -19,7 +19,7 @@ import {
   Th,
   Td,
 } from '../components/ui'
-import { TIER_BY_NUMBER, tierBadgeLabel, tierOf } from '../lib/clientTiers'
+import { FOUNDATION, TIER_BY_NUMBER, onFoundation, tierBadgeLabel, tierOf } from '../lib/clientTiers'
 import { channelOf, channelStatus, missingChannel } from '../lib/channelStatus'
 import { FORM_TONE, formStatus } from '../lib/formStatus'
 import { pageTitle, purposeMeta } from '../lib/landingPages'
@@ -137,6 +137,14 @@ function MonthlySubBadge({ subscribed }) {
 
 /** The package, from the column or read from the fee; no mark either way. */
 function TierBadge({ client }) {
+  if (onFoundation(client))
+    return (
+      <span title={`${FOUNDATION.name}: no ads`} data-foundation-badge>
+        <Badge tone="info" className="whitespace-nowrap">
+          {FOUNDATION.short} ${FOUNDATION.price} plan
+        </Badge>
+      </span>
+    )
   const { tier } = tierOf(client)
   if (!tier) return null
   return (

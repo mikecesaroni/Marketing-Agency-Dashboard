@@ -12,8 +12,14 @@ export async function fetchClientStatus() {
   return statusFromRows(raw)
 }
 
-/** Sets a client's package. null clears it (back to the guess from the fee). */
+/**
+ * Sets a client's package. null clears it (back to the guess from the fee).
+ * 'foundation' puts them on The Foundation, the plan with no ads, which is
+ * a column of its own (clientTiers.js): a client is on a tier or on The
+ * Foundation, never both, so each write clears the other.
+ */
 export async function setClientTier(clientId, tier) {
-  const { error } = await supabase.from('clients').update({ tier: tier || null }).eq('id', clientId)
+  const change = tier === 'foundation' ? { tier: null, foundation: true } : { tier: tier || null, foundation: false }
+  const { error } = await supabase.from('clients').update(change).eq('id', clientId)
   if (error) throw error
 }

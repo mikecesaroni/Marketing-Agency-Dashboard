@@ -97,15 +97,15 @@ check('the cache itself touches no network', /supabase|\bfetch\(/.test(code(cach
 check('every read is token-gated and read-only: no table access', /\.from\('/.test(code(data)), false)
 
 // ------------------------------------------------------------ the pieces
-check('the reads the tabs open on, by name', ['dashboard', 'business', 'videos', 'billing', 'creatives'].map((n) => new RegExp(`\\b${n}: `).test(data)), [true, true, true, true, true])
-check('the other tabs are read ahead, but not Meta\'s pictures', data.match(/export const READ_AHEAD = (\[[^\]]+\])/)?.[1], "['dashboard', 'business', 'videos', 'billing']")
+check('the reads the tabs open on, by name', ['dashboard', 'scorecard', 'business', 'videos', 'billing', 'creatives'].map((n) => new RegExp(`\\b${n}: `).test(data)), [true, true, true, true, true, true])
+check('the other tabs are read ahead, but not Meta\'s pictures', data.match(/export const READ_AHEAD = (\[[^\]]+\])/)?.[1], "['dashboard', 'scorecard', 'business', 'videos', 'billing']")
 check('video scripts is read ahead too, from any other tab', /if \(active !== 'scripts'\) prefetchStudio\(token\)/.test(data), true)
 check('Meta\'s signed links are kept ten minutes, no longer', /SIGNED_LINK_AGE = 10 \* 60 \* 1000/.test(data), true)
 const tabs = read('src/components/PortalTabs.jsx')
 check('the tab bar reads ahead a moment after it draws', [tabs.includes('prefetchPortal(token, active)'), /setTimeout\(\(\) => prefetchPortal\(token, active\), 300\)/.test(tabs), /clearTimeout\(id\)/.test(tabs)], [true, true, true])
 const page = (f) => read(`src/pages/${f}`)
 check('every tab opens through the cache', [
-  page('ClientDashboardPage.jsx').includes("portalRead('dashboard', token)"),
+  page('ClientDashboardPage.jsx').includes("portalRead('dashboard', token)") && page('ClientDashboardPage.jsx').includes("portalRead('scorecard', token)"),
   page('ClientRevenuePage.jsx').includes("portalRead('dashboard', token)") && page('ClientRevenuePage.jsx').includes("portalRead('business', token)"),
   page('ClientVideosPage.jsx').includes("portalRead('videos', token)"),
   page('ClientBillingPage.jsx').includes("portalRead('billing', token)"),

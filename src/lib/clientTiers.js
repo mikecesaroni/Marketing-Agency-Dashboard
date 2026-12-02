@@ -51,6 +51,27 @@ export const TIERS = [
 
 export const TIER_BY_NUMBER = Object.fromEntries(TIERS.map((t) => [t.tier, t]))
 
+/**
+ * The Foundation: the plan with no ads (2026-12-02). Not one of the three
+ * packages above and not a tier number: every tier means ads, and this one
+ * has none. A client on it carries clients.foundation
+ * (supabase/client-scorecard.sql), and everything that reads a tier sees
+ * them as having none. Their link opens on a monthly scorecard in place of
+ * ad numbers (src/lib/scorecard.js).
+ */
+export const FOUNDATION = {
+  key: 'foundation',
+  name: 'The Foundation',
+  short: 'The Foundation',
+  price: 600,
+  setup: 0,
+  line: 'Get the basics built before they spend on ads.',
+  includes: ['Website rebuilt', 'Local SEO', 'Google Business Profile', 'Review replies', 'Customer list in GoHighLevel, with email campaigns', 'Local Services Ads setup kit'],
+}
+
+/** Whether a client is on The Foundation. Set by hand, never read from the fee. */
+export const onFoundation = (client) => client?.foundation === true
+
 /** The tier a monthly fee says, or 0 when the fee matches none of the packages. */
 export function tierFromFee(fee) {
   const n = Number(fee)
@@ -66,6 +87,8 @@ export function tierFromFee(fee) {
  * any more); else tier 0, unknown.
  */
 export function tierOf(client) {
+  // No ads, so no tier, whatever they pay.
+  if (onFoundation(client)) return { tier: 0, guessed: false }
   const set = Number(client?.tier)
   if (TIER_BY_NUMBER[set]) return { tier: set, guessed: false }
   const guess = tierFromFee(client?.monthly_fee)

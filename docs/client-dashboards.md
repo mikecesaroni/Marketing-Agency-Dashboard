@@ -45,6 +45,14 @@ owner needs, with no login and no agency chrome.
 The copy lives in `src/lib/clientDashboard.js` (`METRIC_GUIDE`) and is
 fixed text: short sentences, everyday words, no hype, no em dashes.
 
+## A client with no ads (2026-12-02)
+
+A client on The Foundation, the $600 plan with no ads, has no ad numbers.
+This tab shows them a monthly scorecard in their place: what their website,
+their Google profile, their reviews and their emails did. Only they get one.
+The plan, the scorecard and how the team logs it are in
+[client-scorecard.md](client-scorecard.md).
+
 ## Where the link lives
 
 - Reports page, "Client dashboards": one card per client with Open, Copy
