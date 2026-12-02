@@ -20,7 +20,12 @@ export const MONTHLY_3500_KEY = 'stripe_monthly_3500_link'
 // another fee is never sent a wrong charge (they get a custom link instead).
 export const SETUP_AMOUNT_KEY = 'stripe_setup_link_amount'
 
-export const EMPTY_LINKS = { setup: '', setupAmount: '', monthly: '', monthly1500: '', monthly2500: '', monthly3500: '' }
+// A second setup fee link, for the deals that start at $500 ("make a new
+// $500 setup fee link and have it be an option when adding a new client",
+// 2026-12-02). What it charges is in its name, so it has no amount beside it.
+export const SETUP_500_KEY = 'stripe_setup_500_link'
+
+export const EMPTY_LINKS = { setup: '', setupAmount: '', setup500: '', monthly: '', monthly1500: '', monthly2500: '', monthly3500: '' }
 
 export async function fetchStripeLinks() {
   const { data } = await supabase.from('app_settings').select('key, value')
@@ -28,6 +33,7 @@ export async function fetchStripeLinks() {
   return {
     setup: map[SETUP_KEY] || '',
     setupAmount: map[SETUP_AMOUNT_KEY] || '',
+    setup500: map[SETUP_500_KEY] || '',
     monthly: map[MONTHLY_KEY] || '',
     monthly1500: map[MONTHLY_1500_KEY] || '',
     monthly2500: map[MONTHLY_2500_KEY] || '',
@@ -35,11 +41,12 @@ export async function fetchStripeLinks() {
   }
 }
 
-export async function saveStripeLinks({ setup, setupAmount, monthly, monthly1500, monthly2500, monthly3500 }) {
+export async function saveStripeLinks({ setup, setupAmount, setup500, monthly, monthly1500, monthly2500, monthly3500 }) {
   const stamp = new Date().toISOString()
   const rows = [
     { key: SETUP_KEY, value: setup || '', updated_at: stamp },
     { key: SETUP_AMOUNT_KEY, value: String(setupAmount || '').replace(/[^0-9.]/g, ''), updated_at: stamp },
+    { key: SETUP_500_KEY, value: setup500 || '', updated_at: stamp },
     { key: MONTHLY_KEY, value: monthly || '', updated_at: stamp },
     { key: MONTHLY_1500_KEY, value: monthly1500 || '', updated_at: stamp },
     { key: MONTHLY_2500_KEY, value: monthly2500 || '', updated_at: stamp },
@@ -55,6 +62,7 @@ export function linksAsSettings(links) {
   return {
     [SETUP_KEY]: l.setup || '',
     [SETUP_AMOUNT_KEY]: l.setupAmount || '',
+    [SETUP_500_KEY]: l.setup500 || '',
     [MONTHLY_KEY]: l.monthly || '',
     [MONTHLY_1500_KEY]: l.monthly1500 || '',
     [MONTHLY_2500_KEY]: l.monthly2500 || '',

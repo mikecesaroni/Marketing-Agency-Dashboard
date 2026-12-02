@@ -29,6 +29,11 @@ on conflict (key) do nothing;
 -- 3. Everything the Billing tab shows, in one call: the client's plan, their
 --    payments (the CRM's ledger, which the webhook keeps), their contact
 --    email (prefilled on the Stripe checkout) and the Stripe links.
+--    A client on The Foundation (the plan with no ads) is named for it on
+--    the page; the column is made in client-scorecard.sql, and here too so
+--    this file runs on its own.
+alter table public.clients add column if not exists foundation boolean not null default false;
+
 create or replace function client_billing_load(p_token text)
 returns jsonb
 language sql
@@ -37,7 +42,7 @@ security definer
 set search_path = public
 as $$
   with c as (
-    select id, name, setup_fee, monthly_fee, tier, paused_at, archived, pay_setup_link, pay_monthly_link
+    select id, name, setup_fee, monthly_fee, tier, foundation, paused_at, archived, pay_setup_link, pay_monthly_link
     from clients
     where dashboard_token = p_token and length(p_token) >= 20 and archived = false
     limit 1
@@ -50,11 +55,11 @@ as $$
   s as (
     select key, value
     from app_settings
-    where key in ('stripe_setup_link', 'stripe_setup_link_amount', 'stripe_monthly_link', 'stripe_monthly_1500_link', 'stripe_monthly_2500_link', 'stripe_monthly_3500_link')
+    where key in ('stripe_setup_link', 'stripe_setup_link_amount', 'stripe_setup_500_link', 'stripe_monthly_link', 'stripe_monthly_1500_link', 'stripe_monthly_2500_link', 'stripe_monthly_3500_link')
   )
   select case when (select id from c) is null then null else jsonb_build_object(
     'client', (select jsonb_build_object(
-      'id', id, 'name', name, 'setup_fee', setup_fee, 'monthly_fee', monthly_fee, 'tier', tier,
+      'id', id, 'name', name, 'setup_fee', setup_fee, 'monthly_fee', monthly_fee, 'tier', tier, 'foundation', foundation,
       'paused_at', paused_at, 'pay_setup_link', pay_setup_link, 'pay_monthly_link', pay_monthly_link
     ) from c),
     'email', (select contact_email from onboarding_intake where client_id = (select id from c) limit 1),

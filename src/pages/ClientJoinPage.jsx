@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { Panel } from '../components/reports/kit'
 import { signupPlan } from '../lib/clientSignup'
@@ -10,15 +10,50 @@ import { loadSignup } from '../lib/clientSignupStore'
  * (the setup fee when there is one, and the monthly plan), and then their
  * onboarding form, which opens once the money is in.
  *
- * Nothing here charges anyone. The buttons open Stripe's own checkout in a
- * new tab, stamped with this signup's id; the webhook books the payment and
- * makes the client, and this page finds out by asking again every few
- * seconds while it is open. It reads through client_signup_load and can
- * change nothing in the CRM. docs/client-signup.md.
+ * Nothing here charges anyone. The buttons open Stripe's own checkout,
+ * stamped with this signup's id; the webhook books the payment and makes
+ * the client, and this page finds out by asking again every few seconds
+ * while it is open. It reads through client_signup_load and can change
+ * nothing in the CRM. docs/client-signup.md.
+ *
+ * THEY STAY ON THIS PAGE ("can we make it so they stay on same page when
+ * they pay the fees and it does not open a new window to pay each fee then
+ * they have to come back to fill out the form", 2026-12-02). Stripe's
+ * checkout cannot be drawn inside another page, so it opens in a small
+ * window over this one. This page watches for the payment and runs that
+ * window: when the setup fee lands it sends the same window on to the
+ * monthly plan, when nothing is left to pay it closes it, and then it
+ * opens the onboarding form here by itself. Nobody has to find their way
+ * back. Where a browser will not open the small window (most phones), the
+ * button is the plain link it always was and opens a tab.
  */
 
 const AGENCY = 'The Working Class Marketing'
 const CHECK_EVERY_MS = 5000
+// While a checkout window is open the page asks more often, so the window
+// moves on within a breath of the payment landing.
+const CHECK_WHILE_PAYING_MS = 2000
+// How long "your payment is in" stays up before the form opens.
+const FORM_OPENS_AFTER_MS = 1600
+// Stripe can send people back to /join/back when a payment is done (each
+// Payment Link's "After payment" setting). That address closes the checkout
+// window, or on a phone goes back to the signup this browser had open,
+// which is remembered under this key.
+const RETURN_TOKEN = 'back'
+const REMEMBER_KEY = 'wc-join'
+
+/** The checkout, in a small window in the middle of this one. null when the browser refuses. */
+function openCheckout(href) {
+  try {
+    const w = 520
+    const h = 760
+    const left = Math.max(0, Math.round((window.screenX || 0) + ((window.outerWidth || w) - w) / 2))
+    const top = Math.max(0, Math.round((window.screenY || 0) + ((window.outerHeight || h) - h) / 2))
+    return window.open(href, 'wc-checkout', `popup=yes,width=${w},height=${h},left=${left},top=${top}`) || null
+  } catch {
+    return null
+  }
+}
 
 const money = (n) => `$${(Number(n) || 0).toLocaleString('en-US')}`
 
@@ -30,7 +65,7 @@ function Tick({ className = 'h-4 w-4' }) {
   )
 }
 
-/** The button that goes to Stripe (new tab) or to the form (this tab). */
+/** The button that goes to Stripe (its own small window; a new tab where that is refused) or to the form (this tab). */
 function GoButton({ href, children, newTab = false, ...rest }) {
   return (
     <a
@@ -76,6 +111,24 @@ function Step({ number, state, title, amount, children, ...rest }) {
   )
 }
 
+/** Shown in place of a pay button while its checkout window is open. */
+function Waiting({ children, onStop }) {
+  return (
+    <div className="flex flex-col gap-3 rounded-xl border border-white/10 bg-white/[0.04] p-4 sm:flex-row sm:items-center sm:justify-between" data-pay-waiting>
+      <p className="flex items-start gap-2.5 text-slate-200">
+        <span className="relative mt-1.5 flex h-2 w-2 flex-shrink-0" aria-hidden="true">
+          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-orange-400 opacity-70" />
+          <span className="relative inline-flex h-2 w-2 rounded-full bg-orange-400" />
+        </span>
+        <span>{children}</span>
+      </p>
+      <button type="button" onClick={onStop} className="min-h-[40px] flex-shrink-0 rounded-lg border border-white/15 px-3 text-sm font-semibold text-slate-200 hover:bg-white/10">
+        Close the window
+      </button>
+    </div>
+  )
+}
+
 function LinkComing() {
   return (
     <p className="text-slate-400" data-join-nolink>
@@ -84,11 +137,69 @@ function LinkComing() {
   )
 }
 
+/**
+ * Where Stripe sends people when a payment is done, if its links are set to
+ * (/join/back). In the checkout window it closes the window; the signup
+ * page behind it is already watching. Anywhere else it goes back to the
+ * signup this browser had open.
+ */
+function BackFromStripe() {
+  // In the checkout window, or a page of its own (a phone, where the checkout is a tab).
+  const [viaWindow] = useState(() => {
+    try {
+      return Boolean(window.opener && !window.opener.closed)
+    } catch {
+      return false
+    }
+  })
+  const [lost, setLost] = useState(false)
+  useEffect(() => {
+    let token = ''
+    try {
+      token = localStorage.getItem(REMEMBER_KEY) || ''
+    } catch {
+      token = ''
+    }
+    // In the checkout window the signup page behind it is in charge: it
+    // sends this window on to the next payment, or shuts it. It is given a
+    // few seconds to, then the window closes itself.
+    const id = setTimeout(
+      () => {
+        if (viaWindow) window.close()
+        if (/^[A-Za-z0-9_-]{20,}$/.test(token)) window.location.replace(`/join/${token}`)
+        else setLost(true)
+      },
+      viaWindow ? 8000 : 400
+    )
+    return () => clearTimeout(id)
+  }, [viaWindow])
+  return (
+    <div className="min-h-screen bg-[#070b14] p-6" data-join-back>
+      <div className="mx-auto max-w-md rounded-2xl border border-white/10 bg-[#0f1626] p-6 text-sm leading-relaxed text-slate-300">
+        <p className="text-base font-semibold text-white">Payment received. Thank you.</p>
+        <p className="mt-1">{lost ? 'Open the link we sent you to finish signing up. You can close this page.' : viaWindow ? 'One moment…' : 'Taking you back to your signup…'}</p>
+      </div>
+    </div>
+  )
+}
+
 export default function ClientJoinPage() {
   const { token } = useParams()
+  return token === RETURN_TOKEN ? <BackFromStripe /> : <Signup token={token} />
+}
+
+function Signup({ token }) {
   const [data, setData] = useState(undefined)
   const [error, setError] = useState('')
   const [checking, setChecking] = useState(false)
+  // The checkout window this page opened, and which payment it is on
+  // ('setup' or 'monthly'); '' when none is open.
+  const payWindow = useRef(null)
+  const [paying, setPaying] = useState('')
+  // Whether this visit saw the signup unpaid: only then does the form open
+  // by itself when the money lands.
+  const sawUnpaid = useRef(false)
+  const [formOpening, setFormOpening] = useState(false)
 
   const load = useCallback(async () => {
     try {
@@ -110,15 +221,50 @@ export default function ClientJoinPage() {
   const plan = useMemo(() => (data ? signupPlan(data) : null), [data])
   const stage = plan?.stage || ''
 
-  // Stripe opens in another tab, so this one keeps asking until the payment
-  // shows: every few seconds while it is the tab in front, and at once when
-  // they come back to it. It stops when there is nothing left to wait for.
+  // So /join/back can find its way here on a phone, where the checkout is a tab.
+  useEffect(() => {
+    try {
+      if (data) localStorage.setItem(REMEMBER_KEY, token)
+    } catch {
+      /* no storage: the return page says to open the link again */
+    }
+  }, [data, token])
+
+  const closePay = useCallback(() => {
+    try {
+      payWindow.current?.close()
+    } catch {
+      /* already gone */
+    }
+    payWindow.current = null
+    setPaying('')
+  }, [])
+
+  // A pay button: the checkout in a small window over this page. When the
+  // browser refuses the window the click is left alone, and the link opens
+  // a tab the way it always did.
+  const payHere = (kind, href) => (e) => {
+    const w = openCheckout(href)
+    if (!w) return
+    e.preventDefault()
+    payWindow.current = w
+    setPaying(kind)
+  }
+
+  // This page keeps asking until the payment shows: every few seconds while
+  // it is in front, at once when they come back to it, and faster while a
+  // checkout window is open. It stops when there is nothing left to wait for.
   useEffect(() => {
     if (!stage || stage === 'done') return undefined
     const tick = () => {
-      if (document.visibilityState === 'visible') load()
+      // They shut the checkout window themselves: back to the buttons.
+      if (paying && payWindow.current?.closed) {
+        payWindow.current = null
+        setPaying('')
+      }
+      if (paying || document.visibilityState === 'visible') load()
     }
-    const timer = setInterval(tick, CHECK_EVERY_MS)
+    const timer = setInterval(tick, paying ? CHECK_WHILE_PAYING_MS : CHECK_EVERY_MS)
     document.addEventListener('visibilitychange', tick)
     window.addEventListener('focus', tick)
     return () => {
@@ -126,7 +272,41 @@ export default function ClientJoinPage() {
       document.removeEventListener('visibilitychange', tick)
       window.removeEventListener('focus', tick)
     }
-  }, [stage, load])
+  }, [stage, load, paying])
+
+  // The payment the open window was on has landed: send the same window on
+  // to the monthly plan when that is still owed, else close it.
+  const setupOwed = plan?.setup.status === 'due'
+  const monthlyOn = plan?.monthly.status === 'active'
+  const nextLink = plan?.monthly.link || ''
+  useEffect(() => {
+    if (!paying) return
+    if (paying === 'setup' && !setupOwed) {
+      const w = payWindow.current
+      if (!monthlyOn && nextLink && w && !w.closed) {
+        try {
+          w.location.href = nextLink
+          setPaying('monthly')
+          return
+        } catch {
+          /* the window will not be steered: close it, the button is on the page */
+        }
+      }
+      closePay()
+    } else if (paying === 'monthly' && monthlyOn) {
+      closePay()
+    }
+  }, [paying, setupOwed, monthlyOn, nextLink, closePay])
+
+  // Paid while this page was open: the form opens here by itself.
+  const formPath = plan?.form.status === 'open' ? plan.form.path : ''
+  useEffect(() => {
+    if (stage === 'pay') sawUnpaid.current = true
+    if (stage !== 'form' || !sawUnpaid.current || !formPath) return undefined
+    setFormOpening(true)
+    const id = setTimeout(() => window.location.assign(formPath), FORM_OPENS_AFTER_MS)
+    return () => clearTimeout(id)
+  }, [stage, formPath])
 
   // Dark to the edges on a phone, and the tab named for the business.
   useEffect(() => {
@@ -218,9 +398,13 @@ export default function ClientJoinPage() {
                 <>
                   <p>One payment that gets your account built, your creative made and your first ads live.</p>
                   {setup.link ? (
-                    <GoButton href={setup.link} newTab data-pay-button="setup">
-                      Pay the {money(setup.amount)} setup fee
-                    </GoButton>
+                    paying === 'setup' ? (
+                      <Waiting onStop={closePay}>Finish paying in the Stripe window. This page moves on by itself when it goes through.</Waiting>
+                    ) : (
+                      <GoButton href={setup.link} newTab onClick={payHere('setup', setup.link)} data-pay-button="setup">
+                        Pay the {money(setup.amount)} setup fee
+                      </GoButton>
+                    )
                   ) : (
                     <LinkComing />
                   )}
@@ -238,9 +422,13 @@ export default function ClientJoinPage() {
                   Stripe charges {money(monthly.amount)} a month to the card you enter, starting today, and sends you a receipt each month.
                 </p>
                 {monthly.link ? (
-                  <GoButton href={monthly.link} newTab data-pay-button="monthly">
-                    Start your {money(monthly.amount)} a month plan
-                  </GoButton>
+                  paying === 'monthly' ? (
+                    <Waiting onStop={closePay}>Finish in the Stripe window. This page moves on by itself when your plan has started.</Waiting>
+                  ) : (
+                    <GoButton href={monthly.link} newTab onClick={payHere('monthly', monthly.link)} data-pay-button="monthly">
+                      Start your {money(monthly.amount)} a month plan
+                    </GoButton>
+                  )
                 ) : (
                   <LinkComing />
                 )}
@@ -253,6 +441,11 @@ export default function ClientJoinPage() {
               <p>Your form is in. Thank you.</p>
             ) : form.status === 'open' ? (
               <>
+                {formOpening && (
+                  <p className="font-semibold text-emerald-300" data-form-opening>
+                    Your payment is in. Opening your form…
+                  </p>
+                )}
                 <p>A short form about your business, where you work and what you want more of. It takes about ten minutes and it is what your ads are built from.</p>
                 <GoButton href={form.path} data-form-button>
                   Fill out your onboarding form
@@ -272,7 +465,7 @@ export default function ClientJoinPage() {
         ) : (
           plan.stage === 'pay' && (
             <Panel className="mt-4 flex flex-col gap-3 p-4 text-sm text-slate-400 sm:flex-row sm:items-center sm:justify-between" data-join-refresh>
-              <span>Stripe opens in a new tab. Come back here when you have paid. It can take a minute to show.</span>
+              <span>Stripe opens in its own small window. When your payment goes through, this page moves on by itself. It can take a minute to show.</span>
               <button type="button" onClick={check} disabled={checking} className="min-h-[40px] flex-shrink-0 rounded-lg border border-white/15 bg-white/[0.04] px-3 text-sm font-semibold text-white hover:bg-white/10 disabled:opacity-50">
                 {checking ? 'Checking…' : 'Check again'}
               </button>

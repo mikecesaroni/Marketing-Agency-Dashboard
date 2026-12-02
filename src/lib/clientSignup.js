@@ -16,7 +16,7 @@
 // Plain JavaScript, so scripts/check-client-signup.mjs runs it in Node.
 
 import { TIER_BY_NUMBER } from './clientTiers.js'
-import { BILLING_LINK_KEYS, monthlyLinkFor, packageFor, payLink } from './clientBilling.js'
+import { BILLING_LINK_KEYS, SMALL_SETUP_FEE, monthlyLinkFor, packageFor, payLink, setupLinkFor, setupLinks } from './clientBilling.js'
 
 /** The one address of a signup link. */
 export const joinPath = (token) => `/join/${token}`
@@ -31,33 +31,59 @@ export function setupLinkAmount(links) {
 }
 
 /**
+ * The setup fees a new link can carry, in the order they are offered: the
+ * standard one, the $500 one ("make a new $500 setup fee link and have it
+ * be an option when adding a new client", 2026-12-02), and none. Each is
+ * { key, amount, ready }: ready is false when no Stripe link is saved for
+ * it, so the maker can show it greyed with the reason.
+ */
+export function setupChoices(links) {
+  const saved = setupLinks(links)
+  const standard = saved.find((l) => l.key === 'standard')
+  return [
+    { key: 'standard', amount: standard?.amount || 0, ready: Boolean(standard) },
+    { key: '500', amount: SMALL_SETUP_FEE, ready: saved.some((l) => l.key === '500') },
+    { key: 'none', amount: 0, ready: true },
+  ]
+}
+
+/**
  * What a signup link for this plan charges, and what stops one being made.
  *
- * The plan IS the monthly price. The setup fee is the amount the saved setup
- * link charges, or nothing when it is waived: a signup page can only send
- * people to links that exist, so it never promises an amount no link charges
- * (the Billing tab's rule). `links` is app_settings as key to value.
+ * The plan IS the monthly price. The setup fee is the one picked: the
+ * amount the standard link charges, $500, or nothing when it is waived. A
+ * signup page can only send people to links that exist, so it never
+ * promises an amount no link charges (the Billing tab's rule). `links` is
+ * app_settings as key to value. `setup` is 'standard', '500' or 'none';
+ * `withSetup` is the older yes or no, read when `setup` is not given.
  *
  * Returns { tier, monthly, setup, problems }; problems is empty when the
  * link can be made.
  */
-export function signupOffer({ tier, withSetup = true, links = {} } = {}) {
+export function signupOffer({ tier, withSetup = true, setup, links = {} } = {}) {
   const t = TIER_BY_NUMBER[Number(tier)]
   if (!t) return { tier: 0, monthly: 0, setup: 0, problems: ['Pick the plan they are signing up for.'] }
   const problems = []
   if (!monthlyLinkFor(t.price, links)) problems.push(`There is no Stripe subscription link saved for ${money(t.price)} a month. Add it on Payments, under Stripe, then make this link.`)
-  const setup = withSetup ? setupLinkAmount(links) : 0
-  if (withSetup && !setup) problems.push('There is no Stripe setup fee link saved (or what it charges is not filled in). Add it on Payments, under Stripe, or choose No setup fee.')
-  return { tier: t.tier, monthly: t.price, setup, problems }
+  const want = setup || (withSetup ? 'standard' : 'none')
+  const choice = setupChoices(links).find((c) => c.key === want) || { key: 'none', amount: 0, ready: true }
+  if (!choice.ready) {
+    problems.push(
+      choice.key === '500'
+        ? 'There is no $500 setup fee link saved. Add it on Payments, under Stripe, or pick another setup fee.'
+        : 'There is no Stripe setup fee link saved (or what it charges is not filled in). Add it on Payments, under Stripe, or choose No setup fee.'
+    )
+  }
+  return { tier: t.tier, monthly: t.price, setup: choice.ready ? choice.amount : 0, problems }
 }
 
 /** The row a new link is saved as, or the reason it cannot be. */
-export function signupRow({ businessName, email = '', tier, withSetup = true, links = {}, by = '' } = {}) {
+export function signupRow({ businessName, email = '', tier, withSetup = true, setup, links = {}, by = '' } = {}) {
   const name = text(businessName)
   if (!name) return { error: 'Type the business name, so the link and the new client carry it.' }
   const mail = text(email).toLowerCase()
   if (mail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) return { error: 'That email does not look right. Fix it or leave it empty.' }
-  const offer = signupOffer({ tier, withSetup, links })
+  const offer = signupOffer({ tier, withSetup, setup, links })
   if (offer.problems.length) return { error: offer.problems[0] }
   return { row: { business_name: name, contact_email: mail || null, tier: offer.tier, monthly_fee: offer.monthly, setup_fee: offer.setup, created_by: text(by) || null } }
 }
@@ -83,13 +109,12 @@ export function signupPlan(data) {
   const monthlyFee = Number(s.monthly_fee) || 0
 
   const setupPaid = setupFee <= 0 || Boolean(st.setup_paid)
-  const standard = setupLinkAmount(links)
-  const setupFits = standard > 0 && Math.abs(standard - setupFee) < 0.5
   const setup = {
     status: setupFee <= 0 ? 'none' : setupPaid ? 'paid' : 'due',
     amount: setupFee,
     paidOn: text(st.setup_paid_on),
-    link: setupFee > 0 && !setupPaid && setupFits ? payLink(links[BILLING_LINK_KEYS.setup], s.id, email) : '',
+    // The saved link that charges exactly this fee: the standard one or the $500 one.
+    link: setupFee > 0 && !setupPaid ? payLink(setupLinkFor(setupFee, links), s.id, email) : '',
   }
 
   const started = Boolean(st.monthly_started)

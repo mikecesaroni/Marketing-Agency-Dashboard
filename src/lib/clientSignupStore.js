@@ -33,8 +33,8 @@ export async function signupLinks() {
 }
 
 /** Makes a link. Throws with the reason when it cannot (no name, no Stripe link for the plan). */
-export async function createSignup({ businessName, email, tier, withSetup, links }) {
-  const { row, error: why } = signupRow({ businessName, email, tier, withSetup, links, by: readMe() })
+export async function createSignup({ businessName, email, tier, withSetup, setup, links }) {
+  const { row, error: why } = signupRow({ businessName, email, tier, withSetup, setup, links, by: readMe() })
   if (why) throw new Error(why)
   const { data, error } = await supabase.from('client_signups').insert(row).select().single()
   if (error) throw error

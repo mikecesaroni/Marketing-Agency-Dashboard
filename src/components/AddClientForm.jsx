@@ -4,6 +4,8 @@ import { FOUNDATION, TIERS, TIER_BY_NUMBER } from '../lib/clientTiers'
 import { announceClient } from '../lib/teamBriefClient'
 import { createOnboardingTasks, readMe } from '../lib/tasksData'
 import { ONBOARDING_OWNER } from '../lib/onboardingTasks'
+import { setupChoices } from '../lib/clientSignup'
+import { signupLinks } from '../lib/clientSignupStore'
 
 /**
  * A new client: the name, the package they signed for, and their Meta ad
@@ -20,6 +22,10 @@ export default function AddClientForm({ onSuccess, onClose }) {
   const [name, setName] = useState('')
   const [tier, setTier] = useState('')
   const [adAccountId, setAdAccountId] = useState('')
+  // The setup fee: '' is the plan's own; else 'standard', '500' or 'none'
+  // ("have it be an option when adding a new client", 2026-12-02).
+  const [setup, setSetup] = useState('')
+  const [links, setLinks] = useState({})
   const [accounts, setAccounts] = useState([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -40,7 +46,17 @@ export default function AddClientForm({ onSuccess, onClose }) {
       for (const c of clientsRes.data || []) takenBy[c.meta_ad_account_id] = c.name
       setAccounts((accountsRes.data || []).map((a) => ({ ...a, takenBy: takenBy[a.ad_account_id] })))
     })
+    // What the saved setup fee links charge, for the choices under the plan.
+    signupLinks()
+      .then(setLinks)
+      .catch(() => {})
   }, [])
+
+  // The setup fees on offer: the saved standard one (when there is one), $500 and none.
+  const fees = setupChoices(links).filter((c) => c.key !== 'standard' || c.ready)
+  const planSetup = tier === FOUNDATION.key ? FOUNDATION.setup : TIER_BY_NUMBER[Number(tier)]?.setup || 0
+  // What is lit: the one picked, else the plan's own fee.
+  const setupOn = setup || (fees.find((c) => c.key !== 'none' && c.amount === planSetup)?.key ?? 'none')
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -66,7 +82,7 @@ export default function AddClientForm({ onSuccess, onClose }) {
           // The package IS the price. Changeable on their page if the deal
           // differs; the pipeline and the brief read the tier, not the fee.
           monthly_fee: picked.price,
-          setup_fee: picked.setup,
+          setup_fee: setup ? fees.find((c) => c.key === setup)?.amount || 0 : picked.setup,
           meta_budget_per_day: 0,
           lsa_budget_per_day: 0,
           meta_ad_account_id: adAccountId || null,
@@ -104,6 +120,7 @@ export default function AddClientForm({ onSuccess, onClose }) {
 
       setName('')
       setTier('')
+      setSetup('')
       setAdAccountId('')
       onSuccess()
       if (notices.length) {
@@ -181,6 +198,26 @@ export default function AddClientForm({ onSuccess, onClose }) {
         <p className="text-xs text-slate-500 mt-1">
           Sets their monthly fee and the steps on their plan. The channel is told the moment they are added, and {ONBOARDING_OWNER}'s onboarding tasks are made for them: landing page with the Meta pixel (Google Ads tracking too from $2,500), GHL account and user, A2P, letting them know how to access their account.
         </p>
+      </div>
+
+      <div>
+        <label className="block text-sm font-medium text-slate-700 mb-2">Setup fee</label>
+        <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Setup fee">
+          {fees.map((c) => {
+            const on = setupOn === c.key
+            return (
+              <label
+                key={c.key}
+                className={`cursor-pointer rounded-lg border px-3 py-2 text-sm transition ${on ? 'border-blue-500 bg-blue-50 ring-2 ring-blue-200' : 'border-slate-300 hover:border-slate-400'}`}
+                data-setup-option={c.key}
+              >
+                <input type="radio" name="setup-fee" checked={on} onChange={() => setSetup(c.key)} className="sr-only" />
+                <span className="font-semibold text-slate-900">{c.key === 'none' ? 'No setup fee' : `$${c.amount.toLocaleString()}`}</span>
+              </label>
+            )
+          })}
+        </div>
+        <p className="text-xs text-slate-500 mt-1">One time. Their Billing tab offers the Stripe link that charges it.</p>
       </div>
 
       {accounts.length > 0 && (

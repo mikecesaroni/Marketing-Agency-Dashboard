@@ -17,8 +17,9 @@ Clients page, **Signup link** (beside New Client):
   and their email (optional: typed into Stripe's checkout for them).
 - **Plan**: $1,500 plan, Meta and Google, $3,500 plan. The plan is the
   monthly price.
-- **Setup fee**: the amount the saved setup link charges ($2,500 today), or
-  **No setup fee**.
+- **Setup fee**: the amount the standard setup link charges ($2,500
+  today), **$500** (its own Stripe link, added 2026-12-02), or **No setup
+  fee**. One that has no Stripe link saved is greyed out.
 - **Get the link**, then Copy link or Copy message.
 
 Under it, **Links out**: every link and where it stands: Not opened yet,
@@ -28,7 +29,8 @@ valid").
 
 A link can only be made for what Stripe can charge. It uses the same saved
 Payment Links as the client Billing tab (Payments, Stripe): the setup fee
-link and one subscription link per price. A plan with no subscription link
+links (the standard one and the $500 one) and one subscription link per
+price. A plan with no subscription link
 saved gets an amber line saying so instead of a link; today that is the
 $3,500 plan. Odd deals (a $1,750 plan, a split setup fee) still go through
 New Client and the custom links on the client's Payments card.
@@ -41,13 +43,51 @@ Dark, with the Working Class mark, like their other pages:
    includes.
 2. Numbered steps: **Pay the setup fee** (not shown when waived), **Start
    your monthly plan**, **Tell us about your business**.
-3. Each pay button opens Stripe's checkout in a new tab. The page asks again
-   every five seconds while it is the tab in front (and the moment they come
-   back to it), so a step ticks itself once the payment lands. "Check again"
-   does it by hand.
-4. The form step is locked until the payments are in, then it is one button
-   to their onboarding form (`/onboarding/<token>`, the same form as always).
+3. They pay without leaving the page (see below). The page asks again every
+   five seconds while it is in front, every two while a checkout is open,
+   and the moment they come back to it, so a step ticks itself once the
+   payment lands. "Check again" does it by hand.
+4. The form step is locked until the payments are in. When the money lands
+   while the page is open, the page says "Your payment is in. Opening your
+   form" and opens their onboarding form (`/onboarding/<token>`, the same
+   form as always) in the same tab by itself. Opened later, already paid,
+   it is one button.
 5. With the form in: "You are all set."
+
+### Paying without leaving the page (2026-12-02)
+
+"Can we make it so they stay on same page when they pay the fees and it
+does not open a new window to pay each fee then they have to come back to
+fill out the form."
+
+Stripe does not let its checkout be drawn inside another page, so it cannot
+sit in the middle of ours. What the page does instead:
+
+- A pay button opens the checkout in **one small window over the page**,
+  not a new tab. The signup page stays where it is behind it.
+- The page runs that window. When the setup fee lands it **sends the same
+  window on to the monthly plan**, so both payments are one sitting. When
+  nothing is left to pay it **closes the window**.
+- Then the **form opens by itself**.
+- While a checkout is open, the button is replaced by a line saying so, with
+  "Close the window".
+
+Where a browser will not open the small window (most phones open a tab
+instead), the button is the plain link it always was. They pay in the tab
+and come back, and the page still opens the form by itself.
+
+**One setting in Stripe makes phones seamless too.** On each Payment Link
+(both setup fee links and every subscription link): After payment, choose
+"Don't show confirmation page", and redirect customers to
+`https://<the address client links go out on>/join/back`. That address
+closes the checkout window, or on a phone takes them straight back to their
+signup. It works without this setting; with it nobody is left looking at
+Stripe's thank-you page.
+
+Not checked against the real Stripe from here: whether Stripe's checkout
+lets the page that opened it keep hold of the window. If it does not, the
+window stays open on Stripe's thank-you page until they close it, and
+everything after that is the same.
 
 It never offers a button that charges a different amount than the signup
 owes; without a matching link it says the payment link is on its way.

@@ -8,7 +8,7 @@
 // OPENS ONLY ONCE THE PAYMENTS ARE IN.
 
 import { readFileSync } from 'node:fs'
-import { joinPath, setupLinkAmount, signupIsOpen, signupMessage, signupOffer, signupPlan, signupRow, signupStatus, signupSummary, signupsToFinish } from '../src/lib/clientSignup.js'
+import { joinPath, setupChoices, setupLinkAmount, signupIsOpen, signupMessage, signupOffer, signupPlan, signupRow, signupStatus, signupSummary, signupsToFinish } from '../src/lib/clientSignup.js'
 
 let failures = 0
 const check = (name, got, want) => {
@@ -38,6 +38,22 @@ check('the setup fee waived', signupOffer({ tier: 1, withSetup: false, links: LI
 check('a plan with no subscription link saved cannot get a link, and says where to add it', [signupOffer({ tier: 3, links: LINKS }).problems.length, /\$3,500 a month/.test(signupOffer({ tier: 3, links: LINKS }).problems[0]), /Payments, under Stripe/.test(signupOffer({ tier: 3, links: LINKS }).problems[0])], [1, true, true])
 check('no setup link saved: only "No setup fee" can be made', [signupOffer({ tier: 1, links: { ...LINKS, stripe_setup_link: '' } }).problems.length, signupOffer({ tier: 1, withSetup: false, links: { ...LINKS, stripe_setup_link: '' } }).problems.length], [1, 0])
 check('no plan picked is a problem, not a guess', signupOffer({ links: LINKS }).problems, ['Pick the plan they are signing up for.'])
+
+// --- the $500 setup fee: a second link, picked when the link is made ---------
+// "Make a new $500 setup fee link and have it be an option when adding a new
+// client" (2026-12-02).
+const WITH500 = { ...LINKS, stripe_setup_500_link: 'https://buy.stripe.com/s500' }
+check('the setup fees on offer: the standard one, $500, and none', setupChoices(WITH500), [{ key: 'standard', amount: 2500, ready: true }, { key: '500', amount: 500, ready: true }, { key: 'none', amount: 0, ready: true }])
+check('with no $500 link saved it is offered greyed, and a link for it cannot be made', [setupChoices(LINKS)[1], signupOffer({ tier: 1, setup: '500', links: LINKS }).problems.length, /\$500 setup fee link/.test(signupOffer({ tier: 1, setup: '500', links: LINKS }).problems[0])], [{ key: '500', amount: 500, ready: false }, 1, true])
+check('a link with the $500 setup fee', [signupOffer({ tier: 1, setup: '500', links: WITH500 }), signupRow({ businessName: 'A', tier: 1, setup: '500', links: WITH500 }).row.setup_fee], [{ tier: 1, monthly: 1500, setup: 500, problems: [] }, 500])
+check('picking none or the standard one by name', [signupOffer({ tier: 1, setup: 'none', links: WITH500 }).setup, signupOffer({ tier: 1, setup: 'standard', links: WITH500 }).setup], [0, 2500])
+check('the signup page sends a $500 signup to the $500 link, and a $2,500 one to the standard link', [signupPlan({ signup: { id: ID, setup_fee: 500, monthly_fee: 1500, tier: 1 }, state: {}, links: WITH500 }).setup.link, signupPlan({ signup: { id: ID, setup_fee: 2500, monthly_fee: 1500, tier: 1 }, state: {}, links: WITH500 }).setup.link], [`https://buy.stripe.com/s500?client_reference_id=${ID}`, `https://buy.stripe.com/setup?client_reference_id=${ID}`])
+check('a fee no link charges gets no button, never a wrong charge', [signupPlan({ signup: { id: ID, setup_fee: 500, monthly_fee: 1500, tier: 1 }, state: {}, links: LINKS }).setup.link, signupPlan({ signup: { id: ID, setup_fee: 750, monthly_fee: 1500, tier: 1 }, state: {}, links: WITH500 }).setup.link], ['', ''])
+check('both client pages are handed the $500 link by the database', [/'stripe_setup_500_link'/.test(read('supabase/client-signups.sql')), /'stripe_setup_500_link'/.test(read('supabase/client-billing.sql'))], [true, true])
+check('the maker offers the three by name', [/choices\.map\(\(c\) =>/.test(read('src/components/SignupLinkPanel.jsx')), read('src/components/SignupLinkPanel.jsx').includes('data-signup-setup={c.key}')], [true, true])
+check('the add form offers the fee too', [read('src/components/AddClientForm.jsx').includes('data-setup-option={c.key}'), /setup_fee: setup \? fees\.find/.test(read('src/components/AddClientForm.jsx'))], [true, true])
+check('Payments, Stripe has a box for it', [read('src/components/StripePanel.jsx').includes("['Setup fee link ($500)', 'setup500',"), read('src/lib/stripeLinks.js').includes("export const SETUP_500_KEY = 'stripe_setup_500_link'")], [true, true])
+check('a payment link lives in settings, never in the code', /buy\.stripe\.com\/[A-Za-z0-9]{16,}/.test([read('src/lib/stripeLinks.js'), read('src/lib/clientBilling.js'), read('src/lib/clientSignup.js'), read('supabase/client-signups.sql'), read('supabase/client-billing.sql'), read('docs/client-signup.md'), read('docs/stripe-setup.md')].join('\n')), false)
 
 check('the row that is saved', signupRow({ businessName: '  Northside Heating ', email: ' Owner@Example.com ', tier: 2, links: LINKS, by: 'Ethan' }), { row: { business_name: 'Northside Heating', contact_email: 'owner@example.com', tier: 2, monthly_fee: 2500, setup_fee: 2500, created_by: 'Ethan' } })
 check('the email is optional', signupRow({ businessName: 'A', tier: 1, withSetup: false, links: LINKS }).row, { business_name: 'A', contact_email: null, tier: 1, monthly_fee: 1500, setup_fee: 0, created_by: null })
@@ -109,8 +125,23 @@ check('the webhook asks the claim only after no client has that id', hook.indexO
 check('and tells the channel about a client it made', [hook.includes("if (result.newClientId) await announceNewClient(result.newClientId)"), hook.includes("action: 'client_added'")], [true, true])
 
 const page = read('src/pages/ClientJoinPage.jsx')
-check('the page keeps asking while there is something to wait for, and stops when done', [page.includes('setInterval(tick, CHECK_EVERY_MS)'), page.includes("if (!stage || stage === 'done') return undefined"), page.includes("document.visibilityState === 'visible'")], [true, true, true])
-check('Stripe opens in a new tab; the form opens in this one', [/<GoButton href=\{setup\.link\} newTab/.test(page), /<GoButton href=\{monthly\.link\} newTab/.test(page), /<GoButton href=\{form\.path\} data-form-button>/.test(page)], [true, true, true])
+check('the page keeps asking while there is something to wait for, faster while a checkout is open, and stops when done', [page.includes('setInterval(tick, paying ? CHECK_WHILE_PAYING_MS : CHECK_EVERY_MS)'), page.includes("if (!stage || stage === 'done') return undefined"), page.includes("if (paying || document.visibilityState === 'visible') load()")], [true, true, true])
+
+// THEY STAY ON THE PAGE. "Can we make it so they stay on same page when they
+// pay the fees and it does not open a new window to pay each fee then they
+// have to come back to fill out the form" (2026-12-02). Stripe's checkout
+// cannot be drawn inside another page, so it is one small window this page
+// runs: on to the next payment, shut when nothing is owed, then the form.
+check('a pay button opens the checkout in a small window over the page', [/window\.open\(href, 'wc-checkout', `popup=yes,width=\$\{w\},height=\$\{h\}/.test(page), /onClick=\{payHere\('setup', setup\.link\)\}/.test(page), /onClick=\{payHere\('monthly', monthly\.link\)\}/.test(page)], [true, true, true])
+check('where the browser refuses the window, the button is still a plain link to Stripe in a new tab', [/const w = openCheckout\(href\)\s*if \(!w\) return\s*e\.preventDefault\(\)/.test(page), /<GoButton href=\{setup\.link\} newTab/.test(page), /<GoButton href=\{monthly\.link\} newTab/.test(page)], [true, true, true])
+check('when the setup fee lands, the same window goes on to the monthly plan', [/if \(paying === 'setup' && !setupOwed\) \{/.test(page), /w\.location\.href = nextLink\s*setPaying\('monthly'\)/.test(page)], [true, true])
+check('when nothing is left to pay the window is closed', [/\} else if \(paying === 'monthly' && monthlyOn\) \{\s*closePay\(\)/.test(page), /payWindow\.current\?\.close\(\)/.test(page)], [true, true])
+check('a window they shut themselves gives the button back', /if \(paying && payWindow\.current\?\.closed\) \{\s*payWindow\.current = null\s*setPaying\(''\)/.test(page), true)
+check('paid while the page was open: the form opens by itself, in this tab', [/if \(stage === 'pay'\) sawUnpaid\.current = true/.test(page), /if \(stage !== 'form' \|\| !sawUnpaid\.current \|\| !formPath\) return undefined/.test(page), /setTimeout\(\(\) => window\.location\.assign\(formPath\), FORM_OPENS_AFTER_MS\)/.test(page), /<GoButton href=\{form\.path\} data-form-button>/.test(page)], [true, true, true, true])
+check('a signup opened already paid does not jump: the button is there', /const sawUnpaid = useRef\(false\)/.test(page), true)
+check('/join/back is where Stripe can send people: it never loads a signup', [/const RETURN_TOKEN = 'back'/.test(page), /return token === RETURN_TOKEN \? <BackFromStripe \/> : <Signup token=\{token\} \/>/.test(page)], [true, true])
+check('in the checkout window it waits for the page to steer it; alone it goes back to the signup this browser had open', [/viaWindow \? 8000 : 400/.test(page), /if \(viaWindow\) window\.close\(\)/.test(page), /window\.location\.replace\(`\/join\/\$\{token\}`\)/.test(page), /\/\^\[A-Za-z0-9_-\]\{20,\}\$\/\.test\(token\)/.test(page)], [true, true, true, true])
+check('the only thing kept on the device is which signup was open', [(page.match(/localStorage\.(setItem|getItem)\(REMEMBER_KEY/g) || []).length, /sessionStorage|indexedDB/.test(page)], [2, false])
 check('no em dash in what a client reads', /[—–]/.test(page.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')), false)
 
 const app = read('src/App.jsx')

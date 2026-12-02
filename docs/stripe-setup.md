@@ -203,6 +203,12 @@ $2,500, and a new $3,500 slot); any other fee needs a custom Payment Link
 pasted on the client's Payments card, and until then the page says a link
 is on its way. See `docs/client-billing.md`.
 
+A second box, **Setup fee link ($500)**, holds a Payment Link that charges
+$500 once (2026-12-02). A client or a signup that owes exactly $500 is
+offered it, the same way. It is one of the setup fee choices on the signup
+link maker and on the add-client form. The link itself is saved in
+settings, never in the code.
+
 ## The fee and the package follow Stripe
 
 Added 2026-11-21, after "if the stripe monthly is 1500 the crm matches that and puts them on that tier. just match it with stripe".

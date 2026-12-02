@@ -4,7 +4,7 @@ import { Badge, Button } from './ui'
 import { TIERS } from '../lib/clientTiers'
 import { copyText } from '../lib/intakeSummary'
 import { publicLink } from '../lib/publicSite'
-import { joinPath, setupLinkAmount, signupMessage, signupOffer, signupStatus, signupSummary } from '../lib/clientSignup'
+import { joinPath, setupChoices, signupMessage, signupOffer, signupStatus, signupSummary } from '../lib/clientSignup'
 import { cancelSignup, createSignup, finishSignups, listSignups, signupLinks } from '../lib/clientSignupStore'
 
 /**
@@ -25,7 +25,8 @@ export default function SignupLinkPanel({ onClientMade }) {
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [tier, setTier] = useState('')
-  const [withSetup, setWithSetup] = useState(true)
+  // Which setup fee the link carries: 'standard', '500' or 'none'.
+  const [setup, setSetup] = useState('standard')
   const [links, setLinks] = useState(null)
   const [rows, setRows] = useState(null)
   const [made, setMade] = useState(null)
@@ -54,8 +55,8 @@ export default function SignupLinkPanel({ onClientMade }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const setupAmount = useMemo(() => setupLinkAmount(links || {}), [links])
-  const offer = useMemo(() => (tier ? signupOffer({ tier, withSetup, links: links || {} }) : null), [tier, withSetup, links])
+  const choices = useMemo(() => setupChoices(links || {}), [links])
+  const offer = useMemo(() => (tier ? signupOffer({ tier, setup, links: links || {} }) : null), [tier, setup, links])
 
   const flash = (key) => {
     setCopied(key)
@@ -70,7 +71,7 @@ export default function SignupLinkPanel({ onClientMade }) {
     setError('')
     setWorking(true)
     try {
-      const row = await createSignup({ businessName: name, email, tier, withSetup, links: links || {} })
+      const row = await createSignup({ businessName: name, email, tier, setup, links: links || {} })
       setMade(row)
       setName('')
       setEmail('')
@@ -156,20 +157,20 @@ export default function SignupLinkPanel({ onClientMade }) {
 
         <div>
           <label className="mb-1 block text-sm font-medium text-slate-700">Setup fee</label>
-          <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Setup fee">
-            {[
-              [true, setupAmount ? `${money(setupAmount)} setup fee` : 'Setup fee', setupAmount ? 'One time, paid first' : 'No setup fee link saved yet'],
-              [false, 'No setup fee', 'They only start the monthly plan'],
-            ].map(([value, label, hint]) => {
-              const on = withSetup === value
-              const off = value && !setupAmount && links !== null
+          <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Setup fee">
+            {choices.map((c) => {
+              const on = setup === c.key
+              // Greyed until its Stripe link is saved, once the links are read.
+              const off = !c.ready && links !== null
+              const label = c.key === 'none' ? 'No setup fee' : c.amount ? `${money(c.amount)} setup fee` : 'Setup fee'
+              const hint = c.key === 'none' ? 'They only start the monthly plan' : c.ready || links === null ? 'One time, paid first' : 'No Stripe link saved for it yet'
               return (
                 <label
-                  key={String(value)}
+                  key={c.key}
                   className={`rounded-lg border px-3 py-2.5 text-sm transition ${off ? 'cursor-not-allowed border-slate-200 opacity-60' : 'cursor-pointer'} ${on ? 'border-blue-500 bg-blue-50 ring-2 ring-blue-200' : 'border-slate-300 hover:border-slate-400'}`}
-                  data-signup-setup={value ? 'yes' : 'no'}
+                  data-signup-setup={c.key}
                 >
-                  <input type="radio" name="signup-setup" checked={on} disabled={off} onChange={() => setWithSetup(value)} className="sr-only" />
+                  <input type="radio" name="signup-setup" checked={on} disabled={off} onChange={() => setSetup(c.key)} className="sr-only" />
                   <span className="block font-semibold text-slate-900">{label}</span>
                   <span className="block text-xs text-slate-600">{hint}</span>
                 </label>

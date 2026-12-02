@@ -11,17 +11,18 @@
 // Plain JavaScript with no imports but the tiers, so
 // scripts/check-client-billing.mjs runs it in Node.
 
-import { TIERS, tierOf } from './clientTiers.js'
+import { FOUNDATION, TIERS, onFoundation, tierOf } from './clientTiers.js'
 
 /**
- * The app_settings keys the page reads: the one setup link and what it
- * charges, and one subscription link per monthly price. A client whose fee
+ * The app_settings keys the page reads: the standard setup link and what it
+ * charges, the $500 setup link, and one subscription link per monthly price. A client whose fee
  * matches none of them has no standard link; the agency pastes a custom one
  * on the client's Payments card (clients.pay_setup_link, pay_monthly_link).
  */
 export const BILLING_LINK_KEYS = {
   setup: 'stripe_setup_link',
   setupAmount: 'stripe_setup_link_amount',
+  setup500: 'stripe_setup_500_link',
   monthly: { 998: 'stripe_monthly_link', 1500: 'stripe_monthly_1500_link', 2500: 'stripe_monthly_2500_link', 3500: 'stripe_monthly_3500_link' },
 }
 
@@ -50,6 +51,27 @@ export function payLink(base, clientId, email = '') {
   }
 }
 
+/** What the second setup fee link charges. */
+export const SMALL_SETUP_FEE = 500
+
+/**
+ * The saved setup fee links that can be offered, as { key, amount, link }:
+ * the standard one (it charges what is saved beside it) and the $500 one.
+ * A link with nothing pasted, or the standard one with no amount, is left out.
+ */
+export function setupLinks(links) {
+  const standard = { key: 'standard', amount: Number(links?.[BILLING_LINK_KEYS.setupAmount]) || 0, link: String(links?.[BILLING_LINK_KEYS.setup] || '').trim() }
+  const small = { key: '500', amount: SMALL_SETUP_FEE, link: String(links?.[BILLING_LINK_KEYS.setup500] || '').trim() }
+  return [standard, small].filter((l) => l.amount > 0 && l.link)
+}
+
+/** The saved setup link that charges exactly this amount, or ''. A client is never sent to a link for another amount. */
+export function setupLinkFor(amount, links) {
+  const owed = Number(amount) || 0
+  if (owed <= 0) return ''
+  return setupLinks(links).find((l) => Math.abs(l.amount - owed) < 0.5)?.link || ''
+}
+
 /** The saved subscription link for a monthly fee. The price has to match exactly: a $1,750 client is never offered the $1,500 link. */
 export function monthlyLinkFor(fee, links) {
   const key = BILLING_LINK_KEYS.monthly[Number(fee)]
@@ -62,6 +84,7 @@ const CLIENT_INCLUDES = {
   maintenance: ['Your Meta ads planned, built and managed', 'Ad creative made from your own job photos', 'Every lead followed up in your CRM', 'A cost-per-lead report every month'],
   'whole-chain': ['Everything in the $1,500 plan', 'Google Search ads', 'Local Services Ads', 'Your Google Business Profile looked after', 'Your past customers re-engaged'],
   'runs-without-you': ['Everything in the Meta and Google plan', 'An AI assistant built on your business', 'Custom automations for the day to day'],
+  foundation: ['Your website rebuilt', 'Local SEO, worked on every month', 'Your Google Business Profile looked after', 'Every review answered', 'Your customer list put to work with email', 'Local Services Ads setup guide and calls'],
 }
 
 /**
@@ -70,6 +93,8 @@ const CLIENT_INCLUDES = {
  * "Monthly plan" with nothing listed, never a guess at what it includes.
  */
 export function packageFor(client) {
+  // The plan with no ads has no tier number (clientTiers.js).
+  if (onFoundation(client)) return { name: FOUNDATION.name, line: 'The basics built and run for you, before you spend on ads.', includes: CLIENT_INCLUDES.foundation }
   const { tier } = tierOf(client)
   const t = TIERS.find((x) => x.tier === tier)
   if (!t) return { name: 'Monthly plan', line: '', includes: [] }
@@ -126,9 +151,7 @@ export function billingPlan({ client, payments = [], links = {}, email = '', tod
   }
   let setupLink = ''
   if (setupStatus === 'due' || setupStatus === 'overdue') {
-    const standardAmount = Number(links?.[BILLING_LINK_KEYS.setupAmount]) || 0
-    const standardFits = standardAmount > 0 && Math.abs(standardAmount - setupAmount) < 0.5
-    const base = custom.setup || (standardFits ? String(links?.[BILLING_LINK_KEYS.setup] || '').trim() : '')
+    const base = custom.setup || setupLinkFor(setupAmount, links)
     setupLink = payLink(base, c.id, email)
     if (!setupLink) missing.push('setup')
   }
