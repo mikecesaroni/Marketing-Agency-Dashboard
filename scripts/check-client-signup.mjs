@@ -110,6 +110,8 @@ check('a cancelled link that was paid anyway is still shown as paid: the money i
 check('open links are the ones still worth chasing', [row(), row({ revoked: true }), row({ client_id: 'c1' }, { setup_paid: true, monthly_started: true, form_submitted_at: 'x' }), row({ client_id: 'c1' }, { setup_paid: true })].map(signupIsOpen), [true, false, false, true])
 check('what a link charges, in a few words', [signupSummary(row()), signupSummary(row({ tier: 2, monthly_fee: 2500, setup_fee: 0 }))], ['$1,500 plan · $2,500 setup + $1,500/mo', 'Meta and Google · $2,500/mo'])
 check('the message carries the link and no dashes', [signupMessage({ url: 'https://x/join/t' }).includes('https://x/join/t'), /[—–]/.test(signupMessage({ url: 'u' }))], [true, false])
+// Their words, kept whole ("also make this the message", 2026-12-02).
+check('the message, word for word', signupMessage({ url: 'https://x/join/t' }), 'Here is your link to get started with The Working Class Marketing:\nhttps://x/join/t\n\nIt takes you through payment first, then a short form about your business so we can start building your ads. Once that’s completed, we will get on our first onboarding call!')
 check('a signup is finished once: a client made and not yet told', signupsToFinish([row(), row({ id: 's2', client_id: 'c1' }), row({ id: 's3', client_id: 'c2', finished_at: 'x' })]).map((r) => r.id), ['s2'])
 
 // --- the wiring --------------------------------------------------------------

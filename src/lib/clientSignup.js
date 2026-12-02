@@ -185,7 +185,8 @@ export function signupSummary(row) {
 
 /** The text to send with the link. Short, plain, no dashes. */
 export function signupMessage({ url = '' } = {}) {
-  return `Here is your link to get started with The Working Class Marketing:\n${url}\n\nIt takes you through payment first, then a short form about your business so we can start building your ads.`
+  // The last line is theirs, word for word ("also make this the message", 2026-12-02).
+  return `Here is your link to get started with The Working Class Marketing:\n${url}\n\nIt takes you through payment first, then a short form about your business so we can start building your ads. Once that’s completed, we will get on our first onboarding call!`
 }
 
 /**
