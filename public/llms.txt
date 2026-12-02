@@ -451,7 +451,7 @@ What you can do:
 
 Signup link   /join/:token
 --------------------------
-NOT part of the CRM. A new client's signup link, with a token of its own (since 2026-11-27): they pay, then fill in the onboarding form, and they are in the CRM without anybody adding them. Nobody is a client until money arrives: the first payment makes the client (plan, fees, billing schedule, onboarding form link) and books itself to them.
+NOT part of the CRM. A new client's signup link, with its own token: they pay, then fill in the onboarding form, and they are in the CRM without anybody adding them. Nobody is a client until money arrives: the first payment makes the client and books itself to them. Slack hears each step: the new client, each payment ("Payment in"), the form ("Form in").
 
 What is on it:
   - Their plan and what it includes, then numbered steps: "Pay the setup fee" (not shown when it is waived), "Start your monthly plan", "Tell us about your business". A pay button opens Stripe in one small window over the page (a tab where the browser refuses, as on most phones); the page checks every few seconds, sends that window on to the monthly plan when the setup fee lands, closes it when nothing is owed, then opens their /onboarding form by itself. Then "You are all set". Stripe links can redirect to /join/back after payment, which returns people to their signup.

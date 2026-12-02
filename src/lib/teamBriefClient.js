@@ -51,6 +51,14 @@ export const announceAccount = (clientId, channel) => call({ action: 'account_co
 export const announceForm = (token, form) => call({ action: 'form_submitted', token, form })
 
 /**
+ * From the client's own signup page, the moment it sees a payment land:
+ * tell the channel what was paid through the link. By the signup's token,
+ * since the client has no login. Once per payment; the quarter-hour alert
+ * run catches any the page did not get to send.
+ */
+export const announceSignupPaid = (token) => call({ action: 'signup_paid', token })
+
+/**
  * A Drive folder just linked to a client ("send CRM update when Google Drive
  * is linked"): tell the channel, with the client id and the "You" name.
  * Once per client and folder; the quarter-hour alert run sweeps the last

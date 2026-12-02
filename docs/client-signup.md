@@ -92,6 +92,26 @@ everything after that is the same.
 It never offers a button that charges a different amount than the signup
 owes; without a matching link it says the payment link is on its way.
 
+## What the team's channel hears (2026-12-02)
+
+"Make sure there is a CRM update message when a client pays through the
+onboarding link and when they finish the form."
+
+A signup posts to the Slack channel at every step, each one once:
+
+| When | The post |
+|---|---|
+| The first payment lands and makes the client | "New client added to the agency", with the plan and the fees |
+| Each payment through the link | "Payment in": who paid the setup fee or started the monthly plan, and what is still to come (the other payment, or the form) |
+| The onboarding form is sent | "Form in" |
+
+The payment post is sent by the signup page the moment it sees the payment
+(`signup_paid` on the team-digest function, by the signup's own token). A
+payment the page never saw, because they paid in another tab and closed
+it, is caught by the quarter-hour alert run. The form post works the same
+way from the form page. Both are logged in `team_digests`, so nothing is
+posted twice.
+
 ## How a signup becomes a client
 
 **Nobody is a client until money arrives.** A signup is a row in

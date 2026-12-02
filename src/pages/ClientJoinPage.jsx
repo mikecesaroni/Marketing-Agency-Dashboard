@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom'
 import { Panel } from '../components/reports/kit'
 import { signupPlan } from '../lib/clientSignup'
 import { loadSignup } from '../lib/clientSignupStore'
+import { announceSignupPaid } from '../lib/teamBriefClient'
 
 /**
  * A new client's signup, from the private token in the link the agency sent
@@ -297,6 +298,16 @@ function Signup({ token }) {
       closePay()
     }
   }, [paying, setupOwed, monthlyOn, nextLink, closePay])
+
+  // A payment is in: the team's channel hears it now ("make sure there is a
+  // CRM update message when a client pays through the onboarding link").
+  // Once per payment on the server, so asking again is silent; the
+  // quarter-hour sweep covers a payment this page never saw. The form has
+  // its own post, sent from the form.
+  const paidKey = plan ? `${plan.setup.status === 'paid' ? 's' : ''}${monthlyOn ? 'm' : ''}` : ''
+  useEffect(() => {
+    if (paidKey) announceSignupPaid(token).catch(() => {})
+  }, [paidKey, token])
 
   // Paid while this page was open: the form opens here by itself.
   const formPath = plan?.form.status === 'open' ? plan.form.path : ''

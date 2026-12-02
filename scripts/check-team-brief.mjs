@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs'
 // WAITING COSTS MONEY OR A DAY. The morning brief is the whole picture in
 // one short message; the alerts are the changes that cannot wait.
 
-import { CLEAR_WORTHY, IMMEDIATE, accountConnectedSlack, adsPublishedSlack, alertKeys, alertsSlack, briefHtml, briefSections, briefSlack, briefSubject, briefText, buildBrief, clientAddedSlack, diffAlerts, driveLinkedSlack, firstName, formSubmittedSlack, liveClientIds, setupLine, setupNext, taskAssignedSlack, taskDoneSlack } from '../src/lib/teamBrief.js'
+import { CLEAR_WORTHY, IMMEDIATE, accountConnectedSlack, adsPublishedSlack, alertKeys, alertsSlack, briefHtml, briefSections, briefSlack, briefSubject, briefText, buildBrief, clientAddedSlack, diffAlerts, driveLinkedSlack, firstName, formSubmittedSlack, signupPaidSlack, liveClientIds, setupLine, setupNext, taskAssignedSlack, taskDoneSlack } from '../src/lib/teamBrief.js'
 import { buildWeeklyStatus, reportWeeks } from '../src/lib/weeklyStatus.js'
 import { nextSteps } from '../src/lib/nextSteps.js'
 import { addDays } from '../src/lib/dates.js'
@@ -299,6 +299,28 @@ check('two at once (the sweep): a counted title, one line each', driveLinkedSlac
 check('the context points at the video board', drive.blocks[1].elements[0].text, '<https://crm.example/content|Video board> · what they add there shows up in Make Static Ads')
 check('no folders, no post', driveLinkedSlack([]), null)
 check('no forms, no message', formSubmittedSlack([]), null)
+
+// --- a payment through a signup link ---------------------------------------------------
+// "Make sure there is a CRM update message when a client pays through the
+// onboarding link and when they finish the form" (2026-12-02). The form's
+// post is formSubmittedSlack above; this is the money.
+const signupPayer = { id: 'p1', name: 'Acme & Sons' }
+const signupPay = signupPaidSlack([{ client: signupPayer, kind: 'setup', amount: 500, next: 'monthly' }], { appUrl: 'https://crm.example/' })
+check('the setup fee paid: who, how much, through what, and what is still to come', [signupPay.text, signupPay.blocks[0].text.text], ['Acme & Sons paid the $500 setup fee through their signup link · Monthly plan not started yet', '*Payment in*\n💵 <https://crm.example/client/p1|Acme &amp; Sons> paid the $500 setup fee through their signup link · Monthly plan not started yet'])
+check('the plan starting with everything paid: waiting on the form', signupPaidSlack([{ client: signupPayer, kind: 'monthly', amount: 1500, next: 'form' }]).text, 'Acme & Sons started the $1,500/mo plan through their signup link · All paid. Waiting on their onboarding form')
+check('the plan started first: the setup fee is what is left', signupPaidSlack([{ client: signupPayer, kind: 'monthly', amount: 2500, next: 'setup' }]).text, 'Acme & Sons started the $2,500/mo plan through their signup link · Setup fee not paid yet')
+const signupBoth = signupPaidSlack([{ client: signupPayer, kind: 'setup', amount: 2500, next: 'form' }, { client: signupPayer, kind: 'monthly', amount: 1500, next: 'form' }, { client: { id: 'p2', name: 'Belk' }, kind: 'monthly', amount: 1500, next: 'done' }], { appUrl: 'https://crm.example' })
+check('two payments caught at once: a counted title, a line each, what is left said once per client', signupBoth.blocks[0].text.text.split('\n'), ['*Payments in (3)*', '💵 <https://crm.example/client/p1|Acme &amp; Sons> paid the $2,500 setup fee through their signup link', '💵 <https://crm.example/client/p1|Acme &amp; Sons> started the $1,500/mo plan through their signup link · All paid. Waiting on their onboarding form', '💵 <https://crm.example/client/p2|Belk> started the $1,500/mo plan through their signup link · All paid, and their form is in'])
+check('the context points at Payments and the signup links', signupPay.blocks[1].elements[0].text, '<https://crm.example/payments|Payments> · <https://crm.example/clients|Clients> has their signup link and where it stands')
+check('no payments, no post', [signupPaidSlack([]), signupPaidSlack(null)], [null, null])
+const digestFn = readFileSync(new URL('../supabase/functions/team-digest/index.ts', import.meta.url), 'utf8')
+check('the function posts a payment once, from the signup page or from the sweep', [/if \(action === 'signup_paid'\) \{/.test(digestFn), /subject: `signup-pay:\$\{s\.id\}:setup`/.test(digestFn), /subject: `signup-pay:\$\{s\.id\}:monthly`/.test(digestFn), /const payments = await paymentsToPost\(\)/.test(digestFn), /const payResult = await postPayments\(payments\)/.test(digestFn)], [true, true, true, true, true])
+check('it is logged under a kind the log allows, and reads what is paid the way the signup page does', [/recordThenPost\('client', items\.map/.test(digestFn), /supabase\.rpc\('client_signup_state', \{ p_id: s\.id \}\)/.test(digestFn)], [true, true])
+check('the signup page asks by its own token only, and a short one is refused', [/if \(token\.length < 20\) return json\(\{ error: 'token is needed\.' \}, 400\)/.test(digestFn), /from\('client_signups'\)\.select\('id'\)\.eq\('token', token\)\.eq\('revoked', false\)/.test(digestFn)], [true, true])
+check('the bundle the function loads carries the message', [readFileSync(new URL('../supabase/functions/team-digest/model.entry.js', import.meta.url), 'utf8').includes('signupPaidSlack'), readFileSync(new URL('../supabase/functions/team-digest/model.js', import.meta.url), 'utf8').includes('signupPaidSlack'), /\n {2}signupPaidSlack,\n/.test(digestFn)], [true, true, true])
+const joinPage = readFileSync(new URL('../src/pages/ClientJoinPage.jsx', import.meta.url), 'utf8')
+check('the signup page tells the channel the moment it sees a payment', [/if \(paidKey\) announceSignupPaid\(token\)\.catch\(\(\) => \{\}\)/.test(joinPage), readFileSync(new URL('../src/lib/teamBriefClient.js', import.meta.url), 'utf8').includes("call({ action: 'signup_paid', token })")], [true, true])
+check('and the form page tells it the moment the form is sent', /announceForm\(token, form\)\.catch\(\(\) => \{\}\)/.test(readFileSync(new URL('../src/pages/ClientOnboardingPage.jsx', import.meta.url), 'utf8')), true)
 
 // --- a task ticked done ---------------------------------------------------------------
 const done = taskDoneSlack({ task: { id: 't1', title: 'Build the <GHL> template' }, client: { id: 'c1', name: 'Acme & Sons' }, list: { name: 'Onboarding' }, by: 'Mike Jones', appUrl: 'https://crm.example' })
