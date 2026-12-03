@@ -1,0 +1,285 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { Badge, Button, Card } from './ui'
+import { PROPOSAL_KINDS, PROPOSAL_STATUS, botJobText, doorUrl, keyNameProblem, keyStatus, proposalCounts, sortProposals } from '../lib/bots'
+import { approveProposal, createBotKey, declineProposal, listBotKeys, listBotRuns, listProposals, revokeBotKey } from '../lib/botsStore'
+import { copyText } from '../lib/intakeSummary'
+
+/**
+ * BOTS, on the Team page. An AI agent (a Grok Bot, or any other) works with
+ * the CRM through one door: it reads the clients and the Ad Doctor's
+ * verdicts, proposes changes, and reports what it did. This is where an
+ * admin makes the key a Bot comes in with, hands it its job, and says yes
+ * or no to what it proposes. Saying yes to a pause is the only thing here
+ * that touches an ad account, and it is a person who says it.
+ * supabase/bot-door.sql, docs/bot-door.md.
+ */
+
+const when = (iso) => (iso ? new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '')
+
+export default function BotsPanel({ by = '' }) {
+  const [keys, setKeys] = useState(null)
+  const [proposals, setProposals] = useState([])
+  const [runs, setRuns] = useState([])
+  const [error, setError] = useState('')
+  const [name, setName] = useState('')
+  const [made, setMade] = useState(null)
+  const [busy, setBusy] = useState('')
+  const [copied, setCopied] = useState('')
+  const [showAll, setShowAll] = useState(false)
+
+  const load = useCallback(async () => {
+    try {
+      const [k, p, r] = await Promise.all([listBotKeys(), listProposals(), listBotRuns()])
+      setKeys(k)
+      setProposals(p)
+      setRuns(r)
+      setError('')
+    } catch (err) {
+      setError(err.message)
+      setKeys((had) => had || [])
+    }
+  }, [])
+
+  useEffect(() => {
+    load()
+  }, [load])
+
+  const url = doorUrl(import.meta.env.VITE_SUPABASE_URL)
+  const job = useMemo(() => botJobText({ url }), [url])
+  const sorted = useMemo(() => sortProposals(proposals), [proposals])
+  const counts = useMemo(() => proposalCounts(proposals), [proposals])
+  const shown = showAll ? sorted : sorted.filter((p) => p.status === 'waiting')
+
+  const copy = async (key, text) => {
+    if (await copyText(text)) {
+      setCopied(key)
+      setTimeout(() => setCopied((c) => (c === key ? '' : c)), 1600)
+    }
+  }
+
+  const make = async (e) => {
+    e.preventDefault()
+    const problem = keyNameProblem(name)
+    if (problem) return setError(problem)
+    setBusy('make')
+    setError('')
+    try {
+      setMade(await createBotKey(name.trim()))
+      setName('')
+      await load()
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const shut = async (k) => {
+    if (!window.confirm(`Shut the key for ${k.name}? That Bot is refused from its next call.`)) return
+    setBusy(k.id)
+    try {
+      await revokeBotKey(k.id)
+      if (made?.id === k.id) setMade(null)
+      await load()
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const decide = async (p, yes) => {
+    setBusy(p.id)
+    setError('')
+    try {
+      if (yes) await approveProposal(p, by)
+      else await declineProposal(p, by)
+      await load()
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy('')
+    }
+  }
+
+  return (
+    <Card data-bots-panel>
+      <div className="mb-1 flex flex-wrap items-center gap-2">
+        <h2 className="text-base font-semibold text-slate-900">Bots</h2>
+        {counts.waiting > 0 && <Badge tone="warning">{counts.waiting} waiting for you</Badge>}
+      </div>
+      <p className="mb-4 text-xs text-slate-500">
+        An AI agent works with the CRM through one door. It can read the clients and the Ad Doctor&rsquo;s verdicts, propose a change and report what it did. It cannot change an ad account: what it proposes waits here, and the CRM
+        makes the change when you say yes.
+      </p>
+      {error && <p className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+
+      {/* WHAT THE BOTS PROPOSED */}
+      <div className="mb-5" data-bot-proposals>
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm font-semibold text-slate-900">What they proposed</p>
+          {sorted.length > counts.waiting && (
+            <button type="button" onClick={() => setShowAll((v) => !v)} className="text-xs font-medium text-blue-700 hover:underline">
+              {showAll ? 'Only what is waiting' : `Show the ${sorted.length - counts.waiting} already decided`}
+            </button>
+          )}
+        </div>
+        {shown.length === 0 ? (
+          <p className="rounded-lg border border-dashed border-slate-300 px-3 py-4 text-sm text-slate-500">Nothing waiting. A Bot&rsquo;s proposals land here, and the channel is told when they do.</p>
+        ) : (
+          <ul className="space-y-2">
+            {shown.map((p) => {
+              const kind = PROPOSAL_KINDS[p.kind] || PROPOSAL_KINDS.note
+              const status = PROPOSAL_STATUS[p.status] || PROPOSAL_STATUS.waiting
+              return (
+                <li key={p.id} className="rounded-lg border border-slate-200 p-3" data-bot-proposal={p.status}>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
+                    <Link to={`/client/${p.client_id}`} className="text-sm font-semibold text-slate-900 hover:underline">
+                      {p.clients?.name || 'A client'}
+                    </Link>
+                    <Badge tone={kind.acts ? 'info' : 'neutral'}>{kind.label}</Badge>
+                    {p.status !== 'waiting' && <Badge tone={status.tone}>{status.label}</Badge>}
+                    <span>
+                      {p.bot} · {when(p.created_at)}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-sm font-medium text-slate-900">{p.summary}</p>
+                  {p.ad_name && p.kind === 'pause_ad' && <p className="text-xs text-slate-500">Ad: {p.ad_name}</p>}
+                  {p.why && <p className="mt-1 whitespace-pre-line text-sm text-slate-600">{p.why}</p>}
+                  {p.result && <p className={`mt-1 text-xs ${p.status === 'failed' ? 'text-red-700' : 'text-slate-500'}`}>{p.result}</p>}
+                  {p.status === 'waiting' ? (
+                    <div className="mt-2.5 flex flex-wrap gap-2">
+                      <Button size="sm" disabled={busy === p.id} onClick={() => decide(p, true)} data-bot-approve>
+                        {busy === p.id ? 'Working…' : kind.approve}
+                      </Button>
+                      <Button size="sm" variant="outline" disabled={busy === p.id} onClick={() => decide(p, false)} data-bot-decline>
+                        {kind.decline}
+                      </Button>
+                    </div>
+                  ) : (
+                    p.decided_by && <p className="mt-1 text-[11px] text-slate-400">{p.decided_by} · {when(p.decided_at)}</p>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </div>
+
+      {/* THE KEYS */}
+      <div className="mb-5 border-t border-slate-200 pt-4" data-bot-keys>
+        <p className="mb-2 text-sm font-semibold text-slate-900">Keys</p>
+        {made && (
+          <div className="mb-3 rounded-lg border border-amber-300 bg-amber-50 p-3" data-bot-key-made>
+            <p className="text-sm font-semibold text-amber-900">The key for {made.name}. Copy it now: it is shown once and is not kept anywhere.</p>
+            <p className="mt-2 break-all rounded bg-white px-2 py-1.5 font-mono text-xs text-slate-900" data-bot-key-value>
+              {made.key}
+            </p>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <Button size="sm" onClick={() => copy('key', made.key)}>
+                {copied === 'key' ? '✓ Copied' : 'Copy the key'}
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => setMade(null)}>
+                I have saved it
+              </Button>
+            </div>
+            <p className="mt-2 text-xs text-amber-900">Put it in the Bot&rsquo;s own vault or secret store, never in a chat message, an email or a document.</p>
+          </div>
+        )}
+        {keys === null ? (
+          <p className="text-sm text-slate-500">Loading…</p>
+        ) : keys.length === 0 ? (
+          <p className="mb-3 text-sm text-slate-500">No key yet, so the door is shut to everyone.</p>
+        ) : (
+          <ul className="mb-3 divide-y divide-slate-200">
+            {keys.map((k) => {
+              const st = keyStatus(k)
+              return (
+                <li key={k.id} className="flex flex-wrap items-center justify-between gap-2 py-2" data-bot-key={k.revoked_at ? 'shut' : 'open'}>
+                  <div className="min-w-0">
+                    <p className={`text-sm font-medium ${k.revoked_at ? 'text-slate-400' : 'text-slate-900'}`}>
+                      {k.name} <span className="font-mono text-xs font-normal text-slate-400">…{k.hint}</span>
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      Made {when(k.created_at)}
+                      {k.last_used_at ? ` · last used ${when(k.last_used_at)}` : ''}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Badge tone={st.tone}>{st.label}</Badge>
+                    {!k.revoked_at && (
+                      <Button size="sm" variant="outline" disabled={busy === k.id} onClick={() => shut(k)}>
+                        Shut
+                      </Button>
+                    )}
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+        <form onSubmit={make} className="flex flex-wrap items-end gap-2">
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-slate-600">New key for</span>
+            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Ads Bot" className="w-56 rounded-lg border border-slate-300 px-3 py-2 text-sm" data-bot-key-name />
+          </label>
+          <Button type="submit" size="sm" disabled={busy === 'make'}>
+            {busy === 'make' ? 'Making…' : 'Make a key'}
+          </Button>
+        </form>
+      </div>
+
+      {/* HOW TO CONNECT ONE */}
+      <details className="mb-5 border-t border-slate-200 pt-4" data-bot-connect>
+        <summary className="cursor-pointer text-sm font-semibold text-slate-900">Connect a Bot</summary>
+        <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm text-slate-700">
+          <li>Make a key above and copy it.</li>
+          <li>In the Bot, save the key as a secret named WC_CRM_KEY (its vault or saved secrets, not a message).</li>
+          <li>Give the Bot its job: copy the text below into a new skill, and run it once while you watch.</li>
+          <li>Put it on a schedule (a routine), for example every morning at 7:30.</li>
+          <li>Each morning, say yes or no to what it proposed, here.</li>
+        </ol>
+        <p className="mt-3 text-xs font-medium text-slate-600">The door</p>
+        <p className="break-all rounded bg-slate-50 px-2 py-1.5 font-mono text-xs text-slate-800" data-bot-door-url>
+          {url || 'The Supabase address is not set in this build.'}
+        </p>
+        <div className="mt-3 flex items-center justify-between gap-2">
+          <p className="text-xs font-medium text-slate-600">The job, to paste into the Bot</p>
+          <Button size="sm" variant="outline" onClick={() => copy('job', job)}>
+            {copied === 'job' ? '✓ Copied' : 'Copy the job'}
+          </Button>
+        </div>
+        <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap rounded bg-slate-50 p-3 text-xs leading-relaxed text-slate-800" data-bot-job>
+          {job}
+        </pre>
+      </details>
+
+      {/* WHAT THEY DID */}
+      <div className="border-t border-slate-200 pt-4" data-bot-runs>
+        <p className="mb-2 text-sm font-semibold text-slate-900">What they did</p>
+        {runs.length === 0 ? (
+          <p className="text-sm text-slate-500">No runs reported yet.</p>
+        ) : (
+          <ul className="divide-y divide-slate-200">
+            {runs.map((r) => (
+              <li key={r.id} className="py-2">
+                <p className="text-sm font-medium text-slate-900">
+                  {r.job} <span className="font-normal text-slate-500">· {r.bot} · {when(r.created_at)}</span>
+                </p>
+                <p className="whitespace-pre-line text-sm text-slate-600">{r.summary}</p>
+                {r.numbers && Object.keys(r.numbers).length > 0 && (
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    {Object.entries(r.numbers)
+                      .map(([k, v]) => `${k.replace(/_/g, ' ')}: ${v}`)
+                      .join(' · ')}
+                  </p>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </Card>
+  )
+}

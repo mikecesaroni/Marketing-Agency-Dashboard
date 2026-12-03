@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../lib/supabaseClient'
 import Layout from '../components/Layout'
+import BotsPanel from '../components/BotsPanel'
 import { Button, Card } from '../components/ui'
 import { useAuth } from '../context/AuthContext'
 import { ROLES, ROLE_LABELS, memberChangeProblem, passwordProblem } from '../lib/access'
@@ -318,6 +319,9 @@ export default function TeamPage() {
             </div>
           </form>
         </Card>
+
+        {/* BOTS: the keys AI agents come in with, and what they proposed. */}
+        <BotsPanel by={user?.email || ''} />
       </div>
     </Layout>
   )
