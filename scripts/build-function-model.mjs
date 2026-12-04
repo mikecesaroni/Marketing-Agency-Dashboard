@@ -13,11 +13,20 @@
 //
 // scripts/check-ad-function-lock.mjs uses buildFunction() too, and fails
 // when a model.js is behind its source.
-import { writeFileSync } from 'node:fs'
+import { existsSync, writeFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { rolldown } from 'rolldown'
 
 const root = new URL('../', import.meta.url)
+
+/**
+ * The file a function's build goes in: model.js, unless the folder already
+ * keeps a model.js of its own (team-digest's is its brief logic, built by
+ * `npm run brief`), in which case function.js.
+ */
+export function builtName(name) {
+  return existsSync(new URL(`supabase/functions/${name}/model.entry.js`, root)) ? 'function.js' : 'model.js'
+}
 
 /** The build of supabase/functions/<name>/index.ts, as text. */
 export async function buildFunction(name) {
@@ -34,7 +43,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   }
   for (const name of names) {
     const code = await buildFunction(name)
-    writeFileSync(new URL(`supabase/functions/${name}/model.js`, root), code)
-    console.log(`${name}: model.js, ${(code.length / 1024).toFixed(1)} kB`)
+    writeFileSync(new URL(`supabase/functions/${name}/${builtName(name)}`, root), code)
+    console.log(`${name}: ${builtName(name)}, ${(code.length / 1024).toFixed(1)} kB`)
   }
 }

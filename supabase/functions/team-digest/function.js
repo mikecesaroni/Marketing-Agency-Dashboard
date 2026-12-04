@@ -1,0 +1,801 @@
+import { createClient } from "npm:@supabase/supabase-js@2";
+import { accountConnectedSlack, adsPublishedSlack, alertKeys, alertsSlack, briefHtml, briefSlack, briefSubject, briefText, buildBrief, buildWeeklyStatus, clientAddedSlack, diffAlerts, driveLinkedSlack, fetchStatusRows, fetchWeeklyRows, formSubmittedSlack, liveClientIds, onboardingTasksSlack, payPerLeadFromRows, statusFromRows, taskAssignedSlack, taskDoneSlack, weeklyText } from "https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@2367c9703e6fdc93b6eab294b4d4017d6208717c/supabase/functions/team-digest/model.js";
+//#region supabase/functions/team-digest/index.ts
+const CORS = {
+	"Access-Control-Allow-Origin": "*",
+	"Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type"
+};
+function json(body, status = 200) {
+	return new Response(JSON.stringify(body), {
+		status,
+		headers: {
+			"Content-Type": "application/json",
+			...CORS
+		}
+	});
+}
+const ZONE = "America/New_York";
+function eastern(d = /* @__PURE__ */ new Date()) {
+	const day = d.toLocaleDateString("en-CA", { timeZone: ZONE });
+	return {
+		day,
+		hour: Number(d.toLocaleString("en-US", {
+			timeZone: ZONE,
+			hour: "numeric",
+			hour12: false
+		}).replace(/\D/g, "")) % 24,
+		dow: (/* @__PURE__ */ new Date(`${day}T12:00:00Z`)).getUTCDay()
+	};
+}
+const QUIET_FROM = 21;
+const QUIET_TO = 7;
+Deno.serve(async (req) => {
+	if (req.method === "OPTIONS") return json({}, 200);
+	if (req.method !== "POST") return json({ error: "POST only" }, 405);
+	const supabase = createClient(Deno.env.get("SUPABASE_URL"), Deno.env.get("SUPABASE_SERVICE_ROLE_KEY"), { auth: {
+		persistSession: false,
+		autoRefreshToken: false
+	} });
+	const apiKey = Deno.env.get("RESEND_API_KEY") || "";
+	const from = Deno.env.get("REPORT_FROM") || "";
+	const canEmail = Boolean(apiKey && from);
+	const agencyName = Deno.env.get("REPORT_AGENCY_NAME") || "The Working Class Marketing";
+	const appUrl = (Deno.env.get("APP_URL") || "https://marketing-agency-dashboard.netlify.app").replace(/\/$/, "");
+	let body = {};
+	try {
+		body = await req.json();
+	} catch {}
+	const action = body.action || "brief";
+	const slackUrl = async () => {
+		const { data } = await supabase.rpc("slack_webhook");
+		return typeof data === "string" ? data : "";
+	};
+	const postSlack = async (url, message) => {
+		const res = await fetch(url, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(message)
+		});
+		const text = await res.text();
+		if (!res.ok) throw new Error(`Slack returned ${res.status}: ${text.slice(0, 200)}`);
+	};
+	const recipients = async () => {
+		const { data } = await supabase.from("app_settings").select("value").eq("key", "team_brief_emails").maybeSingle();
+		return String(data?.value || "").split(/[,\s;]+/).map((s) => s.trim().toLowerCase()).filter((s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s));
+	};
+	const sendEmail = async ({ to, subject, html, text }) => {
+		const res = await fetch("https://api.resend.com/emails", {
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${apiKey}`,
+				"Content-Type": "application/json"
+			},
+			body: JSON.stringify({
+				from,
+				to,
+				subject,
+				html,
+				text,
+				...Deno.env.get("REPORT_REPLY_TO") ? { reply_to: Deno.env.get("REPORT_REPLY_TO") } : {}
+			})
+		});
+		const payload = await res.json().catch(() => ({}));
+		if (!res.ok) throw new Error(payload?.message || `Resend returned ${res.status}`);
+		return payload?.id || "";
+	};
+	const record = (row) => supabase.from("team_digests").insert(row);
+	try {
+		const { day, hour, dow } = eastern();
+		if (action === "status") {
+			const [{ data: last }, url, to] = await Promise.all([
+				supabase.from("team_digests").select("day, kind, status, reason, slack_status, email_status, recipients, subject, created_at").order("created_at", { ascending: false }).limit(12),
+				slackUrl(),
+				recipients()
+			]);
+			return json({
+				day,
+				slack: Boolean(url),
+				email: canEmail,
+				recipients: to,
+				schedule: {
+					brief: "every morning at 7am Eastern",
+					alerts: "every 15 minutes, 7am to 9pm Eastern, only when something is new"
+				},
+				log: last || []
+			});
+		}
+		if (action === "test_slack") {
+			const url = await slackUrl();
+			if (!url) return json({ error: "Slack is not connected yet. Paste the channel’s incoming webhook URL on the Weekly status page." }, 400);
+			await postSlack(url, {
+				text: "The CRM is connected to this channel.",
+				blocks: [{
+					type: "section",
+					text: {
+						type: "mrkdwn",
+						text: `:white_check_mark: *The CRM is connected to this channel.*\nMorning briefs land here every day at 7am Eastern. Alerts come the moment they appear (an ad account disabled, ads gone quiet, a new edit dropped in, ten days without an ad) and once when the ads are back. Nothing between 9pm and 7am.`
+					}
+				}, {
+					type: "context",
+					elements: [{
+						type: "mrkdwn",
+						text: `<${appUrl}/weekly|Weekly status> · <${appUrl}/status|Client tiers>`
+					}]
+				}]
+			});
+			await record({
+				day,
+				kind: "test",
+				status: "sent",
+				slack_status: "sent",
+				subject: "Connection test"
+			});
+			return json({ ok: true });
+		}
+		const caller = async () => {
+			const token = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
+			if (!token) return "";
+			const { data: who } = await supabase.auth.getUser(token).catch(() => ({ data: null }));
+			const user = who?.user;
+			if (!user) return "";
+			const { data: profile } = await supabase.from("profiles").select("name").eq("user_id", user.id).maybeSingle();
+			return profile?.name || user.email || "";
+		};
+		const announce = async (kind, subject, message, extra = {}) => {
+			const { data: already } = await supabase.from("team_digests").select("id").eq("kind", kind).eq("subject", subject).limit(1);
+			if (already?.length) return json({
+				day,
+				skipped: "already announced"
+			});
+			const url = await slackUrl();
+			let posted = false;
+			let error = "";
+			if (url) try {
+				await postSlack(url, message);
+				posted = true;
+			} catch (err) {
+				error = err instanceof Error ? err.message : String(err);
+			}
+			const { error: recErr } = await record({
+				day,
+				kind,
+				status: posted ? "sent" : url ? "failed" : "ready",
+				reason: posted ? null : url ? error : "Slack is not connected",
+				slack_status: posted ? "sent" : url ? "failed" : "off",
+				subject,
+				model: {
+					text: message.text,
+					...extra
+				}
+			});
+			return json({
+				day,
+				posted,
+				text: message.text,
+				error: error || void 0,
+				record_error: recErr?.message
+			});
+		};
+		if (action === "client_added") {
+			const id = String(body.client_id || "");
+			if (!/^[0-9a-f-]{36}$/i.test(id)) return json({ error: "client_id is needed." }, 400);
+			const { data: client } = await supabase.from("clients").select("id, name, tier, monthly_fee, setup_fee, meta_ad_account_id").eq("id", id).maybeSingle();
+			if (!client) return json({ error: "No such client." }, 404);
+			const by = await caller();
+			return announce("client", `client:${id}`, clientAddedSlack(client, {
+				appUrl,
+				by
+			}), { by });
+		}
+		if (action === "account_connected") {
+			const id = String(body.client_id || "");
+			if (!/^[0-9a-f-]{36}$/i.test(id)) return json({ error: "client_id is needed." }, 400);
+			const channel = body.channel === "google" ? "google" : "meta";
+			const { data: client } = await supabase.from("clients").select("id, name, meta_ad_account_id, google_ads_customer_id").eq("id", id).maybeSingle();
+			if (!client) return json({ error: "No such client." }, 404);
+			const accountId = String((channel === "google" ? client.google_ads_customer_id : client.meta_ad_account_id) || "");
+			if (!accountId) return json({
+				day,
+				skipped: "no account on the client"
+			});
+			let accountName = "";
+			if (channel === "meta") {
+				const { data: acct } = await supabase.from("meta_ad_accounts").select("name, business_name").eq("ad_account_id", accountId).maybeSingle();
+				accountName = acct?.name || acct?.business_name || "";
+			}
+			const by = await caller();
+			return announce("account", `account:${id}:${channel}:${accountId}`, accountConnectedSlack(client, {
+				channel,
+				account: {
+					id: accountId,
+					name: accountName
+				},
+				appUrl,
+				by
+			}), {
+				by,
+				channel,
+				account: accountId
+			});
+		}
+		if (action === "task_done") {
+			const id = String(body.task_id || "");
+			if (!/^[0-9a-f-]{36}$/i.test(id)) return json({ error: "task_id is needed." }, 400);
+			const { data: task } = await supabase.from("tasks").select("id, title, status, client_id, list_id, completed_at, updated_at").eq("id", id).maybeSingle();
+			if (!task) return json({ error: "No such task." }, 404);
+			if (task.status !== "done") return json({
+				day,
+				skipped: "not done"
+			});
+			const [{ data: client }, { data: list }] = await Promise.all([task.client_id ? supabase.from("clients").select("id, name").eq("id", task.client_id).maybeSingle() : Promise.resolve({ data: null }), task.list_id ? supabase.from("task_lists").select("name").eq("id", task.list_id).maybeSingle() : Promise.resolve({ data: null })]);
+			const by = String(body.by || "").trim() || await caller();
+			return announce("task", `task:${id}:${String(task.completed_at || task.updated_at || day).slice(0, 19)}`, taskDoneSlack({
+				task,
+				client,
+				list,
+				by,
+				appUrl
+			}), {
+				by,
+				task: task.title,
+				client: client?.name || null
+			});
+		}
+		if (action === "task_assigned") {
+			const id = String(body.task_id || "");
+			if (!/^[0-9a-f-]{36}$/i.test(id)) return json({ error: "task_id is needed." }, 400);
+			const { data: task } = await supabase.from("tasks").select("id, title, status, assignees, client_id, list_id, due_date, created_by").eq("id", id).maybeSingle();
+			if (!task) return json({ error: "No such task." }, 404);
+			if (task.status === "done") return json({
+				day,
+				skipped: "already done"
+			});
+			const by = String(body.by || "").trim() || String(task.created_by || "").trim() || await caller();
+			const same = (a, b) => String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase();
+			const others = (Array.isArray(task.assignees) ? task.assignees : []).map((a) => String(a || "").trim()).filter((a) => a && !same(a, by));
+			if (!others.length) return json({
+				day,
+				skipped: "nobody else on it"
+			});
+			const subjects = others.map((n) => `task:${id}:assigned:${n.toLowerCase()}`);
+			const { data: told } = await supabase.from("team_digests").select("subject").eq("kind", "task").in("subject", subjects);
+			const seen = new Set((told || []).map((t) => t.subject));
+			const fresh = others.filter((_, i) => !seen.has(subjects[i]));
+			if (!fresh.length) return json({
+				day,
+				skipped: "already announced"
+			});
+			const [{ data: client }, { data: list }] = await Promise.all([task.client_id ? supabase.from("clients").select("id, name").eq("id", task.client_id).maybeSingle() : Promise.resolve({ data: null }), task.list_id ? supabase.from("task_lists").select("name").eq("id", task.list_id).maybeSingle() : Promise.resolve({ data: null })]);
+			const message = taskAssignedSlack({
+				task,
+				client,
+				list,
+				by,
+				to: fresh,
+				appUrl
+			});
+			const url = await slackUrl();
+			let posted = false;
+			let error = "";
+			if (url) try {
+				await postSlack(url, message);
+				posted = true;
+			} catch (err) {
+				error = err instanceof Error ? err.message : String(err);
+			}
+			const { error: recErr } = await supabase.from("team_digests").insert(fresh.map((n) => ({
+				day,
+				kind: "task",
+				status: posted ? "sent" : url ? "failed" : "ready",
+				reason: posted ? null : url ? error : "Slack is not connected",
+				slack_status: posted ? "sent" : url ? "failed" : "off",
+				subject: `task:${id}:assigned:${n.toLowerCase()}`,
+				model: {
+					text: message.text,
+					by,
+					to: n,
+					task: task.title
+				}
+			})));
+			return json({
+				day,
+				posted,
+				to: fresh,
+				text: message.text,
+				error: error || void 0,
+				record_error: recErr?.message
+			});
+		}
+		if (action === "onboarding_tasks") {
+			const id = String(body.client_id || "");
+			if (!/^[0-9a-f-]{36}$/i.test(id)) return json({ error: "client_id is needed." }, 400);
+			const ids = (Array.isArray(body.task_ids) ? body.task_ids : []).map((t) => String(t || "").trim()).filter((t) => /^[0-9a-f-]{36}$/i.test(t)).slice(0, 20);
+			if (!ids.length) return json({ error: "task_ids is needed." }, 400);
+			const [{ data: client }, { data: rows }] = await Promise.all([supabase.from("clients").select("id, name").eq("id", id).maybeSingle(), supabase.from("tasks").select("id, title, status, assignees, due_date, created_by, created_at").eq("client_id", id).in("id", ids).neq("status", "done").order("created_at").order("id")]);
+			if (!client) return json({ error: "No such client." }, 404);
+			const tasks = rows || [];
+			if (!tasks.length) return json({
+				day,
+				skipped: "no open tasks for those ids"
+			});
+			const by = String(body.by || "").trim() || String(tasks[0].created_by || "").trim() || await caller();
+			const subjectsOf = (t) => (Array.isArray(t.assignees) ? t.assignees : []).map((a) => String(a || "").trim()).filter(Boolean).map((a) => `task:${t.id}:assigned:${a.toLowerCase()}`);
+			const all = tasks.flatMap(subjectsOf);
+			if (!all.length) return json({
+				day,
+				skipped: "nobody on them"
+			});
+			const { data: told } = await supabase.from("team_digests").select("subject").eq("kind", "task").in("subject", all);
+			const seen = new Set((told || []).map((t) => t.subject));
+			const fresh = tasks.filter((t) => subjectsOf(t).some((s) => !seen.has(s)));
+			if (!fresh.length) return json({
+				day,
+				skipped: "already announced"
+			});
+			const message = onboardingTasksSlack({
+				client,
+				tasks: fresh,
+				by,
+				appUrl
+			});
+			if (!message) return json({
+				day,
+				skipped: "nothing to say"
+			});
+			const url = await slackUrl();
+			let posted = false;
+			let error = "";
+			if (url) try {
+				await postSlack(url, message);
+				posted = true;
+			} catch (err) {
+				error = err instanceof Error ? err.message : String(err);
+			}
+			const { error: recErr } = await supabase.from("team_digests").insert(fresh.flatMap(subjectsOf).filter((s) => !seen.has(s)).map((subject) => ({
+				day,
+				kind: "task",
+				status: posted ? "sent" : url ? "failed" : "ready",
+				reason: posted ? null : url ? error : "Slack is not connected",
+				slack_status: posted ? "sent" : url ? "failed" : "off",
+				subject,
+				model: {
+					text: message.text,
+					by,
+					client: client.name,
+					onboarding: true
+				}
+			})));
+			return json({
+				day,
+				posted,
+				tasks: fresh.map((t) => t.title),
+				text: message.text,
+				error: error || void 0,
+				record_error: recErr?.message
+			});
+		}
+		if (action === "ads_published") {
+			const id = String(body.client_id || "");
+			if (!/^[0-9a-f-]{36}$/i.test(id)) return json({ error: "client_id is needed." }, 400);
+			const ids = (Array.isArray(body.ad_ids) ? body.ad_ids : []).map((a) => String(a || "").trim()).filter((a) => /^\d{5,30}$/.test(a)).slice(0, 50);
+			if (!ids.length) return json({ error: "ad_ids is needed." }, 400);
+			const subjects = ids.map((a) => `published:${a}`);
+			const { data: told } = await supabase.from("team_digests").select("subject").eq("kind", "publish").in("subject", subjects);
+			const seen = new Set((told || []).map((t) => t.subject));
+			const freshIds = ids.filter((_, i) => !seen.has(subjects[i]));
+			if (!freshIds.length) return json({
+				day,
+				skipped: "already announced"
+			});
+			const [{ data: client }, { data: rows }] = await Promise.all([supabase.from("clients").select("id, name").eq("id", id).maybeSingle(), supabase.from("published_ads").select("ad_id, ad_name, video_id, campaign_name, published_by, created_at").eq("client_id", id).in("ad_id", freshIds).order("created_at")]);
+			if (!client) return json({ error: "No such client." }, 404);
+			const ads = rows || [];
+			if (!ads.length) return json({
+				day,
+				skipped: "no recorded ads for those ids"
+			});
+			const by = String(body.by || "").trim() || String(ads.find((a) => a.published_by)?.published_by || "").trim() || await caller();
+			const message = adsPublishedSlack({
+				client,
+				ads,
+				by,
+				appUrl
+			});
+			if (!message) return json({
+				day,
+				skipped: "nothing to say"
+			});
+			const url = await slackUrl();
+			let posted = false;
+			let error = "";
+			if (url) try {
+				await postSlack(url, message);
+				posted = true;
+			} catch (err) {
+				error = err instanceof Error ? err.message : String(err);
+			}
+			const { error: recErr } = await supabase.from("team_digests").insert(ads.map((a) => ({
+				day,
+				kind: "publish",
+				status: posted ? "sent" : url ? "failed" : "ready",
+				reason: posted ? null : url ? error : "Slack is not connected",
+				slack_status: posted ? "sent" : url ? "failed" : "off",
+				subject: `published:${a.ad_id}`,
+				model: {
+					text: message.text,
+					by,
+					client: client.name,
+					ad: a.ad_name
+				}
+			})));
+			return json({
+				day,
+				posted,
+				ads: ads.length,
+				text: message.text,
+				error: error || void 0,
+				record_error: recErr?.message
+			});
+		}
+		const formsToPost = async (only) => {
+			const since = (/* @__PURE__ */ new Date(Date.now() - 3 * 864e5)).toISOString();
+			let q = supabase.from("onboarding_links").select("id, client_id, intake_submitted_at, ghl_submitted_at, clients(id, name, archived)");
+			q = only ? q.eq("id", only.linkId) : q.or(`intake_submitted_at.gte.${since},ghl_submitted_at.gte.${since}`);
+			const { data: links } = await q;
+			const items = [];
+			for (const l of links || []) {
+				const c = l.clients;
+				if (!c || c.archived) continue;
+				for (const form of ["intake", "ghl"]) {
+					const at = form === "intake" ? l.intake_submitted_at : l.ghl_submitted_at;
+					if (!at) continue;
+					if (only && only.form !== form) continue;
+					if (!only && at < since) continue;
+					items.push({
+						subject: `form:${l.id}:${form}`,
+						client: {
+							id: c.id,
+							name: c.name
+						},
+						form,
+						at
+					});
+				}
+			}
+			if (!items.length) return [];
+			const { data: done } = await supabase.from("team_digests").select("subject").eq("kind", "form").in("subject", items.map((i) => i.subject));
+			const seen = new Set((done || []).map((d) => d.subject));
+			const fresh = items.filter((i) => !seen.has(i.subject));
+			const intakeIds = [...new Set(fresh.filter((i) => i.form === "intake").map((i) => i.client.id))];
+			if (intakeIds.length) {
+				const { data: made } = await supabase.from("tasks").select("client_id, assignees").in("client_id", intakeIds).ilike("title", "% Send Video Scripts").neq("status", "done");
+				const by = new Map((made || []).map((t) => [t.client_id, Array.isArray(t.assignees) && t.assignees.length ? String(t.assignees[0]) : "Ethan"]));
+				for (const it of fresh) if (it.form === "intake" && by.has(it.client.id)) it.task = `${by.get(it.client.id)}: send the video scripts`;
+			}
+			return fresh;
+		};
+		const recordThenPost = async (kind, rows, message) => {
+			const url = await slackUrl();
+			const { data: made, error: recErr } = await supabase.from("team_digests").insert(rows.map((r) => ({
+				day,
+				kind,
+				status: "ready",
+				reason: url ? null : "Slack is not connected",
+				slack_status: url ? "ready" : "off",
+				subject: r.subject,
+				model: {
+					text: message?.text,
+					...r.model
+				}
+			}))).select("id");
+			if (recErr) return {
+				posted: false,
+				count: rows.length,
+				error: `Not recorded, so not posted: ${recErr.message}`
+			};
+			if (!message || !url) return {
+				posted: false,
+				count: rows.length
+			};
+			let posted = false;
+			let error = "";
+			try {
+				await postSlack(url, message);
+				posted = true;
+			} catch (err) {
+				error = err instanceof Error ? err.message : String(err);
+			}
+			await supabase.from("team_digests").update({
+				status: posted ? "sent" : "failed",
+				reason: posted ? null : error,
+				slack_status: posted ? "sent" : "failed"
+			}).in("id", (made || []).map((m) => m.id));
+			return {
+				posted,
+				count: rows.length,
+				error: error || void 0
+			};
+		};
+		const postForms = async (items) => {
+			if (!items.length) return {
+				posted: false,
+				count: 0
+			};
+			return recordThenPost("form", items.map((i) => ({
+				subject: i.subject,
+				model: {
+					client: i.client,
+					form: i.form,
+					at: i.at,
+					task: i.task || null
+				}
+			})), formSubmittedSlack(items, { appUrl }));
+		};
+		if (action === "form_submitted") {
+			const token = String(body.token || "").trim();
+			const form = body.form === "ghl" ? "ghl" : "intake";
+			if (!token) return json({ error: "token is needed." }, 400);
+			const { data: link } = await supabase.from("onboarding_links").select("id").eq("token", token).eq("revoked", false).maybeSingle();
+			if (!link) return json({ error: "No such link." }, 404);
+			const items = await formsToPost({
+				linkId: link.id,
+				form
+			});
+			if (!items.length) return json({
+				day,
+				skipped: "nothing new to say"
+			});
+			return json({
+				day,
+				...await postForms(items)
+			});
+		}
+		const drivesToPost = async (only) => {
+			const since = (/* @__PURE__ */ new Date(Date.now() - 3 * 864e5)).toISOString();
+			let q = supabase.from("clients").select("id, name, archived, drive_folder_id, drive_linked_at, drive_linked_by").not("drive_folder_id", "is", null).gte("drive_linked_at", since);
+			if (only) q = q.eq("id", only.clientId);
+			const { data: rows } = await q;
+			const items = (rows || []).filter((c) => !c.archived && c.drive_folder_id).map((c) => ({
+				subject: `drive:${c.id}:${c.drive_folder_id}`,
+				client: {
+					id: c.id,
+					name: c.name
+				},
+				folderId: String(c.drive_folder_id),
+				by: String(c.drive_linked_by || ""),
+				at: String(c.drive_linked_at || "")
+			}));
+			if (!items.length) return [];
+			const { data: done } = await supabase.from("team_digests").select("subject").eq("kind", "drive").in("subject", items.map((i) => i.subject));
+			const seen = new Set((done || []).map((d) => d.subject));
+			return items.filter((i) => !seen.has(i.subject));
+		};
+		const postDrives = async (items) => {
+			if (!items.length) return {
+				posted: false,
+				count: 0
+			};
+			return recordThenPost("drive", items.map((i) => ({
+				subject: i.subject,
+				model: {
+					client: i.client,
+					folder: i.folderId,
+					by: i.by,
+					at: i.at
+				}
+			})), driveLinkedSlack(items, { appUrl }));
+		};
+		if (action === "drive_linked") {
+			const clientId = String(body.client_id || "");
+			if (!/^[0-9a-f-]{36}$/i.test(clientId)) return json({ error: "client_id is needed." }, 400);
+			const items = await drivesToPost({ clientId });
+			if (!items.length) return json({
+				day,
+				skipped: "nothing new to say"
+			});
+			const by = String(body.by || "").trim() || await caller();
+			for (const it of items) if (!it.by) it.by = by;
+			return json({
+				day,
+				...await postDrives(items)
+			});
+		}
+		const statusRaw = await fetchStatusRows(supabase, {
+			internalColumn: true,
+			day,
+			ours: true
+		});
+		const statusRows = statusFromRows(statusRaw);
+		if (action === "alerts") {
+			if (!body.force && (hour >= QUIET_FROM || hour < QUIET_TO)) return json({
+				day,
+				skipped: "quiet hours",
+				hour
+			});
+			const current = alertKeys(statusRows);
+			const { data: open } = await supabase.from("team_alerts").select("key, kind, label, client_id, client_name").is("cleared_at", null);
+			const diff = diffAlerts(current, open || [], { live: liveClientIds(statusRows) });
+			const message = alertsSlack(diff, { appUrl });
+			const forms = await formsToPost();
+			const drives = await drivesToPost();
+			if (body.dry_run) return json({
+				day,
+				dry_run: true,
+				fresh: diff.fresh,
+				cleared: diff.cleared,
+				message,
+				forms,
+				drives
+			});
+			const formResult = await postForms(forms);
+			const driveResult = await postDrives(drives);
+			const url = await slackUrl();
+			let posted = false;
+			let error = "";
+			if (message && url) try {
+				await postSlack(url, message);
+				posted = true;
+			} catch (err) {
+				error = err instanceof Error ? err.message : String(err);
+			}
+			const now = (/* @__PURE__ */ new Date()).toISOString();
+			if (diff.fresh.length) await supabase.from("team_alerts").upsert(diff.fresh.map((f) => ({
+				key: f.key,
+				client_id: f.client.id,
+				client_name: f.client.name,
+				kind: f.kind,
+				label: f.label,
+				first_seen: now,
+				last_seen: now,
+				posted_at: posted ? now : null,
+				cleared_at: null
+			})), { onConflict: "key" });
+			if (diff.gone.length) await supabase.from("team_alerts").update({ cleared_at: now }).in("key", diff.gone.map((g) => g.key));
+			if (message) await record({
+				day,
+				kind: "alerts",
+				status: posted ? "sent" : url ? "failed" : "ready",
+				reason: posted ? null : url ? error : "Slack is not connected",
+				slack_status: posted ? "sent" : url ? "failed" : "off",
+				subject: message.text,
+				model: {
+					fresh: diff.fresh,
+					cleared: diff.cleared
+				}
+			});
+			return json({
+				day,
+				fresh: diff.fresh.length,
+				cleared: diff.cleared.length,
+				posted,
+				forms: formResult.count,
+				drives: driveResult.count,
+				error: error || formResult.error || driveResult.error || void 0
+			});
+		}
+		const weekly = body.weekly ?? dow === 1 ? buildWeeklyStatus({
+			statusRows,
+			...await fetchWeeklyRows(supabase, {
+				day,
+				weeksBack: body.weeks_back || 0
+			})
+		}) : null;
+		const model = buildBrief({
+			statusRows,
+			weekly,
+			day,
+			appUrl,
+			payPerLead: payPerLeadFromRows(statusRaw)
+		});
+		const subject = briefSubject(model);
+		const text = briefText(model);
+		const html = briefHtml(model, { agencyName });
+		const slack = briefSlack(model);
+		if (action === "preview") return json({
+			day,
+			subject,
+			text,
+			html,
+			slack,
+			counts: model.counts,
+			weekly: weekly ? {
+				label: weekly.label,
+				totals: weekly.totals,
+				text: weeklyText(weekly, { appUrl })
+			} : null
+		});
+		if (action !== "brief") return json({ error: `Unknown action "${action}".` }, 400);
+		if (!body.force) {
+			if (hour < QUIET_TO) return json({
+				day,
+				skipped: "before 7am Eastern",
+				hour
+			});
+			const { data: already } = await supabase.from("team_digests").select("id").eq("day", day).eq("kind", "brief").eq("status", "sent").limit(1);
+			if (already?.length) return json({
+				day,
+				skipped: "already sent today"
+			});
+		}
+		const [url, to] = await Promise.all([slackUrl(), recipients()]);
+		let slackStatus = url ? "ready" : "off";
+		let emailStatus = canEmail && to.length ? "ready" : !to.length ? "off" : "not set up";
+		const reasons = [];
+		if (body.dry_run) return json({
+			day,
+			dry_run: true,
+			subject,
+			slack: slackStatus,
+			email: emailStatus,
+			recipients: to
+		});
+		if (url) try {
+			await postSlack(url, slack);
+			slackStatus = "sent";
+		} catch (err) {
+			slackStatus = "failed";
+			reasons.push(`Slack: ${err instanceof Error ? err.message : String(err)}`);
+		}
+		if (canEmail && to.length) try {
+			await sendEmail({
+				to,
+				subject,
+				html,
+				text
+			});
+			emailStatus = "sent";
+		} catch (err) {
+			emailStatus = "failed";
+			reasons.push(`Email: ${err instanceof Error ? err.message : String(err)}`);
+		}
+		else if (to.length && !canEmail) reasons.push("Email: add RESEND_API_KEY and REPORT_FROM in Supabase to send the brief by email.");
+		const current = alertKeys(statusRows);
+		if (current.length) {
+			const now = (/* @__PURE__ */ new Date()).toISOString();
+			await supabase.from("team_alerts").upsert(current.map((f) => ({
+				key: f.key,
+				client_id: f.client.id,
+				client_name: f.client.name,
+				kind: f.kind,
+				label: f.label,
+				first_seen: now,
+				last_seen: now,
+				posted_at: now,
+				cleared_at: null
+			})), {
+				onConflict: "key",
+				ignoreDuplicates: true
+			});
+		}
+		const status = slackStatus === "sent" || emailStatus === "sent" ? "sent" : slackStatus === "failed" || emailStatus === "failed" ? "failed" : "ready";
+		await record({
+			day,
+			kind: "brief",
+			status,
+			reason: reasons.join(" ") || (status === "ready" ? "Nowhere to send it yet: connect Slack on the Weekly status page." : null),
+			slack_status: slackStatus,
+			email_status: emailStatus,
+			recipients: to,
+			subject,
+			model: {
+				counts: model.counts,
+				weekly: weekly ? {
+					label: weekly.label,
+					totals: weekly.totals
+				} : null
+			}
+		});
+		return json({
+			day,
+			subject,
+			status,
+			slack: slackStatus,
+			email: emailStatus,
+			recipients: to,
+			reason: reasons.join(" ") || void 0
+		});
+	} catch (err) {
+		return json({ error: err instanceof Error ? err.message : String(err) }, 500);
+	}
+});
+//#endregion
