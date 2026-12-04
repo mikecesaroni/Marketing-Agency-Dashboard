@@ -451,6 +451,31 @@ function crm({ refuse = new Set(), meta = META, pictures = {}, formsByClient = {
     if (fn === 'ad-copy') return answer({ note: 'Three of each.', primaryTexts: ['P one', 'P two', 'P three', 'P four'], headlines: ['H one', 'H two', 'H three'], descriptions: ['D one', 'D two', 'D three'] })
     if (fn === 'lead-forms' && body.action === 'list') return answer({ forms: formsByClient[body.client_id] || [], page_access: true, lead_terms_accepted: true })
     if (fn === 'lead-forms' && body.action === 'create_prepared') return refuse.has('form') ? answer({ error: 'Could not create the form: (#200) Permissions error' }, 502) : answer({ ok: true, form_id: '1185000000000999', name: body.prepared?.name })
+    if (fn === 'drive-assets' && body.action === 'browse') {
+      if (refuse.has('nofolder')) return answer({ error: 'Northside Heating & Air has no Drive folder linked yet.', needs_folder: true }, 400)
+      const files = [
+        { id: 'folderJobs000000001', name: 'Job videos', mime_type: 'application/vnd.google-apps.folder', size: null, created_time: '2026-11-01T00:00:00.000Z', modified_time: '2026-11-02T00:00:00.000Z', kind: 'folder', link: 'https://drive.google.com/drive/folders/folderJobs000000001' },
+        { id: 'fileVideo0000000001', name: 'furnace.mp4', mime_type: 'video/mp4', size: 72000000, created_time: '2026-11-03T00:00:00.000Z', modified_time: '2026-11-04T00:00:00.000Z', kind: 'file', link: 'https://drive.google.com/file/d/fileVideo0000000001/view' },
+        { id: 'fileImage0000000001', name: 'logo.png', mime_type: 'image/png', size: 12000, created_time: '2026-11-03T00:00:00.000Z', modified_time: '2026-11-04T00:00:00.000Z', kind: 'file', link: 'https://drive.google.com/file/d/fileImage0000000001/view' },
+      ].filter((f) => !body.type || f.kind === 'folder' || f.mime_type.startsWith(`${body.type}/`))
+      return answer({
+        folder: { id: body.folder_id || 'folderRoot00000001', link: 'https://drive.google.com/drive/folders/folderRoot00000001' },
+        linked_folders: [{ id: 'folderRoot00000001', link: 'https://drive.google.com/drive/folders/folderRoot00000001' }],
+        files,
+        next_page_token: body.page_token ? null : 'page-two',
+        note: 'Read only. Nothing in Drive was changed.',
+      })
+    }
+    if (fn === 'drive-assets' && body.action === 'download') {
+      if (refuse.has('leak')) return answer({ download_url: 'https://www.googleapis.com/drive/v3/files/x?access_token=ya29.LEAKED', access_token: 'ya29.LEAKED' })
+      if (body.file_id === 'fileOther0000000001') return answer({ error: 'That file is not in a Drive folder linked to Northside Heating & Air.' }, 400)
+      return answer({
+        file: { id: body.file_id, name: 'furnace.mp4', mime_type: 'video/mp4', size: 72000000, kind: 'file', link: `https://drive.google.com/file/d/${body.file_id}/view` },
+        download_url: 'https://x.supabase.co/functions/v1/drive-video?t=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+        expires_at: '2026-12-04T23:00:00.000Z',
+        note: 'Open this address to download the file. It works for a short time and then stops. It is not a Google login.',
+      })
+    }
     return answer({ error: `no stand-in for ${fn}` }, 400)
   }
   return { fetch, calls }
@@ -528,7 +553,7 @@ function handDoor(opts = {}, crmOpts = {}) {
   // ---- hands on
   const on = handDoor({}, { refuse: new Set(['a3']) })
   const g2 = (await on.ask({ action: 'guide' })).body
-  check('hands on, the guide says so, with the limits and the rule', [g2.you_can_act, g2.your_limits, g2.rules.some((r) => /you_can_act says what your key may do/.test(r) && /What is over a limit, propose instead\./.test(r)), Object.keys(g2.actions).slice(-9), g2.launch_what_is_waiting.length, g2.you_may], [true, LIMITS, true, ['act', 'google_account', 'google_act', 'trial_adset', 'drop_static', 'publish', 'lead_forms', 'intake', 'make_lead_form'], 4, { change_google_ads: false, start_trial_ad_sets: false, make_lead_forms: false }])
+  check('hands on, the guide says so, with the limits and the rule', [g2.you_can_act, g2.your_limits, g2.rules.some((r) => /you_can_act says what your key may do/.test(r) && /What is over a limit, propose instead\./.test(r)), Object.keys(g2.actions).slice(-12), g2.launch_what_is_waiting.length, g2.you_may], [true, LIMITS, true, ['act', 'google_account', 'google_act', 'trial_adset', 'drop_static', 'publish', 'lead_forms', 'intake', 'make_lead_form', 'drive_files', 'drive_file', 'brand'], 4, { change_google_ads: false, start_trial_ad_sets: false, make_lead_forms: false }])
   const did = await on.ask({
     action: 'act',
     client_id: GID,
@@ -1196,7 +1221,55 @@ const SOURCE_FORM = {
   const store = read('src/lib/botsStore.js')
   check('the Team page has the tick, next to the others, and saving it is its own call', [panel.includes('data-bot-power-lead-forms'), /powers\.lead_forms && !was\.lead_forms/.test(panel), store.includes("supabase.rpc('bot_lead_forms_set', { p_id: id, p_on: Boolean(on) })"), handsLine({ can_act: true, act_limits: { lead_forms: true } }).endsWith('lead forms')], [true, true, true, true])
   const guide = (await on.ask({ action: 'guide' })).body
-  check('the guide a Bot reads names the three calls and the tick', [guide.you_may.make_lead_forms, guide.rules.some((r) => /make_lead_form creates a new instant form/.test(r) && /you_may\.make_lead_forms is false/.test(r)), Object.keys(guide.actions).slice(-3)], [true, true, ['lead_forms', 'intake', 'make_lead_form']])
+  check('the guide a Bot reads names the three calls and the tick', [guide.you_may.make_lead_forms, guide.rules.some((r) => /make_lead_form creates a new instant form/.test(r) && /you_may\.make_lead_forms is false/.test(r)), ['lead_forms', 'intake', 'make_lead_form'].map((k) => k in guide.actions)], [true, true, [true, true, true]])
+}
+
+// ------------------------------------------------ Drive footage, read only
+// The Video Editor bot needs the folder the CRM already reads for the
+// Studio. The door asks drive-assets, which holds the service account.
+// A paused client is left alone. The download link is one the CRM minted,
+// and a Google login is never handed on.
+{
+  const FILE = 'fileVideo0000000001'
+  const off = handDoor({ can_act: false })
+  off.tables.clients[0].logo_path = 'drive:fileImage0000000001'
+  off.tables.clients[0].drive_folder_id = 'folderRoot00000001'
+  Object.assign(off.tables.onboarding_intake[0], { brand_color_primary: '#1B4F72', brand_color_secondary: 'navy blue', has_logo: 'Yes', current_monthly_revenue: 85000, call_notes: 'Owner is price sensitive.' })
+  const listed = await off.ask({ action: 'drive_files', client_id: GID, type: 'video' })
+  const page = await off.ask({ action: 'drive_files', client_id: GID, folder_id: 'folderJobs000000001', page_token: 'page-two' })
+  const file = await off.ask({ action: 'drive_file', client_id: GID, file_id: FILE })
+  const brand = await off.ask({ action: 'brand', client_id: GID })
+  const browses = off.calls.filter((c) => c.fn === 'drive-assets' && c.body.action === 'browse')
+  const downloads = off.calls.filter((c) => c.fn === 'drive-assets' && c.body.action === 'download')
+  check('ANY KEY CAN READ a client’s Drive folder, one folder at a time, and the video filter still leaves the subfolders', [listed.status, listed.body.files.map((f) => [f.name, f.kind]), listed.body.next_page_token, listed.body.client.paused, browses[0].body, browses[0].auth], [200, [['Job videos', 'folder'], ['furnace.mp4', 'file']], 'page-two', false, { action: 'browse', client_id: GID, type: 'video' }, 'Bearer the-service-key'])
+  check('opening a subfolder sends that folder and the page token, and nothing else', [page.status, page.body.folder.id, page.body.next_page_token, browses[1].body], [200, 'folderJobs000000001', null, { action: 'browse', client_id: GID, folder_id: 'folderJobs000000001', page_token: 'page-two' }])
+  check('A DOWNLOAD LINK is the CRM’s own short-lived one, checked as this client’s file, and it is not a Google login', [file.status, file.body.file.id, file.body.download_url, file.body.expires_at, /access_token|ya29\.|googleapis\.com/.test(JSON.stringify(file.body)), downloads[0].body, downloads[0].auth], [200, FILE, 'https://x.supabase.co/functions/v1/drive-video?t=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', '2026-12-04T23:00:00.000Z', false, { action: 'download', client_id: GID, file_id: FILE }, 'Bearer the-service-key'])
+  check('BRAND is the logo the Studio remembers and the two colours on the form, and the money on that row stays in the CRM', [brand.status, brand.body.logo.file_id, brand.body.colors, brand.body.logo_on_the_form, brand.body.drive_linked, /85000|price sensitive/.test(JSON.stringify(brand.body)), off.calls.filter((c) => c.fn === 'drive-assets').length === browses.length + downloads.length], [200, 'fileImage0000000001', { primary: { text: '#1B4F72', hex: '#1B4F72' }, secondary: { text: 'navy blue', hex: null } }, 'Yes', true, false, true])
+
+  const paused = handDoor({ can_act: true })
+  paused.tables.clients[0].paused_at = '2026-12-01'
+  const held = await paused.ask({ action: 'drive_files', client_id: GID })
+  const heldFile = await paused.ask({ action: 'drive_file', client_id: GID, file_id: FILE })
+  const heldBrand = await paused.ask({ action: 'brand', client_id: GID })
+  check('A PAUSED CLIENT IS REFUSED before anything is read', [held.status, /paused/.test(held.body.error), heldFile.status, heldBrand.status, paused.calls.length], [400, true, 400, 400, 0])
+
+  const foreign = await off.ask({ action: 'drive_file', client_id: GID, file_id: 'fileOther0000000001' })
+  const bad = await off.ask({ action: 'drive_files', client_id: GID, type: 'audio' })
+  const none = await off.ask({ action: 'drive_file', client_id: GID })
+  check('a file outside the folder is refused, and a bad filter or a missing file id never reaches Drive', [foreign.status, /not in a Drive folder/.test(foreign.body.error), foreign.body.download_url, bad.status, none.status, off.calls.filter((c) => c.body.action === 'download').length], [400, true, undefined, 400, 400, 2])
+
+  const leak = handDoor({ can_act: false }, { refuse: new Set(['leak']) })
+  const leaked = await leak.ask({ action: 'drive_file', client_id: GID, file_id: FILE })
+  check('a Google login in the answer is not passed on', [leaked.status, /ya29|access_token|googleapis/.test(JSON.stringify(leaked.body))], [502, false])
+
+  const empty = handDoor({ can_act: false }, { refuse: new Set(['nofolder']) })
+  const missing = await empty.ask({ action: 'drive_files', client_id: GID })
+  check('no folder linked is said in words', [missing.status, /no Drive folder linked/.test(missing.body.error)], [400, true])
+
+  const src = code(read('supabase/functions/bot-door/driveActions.js'))
+  check('THE DOOR DOES NOT TALK TO GOOGLE: it asks drive-assets, holds no token, and only reads', [/https?:\/\/[^'"\s]*googleapis\.com/.test(src), /\bfetch\(/.test(src), /GOOGLE_SERVICE_ACCOUNT_JSON/.test(src), [...new Set([...src.matchAll(/ask\('([a-z-]+)'/g)].map((m) => m[1]))], [...new Set([...src.matchAll(/action: '([a-z_]+)'/g)].map((m) => m[1]))], /\.(insert|update|delete|upsert)\(/.test(src)], [false, false, false, ['drive-assets'], ['browse', 'download'], false])
+  const guide = (await off.ask({ action: 'guide' })).body
+  check('the guide a Bot reads names the three Drive calls, and stays under 12,000 characters', [guide.rules.some((r) => /drive_files, drive_file and brand only read/.test(r) && /A paused client is refused/.test(r) && /never a Google login/.test(r)), Object.keys(guide.actions).slice(-3), JSON.stringify(guide).length < 12000], [true, ['drive_files', 'drive_file', 'brand'], true])
 }
 
 console.log(failures === 0 ? '\nAll Bot door checks pass' : `\n${failures} FAILED`)

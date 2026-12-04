@@ -119,6 +119,15 @@ token.
 Still unproven until a real folder is shared: listing an actual folder,
 thumbnails, and compositing a Drive photo onto an artboard.
 
+## The Bot door
+
+A Bot reads the same folders through the Bot door (`docs/bot-door.md`),
+not by holding the service account. `drive_files` lists one folder,
+`drive_file` returns a short-lived download link, and `brand` returns the
+logo and colours the CRM already stores. All three only read. The link is
+a grant on `drive-video`, checked again against this client's folders
+before any byte is sent. The Google token is not in the answer.
+
 ## Shared drives
 
 Folders on a Shared drive work — the listing passes `supportsAllDrives`. Share
