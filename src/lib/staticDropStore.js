@@ -119,6 +119,26 @@ export async function addStaticSize({ clientId, stamp, key, file, uploadedBy = '
   return { path, name: file.name, key }
 }
 
+/**
+ * "Approve for Bots": a person's yes on a static a Bot made (2026-12-04).
+ * Until it is given, the Bot door leaves that static out of what a Bot can
+ * publish. It goes on every file of the set, with who gave it. Only files a
+ * Bot made and nobody has approved are touched, so pressing it twice, or on
+ * an editor's own static, changes nothing.
+ */
+export async function approveBotStatics({ clientId, storagePaths, by = '' }) {
+  const paths = (storagePaths || []).filter(Boolean)
+  if (paths.length === 0) return
+  const { error } = await supabase
+    .from('client_files')
+    .update({ bot_approved_at: new Date().toISOString(), bot_approved_by: String(by || '').trim().slice(0, 60) || null })
+    .eq('client_id', clientId)
+    .in('storage_path', paths)
+    .not('made_by_bot', 'is', null)
+    .is('bot_approved_at', null)
+  if (error) throw error
+}
+
 /** "Clear": takes dropped statics off the board without publishing them here. */
 export async function dismissStatics({ clientId, storagePaths }) {
   const paths = (storagePaths || []).filter(Boolean)

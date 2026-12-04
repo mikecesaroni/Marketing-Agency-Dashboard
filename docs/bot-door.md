@@ -176,6 +176,7 @@ and a JSON body.
 | `google_account` with `client_id` | Their Google Ads campaigns as they stand, read off Google at that moment: on or paused, daily budget, ad groups. |
 | `google_act` with `client_id`, `changes` | **Only a key ticked for Google Ads.** Up to 20 changes: `do` (`pause`, `turn_on`, `set_budget`, `add_negative`), `level`, `id`, `daily_budget`, `keyword`, `why`. `dry_run: true` has Google check them and change nothing. |
 | `trial_adset` with `client_id`, `adset_id`, `ad_ids`, `daily_budget` | **Only a key ticked for trial ad sets.** Starts one ad set: a copy of `adset_id` in its own campaign, holding copies of up to 6 ads from that campaign, at `daily_budget` dollars a day. Made paused; `turn_on: true` switches it on. `dry_run: true` has the CRM check it and makes nothing. |
+| `drop_static` with `client_id`, `name`, `about`, `images` | **Any open key.** Hands in a static the Bot made: one to three pictures, one per shape (a web address or `{ "data": "<base64>" }`). It lands on the Content page's static board marked as made by that Bot, and **waits for a person**: no Bot can publish it until somebody approves it there. |
 | `publish` with `client_id`, `adset_id`, `ads` | **Hands on only.** Publishes up to 4 waiting creatives into an ad set that exists. `turn_on: true` switches them on; `dry_run: true` has Meta check it and saves nothing. |
 
 Anything else is refused. So is a call with no key, a wrong key or a key
@@ -282,6 +283,43 @@ it is a copy:
 (`scripts/check-meta-adset-copy.mjs`).
 
 To take it back: **Back to proposing only** on the key, or **Shut** it.
+
+## A static a Bot made
+
+From the Bot that publishes: "I don't see a way to put a static on the drop
+board from my side. Is the Static Ads Designer able to upload there, or
+does someone on the team do that?" The answer: yes, with one click from a
+person before a Bot can launch it. (2026-12-04)
+
+`drop_static` takes a name, a line on what the ad is for, and one to three
+pictures. The CRM stores them the way it stores an editor's drop, so the
+static shows on the Content page's board, in the client's saved ads and on
+the publish page, and the CRM writes its three text options within a couple
+of minutes like any other drop.
+
+What holds it:
+
+- **It waits for a person.** Its files are marked with the Bot's name and
+  carry no approval. The board shows "made by <Bot>" with **Approve for
+  Bots**. Until somebody presses it, `ready` leaves the static out of what
+  can be published and lists it under `waiting_for_a_person`, and `publish`
+  and `write_copy` refuse it, hands on or off.
+- **Nothing in the door can approve.** The approval is written from a
+  signed-in browser, with who gave it. No call through the door writes it,
+  and a Bot holds nothing but its door key
+  (`supabase/bot-static-drops.sql`).
+- **A person can publish it themselves without approving it.** That click
+  is a person deciding. **Clear** takes it off the board.
+- **A picture is checked as a picture**: a real PNG, JPEG or WebP by its
+  own bytes, 8 MB at most, 600 pixels across at least, in one of the three
+  shapes an ad is made in (4:5, 9:16, 1:1), one per shape.
+- **A web address is fetched carefully**: https, a named public host,
+  redirects followed by hand with each step checked.
+- **12 a day from one key, and 6 waiting for one client** across every Bot,
+  so a Bot stuck in a loop cannot fill the board.
+
+It changes no ad account and spends nothing, which is why it needs no hands:
+like a proposal, it is something for a person to look at.
 
 ### Google, in the `ads` answer
 

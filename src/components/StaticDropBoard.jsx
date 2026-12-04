@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { ago } from '../lib/contentHub'
 import { personName } from '../lib/videoLaunch'
 import { SLOTS, assignSlots, isStaticFile, publishStaticHref, slotFit, slotsMissing, staticAdName, staticSizeGap, validateStatic } from '../lib/staticDrops'
-import { addStaticSize, dismissStatics, measureImage, uploadStaticAd } from '../lib/staticDropStore'
+import { addStaticSize, approveBotStatics, dismissStatics, measureImage, uploadStaticAd } from '../lib/staticDropStore'
 import { writeCopyAhead } from '../lib/copyAhead'
 import { downloadUrl, setDropNote } from '../lib/adVideoStore'
 import { publicUrl } from '../lib/savedAds'
@@ -96,13 +96,47 @@ function MissingSize({ clientId, set, onAdded, onError }) {
   )
 }
 
+/**
+ * A static a Bot made (2026-12-04): who made it, and the one click that
+ * lets a Bot publish it. Until that click the Bot door leaves it out; a
+ * person can publish it either way, which is a person deciding.
+ */
+function BotMade({ clientId, set, onAdded, onError }) {
+  const [busy, setBusy] = useState(false)
+  if (!set.bot) return null
+  const approve = async () => {
+    setBusy(true)
+    onError?.('')
+    try {
+      await approveBotStatics({ clientId, storagePaths: set.files.map((f) => f.path), by: readMe() })
+      onAdded?.()
+    } catch (err) {
+      onError?.(err.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <span className={`inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 ring-1 ${set.needsOk ? 'bg-amber-50 text-amber-900 ring-amber-200' : 'bg-emerald-50 text-emerald-800 ring-emerald-200'}`} data-bot-made={set.stamp}>
+      <span title={`${set.name} was made by ${set.bot}, a Bot, and handed in through the Bot door.`}>🤖 {set.name}: made by {set.bot}</span>
+      {set.needsOk ? (
+        <button type="button" disabled={busy} onClick={approve} className="rounded bg-amber-600 px-1.5 py-0.5 font-semibold text-white hover:bg-amber-700 disabled:opacity-50" title="Look at the picture first. This lets a Bot publish this one static. You can publish it yourself without approving it." data-bot-approve>
+          {busy ? 'Approving…' : 'Approve for Bots'}
+        </button>
+      ) : (
+        <span data-bot-approved>· approved for Bots{set.okBy ? ` by ${set.okBy}` : ''}</span>
+      )}
+    </span>
+  )
+}
+
 function Row({ row, onDismiss, onNote, onAdded, onError }) {
   const first = row.waiting[0]
   const names = row.waiting.map((w) => w.name).join(', ')
   const notes = row.waiting.filter((w) => w.note)
   const noteLine = notes.map((w) => (row.waiting.length > 1 ? `${w.name}: ${w.note}` : w.note)).join(' · ')
   const href = publishStaticHref(row.id, row.waiting.map((w) => w.stamp))
-  const line = `${row.waiting.length > 1 ? `${row.waiting.length} new statics: ` : ''}${names} · dropped ${ago(first.at)}${first.by ? ` by ${first.by}` : ''}`
+  const line = `${row.waiting.length > 1 ? `${row.waiting.length} new statics: ` : ''}${names} · dropped ${ago(first.at)}${first.by ? ` by ${first.by}` : first.bot ? ` by ${first.bot}, a Bot` : ''}`
   // The client's name and the drop line first, on their own line; the
   // pictures and the buttons underneath, so a half-width board (the two
   // drop boxes sit side by side) still says whose static it is.
@@ -134,6 +168,9 @@ function Row({ row, onDismiss, onNote, onAdded, onError }) {
         {row.waiting.flatMap((w) => w.files.map((f) => <Thumb key={f.path} file={f} />))}
         {row.waiting.map((w) => (
           <MissingSize key={`gap-${w.stamp}`} clientId={row.id} set={w} onAdded={onAdded} onError={onError} />
+        ))}
+        {row.waiting.map((w) => (
+          <BotMade key={`bot-${w.stamp}`} clientId={row.id} set={w} onAdded={onAdded} onError={onError} />
         ))}
         {onNote && (
           <button

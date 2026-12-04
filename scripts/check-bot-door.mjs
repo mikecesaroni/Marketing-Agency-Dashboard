@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs'
 import { rolldown } from 'rolldown'
 import { GOOGLE_DAYS, GOOGLE_LISTED, campaignFlag, campaignTotals, googleAds, googleForBot } from '../supabase/functions/bot-door/googleActions.js'
 import { ADSET_WEEK_DAYS, MAX_TRIAL_ADS, judgeTrial } from '../supabase/functions/bot-door/adsetActions.js'
+import { MAX_BOT_WAITING, MAX_DROPS_A_DAY, MAX_IMAGE_BYTES, MIN_IMAGE_WIDTH, safeImageUrl, shapeOf, sniffImage } from '../supabase/functions/bot-door/dropActions.js'
 import { createBotDoorHandler } from '../supabase/functions/bot-door/handler.js'
 import { MAX_GOOGLE_CHANGES, googleAccountForBot, googleChangesInWords, judgeGoogleChange } from '../supabase/functions/bot-door/googleHands.js'
 import { HANDS_USUAL, MAX_CHANGES, POWERS_USUAL, RAISE_EVERY_DAYS, accountForBot, changesInWords, handsLimits, handsPowers, judgeChange } from '../supabase/functions/bot-door/handsActions.js'
@@ -67,7 +68,7 @@ const doorCode = code(door)
 const doorShim = read('supabase/functions/bot-door/index.ts')
 check('the key is the credential: shaped, hashed, looked up, and not shut', [doorCode.includes('if (!/^wcb_[0-9a-f]{48}$/.test(key)) return json('), /\.eq\('key_hash', await sha256\(key\)\)\.is\('revoked_at', null\)/.test(doorCode), (doorCode.match(/, 401\)/g) || []).length], [true, true, 2])
 const actions = [...doorCode.matchAll(/if \(action === '([a-z_]+)'\)/g)].map((m) => m[1])
-check('five things a Bot can ask for', actions, ['guide', 'clients', 'ads', 'propose', 'report'])
+check('what a Bot can ask the door itself for (the rest is handed to the files beside it)', actions, ['guide', 'clients', 'ads', 'propose', 'report', 'drop_static'])
 check('and the guide it is handed lists the same five', (doorCode.match(/actions: \{\s*guide: \{\},\s*clients: \{\},\s*ads: \{[^}]*\},\s*propose: \{[\s\S]*?\},\s*report: \{/) || []).length, 1)
 // IT NEVER TALKS TO AN AD PLATFORM AND NEVER HOLDS ITS KEY. A change goes to
 // the CRM's own functions (a Bot's hands, further down), and the door itself
@@ -200,7 +201,7 @@ check('day one of their 90 days does not move from one run to the next: the day 
   const mod = code(read('supabase/functions/bot-door/roadmapActions.js'))
   check('handing out writes tasks and nothing else, and reaches no ad platform, no client and no other function', [[...mod.matchAll(/\.from\('([a-z_]+)'\)\s*\.(insert|update|upsert|delete)\(/g)].map((m) => `${m[1]}.${m[2]}`), /graph\.facebook\.com|googleads|meta-manage|functions\.invoke|\/functions\/v1\/|resend|fetch\(/.test(mod)], [['tasks.insert'], false])
   check('the task\'s title is the step\'s, never the Bot\'s', [mod.includes("insert({ title: step.title, description,"), /title: (a|raw|body)\./.test(mod)], [true, false])
-  check('the door hands the three new actions to that logic, and the guide lists them', [[...new Set([...doorCode.matchAll(/action === '([a-z_]+)'/g)].map((m) => m[1]))], /roadmap: \{ client_id: 'uuid from clients' \},\s*team: \{\},\s*delegate: \{ client_id: 'uuid', assignments:/.test(doorCode), doorCode.includes('const out = await roadmapActions({ supabase, action, body, bot, clientId: client?.id || \'\', post })'), doorCode.includes('roadmap: roadmaps.get(c.id) || { ready: false },')], [['guide', 'clients', 'ads', 'propose', 'report', 'team', 'roadmap', 'delegate', 'account', 'act', 'google_account', 'google_act', 'trial_adset'], true, true, true])
+  check('the door hands the three new actions to that logic, and the guide lists them', [[...new Set([...doorCode.matchAll(/action === '([a-z_]+)'/g)].map((m) => m[1]))], /roadmap: \{ client_id: 'uuid from clients' \},\s*team: \{\},\s*delegate: \{ client_id: 'uuid', assignments:/.test(doorCode), doorCode.includes('const out = await roadmapActions({ supabase, action, body, bot, clientId: client?.id || \'\', post })'), doorCode.includes('roadmap: roadmaps.get(c.id) || { ready: false },')], [['guide', 'clients', 'ads', 'propose', 'report', 'team', 'roadmap', 'delegate', 'drop_static', 'account', 'act', 'google_account', 'google_act', 'trial_adset'], true, true, true])
   check('the function is only the hand-over: the door, bundled, from a pinned commit of this repo, given its library', [/import \{ createBotDoorHandler \} from 'https:\/\/cdn\.jsdelivr\.net\/gh\/mikecesaroni\/Marketing-Agency-Dashboard@[0-9a-f]{40}\/supabase\/functions\/bot-door\/model\.js'/.test(doorShim), code(doorShim).includes("Deno.serve(createBotDoorHandler({ createClient, env: (name: string) => Deno.env.get(name) || '' }))"), /\.from\(|action ===/.test(code(doorShim)), /Deno\./.test(doorCode)], [true, true, false, false])
   check('the guide tells a Bot the hand-out rule, and never to write to a client', [doorCode.includes('Only steps the roadmap gives you, each one once, never one marked outside their plan.'), doorCode.includes('Never write to a client, and never promise one anything.')], [true, true])
   const bundle = await rolldown({ input: new URL('../supabase/functions/bot-door/model.entry.js', import.meta.url).pathname, platform: 'neutral', logLevel: 'silent' })
@@ -305,16 +306,23 @@ function doorDb(tables) {
       range: (a, b) => (ranges.push(name), (q.range = [a, b]), api),
       insert: (row) => ((q.insert = row), api),
       update: (patch) => ((q.update = patch), api),
+      delete: () => ((q.del = true), api),
       maybeSingle: async () => ({ data: hit()[0] || null, error: null }),
       then: (done) => {
+        // tables.refuse names a table whose inserts fail, to see what is left behind.
+        if (q.insert && tables.refuse === name) return done({ data: null, error: { message: `${name} is not taking rows` } })
         if (q.insert) rows.push(...[].concat(q.insert).map((r) => ({ created_at: new Date().toISOString(), ...r })))
         else if (q.update) hit().forEach((r) => Object.assign(r, q.update))
-        done({ data: q.insert || q.update ? null : q.range ? hit().slice(q.range[0], q.range[1] + 1) : hit(), error: null })
+        else if (q.del) hit().forEach((r) => rows.splice(rows.indexOf(r), 1))
+        done({ data: q.insert || q.update || q.del ? null : q.range ? hit().slice(q.range[0], q.range[1] + 1) : hit(), error: null })
       },
     }
     return api
   }
-  return { from, rpc: async () => ({ data: tables.slack_hook || null, error: null }), ranges }
+  // The bucket: what is in it is kept on the tables, by path.
+  const bucket = tables.bucket || (tables.bucket = {})
+  const storage = { from: () => ({ upload: async (path, bytes, opts) => ((bucket[path] = { size: bytes.length, type: opts?.contentType }), { data: { path }, error: null }), remove: async (paths) => (paths.forEach((p) => delete bucket[p]), { data: null, error: null }) }) }
+  return { from, storage, rpc: async () => ({ data: tables.slack_hook || null, error: null }), ranges }
 }
 const BOT_KEY = `wcb_${'ab12cd34'.repeat(6)}`
 const SHUT_KEY = `wcb_${'ef56ab78'.repeat(6)}`
@@ -411,10 +419,16 @@ const LIMITS = { max_budget: 100, max_raise_pct: 20, max_per_day: 40 }
 }
 
 // The CRM's own functions, stood in for: what the door sends them is kept.
-function crm({ refuse = new Set(), meta = META } = {}) {
+function crm({ refuse = new Set(), meta = META, pictures = {} } = {}) {
   const calls = []
   const answer = (data, status = 200) => new Response(JSON.stringify(data), { status })
   const fetch = async (url, init) => {
+    // A picture a Bot pointed at: fetched with GET, never one of the CRM's functions.
+    if (init.method === 'GET') {
+      calls.push({ fn: 'picture', url: String(url), redirect: init.redirect })
+      const made = pictures[String(url)]
+      return made ? made() : new Response('not found', { status: 404 })
+    }
     const body = JSON.parse(init.body)
     const fn = String(url).split('/functions/v1/')[1] || 'channel'
     calls.push({ fn, url: String(url), auth: init.headers.Authorization || '', body })
@@ -511,7 +525,7 @@ function handDoor(opts = {}, crmOpts = {}) {
   // ---- hands on
   const on = handDoor({}, { refuse: new Set(['a3']) })
   const g2 = (await on.ask({ action: 'guide' })).body
-  check('hands on, the guide says so, with the limits and the rule', [g2.you_can_act, g2.your_limits, g2.rules.some((r) => /you_can_act says what your key may do/.test(r) && /What is over a limit, propose instead\./.test(r)), Object.keys(g2.actions).slice(-8), g2.launch_what_is_waiting.length, g2.you_may], [true, LIMITS, true, ['account', 'ready', 'write_copy', 'act', 'google_account', 'google_act', 'trial_adset', 'publish'], 4, { change_google_ads: false, start_trial_ad_sets: false }])
+  check('hands on, the guide says so, with the limits and the rule', [g2.you_can_act, g2.your_limits, g2.rules.some((r) => /you_can_act says what your key may do/.test(r) && /What is over a limit, propose instead\./.test(r)), Object.keys(g2.actions).slice(-9), g2.launch_what_is_waiting.length, g2.you_may], [true, LIMITS, true, ['account', 'ready', 'write_copy', 'act', 'google_account', 'google_act', 'trial_adset', 'drop_static', 'publish'], 4, { change_google_ads: false, start_trial_ad_sets: false }])
   const did = await on.ask({
     action: 'act',
     client_id: GID,
@@ -626,6 +640,131 @@ function handDoor(opts = {}, crmOpts = {}) {
 
   const src = code(read('supabase/functions/bot-door/adsetActions.js'))
   check('STARTING AN AD SET REACHES ONLY THE CRM\'S OWN FUNCTION, as a copy and nothing else, writes down what it did, and stops at both switches before anything is read', [[...new Set([...src.matchAll(/ask\('([a-z-]+)'/g)].map((m) => m[1]))], [...new Set([...src.matchAll(/action: '([a-z_]+)'/g)].map((m) => m[1]))], [...new Set([...src.matchAll(/\.from\('([a-z_]+)'\)\s*\.(insert|update|upsert|delete)\(/g)].map((m) => `${m[1]}.${m[2]}`))], /fetch\(|graph\.facebook|create_campaign|create_adset|targeting|locations/.test(src), src.indexOf('if (!key.can_act) return { status: 403') > 0 && src.indexOf('if (!key.can_act) return { status: 403') < src.indexOf('if (!powers.adsets) return { status: 403') && src.indexOf('if (!powers.adsets) return { status: 403') < src.indexOf("ask('meta-manage'")], [['meta-manage'], ['overview', 'duplicate_adset'], ['bot_actions.insert'], false, true])
+}
+
+// ------------------------------------------------- a static a Bot made
+// "I don't see a way to put a static on the drop board from my side. Is the
+// Static Ads Designer able to upload there?" ... "yes allow this", with a
+// one-click human approval before a Bot can launch them. (2026-12-04)
+//
+// The rule: A BOT MAY HAND IN A PICTURE. NO BOT MAY PUBLISH IT UNTIL A PERSON
+// SAYS YES, AND NOTHING IN THE DOOR CAN SAY YES.
+{
+  // The first bytes of a real file of each kind, at a given size.
+  const be32 = (n) => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255]
+  const png = (w, h, pad = 40) => Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, ...be32(w), ...be32(h), ...new Array(pad).fill(0)])
+  const jpg = (w, h) => Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0xff, 0xc0, 0, 17, 8, h >> 8, h & 255, w >> 8, w & 255, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1])
+  const webp = (w, h) => Uint8Array.from([...Buffer.from('RIFF'), 0, 0, 0, 0, ...Buffer.from('WEBPVP8X'), 10, 0, 0, 0, 0, 0, 0, 0, (w - 1) & 255, ((w - 1) >> 8) & 255, 0, (h - 1) & 255, ((h - 1) >> 8) & 255, 0, 0, 0])
+  const b64 = (bytes) => Buffer.from(bytes).toString('base64')
+  const pic = (bytes, headers = {}) => () => new Response(bytes, { status: 200, headers })
+
+  check('A PICTURE IS READ BY ITS OWN BYTES, whatever it is called: a PNG, a JPEG or a WebP with its size, and nothing else', [sniffImage(png(1080, 1350)), sniffImage(jpg(1080, 1920)), sniffImage(webp(1024, 1024)), sniffImage(new TextEncoder().encode('<html><body>not a picture at all, but long enough</body></html>')), sniffImage(Uint8Array.from([...Buffer.from('GIF89a'), ...new Array(40).fill(1)])), sniffImage(new Uint8Array(4))], [{ type: 'image/png', ext: 'png', width: 1080, height: 1350 }, { type: 'image/jpeg', ext: 'jpg', width: 1080, height: 1920 }, { type: 'image/webp', ext: 'webp', width: 1024, height: 1024 }, null, null, null])
+  check('it has to be a shape an ad is made in, and big enough for Meta', [shapeOf(1080, 1350), shapeOf(1080, 1920), shapeOf(1024, 1024), shapeOf(1024, 1280), shapeOf(1920, 1080).problem, shapeOf(500, 625).problem, shapeOf(0, 0).problem, MIN_IMAGE_WIDTH], [{ key: 'feed' }, { key: 'story' }, { key: 'square' }, { key: 'feed' }, '1920 × 1080 is not a shape an ad is made in. Make it 4:5 (1080 × 1350) for the feeds, 9:16 (1080 × 1920) for Stories and Reels, or 1:1.', 'It is 500 pixels across. Meta needs 600 at least; make it 1080.', 'Its size could not be read.', 600])
+  check('A WEB ADDRESS IS ONLY FETCHED FROM A PUBLIC SITE OVER HTTPS: not a bare number, not this machine, not a private name, not with a login in it', ['https://imgen.x.ai/a/b.png', 'http://imgen.x.ai/a.png', 'https://127.0.0.1/a.png', 'https://169.254.169.254/latest', 'https://localhost/a.png', 'https://db.internal/a.png', 'https://[::1]/a.png', 'https://user:pass@cdn.example.com/a.png', 'ftp://cdn.example.com/a.png', 'file:///etc/passwd', 'not an address'].map((u) => Boolean(safeImageUrl(u))), [true, false, false, false, false, false, false, false, false, false, false])
+
+  const FEED = 'https://imgen.x.ai/made/tune-up-feed.png'
+  const MOVED = 'https://short.example.com/x'
+  const pictures = {
+    [FEED]: pic(png(1080, 1350, 5000), { 'content-type': 'image/png' }),
+    [MOVED]: () => new Response(null, { status: 302, headers: { location: FEED } }),
+    'https://short.example.com/inside': () => new Response(null, { status: 302, headers: { location: 'https://10.0.0.5/secret.png' } }),
+    'https://cdn.example.com/page.png': pic(new TextEncoder().encode('<html><body>Sign in to continue to the picture</body></html>'), { 'content-type': 'image/png' }),
+    'https://cdn.example.com/wide.png': pic(png(1920, 1080)),
+    'https://cdn.example.com/huge.png': pic(png(1080, 1350), { 'content-length': String(MAX_IMAGE_BYTES + 1) }),
+  }
+  const drop = (o = {}) => handDoor({ can_act: false, ...(o.door || {}) }, { pictures, ...(o.crm || {}) })
+  const want = { action: 'drop_static', client_id: GID, name: '$79 tune-up, winter', about: 'The $79 furnace tune-up, for homeowners before the first cold snap.', images: [FEED, { data: `data:image/jpeg;base64,${b64(jpg(1080, 1920))}` }], note: 'Second take, bolder price.' }
+  const stampOf = (d) => d.tables.saved_ads.at(-1).stamp
+
+  const d = drop()
+  const did = await d.ask(want)
+  const stamp = stampOf(d)
+  const rows = d.tables.client_files.filter((f) => f.made_by_bot)
+  check('A BOT HANDS IN A STATIC IT MADE, with a key that can only propose: the pictures are stored where an editor\'s go, as one ad', [did.status, did.body.dropped, did.body.creative === `static:${stamp}`, did.body.sizes, Object.keys(d.tables.bucket).sort().map((k) => k.replace(stamp, '<stamp>')), Object.values(d.tables.bucket).map((v) => v.type).sort()], [200, true, true, [{ shape: '4:5 (1080 × 1350)', pixels: '1080 × 1350' }, { shape: '9:16 (1080 × 1920)', pixels: '1080 × 1920' }], [`ads/${GID}/<stamp>-feed.png`, `ads/${GID}/<stamp>-story.jpg`], ['image/jpeg', 'image/png']])
+  check('IT IS MARKED AS MADE BY THAT BOT AND CARRIES NO APPROVAL: on its files, and on the ad\'s own row with what it is for', [rows.map((f) => [f.drop_kind, f.made_by_bot, f.uploaded_by, f.bot_approved_at ?? null, f.bot_approved_by ?? null, f.file_type, f.file_name, f.drop_note, f.client_id === GID]), [d.tables.saved_ads.at(-1)].map((a) => [a.hook, a.about, a.dropped_by, a.client_id === GID])], [[['static', 'Grok Bot 2.0', 'Grok Bot 2.0', null, null, 'image/png', '79 tune-up winter.png', 'Second take, bolder price.', true], ['static', 'Grok Bot 2.0', 'Grok Bot 2.0', null, null, 'image/jpeg', '79 tune-up winter.jpg', 'Second take, bolder price.', true]], [['$79 tune-up, winter', 'The $79 furnace tune-up, for homeowners before the first cold snap.', 'Grok Bot 2.0', true]]])
+  check('it is told plainly that it waits, and the picture was fetched without following a redirect blind', [/Until somebody on the team approves it there, ready does not list it and publish refuses it\./.test(did.body.waits_for), d.calls.filter((c) => c.fn === 'picture').map((c) => [c.url, c.redirect]), d.calls.filter((c) => c.fn !== 'picture').length], [true, [[FEED, 'manual']], 0])
+
+  // ---- the gate: a Bot whose hands are on still cannot touch it
+  const g = drop({ door: { can_act: true } })
+  await g.ask(want)
+  const gs = stampOf(g)
+  const creative = `static:${gs}`
+  const before = (await g.ask({ action: 'ready', client_id: GID })).body
+  const triedPublish = await g.ask({ action: 'publish', client_id: GID, adset_id: 's1', ads: [{ creative }, { creative: 'static:1765000000001' }], turn_on: true })
+  const triedCopy = await g.ask({ action: 'write_copy', client_id: GID, creative })
+  const HELD = 'A Bot made that static and no person has approved it yet. It is on the CRM’s Content page for the team. Until somebody approves it there, it cannot be published or given words from here.'
+  check('NO BOT CAN LAUNCH IT UNTIL A PERSON SAYS YES, even one whose hands are on: ready leaves it out of what can be published and names it as waiting', [before.waiting.some((w) => w.creative === creative), before.waiting_for_a_person, before.waiting_for_a_person_note], [false, [{ creative, name: '$79 tune-up, winter', made_by: 'Grok Bot 2.0', dropped: new Date().toISOString().slice(0, 10), sizes: ['feed', 'story'] }], HELD])
+  check('publish refuses it and write_copy refuses it, and it is never sent on, while the editor\'s own static beside it goes out', [triedPublish.body.refused, triedPublish.body.published, JSON.stringify(g.calls.filter((c) => c.fn === 'meta-publish' && c.body.action === 'publish_batch')).includes(gs), triedCopy.status, triedCopy.body.error, g.calls.filter((c) => c.fn === 'ad-copy').length], [[{ creative, reason: HELD }], 1, false, 400, HELD, 0])
+  // A person presses "Approve for Bots" on the Content page: the CRM writes it on the files.
+  g.tables.client_files.filter((f) => f.made_by_bot).forEach((f) => Object.assign(f, { bot_approved_at: new Date().toISOString(), bot_approved_by: 'Ethan' }))
+  const after = (await g.ask({ action: 'ready', client_id: GID })).body
+  const went = await g.ask({ action: 'publish', client_id: GID, adset_id: 's1', ads: [{ creative, primary_text: 'Furnace ready for winter? $79 tune-up.' }] })
+  check('ONCE A PERSON APPROVES IT, it is something waiting like any other, and a Bot whose hands are on can publish it', [after.waiting.some((w) => w.creative === creative), 'waiting_for_a_person' in after, went.status, went.body.published, g.calls.filter((c) => c.fn === 'meta-publish' && c.body.action === 'publish_batch').at(-1).body.ads[0].stamp === gs], [true, false, 200, 1, true])
+
+  // ---- what is refused, with nothing stored
+  const r = drop()
+  const tries = [
+    { ...want, images: ['https://cdn.example.com/page.png'] },
+    { ...want, images: ['https://cdn.example.com/wide.png'] },
+    { ...want, images: ['https://cdn.example.com/huge.png'] },
+    { ...want, images: ['http://imgen.x.ai/a.png'] },
+    { ...want, images: ['https://short.example.com/inside'] },
+    { ...want, images: ['https://cdn.example.com/gone.png'] },
+    { ...want, images: [FEED, { data: b64(png(1080, 1350)) }] },
+    { ...want, images: [{ data: b64(png(400, 500)) }] },
+    { ...want, images: [{ data: '!!! not base64 !!!' }] },
+    { ...want, images: [] },
+    { ...want, images: [FEED, FEED, FEED, FEED] },
+    { ...want, name: '  ' },
+    { ...want, about: 'An ad' },
+  ]
+  const said = []
+  for (const t of tries) { const a = await r.ask(t); said.push([a.status, a.body.error]) }
+  check('WHAT IS NOT A PICTURE AN AD CAN USE IS REFUSED with the reason, and nothing is stored or written', [said, Object.keys(r.tables.bucket).length, r.tables.client_files.filter((f) => f.made_by_bot).length, r.tables.saved_ads.length], [[
+    [400, 'That is not a PNG, JPEG or WebP picture.'],
+    [400, '1920 × 1080 is not a shape an ad is made in. Make it 4:5 (1080 × 1350) for the feeds, 9:16 (1080 × 1920) for Stories and Reels, or 1:1.'],
+    [400, 'That picture is over 8 MB. Export it smaller.'],
+    [400, 'A picture’s address has to be https, on a public site.'],
+    [400, 'That address sends on to somewhere a picture cannot be fetched from.'],
+    [400, 'That address answered 404, not a picture.'],
+    [400, 'Two of the pictures are 4:5 (1080 × 1350). One per shape: they are one ad in up to three sizes.'],
+    [400, 'It is 400 pixels across. Meta needs 600 at least; make it 1080.'],
+    [400, 'data has to be the picture’s bytes in base64.'],
+    [400, 'images is needed: one to three pictures, one per shape. Each is a web address (https) or { "data": "<base64>" }.'],
+    [400, 'images is needed: one to three pictures, one per shape. Each is a web address (https) or { "data": "<base64>" }.'],
+    [400, 'name is needed: what to call this ad, up to 80 characters.'],
+    [400, 'about is needed: a line on what the ad is for (the offer, who it is for). The CRM writes the ad’s words from it and from the picture.'],
+  ], 0, 0, 3])
+  const viaRedirect = drop()
+  const moved = await viaRedirect.ask({ ...want, images: [MOVED] })
+  check('an address that sends on to another public one is followed by hand, each step checked, and one size alone says what is missing', [moved.status, viaRedirect.calls.filter((c) => c.fn === 'picture').map((c) => c.url), moved.body.missing], [200, [MOVED, FEED], '4:5 only, missing the 1080 × 1920 (9:16) for Stories and Reels'])
+
+  // ---- so many, and no more
+  const fileRow = (n, extra = {}) => ({ client_id: GID, storage_path: `ads/${GID}/17650001000${String(n).padStart(2, '0')}-feed.png`, file_name: 'x.png', file_type: 'image/png', date_uploaded: iso(0.5), drop_kind: 'static', made_by_bot: 'Another Bot', drop_dismissed_at: null, ...extra })
+  const full = drop()
+  for (let n = 0; n < MAX_BOT_WAITING; n += 1) full.tables.client_files.push(fileRow(n))
+  const tooMany = await full.ask(want)
+  const room = drop()
+  // Six a Bot made, but one was approved, one cleared and one published: three still wait.
+  for (let n = 0; n < MAX_BOT_WAITING; n += 1) room.tables.client_files.push(fileRow(n, n === 0 ? { bot_approved_at: iso(0.1) } : n === 1 ? { drop_dismissed_at: iso(0.1) } : {}))
+  room.tables.published_ads.push({ client_id: GID, stamp: '1765000100002', video_id: null })
+  check('SO MANY WAITING FOR ONE CLIENT AND NO MORE, whichever Bot made them; what a person approved, cleared or published no longer counts', [tooMany.status, tooMany.body.error, Object.keys(full.tables.bucket).length, (await room.ask(want)).status, MAX_BOT_WAITING], [429, 'Northside Heating & Air already has 6 Bot-made statics waiting for a person, which is the limit. Wait until the team has been through them.', 0, 200, 6])
+  const busy = drop()
+  for (let n = 0; n < MAX_DROPS_A_DAY; n += 1) busy.tables.client_files.push(fileRow(n, { client_id: 'someone-else', made_by_bot: 'Grok Bot 2.0', bot_approved_at: iso(0.1) }))
+  const spent = await busy.ask(want)
+  check('SO MANY A DAY FROM ONE KEY, across every client', [spent.status, spent.body.error, MAX_DROPS_A_DAY], [429, 'You have handed in 12 statics in the last day, which is the limit.', 12])
+
+  // ---- half an ad is never left on the board
+  const broken = drop()
+  broken.tables.refuse = 'saved_ads'
+  const failed = await broken.ask(want)
+  check('if the last step fails, the pictures and their rows are taken back out', [failed.status, Object.keys(broken.tables.bucket).length, broken.tables.client_files.filter((f) => f.made_by_bot).length], [500, 0, 0])
+
+  const src = code(read('supabase/functions/bot-door/dropActions.js'))
+  const pubSrc = code(read('supabase/functions/bot-door/publishActions.js'))
+  const everyDoorFile = ['handler.js', 'dropActions.js', 'publishActions.js', 'handsActions.js', 'adsetActions.js', 'googleHands.js', 'googleActions.js', 'roadmapActions.js'].map((f) => code(read(`supabase/functions/bot-door/${f}`))).join('\n')
+  check('NOTHING IN THE DOOR CAN SAY YES: the approval is read in one place and written nowhere', [[...new Set([...everyDoorFile.matchAll(/bot_approved_(?:at|by)\s*:/g)].map((m) => m[0]))], /bot_approved_at/.test(src.replace(/\.is\('bot_approved_at', null\)/g, '')), pubSrc.includes("if (clean(f.made_by_bot) && !f.bot_approved_at) held.set(m[1], clean(f.made_by_bot))"), pubSrc.includes('const ready = all.filter((r) => !r.held_for_a_person)')], [[], false, true, true])
+  check('handing in a static changes no ad account: it asks none of the CRM\'s functions, writes only the files and the ad\'s row, and fetches a picture only through the careful path', [/ask\(/.test(src), [...new Set([...src.matchAll(/\.from\('([a-z_]+)'\)\s*\.(insert|update|upsert|delete)\(/g)].map((m) => `${m[1]}.${m[2]}`))].sort(), (src.match(/await call\(/g) || []).length, src.includes("redirect: 'manual'"), /\bfetch\(/.test(src.replace(/async function fetchImage\(/, ''))], [false, ['client_files.delete', 'client_files.insert', 'saved_ads.insert'], 1, true, false])
 }
 
 // ------------------------------------------------- a Bot's hands in Google

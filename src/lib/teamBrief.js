@@ -53,7 +53,11 @@ function staticLabel(s, hasMeta = true) {
   // One of the two sizes missing (later on 2026-11-12, "send a CRM message
   // when the drop is missing a size"): say which, in place of the count.
   const gap = staticGapLine((s.files || []).map((f) => f.key))
-  return `${s.name}${gap ? ` (${gap})` : n > 1 ? ` (${n} sizes)` : ''}${s.by ? ` from ${s.by}` : ''} · ${hasMeta ? 'ready to publish' : 'no Meta account to send it to'}${s.note ? ` · “${s.note}”` : ''}`
+  // A static a Bot made (2026-12-04) says so, and says when it still waits
+  // for a person's yes: the team can publish it, a Bot cannot until then.
+  const who = s.by ? ` from ${s.by}` : s.bot ? ` made by ${s.bot} (a Bot)` : ''
+  const state = !hasMeta ? 'no Meta account to send it to' : s.needsOk ? 'needs your OK on the Content page before a Bot can publish it' : 'ready to publish'
+  return `${s.name}${gap ? ` (${gap})` : n > 1 ? ` (${n} sizes)` : ''}${who} · ${state}${s.note ? ` · “${s.note}”` : ''}`
 }
 
 /**
@@ -64,7 +68,7 @@ function staticLabel(s, hasMeta = true) {
 function staticAlertLabel(s, hasMeta = true) {
   const gap = staticSizeGap((s.files || []).map((f) => f.key))
   if (!gap) return `New static dropped in: ${staticLabel(s, hasMeta)}`
-  return `⚠️ Static dropped in with one size: ${s.name} has the ${gap.have} only, missing the ${gap.label} (${gap.ratio}) for ${gap.where}${s.by ? `, from ${s.by}` : ''}. Add it on the Content page, or Meta will crop the ${gap.have} there.${s.note ? ` “${s.note}”` : ''}`
+  return `⚠️ Static dropped in with one size: ${s.name} has the ${gap.have} only, missing the ${gap.label} (${gap.ratio}) for ${gap.where}${s.by ? `, from ${s.by}` : s.bot ? `, made by ${s.bot} (a Bot)` : ''}.${s.needsOk ? ' It needs your OK on the Content page before a Bot can publish it.' : ''} Add it on the Content page, or Meta will crop the ${gap.have} there.${s.note ? ` “${s.note}”` : ''}`
 }
 
 /**

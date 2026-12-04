@@ -46,7 +46,7 @@ export async function fetchStatusRows(supabase, { internalColumn = true, day = t
     supabase.from('client_ad_start').select('client_id, first_spend_date, first_meta_spend_date, first_google_spend_date').then((r) => r.data || []).catch(() => []),
     // The editor's dropped statics (src/lib/staticDrops.js), so the channel
     // and the brief can say one is waiting, the way they do for a clip.
-    supabase.from('client_files').select('client_id,storage_path,file_name,date_uploaded,uploaded_by,drop_note,drop_dismissed_at').eq('drop_kind', 'static').then((r) => r.data || []).catch(() => []),
+    supabase.from('client_files').select('client_id,storage_path,file_name,date_uploaded,uploaded_by,drop_note,drop_dismissed_at,made_by_bot,bot_approved_at,bot_approved_by').eq('drop_kind', 'static').then((r) => r.data || []).catch(() => []),
     // Google pay per lead (Local Services): the leads Google reported, one
     // row a call, message or booking (src/lib/pplDays.js). A project without
     // the table reads as none.

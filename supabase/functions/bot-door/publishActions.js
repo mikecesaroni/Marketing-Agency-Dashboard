@@ -43,6 +43,7 @@ const INSTRUCTION = 'Write three primary texts, three headlines and three descri
 // A saved ad's file: ads/<client>/<stamp>-<size>.<ext> (src/lib/staticDrops.js).
 const STAMP_RE = /\/(\d+)-(\w+)\.(?:png|jpe?g|webp)$/i
 const CTAS = new Set(['BOOK_NOW', 'CALL_NOW', 'CONTACT_US', 'GET_OFFER', 'GET_QUOTE', 'LEARN_MORE', 'SIGN_UP'])
+const HELD = 'A Bot made that static and no person has approved it yet. It is on the CRM’s Content page for the team. Until somebody approves it there, it cannot be published or given words from here.'
 const NOT_ON = 'This key can only propose. An admin turns on "Let it act on its own" for it on the Team page. Until then, use propose.'
 
 const clean = (v) => String(v ?? '').trim()
@@ -112,6 +113,8 @@ const wordsFor = (copy) => {
 /**
  * What is waiting on the drop boards for one client: the clips and statics
  * dropped into the CRM in the last 30 days, not published, not cleared.
+ * An entry with held_for_a_person is a static a Bot made that no person has
+ * approved yet: it is on the board for the team, and no Bot may use it.
  * Each carries what the door needs to publish it (kept out of what a Bot is
  * shown: see readyForBot).
  */
@@ -121,7 +124,7 @@ export async function readyCreatives({ supabase, client, supabaseUrl, now = new 
   const [videos, statics, files, published] = await Promise.all([
     supabase.from('ad_videos').select('id, client_id, storage_path, file_name, meta_account_id, meta_video_id, status, thumb_url, about, transcript, copy, created_at').eq('client_id', client.id).gte('created_at', since).order('created_at', { ascending: false }),
     supabase.from('saved_ads').select('id, client_id, stamp, hook, badge, offer_amount, offer_detail, subhead, proof, primary_text, headline, description, more_copy, about, season, created_at, dropped_by').eq('client_id', client.id).gte('created_at', since).order('created_at', { ascending: false }),
-    supabase.from('client_files').select('client_id, storage_path, file_name, file_type, date_uploaded, drop_dismissed_at, drop_note').eq('client_id', client.id).gte('date_uploaded', since),
+    supabase.from('client_files').select('client_id, storage_path, file_name, file_type, date_uploaded, drop_dismissed_at, drop_note, made_by_bot, bot_approved_at').eq('client_id', client.id).gte('date_uploaded', since),
     supabase.from('published_ads').select('client_id, stamp, video_id').eq('client_id', client.id),
   ])
   for (const r of [videos, statics, files, published]) if (r.error) throw new Error(r.error.message)
@@ -132,11 +135,15 @@ export async function readyCreatives({ supabase, client, supabaseUrl, now = new 
   const dropped = new Set()
   const pictures = new Map()
   const notes = new Map()
+  // A static a Bot handed in (dropActions.js) that no person has approved
+  // yet, by its stamp, with the Bot's name.
+  const held = new Map()
   for (const f of files.data || []) {
     const path = clean(f.storage_path)
     const m = path.match(STAMP_RE)
     if (m) {
       if (f.drop_dismissed_at) cleared.add(`s:${m[1]}`)
+      if (clean(f.made_by_bot) && !f.bot_approved_at) held.set(m[1], clean(f.made_by_bot))
       if (!pictures.has(m[1])) pictures.set(m[1], {})
       pictures.get(m[1])[m[2].toLowerCase()] = bucketUrl(supabaseUrl, path)
       if (clean(f.drop_note) && !notes.has(m[1])) notes.set(m[1], clean(f.drop_note))
@@ -174,6 +181,7 @@ export async function readyCreatives({ supabase, client, supabaseUrl, now = new 
       picture: images.feed || images.square || images.story,
       ad: { stamp, images },
       ad_name: metaAdName({ season: s.season, hook: clean(s.hook) || clean(s.headline), date: now, kind: AD_KINDS.static }),
+      ...(held.has(stamp) ? { held_for_a_person: held.get(stamp) } : {}),
     })
   }
   return out
@@ -210,7 +218,11 @@ export const adSetsForBot = (list) =>
  */
 export async function publishActions({ supabase, action, body, bot, key, client, ask, post, supabaseUrl, now = new Date() }) {
   if (!client.meta_ad_account_id) return { status: 400, body: { error: `${client.name} has no Meta ad account connected.` } }
-  const ready = await readyCreatives({ supabase, client, supabaseUrl, now })
+  // What a Bot may work with, and what a Bot made that still waits for a
+  // person's yes. The second list is only ever named, never used.
+  const all = await readyCreatives({ supabase, client, supabaseUrl, now })
+  const ready = all.filter((r) => !r.held_for_a_person)
+  const heldBack = all.filter((r) => r.held_for_a_person)
   const since = new Date(now.getTime() - 86400000).toISOString()
   const today = async () => {
     const { data, error } = await supabase.from('bot_actions').select('kind, status').eq('bot', bot).gte('created_at', since)
@@ -226,6 +238,7 @@ export async function publishActions({ supabase, action, body, bot, key, client,
       body: {
         client: { id: client.id, name: client.name },
         waiting: ready.map(readyForBot),
+        ...(heldBack.length ? { waiting_for_a_person: heldBack.map((r) => ({ creative: r.creative, name: r.name, made_by: r.held_for_a_person, dropped: r.dropped, sizes: Object.keys(r.ad.images) })), waiting_for_a_person_note: HELD } : {}),
         ad_sets: adSetsForBot(sets.data?.adsets),
         you_can_act: Boolean(key.can_act),
         how: key.can_act
@@ -237,6 +250,7 @@ export async function publishActions({ supabase, action, body, bot, key, client,
 
   if (action === 'write_copy') {
     const r = ready.find((x) => x.creative === clean(body.creative))
+    if (!r && heldBack.some((x) => x.creative === clean(body.creative))) return { status: 400, body: { error: HELD } }
     if (!r) return { status: 400, body: { error: 'creative has to be one from the ready action: something still waiting on the drop boards.' } }
     const used = (await today()).filter((a) => a.kind === 'write_copy').length
     if (used >= MAX_COPY_A_DAY) return { status: 429, body: { error: `You have asked the copy system ${MAX_COPY_A_DAY} times in the last day, which is the limit.` } }
@@ -296,6 +310,7 @@ export async function publishActions({ supabase, action, body, bot, key, client,
   for (const raw of list) {
     const id = clean(raw?.creative)
     const r = ready.find((x) => x.creative === id)
+    if (!r && heldBack.some((x) => x.creative === id)) { refused.push({ creative: id, reason: HELD }); continue }
     if (!r) { refused.push({ creative: id, reason: 'Not something still waiting on the drop boards. Use a creative from the ready action.' }); continue }
     if (picked.has(id)) { refused.push({ creative: id, reason: 'Given twice in one call.' }); continue }
     if (!dry && room <= 0) { refused.push({ creative: id, reason: `You have made ${plural(limits.max_per_day, 'change')} in the last day, which is your limit. Propose the rest.` }); continue }

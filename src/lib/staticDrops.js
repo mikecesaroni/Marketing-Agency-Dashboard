@@ -244,14 +244,16 @@ export function parseStaticPath(storagePath) {
 /**
  * The dropped sets of one client, from their client_files rows (drop_kind
  * 'static'): one per stamp, files in size order, signed and noted from the
- * rows. `dismissed` when any file was waved off the board.
+ * rows. `dismissed` when any file was waved off the board. `bot` is the
+ * name of the Bot that made it (else ''), `needsOk` whether it still waits
+ * for a person's approval before a Bot can publish it, `okBy` who gave it.
  */
 export function staticSets(files = []) {
   const by = new Map()
   for (const f of files) {
     const parsed = parseStaticPath(f?.storage_path)
     if (!parsed) continue
-    const s = by.get(parsed.stamp) || { stamp: parsed.stamp, name: '', files: [], at: '', by: '', note: '', dismissed: false }
+    const s = by.get(parsed.stamp) || { stamp: parsed.stamp, name: '', files: [], at: '', by: '', note: '', dismissed: false, bot: '', needsOk: false, okBy: '' }
     s.files.push({ path: f.storage_path, name: f.file_name || f.storage_path, key: parsed.key })
     const at = String(f.date_uploaded || '')
     // The drop is when the first file landed.
@@ -259,6 +261,16 @@ export function staticSets(files = []) {
     if (!s.by) s.by = personName(f.uploaded_by)
     if (!s.note) s.note = dropNote(f.drop_note)
     if (f.drop_dismissed_at) s.dismissed = true
+    // A static a Bot handed in through the Bot door (2026-12-04,
+    // supabase/bot-static-drops.sql). It shows here like any other and a
+    // person can publish it; needsOk says no person has approved it yet, so
+    // no Bot can. One file without the approval is enough to hold the set.
+    const bot = String(f.made_by_bot || '').replace(/\s+/g, ' ').trim().slice(0, 60)
+    if (bot) {
+      if (!s.bot) s.bot = bot
+      if (!f.bot_approved_at) s.needsOk = true
+      else if (!s.okBy) s.okBy = personName(f.bot_approved_by) || 'the team'
+    }
     by.set(parsed.stamp, s)
   }
   return [...by.values()].map((s) => {
@@ -294,7 +306,8 @@ export function waitingStatics({ files = [], ads = [], now = new Date(), resetAt
  * clients: id, name, archived, is_internal, meta_ad_account_id, paused_at
  * publishedAds: client_id, stamp
  * files: client_files rows with drop_kind 'static' (client_id, storage_path,
- *   file_name, date_uploaded, uploaded_by, drop_note, drop_dismissed_at)
+ *   file_name, date_uploaded, uploaded_by, drop_note, drop_dismissed_at,
+ *   made_by_bot, bot_approved_at, bot_approved_by)
  */
 export function staticDrops(clients = [], publishedAds = [], files = [], now = new Date(), resetAt = '') {
   const adsBy = new Map()

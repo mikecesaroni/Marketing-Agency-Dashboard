@@ -6,6 +6,7 @@
 // published, and send "click to publish" to the right page with the right
 // sets ticked.
 
+import { readFileSync } from 'node:fs'
 import {
   SLOTS,
   assignSlots,
@@ -120,6 +121,24 @@ check('rows only for clients with a static waiting, newest drop first, archived 
   ['Belk', false, ['300']],
   ['Acme', true, ['100']],
 ])
+// A static a Bot made (2026-12-04, "yes allow this", with a one-click human
+// approval before a Bot can launch them).
+{
+  const botFile = (stamp, key, over = {}) => file(stamp, key, { uploaded_by: 'Grok Bot 3.0', made_by_bot: 'Grok Bot 3.0', bot_approved_at: null, bot_approved_by: null, name: 'winter push', ...over })
+  const ok = { bot_approved_at: '2026-11-12T11:00:00Z', bot_approved_by: 'Ethan' }
+  const got = staticSets([botFile('300', 'feed'), botFile('300', 'story'), botFile('400', 'feed', ok), botFile('400', 'story', ok), botFile('500', 'feed', ok), botFile('500', 'story'), file('600', 'feed')])
+  check('A STATIC A BOT MADE says which Bot, and WAITS FOR A PERSON until every file of it is approved; an editor\'s own is neither', got.map((s) => [s.stamp, s.bot, s.needsOk, s.okBy, s.by]), [
+    ['300', 'Grok Bot 3.0', true, '', ''],
+    ['400', 'Grok Bot 3.0', false, 'Ethan', ''],
+    ['500', 'Grok Bot 3.0', true, 'Ethan', ''],
+    ['600', '', false, '', 'Kyle'],
+  ])
+  check('it is on the board like any other, so a person can publish it either way', waitingStatics({ files: [botFile('300', 'feed'), botFile('300', 'story')], ads: [], now: NOW }).map((s) => [s.stamp, s.needsOk]), [['300', true]])
+  const store = readFileSync(new URL('../src/lib/staticDropStore.js', import.meta.url), 'utf8')
+  const page = readFileSync(new URL('../src/pages/ContentPage.jsx', import.meta.url), 'utf8')
+  const board = readFileSync(new URL('../src/components/StaticDropBoard.jsx', import.meta.url), 'utf8')
+  check('THE YES IS A PERSON\'S CLICK: it is written from the signed-in page with who gave it, only on files a Bot made that nobody approved', [/update\(\{ bot_approved_at: new Date\(\)\.toISOString\(\), bot_approved_by: [^}]+\}\)\s*\.eq\('client_id', clientId\)\s*\.in\('storage_path', paths\)\s*\.not\('made_by_bot', 'is', null\)\s*\.is\('bot_approved_at', null\)/.test(store), page.includes('made_by_bot,bot_approved_at,bot_approved_by'), board.includes('data-bot-approve') && board.includes('Approve for Bots') && board.includes('by: readMe()'), board.includes('data-bot-approved')], [true, true, true, true])
+}
 check('click to publish lands on the publish page with the sets ticked', publishStaticHref('c1', ['100', '200']), '/publish/c1?static=100,200')
 check('...and with nothing asked for, just the page', publishStaticHref('c1', []), '/publish/c1')
 

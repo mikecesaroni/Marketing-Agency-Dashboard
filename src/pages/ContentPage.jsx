@@ -448,7 +448,7 @@ export default function ContentPage() {
         fetchAllLandingPages().catch(() => []),
         // The editor's dropped statics (src/lib/staticDrops.js): only the
         // files the static drop zone put in, never the Studio's own saves.
-        supabase.from('client_files').select('client_id,storage_path,file_name,date_uploaded,uploaded_by,drop_note,drop_dismissed_at').eq('drop_kind', 'static'),
+        supabase.from('client_files').select('client_id,storage_path,file_name,date_uploaded,uploaded_by,drop_note,drop_dismissed_at,made_by_bot,bot_approved_at,bot_approved_by').eq('drop_kind', 'static'),
       ])
       if (clients.error) throw clients.error
       if (videos.error) throw videos.error
