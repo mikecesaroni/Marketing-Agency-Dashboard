@@ -116,7 +116,7 @@ for (const [name, r] of [['almost nothing in place', weak], ['everything in plac
 }
 check('a phase fits its page: the cards are drawn a little smaller when they say a lot, never under 86 percent', [all.flatMap((r) => r.phases.map((p) => phaseScale(p.steps))).filter((k) => k < 0.86 || k > 1), phaseScale([]), stepHeight({ title: 'A', us: 'B', done: 'C' }) > 40], [[], 1, true])
 check('a step is short enough to fit its card', everyStep.filter((s) => s.title.length > 62 || s.us.length > 270 || (s.you || '').length > 150 || s.done.length > 110).map((s) => s.id), [])
-const pdf = read('src/lib/roadmapPdf.js')
+const pdf = read('src/lib/roadmapPdfCore.js')
 check('the page footer sets no line height (with one, the library prints no footer at all)', [/const footText = \{ fontFamily: 'DM Sans', fontSize: 7, fontWeight: 500, color: C\.muted \}/.test(pdf), (pdf.match(/style: footText/g) || []).length], [true, 2])
 check('what is for the team never reaches the client: the openings are not in the PDF', /openings/.test(pdf), false)
 check('the file is named for the client', [roadmapFileName('Northside Heating & Air'), roadmapFileName(''), roadmapFileName('Café José / Plumbing')], ['Northside-Heating-Air-90-Day-Roadmap.pdf', 'Client-90-Day-Roadmap.pdf', 'Cafe-Jose-Plumbing-90-Day-Roadmap.pdf'])
