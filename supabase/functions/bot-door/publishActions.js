@@ -55,6 +55,32 @@ const actId = (raw) => {
 }
 const bucketUrl = (supabaseUrl, path) => `${supabaseUrl}/storage/v1/object/public/client-files/${String(path).split('/').map(encodeURIComponent).join('/')}`
 
+// "we dont have one", "n/a", "-": an answer that is not an address.
+const NOT_A_URL = /^(n\/?a|none|no|nope|tbd|na|-+|\.+)$/i
+/** What somebody typed, as an address Meta will take, or nothing (src/lib/metaPublish.js tidyUrl). */
+function tidyUrl(raw) {
+  const text = clean(raw)
+  if (!text || NOT_A_URL.test(text)) return ''
+  try {
+    const url = new URL(/^https?:\/\//i.test(text) ? text : `https://${text}`)
+    return url.hostname.includes('.') ? url.toString() : ''
+  } catch {
+    return ''
+  }
+}
+/**
+ * Where an ad sends people, picked the way the publish page picks it
+ * (src/lib/metaPublish.js websiteFromIntake): the client's own site, else
+ * the one on their onboarding form, else their booking page.
+ */
+export function landingPage(client, intake) {
+  for (const raw of [client?.website_url, intake?.website, intake?.booking_url]) {
+    const url = tidyUrl(raw)
+    if (url) return url
+  }
+  return ''
+}
+
 /** What the business sells, off the client row and their onboarding answers: the fields copy-ahead sends. */
 export function copyFacts(client, intake) {
   const i = intake || {}
@@ -257,6 +283,11 @@ export async function publishActions({ supabase, action, body, bot, key, client,
     if (!form) return { status: 400, body: { error: 'That ad set takes leads on a Meta form, and the CRM has no form on record for this client. Propose it, and a person publishes the first one.' } }
   }
 
+  // A lead ad is refused without somewhere to send people.
+  const { data: intake } = await supabase.from('onboarding_intake').select('website, booking_url').eq('client_id', client.id).maybeSingle()
+  const link = landingPage(client, intake)
+  if (!link) return { status: 400, body: { error: `${client.name} has no website on record, and an ad needs somewhere to send people. Propose it, and a person sets the website on their Meta card.` } }
+
   const used = (await today()).filter((a) => a.kind !== 'write_copy').length
   let room = limits.max_per_day - used
   const ads = []
@@ -276,12 +307,12 @@ export async function publishActions({ supabase, action, body, bot, key, client,
     if (!CTAS.has(cta)) { refused.push({ creative: id, reason: `cta has to be one of ${[...CTAS].join(', ')}.` }); continue }
     picked.add(id)
     room -= 1
-    ads.push({ r, ad: { ...r.ad, primary_text: clean(copy.primary_text), headline: clean(copy.headline), description: clean(copy.description), ...(textOptionsForPublish(copy) || {}), ad_name: r.ad_name, cta, ...(client.website_url ? { link_url: client.website_url } : {}), ...(form ? { lead_form_id: form.lead_form_id, lead_form_name: form.lead_form_name } : {}) } })
+    ads.push({ r, ad: { ...r.ad, primary_text: clean(copy.primary_text), headline: clean(copy.headline), description: clean(copy.description), ...(textOptionsForPublish(copy) || {}), ad_name: r.ad_name, cta, link_url: link, ...(form ? { lead_form_id: form.lead_form_id, lead_form_name: form.lead_form_name } : {}) } })
   }
   if (!ads.length) return { status: 200, body: { published: 0, ads: [], refused, failed: [] } }
 
   const sent = await ask('meta-publish', { action: 'publish_batch', client_id: client.id, adset_id: adsetId, campaign_id: adset.campaign_id, published_by: bot, ads: ads.map((a) => a.ad), ...(dry ? { dry_run: true } : {}) })
-  if (dry) return { status: sent.ok ? 200 : 502, body: sent.ok ? { dry_run: true, ok: true, would_publish: ads.map((a) => ({ creative: a.r.creative, ad_name: a.ad.ad_name })), into: String(adset.name || adsetId), refused, note: 'Meta checked it and nothing was saved.' } : { dry_run: true, ok: false, error: `Meta said no: ${clip(sent.error, 400)}`, refused } }
+  if (dry) return { status: sent.ok ? 200 : 502, body: sent.ok ? { dry_run: true, ok: true, would_publish: ads.map((a) => ({ creative: a.r.creative, ad_name: a.ad.ad_name })), into: String(adset.name || adsetId), refused, note: 'Meta checked it and nothing was saved.' } : { dry_run: true, ok: false, error: `It would not publish: ${clip(sent.error, 400)}`, refused } }
 
   const results = Array.isArray(sent.data?.results) ? sent.data.results : []
   const into = `the ad set "${clip(adset.name || adsetId, 120)}"`
@@ -292,7 +323,7 @@ export async function publishActions({ supabase, action, body, bot, key, client,
     const adId = clean(res.ad_id)
     if (!sent.ok || !res.ok || !adId) {
       const reason = clip(res.error || sent.error || 'Meta did not make the ad.', 300)
-      failed.push({ creative: a.r.creative, reason: `Meta said no: ${reason}` })
+      failed.push({ creative: a.r.creative, reason: `It was not published: ${reason}` })
       const { error } = await supabase.from('bot_actions').insert({ client_id: client.id, bot, kind: 'publish', level: 'ad', object_name: clip(a.ad.ad_name, 200), summary: `Tried to publish the ${a.r.kind} "${clip(a.r.name, 120)}" into ${into}`, why: clip(body.why, 500) || null, status: 'failed', result: reason })
       if (error) throw new Error(error.message)
       continue
