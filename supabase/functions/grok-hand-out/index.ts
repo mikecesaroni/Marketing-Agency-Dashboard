@@ -15,6 +15,6 @@
 // Secrets: XAI_API_KEY (the agency's xAI key), and optionally XAI_MODEL.
 
 import { createClient } from 'npm:@supabase/supabase-js@2'
-import { createGrokHandOutHandler } from 'https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@COMMIT/supabase/functions/grok-hand-out/model.js'
+import { createGrokHandOutHandler } from 'https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@5fa592077af49272d62486cf954a5644b4289069/supabase/functions/grok-hand-out/model.js'
 
 Deno.serve(createGrokHandOutHandler({ createClient, env: (name: string) => Deno.env.get(name) || '' }))

@@ -109,6 +109,47 @@ running the job twice makes nothing twice.
 Steps outside a client's plan are never handed out. A client with too few
 checkup answers has no roadmap, and the door says so.
 
+## The Grok API: the CRM asks Grok itself
+
+"How do I link the Grok API to the CRM. I have the Grok API key."
+(2026-12-04)
+
+A Grok Bot and the Grok API are opposite ways round, and they use different
+keys:
+
+| | Who calls who | Which key | Set up in |
+|---|---|---|---|
+| **Grok Bot** (the agent in the Grok app) | The Bot calls the CRM, through the door | A key the CRM makes (Team, Bots, "Make a key") | The Grok app: a skill and a routine |
+| **Grok API** (an xAI API key) | The CRM calls Grok | Your xAI key | Supabase, as a secret |
+
+With the API there is no Bot, no skill and no schedule. To link it:
+
+1. In Supabase: Edge Functions, Secrets, add **`XAI_API_KEY`** with the key
+   as its value. Never paste the key into the CRM, a chat or a document.
+2. In the CRM: Team, Bots, **Grok API**, **Check the connection**. It says
+   "Connected. Using (model)", or what xAI said was wrong.
+
+From then on, the moment a client's roadmap has been emailed, the CRM asks
+Grok who should do each open step and by when, and puts the tasks on the
+Tasks tab. **Hand out the steps** on a client's roadmap card does the same
+on demand, for a client whose roadmap is already made.
+
+Grok is asked that one thing and given nothing to act with: no tool, no
+address, no login. Its answer goes through the same hand-out a Bot's does,
+so every rule above holds (a real step, inside their plan, once, to
+somebody on the team; the task written by the CRM). What it gets wrong is
+refused and shows in the answer. Each run is logged under "What they did"
+as Grok, and the channel hears who got what.
+
+It uses the first fast chat model on the key's own list; to pick one, add
+the secret `XAI_MODEL`. Each hand-out is one short request, so the cost is
+small, and it is billed by xAI to the key's account.
+
+The function is `supabase/functions/grok-hand-out` (`handler.js` is the
+logic, `index.ts` the hand-over, `model.js` the bundle: `npm run
+grok-model`), set off by `supabase/grok-hand-out.sql`. Both ways can be on
+at once: a step is handed out once, whoever gets there first.
+
 ## What the door answers
 
 `POST <project>/functions/v1/bot-door` with `Authorization: Bearer <key>`
