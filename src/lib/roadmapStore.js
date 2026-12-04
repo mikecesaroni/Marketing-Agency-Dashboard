@@ -1,0 +1,32 @@
+// The 90-day roadmap: the one write (the pure half is roadmap.js).
+//
+// A roadmap is never saved. It is built from the checkup answers each time
+// it is shown, so it cannot go stale. What the team can save is the answers
+// themselves: for a client who has not filled in the form, or to correct
+// one after a call. They are written to the same place the client's form
+// writes them (onboarding_intake.checkup), so the two never disagree.
+
+import { supabase } from './supabaseClient'
+import { cleanCheckup } from './marketingCheckup.js'
+
+const text = (v) => {
+  const s = String(v ?? '').trim()
+  return s || null
+}
+
+/**
+ * Saves a client's checkup answers, and the two review numbers the roadmap
+ * reads beside them. Makes the answers row when the client has none yet.
+ * Returns the row as saved.
+ */
+export async function saveCheckup(client, { checkup, reviewsCount, reviewsRating }) {
+  const change = { checkup: cleanCheckup(checkup), reviews_count: text(reviewsCount), reviews_star_rating: text(reviewsRating) }
+  const { data: have, error: readErr } = await supabase.from('onboarding_intake').select('id').eq('client_id', client.id).maybeSingle()
+  if (readErr) throw readErr
+  const write = have
+    ? supabase.from('onboarding_intake').update(change).eq('client_id', client.id)
+    : supabase.from('onboarding_intake').insert({ client_id: client.id, business_name: client.name || null, ...change })
+  const { data, error } = await write.select().single()
+  if (error) throw error
+  return data
+}

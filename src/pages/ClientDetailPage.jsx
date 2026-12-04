@@ -33,6 +33,7 @@ import OnboardingLinkPanel from '../components/OnboardingLinkPanel'
 import ScriptStudioCard from '../components/ScriptStudioCard'
 import ClientJumpBar from '../components/ClientJumpBar'
 import ScorecardPanel from '../components/ScorecardPanel'
+import RoadmapPanel from '../components/RoadmapPanel'
 import { fetchNextStepsFor } from '../lib/nextStepsData'
 import { markStepDone, undoStepDone, whoAmI } from '../lib/completeStep'
 import { Button, Card } from '../components/ui'
@@ -78,6 +79,7 @@ export default function ClientDetailPage() {
     { id: 'forms', label: 'Forms' },
     { id: 'scripts', label: 'Scripts' },
     { id: 'onboarding-call', label: 'Call' },
+    { id: 'roadmap', label: 'Roadmap' },
     { id: 'tasks', label: 'Tasks' },
     { id: 'kpis', label: 'KPIs' },
     { id: 'meta', label: 'Meta' },
@@ -639,6 +641,9 @@ export default function ClientDetailPage() {
         <div id="onboarding-call" className="scroll-mt-28 md:scroll-mt-32">
           <OnboardingCallPanel client={client} intake={intake} />
         </div>
+
+        {/* THE 90-DAY ROADMAP, built from their checkup answers, with the PDF to send them. */}
+        <RoadmapPanel client={client} intake={intake} onIntake={setIntake} />
 
         {/* TASKS, straight from the Tasks tab: one list, not two. */}
         <div id="tasks" className="scroll-mt-28 md:scroll-mt-32">

@@ -14,6 +14,7 @@ import {
   splitAnswers,
   stepsFor,
 } from '../lib/clientForm'
+import { toggleAnswer } from '../lib/marketingCheckup'
 
 // The client-facing onboarding form. No login: the token in the URL is the
 // credential, and it only ever reaches the `onboarding_link_*` functions,
@@ -25,6 +26,10 @@ import {
 // Older links still carry ?form=intake or ?form=ghl and get that half only.
 // The photos folder is not asked for here (2026-11-02): we make it and the
 // onboarding message carries the link.
+//
+// The middle steps are the marketing checkup (2026-12-04): what the client
+// already has in place, as questions answered with a tap. Their 90-day
+// roadmap is built from them (src/lib/roadmap.js).
 
 const AGENCY = 'The Working Class Marketing'
 
@@ -43,8 +48,39 @@ function Question({ field, value, onChange, invalid }) {
     el.style.height = Math.min(el.scrollHeight, 480) + 'px'
   }, [value])
 
+  // A checkup question: a short list to tap. One answer, or all that apply.
+  const tappable = field.type === 'choice' || field.type === 'multi'
   let control
-  if (field.type === 'textarea') {
+  if (tappable) {
+    const many = field.type === 'multi'
+    const picked = many ? (Array.isArray(value) ? value : []) : value
+    const isOn = (v) => (many ? picked.includes(v) : picked === v)
+    const tap = (v) => {
+      if (many) return onChange(field.key, toggleAnswer(picked, v))
+      // Tapping the chosen answer again clears it, unless one is needed.
+      onChange(field.key, picked === v && !field.required ? '' : v)
+    }
+    control = (
+      <div id={id} role={many ? 'group' : 'radiogroup'} aria-labelledby={`${id}-label`} className={`flex flex-wrap gap-2 rounded-xl ${invalid ? 'ring-2 ring-red-300 ring-offset-4' : ''}`} data-question={field.key}>
+        {field.options.map((o) => (
+          <button
+            key={o.value}
+            type="button"
+            role={many ? 'checkbox' : 'radio'}
+            aria-checked={isOn(o.value)}
+            onClick={() => tap(o.value)}
+            className={`max-w-full rounded-xl border px-3.5 py-2.5 text-left text-sm font-medium leading-snug transition ${
+              isOn(o.value) ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-300 bg-white text-slate-700 hover:border-slate-500'
+            }`}
+            data-answer={o.value}
+          >
+            {many && <span className={`mr-2 inline-grid h-4 w-4 place-items-center rounded border align-[-2px] text-[10px] ${isOn(o.value) ? 'border-white bg-white text-slate-900' : 'border-slate-400'}`}>{isOn(o.value) ? '✓' : ''}</span>}
+            {o.label}
+          </button>
+        ))}
+      </div>
+    )
+  } else if (field.type === 'textarea') {
     control = (
       <Textarea
         ref={areaRef}
@@ -126,7 +162,7 @@ function Question({ field, value, onChange, invalid }) {
 
   return (
     <div className={`space-y-1.5 ${field.half ? '' : 'sm:col-span-2'}`}>
-      <label htmlFor={id} className="block text-sm font-semibold text-slate-900">
+      <label {...(tappable ? { id: `${id}-label` } : { htmlFor: id })} className="block text-sm font-semibold text-slate-900">
         {field.label}
         {field.required ? <span className="text-orange-600"> *</span> : <span className="ml-1.5 text-xs font-normal text-slate-400">optional</span>}
       </label>
@@ -346,7 +382,7 @@ export default function ClientOnboardingPage() {
           <p className="mt-1 text-sm text-slate-300">
             {only === 'ghl'
               ? 'A few details off your business registration, and your account is on its way.'
-              : 'About ten minutes. Everything here goes into your ads and your account, so short and specific beats long and vague. It saves as you go.'}
+              : 'About fifteen minutes, and most of it is tapping an answer. It is what your ads and your 90-day plan are built from, so honest beats polished. It saves as you go.'}
           </p>
           <div className="mt-4 flex items-center gap-3">
             <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/15">

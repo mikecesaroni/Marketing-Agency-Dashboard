@@ -1,0 +1,8 @@
+The fonts in this folder are used by the 90-day roadmap PDF (src/lib/roadmapPdf.js).
+
+Anton and DM Sans, Latin subsets, from the Fontsource packages @fontsource/anton
+and @fontsource/dm-sans. Both are licensed under the SIL Open Font License 1.1:
+https://openfontlicense.org
+
+Anton: Copyright 2020 The Anton Project Authors (https://github.com/googlefonts/AntonFont.git)
+DM Sans: Copyright 2014 The DM Sans Project Authors (https://github.com/googlefonts/dm-fonts)

@@ -1,39 +1,60 @@
 // The client onboarding form: one form, in steps, that every new client fills
-// in before the onboarding call. Business, what they sell, why them, leads,
-// and the GoHighLevel account details, all in one sitting.
+// in before the onboarding call. What they sell and why them (the ads are
+// built from it), the marketing checkup (what they already have in place,
+// which the 90-day roadmap is built from), and the GoHighLevel account
+// details, all in one sitting.
 //
 // WHY ONE FORM. It was two (the onboarding questions, then a separate GHL
 // setup form) because GHL was optional. Every client is on GHL now, so the
 // second form was a second link, a second nag and a second half-finished
-// thing; here it is the last two steps of the one form.
+// thing; here it is the last step of the one form.
 //
-// WHY THESE QUESTIONS. Sixteen intakes in, the fill rate per question was
-// read off the database (2026-09-25). Things almost everyone answered:
-// business name, industry, the service area, the most profitable service,
-// where leads go, the ad budget, the website, phone, what makes them better,
-// jobs to avoid, cities to target, star rating. Things almost nobody
-// answered (four or fewer of sixteen): average job value, price range,
-// competitors, licence number, customer age, brand colours, the three
-// "do you have photos / video / logo" boxes, leads needed per month, LSA
-// budget, past-marketer stories, offer headline and fine print, words to
-// avoid, booking URL. Those are gone, or folded into one question that
-// earns its place. What is left is what an ad and a profile are built from.
+// WHY THESE QUESTIONS. Two rounds.
+//
+// 2026-09-25: sixteen intakes in, the fill rate per question was read off
+// the database. Almost everyone answered the business name, the trade, the
+// service area, the most profitable service, where leads go, the website,
+// what makes them better, jobs to avoid, cities to target. Almost nobody
+// (four or fewer of sixteen) answered the optional typed ones: average job
+// value, competitors, licence number, customer age, brand colours, leads
+// needed per month, past-marketer stories, offer fine print, booking URL.
+// Those went.
+//
+// 2026-12-04: "revamp the questions on the onboarding form so you can make a
+// plan on what areas we need to optimise based on if they do or do not have
+// the basic stuff set up... totally redo all questions". The form now also
+// asks what is already in place: Google Business Profile, reviews, Local
+// Services Ads, SEO, the website, Meta ads, and what happens when a lead
+// comes in. Those are the marketing checkup (src/lib/marketingCheckup.js),
+// and they are tap-to-answer, because the lesson of the first round was
+// that a typed optional question is a blank. Some of what went in the first
+// round is back as a tap (average job value, how many leads a week): it was
+// the typing nobody did, not the question nobody could answer.
+//
+// The typed questions the ads are written from keep their columns, so every
+// answer already on file still reads, and everything downstream (the ad
+// copy, the scripts, the reports) is fed the way it was.
 //
 // Pure data plus small helpers, so scripts/check-client-form.mjs can pin
 // it, and so the page, the completion count on the client page and the
 // link message never disagree about what the form asks.
 
+import { CHECKUP, cleanCheckup } from './marketingCheckup.js'
+
 export const RADIUS_CHIPS = [15, 25, 40, 60]
 
 /**
  * Each step: key, title, blurb, and fields. Each field:
- *   key        the column, on onboarding_intake (table 'intake') or ghl_setup ('ghl')
+ *   key        the column, on onboarding_intake (table 'intake') or ghl_setup
+ *              ('ghl'); or the question's key inside onboarding_intake.checkup
+ *              (table 'checkup')
  *   label      the question, in the client's words
- *   type       text | textarea | number | email | tel | select | radius
+ *   type       text | textarea | number | email | tel | select | radius, and
+ *              for the checkup: choice (tap one) | multi (tap all that apply)
  *   help       one line under the label, when the question needs one
  *   placeholder
  *   required   blocks Continue on that step
- *   options    for select
+ *   options    for select (strings), choice and multi ({ value, label })
  *   half       sits side by side with its neighbour on a wide screen
  */
 export const FORM_STEPS = [
@@ -46,15 +67,16 @@ export const FORM_STEPS = [
       { key: 'owner_name', table: 'intake', label: 'Owner name', type: 'text', required: true, placeholder: 'Who we will be talking to', half: true },
       { key: 'contact_phone', table: 'intake', label: 'Best phone for you', type: 'tel', required: true, placeholder: '(555) 123-4567', half: true },
       { key: 'contact_email', table: 'intake', label: 'Best email for you', type: 'email', required: true, placeholder: 'you@company.com', half: true },
-      { key: 'website', table: 'intake', label: 'Website', type: 'text', placeholder: 'www.company.com', help: 'Leave blank if you do not have one. Ads can run without it.', half: true },
       { key: 'industry_trade', table: 'intake', label: 'Trade', type: 'text', required: true, placeholder: 'HVAC, plumbing, roofing, electrical…', half: true },
       { key: 'years_in_business', table: 'intake', label: 'Years in business', type: 'text', placeholder: 'e.g. 12', half: true },
+      { key: 'website', table: 'intake', label: 'Website', type: 'text', placeholder: 'www.company.com', help: 'Leave blank if you do not have one. Ads can run without it.', half: true },
+      { key: 'phone_for_ads', table: 'intake', label: 'Phone number to show on ads', type: 'tel', placeholder: 'If different from the one above', help: 'The number customers call from the ad. Often the main office line.', half: true },
       // 2026-11-18: "we want to know what revenue they were at when we started
       // so we can look back and see how much it has grown with our help". The
       // first answer is kept as the baseline (onboarding_intake.revenue_at_start,
       // supabase/client-revenue.sql).
       { key: 'current_monthly_revenue', table: 'intake', label: 'Current monthly revenue', type: 'number', required: true, placeholder: '40000', help: 'Roughly, in US dollars a month. It is the starting line we measure your growth against. Only our team sees it.', half: true },
-      { key: 'phone_for_ads', table: 'intake', label: 'Phone number to show on ads', type: 'tel', placeholder: 'If different from the one above', help: 'The number customers call from the ad. Often the main office line.', half: true },
+      CHECKUP.team_size,
     ],
   },
   {
@@ -74,10 +96,14 @@ export const FORM_STEPS = [
     fields: [
       { key: 'services_offered', table: 'intake', label: 'Services you offer', type: 'textarea', required: true, placeholder: 'AC repair, AC install, furnace tune-ups, duct cleaning…' },
       { key: 'most_profitable_service', table: 'intake', label: 'The job you want more of', type: 'textarea', required: true, placeholder: 'e.g. Full system replacements. Best margin, and we have the crew for it.', help: 'The one the ads will push hardest.' },
+      CHECKUP.customer_mix,
+      CHECKUP.job_value,
       { key: 'typical_price_range', table: 'intake', label: 'Rough prices', type: 'textarea', placeholder: 'e.g. Service call $89, tune-up $79, new system $8k to $15k', help: 'Ballpark is fine. It keeps the ads honest and the leads qualified.' },
       { key: 'jobs_to_avoid', table: 'intake', label: 'Jobs you do not want', type: 'textarea', placeholder: 'e.g. Window units, commercial, anything over 60 miles out', help: 'So we never send you these.' },
-      { key: 'busy_season', table: 'intake', label: 'Busy and slow seasons', type: 'text', placeholder: 'e.g. Slammed June to August, slow in Feb', half: true },
-      { key: 'meta_ad_budget_per_day', table: 'intake', label: 'Ad budget per day', type: 'number', placeholder: '50', help: 'US dollars, for Facebook and Instagram. Can change any time.', half: true },
+      { key: 'busy_season', table: 'intake', label: 'Busy and slow seasons', type: 'text', placeholder: 'e.g. Slammed June to August, slow in Feb' },
+      CHECKUP.membership,
+      CHECKUP.financing,
+      CHECKUP.spanish,
     ],
   },
   {
@@ -85,30 +111,91 @@ export const FORM_STEPS = [
     title: 'Why you',
     blurb: 'This is where the ads come from. Specific beats modest: the real reasons people pick you.',
     fields: [
-      { key: 'why_people_choose', table: 'intake', label: 'What makes you better than your competitors?', type: 'textarea', required: true, placeholder: 'e.g. We answer the phone. Same-day service. Family-owned since 2009. We show the price before we start.', help: 'The more specific, the better the ad. Three real reasons beat ten generic ones.' },
+      { key: 'why_people_choose', table: 'intake', label: 'What makes you better than your competitors?', type: 'textarea', required: true, placeholder: 'e.g. We answer the phone. Same-day service. Family-owned since 2009. We show the price before we start.', help: 'The more specific, the better the ad. Three real reasons beat ten vague ones.' },
       { key: 'ideal_customer', table: 'intake', label: 'Your ideal customer', type: 'textarea', placeholder: 'e.g. Homeowners 35 to 65 in the suburbs, older homes, want it done right not cheap', help: 'Who you are happiest working for.' },
       { key: 'current_offers_guarantees', table: 'intake', label: 'Offers or guarantees you run now, or want to', type: 'textarea', placeholder: 'e.g. $79 tune-up. Free estimates. 100% satisfaction or we come back free.', help: 'An offer is what gets a stranger to call. If you have none, say what you would be happy to run.' },
-      { key: 'reviews_star_rating', table: 'intake', label: 'Google star rating', type: 'text', placeholder: '4.9', half: true },
-      { key: 'reviews_count', table: 'intake', label: 'Number of reviews', type: 'text', placeholder: '220', half: true },
-      { key: 'licensed_insured_certified', table: 'intake', label: 'Licences, insurance, certifications, awards', type: 'text', placeholder: 'e.g. Licensed and insured, NATE certified, BBB A+', help: 'Anything that proves you are legit. Goes on the ads.' },
+      { key: 'licensed_insured_certified', table: 'intake', label: 'Licences, insurance, certifications, awards', type: 'text', placeholder: 'e.g. Licensed and insured, NATE certified, BBB A+', help: 'Anything that proves you are legit. Goes on the ads, and Google asks for it.' },
       { key: 'competitors_to_beat', table: 'intake', label: 'Who are you up against?', type: 'text', placeholder: 'e.g. ABC Air, the big franchise on the highway', help: 'Optional. We look at what they run.' },
+    ],
+  },
+  // THE MARKETING CHECKUP starts here: three steps of mostly taps, about what
+  // is already in place. The 90-day roadmap is built from these answers.
+  {
+    key: 'google',
+    title: 'You on Google',
+    blurb: 'Where most people look first. Tap the honest answer; "not sure" is fine and tells us something too.',
+    fields: [
+      CHECKUP.gbp,
+      { key: 'reviews_star_rating', table: 'intake', label: 'Google star rating', type: 'text', placeholder: '4.9', half: true },
+      { key: 'reviews_count', table: 'intake', label: 'Number of Google reviews', type: 'text', placeholder: '220', half: true },
+      CHECKUP.review_ask,
+      CHECKUP.review_reply,
+      CHECKUP.gbp_upkeep,
+      CHECKUP.maps_rank,
+      CHECKUP.lsa,
+      CHECKUP.google_ads,
+      CHECKUP.seo,
+      CHECKUP.listings,
+    ],
+  },
+  {
+    key: 'online',
+    title: 'Your website and ads',
+    blurb: 'What you have today, so we build on it and do not redo it.',
+    fields: [
+      CHECKUP.site,
+      CHECKUP.site_has,
+      CHECKUP.site_tracking,
+      CHECKUP.accounts,
+      CHECKUP.socials,
+      CHECKUP.meta_ads,
+      CHECKUP.ad_spend,
+      { key: 'meta_ad_budget_per_day', table: 'intake', label: 'Ad budget per day, with us', type: 'number', placeholder: '50', help: 'US dollars, for Facebook and Instagram. Can change any time.' },
+      CHECKUP.content,
+      CHECKUP.on_camera,
     ],
   },
   {
     key: 'leads',
-    title: 'Your leads',
-    blurb: 'So every lead we send lands somewhere and gets a fast reply.',
+    title: 'When a lead comes in',
+    blurb: 'More leads only help if they get caught. This is where most of the money is lost, and the quickest to fix.',
     fields: [
       { key: 'leads_go_to', table: 'intake', label: 'Where do new leads come in today?', type: 'text', required: true, placeholder: 'e.g. Office phone, website form, my cell', half: true },
       { key: 'who_answers_leads', table: 'intake', label: 'Who answers them?', type: 'text', required: true, placeholder: 'e.g. Maria at the front desk, me after 5pm', half: true },
+      CHECKUP.phone_line,
+      CHECKUP.missed_call,
+      CHECKUP.after_hours,
+      CHECKUP.call_booking,
+      CHECKUP.reply_speed,
+      CHECKUP.inbox,
+      CHECKUP.follow_up,
+      CHECKUP.estimate_chase,
+      CHECKUP.crm,
+      CHECKUP.past_list,
+      CHECKUP.past_touch,
       { key: 'lead_form_questions', table: 'intake', label: 'What do you need to know from a new lead?', type: 'textarea', placeholder: 'e.g. Name, phone, address, what is wrong, how urgent', help: 'These become the questions on the ad’s form. Fewer is better: name and phone are automatic.' },
-      { key: 'main_goal', table: 'intake', label: 'What does a win look like in 90 days?', type: 'textarea', placeholder: 'e.g. 30 booked jobs a month from ads, two new techs busy', help: 'One sentence is plenty.' },
     ],
   },
-  // No photos step any more (2026-11-02: "take that out of the onboarding
-  // form, I'm doing it myself from now on and I'll paste the link in the
-  // onboarding message"). We make the folder, link it on the client page,
-  // and the onboarding message carries the link.
+  {
+    key: 'goals',
+    title: 'Where you are headed',
+    blurb: 'Where the work comes from now, and what a win looks like. Your 90-day plan is aimed at this.',
+    fields: [
+      CHECKUP.lead_sources,
+      CHECKUP.leads_now,
+      CHECKUP.capacity,
+      CHECKUP.close_rate,
+      CHECKUP.print,
+      CHECKUP.hiring,
+      CHECKUP.top_goal,
+      { key: 'main_goal', table: 'intake', label: 'What does a win look like in 90 days?', type: 'textarea', placeholder: 'e.g. 30 booked jobs a month from ads, two new techs busy', help: 'One sentence is plenty.' },
+      CHECKUP.tried_before,
+    ],
+  },
+  // No photos step (2026-11-02: "take that out of the onboarding form, I'm
+  // doing it myself from now on and I'll paste the link in the onboarding
+  // message"). We make the folder, link it on the client page, and the
+  // onboarding message carries the link.
   {
     key: 'account',
     title: 'Your account',
@@ -141,6 +228,7 @@ export const FORM_STEPS = [
 export const FORM_FIELDS = FORM_STEPS.flatMap((s) => s.fields)
 export const INTAKE_FORM_KEYS = FORM_FIELDS.filter((f) => f.table === 'intake').map((f) => f.key)
 export const GHL_FORM_KEYS = FORM_FIELDS.filter((f) => f.table === 'ghl').map((f) => f.key)
+export const CHECKUP_FORM_KEYS = FORM_FIELDS.filter((f) => f.table === 'checkup').map((f) => f.key)
 
 /** Steps for a link: the whole form, or one half for the older links. */
 export function stepsFor(only = '') {
@@ -149,24 +237,29 @@ export function stepsFor(only = '') {
   return FORM_STEPS
 }
 
+/** Nothing answered: '' for a typed or one-answer question, an empty list for a tap-all one. */
 export function emptyAnswers() {
   const out = {}
-  for (const f of FORM_FIELDS) out[f.key] = ''
+  for (const f of FORM_FIELDS) out[f.key] = f.type === 'multi' ? [] : ''
   return out
 }
 
-/** Saved rows in, form state out. Only keys the form owns; nulls stay ''. */
+/**
+ * Saved rows in, form state out. Only keys the form owns; nulls stay
+ * unanswered. A checkup answer comes out of the intake row's `checkup`,
+ * cleaned, so an answer the form no longer offers is not carried.
+ */
 export function mergeAnswers(base, intakeRow, ghlRow) {
   const out = { ...base }
+  const checkup = cleanCheckup(intakeRow?.checkup)
   for (const f of FORM_FIELDS) {
-    const row = f.table === 'intake' ? intakeRow : ghlRow
-    const v = row?.[f.key]
+    const v = f.table === 'checkup' ? checkup[f.key] : (f.table === 'intake' ? intakeRow : ghlRow)?.[f.key]
     if (v !== null && v !== undefined) out[f.key] = typeof v === 'number' ? String(v) : v
   }
   return out
 }
 
-const blank = (v) => v === null || v === undefined || String(v).trim() === ''
+const blank = (v) => v === null || v === undefined || (Array.isArray(v) ? v.length === 0 : String(v).trim() === '')
 
 /** The required fields on one step still empty, in order. */
 export function missingOnStep(step, answers) {
@@ -183,12 +276,22 @@ export function prefillAccount(answers) {
   return out
 }
 
-/** Split form state into the two payloads the save functions take. Blanks become null. */
+/**
+ * Split form state into the two payloads the save functions take. Blanks
+ * become null. The checkup travels inside the intake payload as one object,
+ * `checkup`, holding only what is answered: it is one column, and it is
+ * saved whole each time.
+ */
 export function splitAnswers(answers) {
   const intake = {}
   const ghl = {}
+  const checkup = {}
   for (const f of FORM_FIELDS) {
     const raw = answers[f.key]
+    if (f.table === 'checkup') {
+      if (!blank(raw)) checkup[f.key] = raw
+      continue
+    }
     let v = blank(raw) ? null : raw
     if (v !== null && (f.type === 'number' || f.type === 'radius')) {
       const n = Number(v)
@@ -196,6 +299,7 @@ export function splitAnswers(answers) {
     }
     ;(f.table === 'intake' ? intake : ghl)[f.key] = v
   }
+  intake.checkup = cleanCheckup(checkup)
   return { intake, ghl }
 }
 
