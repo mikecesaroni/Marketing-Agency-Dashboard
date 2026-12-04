@@ -219,10 +219,13 @@ for (const f of ALSO_LOCKED) {
 const ON_A_SCHEDULE = [
   { name: 'weekly-report', body: { action: 'preview', client_id: 'c1' }, cronBody: {}, harm: 'no client is read or emailed' },
   { name: 'team-digest', body: { action: 'status' }, cronBody: { action: 'alerts' }, harm: 'nothing is posted or sent' },
+  { name: 'monthly-report', body: { dry_run: true }, cronBody: {}, harm: 'no client is read or emailed' },
 ]
+const handlers = new Map()
 for (const f of ON_A_SCHEDULE) {
   await import(`../supabase/functions/${f.name}/${builtName(f.name)}`)
   const handler = served.at(-1)
+  handlers.set(f.name, handler)
   const call = async (key, body = f.body, extra = {}) => {
     reached.calls = []
     const res = await handler(ask(key, body, 'POST', extra))
@@ -244,7 +247,7 @@ for (const f of ON_A_SCHEDULE) {
   // own onboarding page saying their form is in. It is checked against that
   // client's link by the function itself, not by this lock.
   reached.calls = []
-  const res = await served.at(-1)(ask(PUBLIC, { action: 'form_submitted', token: 'not-a-real-link' }))
+  const res = await handlers.get('team-digest')(ask(PUBLIC, { action: 'form_submitted', token: 'not-a-real-link' }))
   const body = await res.json().catch(() => null)
   check('team-digest: a client\'s own onboarding page can still say its form is in, with only the public key', [refused(body), res.status !== 401], [false, true])
 }

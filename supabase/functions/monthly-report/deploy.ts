@@ -7,6 +7,9 @@
 // rebuild, push, put the new commit id in the address below, and deploy THIS
 // file as the function's index.ts.
 //
-// Deploy with JWT verification ON, as it has been.
+// Deploy with JWT verification ON, as it has been. That setting does not keep
+// outsiders out, so the function checks who is calling itself
+// (../_shared/callerGuard.js): the CRM's own service key, somebody on the
+// team who is signed in, or a scheduled job with the jobs' own key.
 
-import 'https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@d57e6c0f88e24249e410edde137e4cb056a4de6d/supabase/functions/monthly-report/model.js'
+import 'https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@083aef1a8d76ae0d1975b12ec75d985019423d4e/supabase/functions/monthly-report/model.js'

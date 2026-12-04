@@ -15,6 +15,7 @@
 //                    out, which is what makes unattended sending reviewable
 //                    after the fact rather than invisible.
 
+import { createCallerGuard } from '../_shared/callerGuard.js'
 import {
   buildReportModel,
   eligibility,
@@ -50,11 +51,22 @@ function json(body: unknown, status = 200) {
   })
 }
 
+// Who may call this: the CRM itself, somebody on the team who is signed in,
+// or a scheduled job with the jobs' own key. Nobody else: a call here emails
+// clients (../_shared/callerGuard.js has the reasons). The gateway's own
+// check, which the note at the top leans on, lets the site's public key
+// through, so it was not enough.
+const callerCheck = createCallerGuard({ env: (name: string) => Deno.env.get(name) || '', cron: true })
+
 Deno.serve(async (req) => {
   // Answered before the POST check below: the preflight is an OPTIONS request,
   // so rejecting it as "POST only" would block the very call it is clearing.
   if (req.method === 'OPTIONS') return json({}, 200)
   if (req.method !== 'POST') return json({ error: 'POST only' }, 405)
+
+  // Who is calling, before anything is read or sent.
+  const caller = await callerCheck(req)
+  if (!caller.ok) return json({ error: caller.error, reason: caller.reason, ...(caller.auth_status ? { auth_status: caller.auth_status } : {}) }, caller.status)
 
   const supabaseUrl = Deno.env.get('SUPABASE_URL')!
   const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
