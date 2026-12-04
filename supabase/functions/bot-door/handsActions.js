@@ -1,0 +1,223 @@
+// The Bot door: a Bot's hands.
+//
+// "I want Grok to have full access to do anything possible in the CRM and ad
+// accounts." (2026-12-04)
+//
+// Until now a Bot proposed and a person made the change. With the switch on
+// its key turned on by an admin (supabase/bot-hands.sql), a Bot makes the
+// change itself, through this file: pause, turn on, move a budget.
+//
+// THE CRM STILL MAKES THE CHANGE. Nothing here talks to Meta. Each change is
+// handed to meta-manage, the function a person's click in the CRM uses, so a
+// Bot never signs in to an ad account and never holds its key.
+//
+// WHAT KEEPS IT SAFE, all of it checked here before anything is sent:
+//
+//   - The thing has to be in that client's own ad account, read off Meta at
+//     that moment. A Bot cannot name another client's ad.
+//   - Pausing and taking a budget down are never limited. They only ever
+//     spend less.
+//   - Putting a budget up is held to the key's limits: never over the
+//     ceiling, never more than so many percent in one change, and one raise
+//     per ad set or campaign every three days. That last one is the CRM's
+//     own rule for a person ("raise 20 to 25% at most every 3 to 4 days",
+//     src/lib/metaKnowledge.js): more often and Meta starts learning again.
+//   - Turning on an ad set or campaign whose budget is over the ceiling is
+//     refused.
+//   - So many changes a day and no more, which stops a Bot stuck in a loop.
+//   - Every change is written down with what it was before, and the channel
+//     is told in the CRM's own words.
+//
+// Plain JavaScript with what it needs handed in, bundled into model.js
+// (`npm run bot-model`) and run in Node by scripts/check-bot-door.mjs.
+
+/** The limits a key gets when an admin turns its hands on without choosing any. */
+export const HANDS_USUAL = { max_budget: 100, max_raise_pct: 20, max_per_day: 40 }
+/** How many changes one call may carry. */
+export const MAX_CHANGES = 10
+/** Meta's own floor for a daily budget, in dollars. */
+export const MIN_BUDGET = 1
+/** How long after putting a budget up before the same one can go up again. */
+export const RAISE_EVERY_DAYS = 3
+
+const WORD = { ad: 'ad', adset: 'ad set', campaign: 'campaign' }
+const DOES = new Set(['pause', 'turn_on', 'set_budget'])
+const clip = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n)
+const cents = (v) => (v === null || v === undefined || v === '' ? null : Number(v))
+const dollars = (c) => (c === null ? null : Math.round(c) / 100)
+const money = (n) => `$${(Math.round(Number(n) * 100) / 100).toLocaleString('en-US')}`
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+
+/** A key's limits, with the usual one wherever none is set. */
+export function handsLimits(key) {
+  const l = (key && key.act_limits) || {}
+  const n = (v, usual) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : usual)
+  return { max_budget: n(l.max_budget, HANDS_USUAL.max_budget), max_raise_pct: n(l.max_raise_pct, HANDS_USUAL.max_raise_pct), max_per_day: Math.round(n(l.max_per_day, HANDS_USUAL.max_per_day)) }
+}
+
+const state = (o) => (String(o.status || '').toUpperCase() === 'ACTIVE' ? 'on' : String(o.status || '').toUpperCase() === 'PAUSED' ? 'paused' : String(o.status || 'unknown').toLowerCase())
+const row = (o, extra = {}) => ({ id: String(o.id), name: String(o.name || o.id), status: state(o), delivering: String(o.effective_status || '').toUpperCase() === 'ACTIVE', ...extra })
+
+/** A client's Meta account as it stands, from meta-manage's overview, as a Bot is handed it. */
+export function accountForBot(overview) {
+  const o = overview || {}
+  return {
+    campaigns: (o.campaigns || []).map((c) => row(c, { daily_budget: dollars(cents(c.daily_budget)) })),
+    ad_sets: (o.adsets || []).map((s) => row(s, { campaign_id: String(s.campaign_id || ''), daily_budget: dollars(cents(s.daily_budget)) })),
+    ads: (o.ads || []).map((a) => row(a, { ad_set_id: String(a.adset_id || ''), campaign_id: String(a.campaign_id || '') })),
+  }
+}
+
+/**
+ * One change a Bot asked for, held against the account and the limits.
+ * Returns { refused: reason }, or what to send and what to write down:
+ * { kind, level, id, name, patch, before, after, summary }.
+ * raised is the set of ids whose budget a Bot put up in the last three days.
+ */
+export function judgeChange(raw, account, limits, raised = new Set()) {
+  const c = raw || {}
+  const kind = String(c.do || '')
+  const level = String(c.level || '')
+  const id = String(c.id || '').trim()
+  if (!DOES.has(kind)) return { refused: 'do has to be pause, turn_on or set_budget.' }
+  if (!WORD[level]) return { refused: 'level has to be ad, adset or campaign.' }
+  const list = level === 'ad' ? account.ads : level === 'adset' ? account.ad_sets : account.campaigns
+  const o = list.find((x) => x.id === id)
+  if (!o) return { refused: `id is not ${level === 'campaign' ? 'a campaign' : `an ${WORD[level]}`} in this client’s ad account. Use an id from the account action.` }
+  const what = `the ${WORD[level]} "${o.name}"`
+
+  if (kind === 'pause') {
+    if (o.status === 'paused') return { refused: 'It is already paused.' }
+    return { kind, level, id, name: o.name, patch: { status: 'PAUSED' }, before: { status: o.status }, after: { status: 'paused' }, summary: `Paused ${what}` }
+  }
+  if (kind === 'turn_on') {
+    if (o.status === 'on') return { refused: 'It is already on.' }
+    if (o.status !== 'paused') return { refused: `It is ${o.status}, so it cannot be turned on from here.` }
+    if (o.daily_budget !== null && o.daily_budget !== undefined && o.daily_budget > limits.max_budget) return { refused: `Its budget is ${money(o.daily_budget)} a day, over your limit of ${money(limits.max_budget)}. Propose it instead.` }
+    return { kind, level, id, name: o.name, patch: { status: 'ACTIVE' }, before: { status: o.status }, after: { status: 'on' }, summary: `Turned on ${what}` }
+  }
+  // set_budget
+  if (level === 'ad') return { refused: 'A budget is set on an ad set or a campaign, not on an ad.' }
+  const now = o.daily_budget
+  if (now === null || now === undefined) return { refused: `This ${WORD[level]} has no daily budget of its own. Its budget is set on the ${level === 'adset' ? 'campaign' : 'ad sets'}.` }
+  const to = Math.round(Number(c.daily_budget) * 100) / 100
+  if (!Number.isFinite(to) || to < MIN_BUDGET) return { refused: `daily_budget is needed, in dollars, at least ${money(MIN_BUDGET)}.` }
+  if (to === now) return { refused: `Its budget is already ${money(now)} a day.` }
+  if (to > now) {
+    if (to > limits.max_budget) return { refused: `${money(to)} a day is over your limit of ${money(limits.max_budget)}. Propose it instead.` }
+    const most = Math.round(now * (100 + limits.max_raise_pct)) / 100
+    if (to > most) return { refused: `One change can put a budget up ${limits.max_raise_pct} percent at most: from ${money(now)} that is ${money(most)}.` }
+    if (raised.has(id)) return { refused: `This budget went up in the last ${RAISE_EVERY_DAYS} days. One raise every ${RAISE_EVERY_DAYS} days, or Meta starts learning again.` }
+  }
+  return { kind, level, id, name: o.name, patch: { daily_budget_cents: Math.round(to * 100) }, before: { daily_budget: now }, after: { daily_budget: to }, summary: `Budget on ${what}: ${money(now)} a day to ${money(to)} a day` }
+}
+
+/** What a batch of changes did, in a few words: "paused 2 ads, raised 1 budget". */
+export function changesInWords(done) {
+  const n = (f) => done.filter(f).length
+  const paused = n((d) => d.kind === 'pause')
+  const on = n((d) => d.kind === 'turn_on')
+  const up = n((d) => d.kind === 'set_budget' && d.after.daily_budget > d.before.daily_budget)
+  const down = n((d) => d.kind === 'set_budget' && d.after.daily_budget < d.before.daily_budget)
+  return [paused ? `paused ${paused}` : '', on ? `turned on ${on}` : '', up ? `raised ${plural(up, 'budget')}` : '', down ? `lowered ${plural(down, 'budget')}` : ''].filter(Boolean).join(', ')
+}
+
+const NOT_ON = 'This key can only propose. An admin turns on "Let it act on its own" for it on the Team page. Until then, use propose.'
+
+/**
+ * The door's two calls about changing an ad account:
+ *
+ *   account { client_id }           the account as it stands on Meta: every
+ *                                   campaign, ad set and ad, on or paused,
+ *                                   with its daily budget. Any key may read.
+ *   act     { client_id, changes }  make up to ten changes, each
+ *                                   { do, level, id, daily_budget?, why }.
+ *                                   Only a key whose hands are on.
+ *
+ * key is the bot_keys row; ask(fn, body) calls one of the CRM's own
+ * functions and answers { ok, data, error }; post(text) tells the channel.
+ */
+export async function handsActions({ supabase, action, body, bot, key, client, ask, post, now = new Date() }) {
+  const limits = handsLimits(key)
+  if (!client.meta_ad_account_id) return { status: 400, body: { error: `${client.name} has no Meta ad account connected.` } }
+
+  const read = await ask('meta-manage', { action: 'overview', client_id: client.id })
+  if (!read.ok) return { status: 502, body: { error: `The CRM could not read this account from Meta: ${clip(read.error, 300)}` } }
+  const account = accountForBot(read.data)
+
+  if (action === 'account') {
+    return {
+      status: 200,
+      body: {
+        client: { id: client.id, name: client.name },
+        as_of: 'now, read off Meta',
+        ...account,
+        you_can_act: Boolean(key.can_act),
+        your_limits: key.can_act ? limits : null,
+        how: key.can_act
+          ? 'Change things with act. A budget is in dollars a day and lives on the ad set, or on the campaign when the ad sets show none.'
+          : 'This key can only propose. Use propose for anything you would change.',
+      },
+    }
+  }
+
+  // act
+  if (!key.can_act) return { status: 403, body: { error: NOT_ON, you_can_act: false } }
+  const list = Array.isArray(body.changes) ? body.changes.slice(0, MAX_CHANGES) : []
+  if (!list.length) return { status: 400, body: { error: 'changes is needed: a list of { do, level, id, daily_budget, why }.' } }
+
+  // What Bots already did here: this Bot's count for the last day, and the
+  // budgets any Bot put up for this client in the last three days.
+  const dayAgo = new Date(now.getTime() - 86400000).toISOString()
+  const raiseAgo = new Date(now.getTime() - RAISE_EVERY_DAYS * 86400000).toISOString()
+  const [mine, raises] = await Promise.all([
+    supabase.from('bot_actions').select('kind, status').eq('bot', bot).gte('created_at', dayAgo),
+    supabase.from('bot_actions').select('object_id, before, after, status').eq('client_id', client.id).eq('kind', 'set_budget').gte('created_at', raiseAgo),
+  ])
+  if (mine.error) throw new Error(mine.error.message)
+  if (raises.error) throw new Error(raises.error.message)
+  // Asking the copy system is not a change to an account.
+  let used = (mine.data || []).filter((r) => r.status !== 'failed' && r.kind !== 'write_copy').length
+  const raised = new Set((raises.data || []).filter((r) => r.status === 'done' && Number(r.after?.daily_budget) > Number(r.before?.daily_budget)).map((r) => String(r.object_id)))
+
+  const done = []
+  const refused = []
+  const failed = []
+  const seen = new Set()
+  for (const raw of list) {
+    const tag = { do: String(raw?.do || ''), level: String(raw?.level || ''), id: String(raw?.id || '') }
+    if (used >= limits.max_per_day) { refused.push({ ...tag, reason: `You have made ${plural(limits.max_per_day, 'change')} in the last day, which is your limit. Propose the rest.` }); continue }
+    if (seen.has(`${tag.level}|${tag.id}`)) { refused.push({ ...tag, reason: 'One change per thing in a call.' }); continue }
+    const j = judgeChange(raw, account, limits, raised)
+    if (j.refused) { refused.push({ ...tag, reason: j.refused }); continue }
+    seen.add(`${tag.level}|${tag.id}`)
+
+    const sent = await ask('meta-manage', { action: 'update', client_id: client.id, level: j.level, object_id: j.id, ...j.patch })
+    const record = { client_id: client.id, bot, kind: j.kind, level: j.level, object_id: j.id, object_name: clip(j.name, 200), before: j.before, after: j.after, summary: j.summary, why: clip(raw?.why, 500) || null, status: sent.ok ? 'done' : 'failed', result: sent.ok ? null : clip(sent.error, 500) }
+    const { error } = await supabase.from('bot_actions').insert(record)
+    if (error) throw new Error(error.message)
+    if (!sent.ok) { failed.push({ ...tag, reason: `Meta said no: ${clip(sent.error, 300)}` }); continue }
+    used += 1
+    if (j.kind === 'set_budget' && j.after.daily_budget > j.before.daily_budget) raised.add(j.id)
+    done.push({ ...tag, kind: j.kind, before: j.before, after: j.after, summary: j.summary })
+  }
+
+  if (done.length) {
+    try {
+      await post(`:robot_face: *${bot}* made ${plural(done.length, 'change')} for *${String(client.name).replace(/[<>&]/g, '')}* on its own: ${changesInWords(done)}.`)
+    } catch {
+      // the changes are made and written down either way
+    }
+  }
+  return {
+    status: 200,
+    body: {
+      done: done.length,
+      changes: done.map(({ kind: _kind, before: _before, after: _after, ...d }) => d),
+      refused,
+      failed,
+      changes_left_today: Math.max(0, limits.max_per_day - used),
+      note: 'Each change is made and written down in the CRM, where a person can put it back.',
+    },
+  }
+}

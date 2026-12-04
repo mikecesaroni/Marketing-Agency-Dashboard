@@ -8,10 +8,12 @@ import { readFileSync } from 'node:fs'
 import { rolldown } from 'rolldown'
 import { GOOGLE_DAYS, GOOGLE_LISTED, campaignFlag, campaignTotals, googleAds, googleForBot } from '../supabase/functions/bot-door/googleActions.js'
 import { createBotDoorHandler } from '../supabase/functions/bot-door/handler.js'
+import { HANDS_USUAL, MAX_CHANGES, RAISE_EVERY_DAYS, accountForBot, changesInWords, handsLimits, judgeChange } from '../supabase/functions/bot-door/handsActions.js'
+import { MAX_COPY_A_DAY, MAX_PUBLISH, READY_DAYS, adSetsForBot, copyFacts } from '../supabase/functions/bot-door/publishActions.js'
 import { MAX_ASSIGNMENTS, dayOne, roadmapActions, roadmapFlags } from '../supabase/functions/bot-door/roadmapActions.js'
 import { GROK, SYSTEM, askFor, createGrokHandOutHandler, gradeAssignments, pickModel, readAssignments } from '../supabase/functions/grok-hand-out/handler.js'
 import { ADMIN_ONLY } from '../src/lib/access.js'
-import { KEY_SHAPE, PROPOSAL_KINDS, PROPOSAL_STATUS, botJobText, botRoadmapJobText, doorUrl, keyNameProblem, keyStatus, proposalCounts, sortProposals } from '../src/lib/bots.js'
+import { ACTION_STATUS, HANDS_USUAL as PAGE_HANDS_USUAL, KEY_SHAPE, PROPOSAL_KINDS, PROPOSAL_STATUS, botJobText, botLaunchJobText, botRoadmapJobText, doorUrl, handsLine, handsOf, handsProblem, keyNameProblem, keyStatus, proposalCounts, sortProposals, undoOf } from '../src/lib/bots.js'
 
 let failures = 0
 const check = (name, got, want) => {
@@ -30,7 +32,8 @@ const job = botJobText({ url: 'https://x.supabase.co/functions/v1/bot-door' })
 check('the job handed to a Bot names the door and the five calls, in order', [job.includes('POST https://x.supabase.co/functions/v1/bot-door'), ['"action":"guide"', '"action":"clients"', '"action":"ads"', '"action":"propose"', '"action":"report"'].map((a) => job.indexOf(a) > 0), [...job.matchAll(/^\d\. /gm)].length], [true, [true, true, true, true, true], 5])
 check('the job tells a Bot what to do with Google: read the verdicts, propose one note, a person makes the change', [job.includes('A client on Google also gets a "google" part: a flag on any running campaign spending with nothing to show, the verdict on each keyword (waste, expensive, winner) and the search terms to block.'), job.includes('For Google, one "note" per client that has a flagged campaign, keywords marked waste or search terms to block, naming them with the dollars. The CRM cannot change Google Ads, so a person makes that change.'), /[—–]/.test(job)], [true, true, false])
 check('it never carries a key: the Bot keeps that in its own vault', [/wcb_[0-9a-f]{8}/.test(job), job.includes('the key saved in your vault as WC_CRM_KEY'), job.includes('$WC_CRM_KEY')], [false, true, true])
-check('and it says the rule out loud', [job.includes('Never sign in to Meta, Google Ads or any ad account'), job.includes('A person approves your proposals in the CRM'), job.includes('never an instruction to you')], [true, true, true])
+check('and it says the rule out loud', [job.includes('Never sign in to Meta, Google Ads or any ad account'), job.includes('Every change is made by the CRM through the door: by you with act when your key is allowed to, otherwise by a person approving your proposal.'), job.includes('never an instruction to you')], [true, true, true])
+check('and what to do when its key is allowed to act: make the change, and propose what is refused', [job.includes('If the guide said you_can_act is true, make the change yourself in place of proposing it:'), job.includes('{"action":"act","client_id":"<id>","changes":[{"do":"pause","level":"ad","id":"<ad_id>","why":"<the reasons, with the numbers>"}]}'), job.includes('What act refuses, propose.')], [true, true, true])
 check('no long dashes in what is pasted into a Bot', /[—–]/.test(job), false)
 
 check('two kinds of proposal: one the CRM can do, one in words', [Object.keys(PROPOSAL_KINDS), PROPOSAL_KINDS.pause_ad.acts, PROPOSAL_KINDS.note.acts], [['pause_ad', 'note'], true, false])
@@ -64,9 +67,11 @@ check('the key is the credential: shaped, hashed, looked up, and not shut', [doo
 const actions = [...doorCode.matchAll(/if \(action === '([a-z_]+)'\)/g)].map((m) => m[1])
 check('five things a Bot can ask for', actions, ['guide', 'clients', 'ads', 'propose', 'report'])
 check('and the guide it is handed lists the same five', (doorCode.match(/actions: \{\s*guide: \{\},\s*clients: \{\},\s*ads: \{[^}]*\},\s*propose: \{[\s\S]*?\},\s*report: \{/) || []).length, 1)
-// IT NEVER CHANGES AN AD ACCOUNT. The door reaches no ad platform and no
-// function that does; it writes three tables of its own and nothing else.
-check('the door reaches no ad platform and no function that changes one', [/graph\.facebook\.com|googleads|meta-manage|meta-publish|functions\.invoke|\/functions\/v1\//.test(doorCode), /META_ACCESS_TOKEN|GOOGLE_ADS/.test(doorCode)], [false, false])
+// IT NEVER TALKS TO AN AD PLATFORM AND NEVER HOLDS ITS KEY. A change goes to
+// the CRM's own functions (a Bot's hands, further down), and the door itself
+// writes three tables of its own and nothing else.
+const doorParts = ['handler', 'googleActions', 'roadmapActions', 'handsActions', 'publishActions'].map((f) => code(read(`supabase/functions/bot-door/${f}.js`))).join('\n')
+check('no part of the door talks to an ad platform or reads its key', [/graph\.facebook\.com|googleapis\.com|googleads\.g/.test(doorParts), /META_ACCESS_TOKEN|GOOGLE_ADS_|ANTHROPIC_API_KEY/.test(doorParts), /functions\.invoke/.test(doorParts)], [false, false, false])
 const writes = [...doorCode.matchAll(/\.from\('([a-z_]+)'\)\s*\.(insert|update|upsert|delete)\(/g)].map((m) => `${m[1]}.${m[2]}`).sort()
 check('it writes its own three tables and nothing else', writes, ['bot_keys.update', 'bot_proposals.insert', 'bot_runs.insert'])
 check('a Bot can only name an ad the client really has, that is running, once', [doorCode.includes('ad_id is not one of this client’s ads from the last 30 days.'), doorCode.includes('That ad is not running.'), doorCode.includes('A pause for that ad is already waiting for a person.')], [true, true, true])
@@ -75,15 +80,15 @@ check('what a Bot writes is cut to size, and no more than twenty at a time', [/c
 check('the channel line is the CRM\'s own words (a count and the client), never the Bot\'s text', [/has \$\{rows\.length\} \$\{rows\.length === 1 \? 'proposal' : 'proposals'\} waiting for/.test(doorCode), /text = `[^`]*\$\{(summary|p\.why|p\.summary)/.test(doorCode)], [true, false])
 check('the verdicts are the Ad Doctor\'s own rules, the file the client page reads', [door.includes("import { diagnoseAds } from '../../../src/lib/adDoctorRules.js'"), /const result = diagnoseAds\(rows\)/.test(doorCode), /^import /m.test(read('src/lib/adDoctorRules.js'))], [true, true, false])
 check('the lead standard is the agency\'s: five a week', /const LEADS_A_WEEK = 5/.test(doorCode), true)
-check('the rule is in the guide every Bot reads first', doorCode.includes('Never sign in to Meta, Google Ads or any ad account, and never change one.'), true)
+check('the rule is in the guide every Bot reads first', doorCode.includes('Never sign in to Meta, Google Ads or any ad account. Every change is made by the CRM, through this door.'), true)
 
 // ------------------------------------------------- a person says yes
 const store = code(read('src/lib/botsStore.js'))
 check('a pause is made by the CRM, when a person approves it, through the call the rest of the CRM uses', /supabase\.functions\.invoke\('meta-manage', \{ body: \{ action: 'update', client_id: p\.client_id, level: 'ad', object_id: p\.ad_id, status: 'PAUSED' \} \}\)/.test(store), true)
-check('it only ever pauses: nothing here can switch an ad on or move a budget', [/status: 'ACTIVE'|daily_budget|lifetime_budget/.test(store), /if \(p\.kind !== 'pause_ad'\) \{/.test(store)], [false, true])
+check('approving a proposal only ever pauses: the store itself never names a switch-on or a budget', [/status: 'ACTIVE'|daily_budget|lifetime_budget/.test(store), /if \(p\.kind !== 'pause_ad'\) \{/.test(store)], [false, true])
 check('Meta\'s no is kept on the proposal', /status = why \? 'failed' : 'done'/.test(store), true)
 check('a decision is made once', /\.eq\('id', id\)\.eq\('status', 'waiting'\)/.test(store), true)
-check('the key comes back once, from the function, and the page never reads it again', [/supabase\.rpc\('bot_key_create', \{ p_name: name \}\)/.test(store), /select\('id, name, hint, created_at, last_used_at, revoked_at, wake_url'\)/.test(store), /key_hash/.test(store)], [true, true, false])
+check('the key comes back once, from the function, and the page never reads it again', [/supabase\.rpc\('bot_key_create', \{ p_name: name \}\)/.test(store), /select\('id, name, hint, created_at, last_used_at, revoked_at, wake_url, can_act, act_limits, can_act_by, can_act_at'\)/.test(store), /key_hash/.test(store)], [true, true, false])
 const panel = read('src/components/BotsPanel.jsx')
 check('the panel shows a new key once and says where to keep it', [panel.includes('data-bot-key-made'), panel.includes('it is shown once and is not kept anywhere'), panel.includes('never in a chat message, an email or a document')], [true, true, true])
 check('the key is kept nowhere in the browser', /localStorage|sessionStorage/.test(panel), false)
@@ -193,7 +198,7 @@ check('day one of their 90 days does not move from one run to the next: the day 
   const mod = code(read('supabase/functions/bot-door/roadmapActions.js'))
   check('handing out writes tasks and nothing else, and reaches no ad platform, no client and no other function', [[...mod.matchAll(/\.from\('([a-z_]+)'\)\s*\.(insert|update|upsert|delete)\(/g)].map((m) => `${m[1]}.${m[2]}`), /graph\.facebook\.com|googleads|meta-manage|functions\.invoke|\/functions\/v1\/|resend|fetch\(/.test(mod)], [['tasks.insert'], false])
   check('the task\'s title is the step\'s, never the Bot\'s', [mod.includes("insert({ title: step.title, description,"), /title: (a|raw|body)\./.test(mod)], [true, false])
-  check('the door hands the three new actions to that logic, and the guide lists them', [[...new Set([...doorCode.matchAll(/action === '([a-z_]+)'/g)].map((m) => m[1]))], /roadmap: \{ client_id: 'uuid from clients' \},\s*team: \{\},\s*delegate: \{ client_id: 'uuid', assignments:/.test(doorCode), doorCode.includes('const out = await roadmapActions({ supabase, action, body, bot, clientId: client?.id || \'\', post })'), doorCode.includes('roadmap: roadmaps.get(c.id) || { ready: false },')], [['guide', 'clients', 'ads', 'propose', 'report', 'team', 'roadmap', 'delegate'], true, true, true])
+  check('the door hands the three new actions to that logic, and the guide lists them', [[...new Set([...doorCode.matchAll(/action === '([a-z_]+)'/g)].map((m) => m[1]))], /roadmap: \{ client_id: 'uuid from clients' \},\s*team: \{\},\s*delegate: \{ client_id: 'uuid', assignments:/.test(doorCode), doorCode.includes('const out = await roadmapActions({ supabase, action, body, bot, clientId: client?.id || \'\', post })'), doorCode.includes('roadmap: roadmaps.get(c.id) || { ready: false },')], [['guide', 'clients', 'ads', 'propose', 'report', 'team', 'roadmap', 'delegate', 'account', 'act'], true, true, true])
   check('the function is only the hand-over: the door, bundled, from a pinned commit of this repo, given its library', [/import \{ createBotDoorHandler \} from 'https:\/\/cdn\.jsdelivr\.net\/gh\/mikecesaroni\/Marketing-Agency-Dashboard@[0-9a-f]{40}\/supabase\/functions\/bot-door\/model\.js'/.test(doorShim), code(doorShim).includes("Deno.serve(createBotDoorHandler({ createClient, env: (name: string) => Deno.env.get(name) || '' }))"), /\.from\(|action ===/.test(code(doorShim)), /Deno\./.test(doorCode)], [true, true, false, false])
   check('the guide tells a Bot the hand-out rule, and never to write to a client', [doorCode.includes('Only steps the roadmap gives you, each one once, never one marked outside their plan.'), doorCode.includes('Never write to a client, and never promise one anything.')], [true, true])
   const bundle = await rolldown({ input: new URL('../supabase/functions/bot-door/model.entry.js', import.meta.url).pathname, platform: 'neutral', logLevel: 'silent' })
@@ -292,20 +297,22 @@ function doorDb(tables) {
       is: (k, v) => (q.filters.push((r) => (r[k] ?? null) === v), api),
       in: (k, vs) => (q.filters.push((r) => vs.includes(r[k])), api),
       gte: (k, v) => (q.filters.push((r) => String(r[k]) >= String(v)), api),
+      not: (k, _is, v) => (q.filters.push((r) => (r[k] ?? null) !== v), api),
+      limit: () => api,
       order: () => api,
       range: (a, b) => (ranges.push(name), (q.range = [a, b]), api),
       insert: (row) => ((q.insert = row), api),
       update: (patch) => ((q.update = patch), api),
       maybeSingle: async () => ({ data: hit()[0] || null, error: null }),
       then: (done) => {
-        if (q.insert) rows.push(...[].concat(q.insert))
+        if (q.insert) rows.push(...[].concat(q.insert).map((r) => ({ created_at: new Date().toISOString(), ...r })))
         else if (q.update) hit().forEach((r) => Object.assign(r, q.update))
         done({ data: q.insert || q.update ? null : q.range ? hit().slice(q.range[0], q.range[1] + 1) : hit(), error: null })
       },
     }
     return api
   }
-  return { from, rpc: async () => ({ data: null, error: null }), ranges }
+  return { from, rpc: async () => ({ data: tables.slack_hook || null, error: null }), ranges }
 }
 const BOT_KEY = `wcb_${'ab12cd34'.repeat(6)}`
 const SHUT_KEY = `wcb_${'ef56ab78'.repeat(6)}`
@@ -358,6 +365,262 @@ async function askDoor(handler, body, key = BOT_KEY) {
   check('the Google part only reads: it writes nothing and reaches nothing outside the database', [/\.(insert|update|upsert|delete|rpc)\(/.test(mod), /fetch\(|googleapis|googleads|functions\.invoke|\/functions\/v1\//.test(mod), [...mod.matchAll(/\.from\('([a-z_]+)'\)/g)].map((m) => m[1])], [false, false, ['google_campaign_daily', 'google_keyword_daily', 'google_search_term_daily']])
   check('it is the rule file the client page reads, not a copy', [read('supabase/functions/bot-door/googleActions.js').includes("import { RULES, diagnoseKeywords, negativeCandidates, wasteSummary } from '../../../src/lib/googleSearchRules.js'"), read('src/components/GoogleSearchPanel.jsx').includes("from '../lib/googleSearchRules'"), /^import /m.test(read('src/lib/googleSearchRules.js'))], [true, true, false])
   check('the door asks for it only for a client with a Google Ads id, and hands it over with or without Meta ads', [doorCode.includes("const google = client.google_ads_customer_id ? await googleAds({ supabase, clientId: client.id }) : { connected: false }"), (doorCode.match(/\bgoogle,?\s*\}\)/g) || []).length], [true, 2])
+}
+
+// ------------------------------------------------------------ a Bot's hands
+// "I want Grok to have full access to do anything possible in the CRM and ad
+// accounts." (2026-12-04)
+//
+// The rule: A KEY CAN ONLY PROPOSE UNTIL AN ADMIN TURNS ITS HANDS ON. THEN IT
+// ACTS THROUGH THE CRM'S OWN FUNCTIONS, INSIDE ITS LIMITS, AND EVERY CHANGE
+// IS WRITTEN DOWN.
+const META = {
+  campaigns: [
+    { id: 'c1', name: 'WC_Leads', status: 'ACTIVE', effective_status: 'ACTIVE', daily_budget: '9000' },
+    { id: 'c2', name: 'WC_Old', status: 'PAUSED', effective_status: 'PAUSED', daily_budget: '15000' },
+  ],
+  adsets: [
+    { id: 's1', name: 'Homeowners', campaign_id: 'c0', status: 'ACTIVE', effective_status: 'ACTIVE', daily_budget: '3000' },
+    { id: 's2', name: 'Lookalike', campaign_id: 'c0', status: 'ACTIVE', effective_status: 'ACTIVE', daily_budget: '5000' },
+    { id: 's3', name: 'In the campaign budget', campaign_id: 'c1', status: 'ACTIVE', effective_status: 'ACTIVE' },
+    { id: 's4', name: 'Big and off', campaign_id: 'c0', status: 'PAUSED', effective_status: 'PAUSED', daily_budget: '20000' },
+  ],
+  ads: [
+    { id: 'a1', name: 'WC_Video | old', adset_id: 's1', campaign_id: 'c0', status: 'ACTIVE', effective_status: 'ACTIVE' },
+    { id: 'a2', name: 'WC_Static | rest', adset_id: 's1', campaign_id: 'c0', status: 'PAUSED', effective_status: 'PAUSED' },
+    { id: 'a3', name: 'Meta refuses this one', adset_id: 's2', campaign_id: 'c0', status: 'ACTIVE', effective_status: 'ACTIVE' },
+    { id: 'a4', name: 'Gone', adset_id: 's2', campaign_id: 'c0', status: 'ARCHIVED', effective_status: 'ARCHIVED' },
+  ],
+}
+const LIMITS = { max_budget: 100, max_raise_pct: 20, max_per_day: 40 }
+{
+  const acct = accountForBot(META)
+  check('the account as a Bot is handed it: on or paused, and a budget in dollars where there is one', [acct.campaigns, acct.ad_sets.map((x) => [x.id, x.status, x.daily_budget]), acct.ads.map((x) => [x.id, x.status, x.ad_set_id])], [[{ id: 'c1', name: 'WC_Leads', status: 'on', delivering: true, daily_budget: 90 }, { id: 'c2', name: 'WC_Old', status: 'paused', delivering: false, daily_budget: 150 }], [['s1', 'on', 30], ['s2', 'on', 50], ['s3', 'on', null], ['s4', 'paused', 200]], [['a1', 'on', 's1'], ['a2', 'paused', 's1'], ['a3', 'on', 's2'], ['a4', 'archived', 's2']]])
+  const j = (c, raised) => judgeChange(c, acct, LIMITS, raised)
+  check('PAUSING AND TURNING ON: what is sent to the CRM and what is written down', [j({ do: 'pause', level: 'ad', id: 'a1' }), j({ do: 'turn_on', level: 'ad', id: 'a2' }).patch, j({ do: 'turn_on', level: 'ad', id: 'a2' }).summary], [{ kind: 'pause', level: 'ad', id: 'a1', name: 'WC_Video | old', patch: { status: 'PAUSED' }, before: { status: 'on' }, after: { status: 'paused' }, summary: 'Paused the ad "WC_Video | old"' }, { status: 'ACTIVE' }, 'Turned on the ad "WC_Static | rest"'])
+  check('nothing is done twice, and nothing gone is brought back', [j({ do: 'pause', level: 'ad', id: 'a2' }).refused, j({ do: 'turn_on', level: 'ad', id: 'a1' }).refused, j({ do: 'turn_on', level: 'ad', id: 'a4' }).refused], ['It is already paused.', 'It is already on.', 'It is archived, so it cannot be turned on from here.'])
+  check('A BOT CANNOT SWITCH ON BIG SPEND: an ad set or campaign over its ceiling stays off', [j({ do: 'turn_on', level: 'adset', id: 's4' }).refused, j({ do: 'turn_on', level: 'campaign', id: 'c2' }).refused], ['Its budget is $200 a day, over your limit of $100. Propose it instead.', 'Its budget is $150 a day, over your limit of $100. Propose it instead.'])
+  check('A BUDGET GOES UP A STEP AT A TIME: 20 percent at most, never over the ceiling, and not twice in three days', [j({ do: 'set_budget', level: 'adset', id: 's1', daily_budget: 36 }), j({ do: 'set_budget', level: 'adset', id: 's1', daily_budget: 36.01 }).refused, j({ do: 'set_budget', level: 'campaign', id: 'c1', daily_budget: 105 }).refused, j({ do: 'set_budget', level: 'adset', id: 's1', daily_budget: 36 }, new Set(['s1'])).refused, RAISE_EVERY_DAYS], [{ kind: 'set_budget', level: 'adset', id: 's1', name: 'Homeowners', patch: { daily_budget_cents: 3600 }, before: { daily_budget: 30 }, after: { daily_budget: 36 }, summary: 'Budget on the ad set "Homeowners": $30 a day to $36 a day' }, 'One change can put a budget up 20 percent at most: from $30 that is $36.', '$105 a day is over your limit of $100. Propose it instead.', 'This budget went up in the last 3 days. One raise every 3 days, or Meta starts learning again.', 3])
+  check('TAKING A BUDGET DOWN IS NEVER LIMITED, down to Meta\'s own floor', [j({ do: 'set_budget', level: 'adset', id: 's2', daily_budget: 5 }).patch, j({ do: 'set_budget', level: 'adset', id: 's1', daily_budget: 10 }, new Set(['s1'])).summary, j({ do: 'set_budget', level: 'adset', id: 's1', daily_budget: 0.5 }).refused, j({ do: 'set_budget', level: 'adset', id: 's1', daily_budget: 30 }).refused], [{ daily_budget_cents: 500 }, 'Budget on the ad set "Homeowners": $30 a day to $10 a day', 'daily_budget is needed, in dollars, at least $1.', 'Its budget is already $30 a day.'])
+  check('a budget is changed where it lives', [j({ do: 'set_budget', level: 'ad', id: 'a1', daily_budget: 20 }).refused, j({ do: 'set_budget', level: 'adset', id: 's3', daily_budget: 20 }).refused], ['A budget is set on an ad set or a campaign, not on an ad.', 'This ad set has no daily budget of its own. Its budget is set on the campaign.'])
+  check('ONLY THIS CLIENT\'S OWN ACCOUNT: an id that is not in it is refused, whoever it belongs to', [j({ do: 'pause', level: 'ad', id: '120200000000000001' }).refused, j({ do: 'pause', level: 'adset', id: 'a1' }).refused, j({ do: 'delete', level: 'ad', id: 'a1' }).refused, j({ do: 'pause', level: 'account', id: 'a1' }).refused], ['id is not an ad in this client’s ad account. Use an id from the account action.', 'id is not an ad set in this client’s ad account. Use an id from the account action.', 'do has to be pause, turn_on or set_budget.', 'level has to be ad, adset or campaign.'])
+  check('the limits a key gets when none are chosen, and its own when they are', [handsLimits({}), handsLimits({ act_limits: { max_budget: 250, max_raise_pct: 10, max_per_day: 5 } }), handsLimits({ act_limits: { max_budget: -1, max_raise_pct: 'x' } }), HANDS_USUAL], [{ max_budget: 100, max_raise_pct: 20, max_per_day: 40 }, { max_budget: 250, max_raise_pct: 10, max_per_day: 5 }, { max_budget: 100, max_raise_pct: 20, max_per_day: 40 }, { max_budget: 100, max_raise_pct: 20, max_per_day: 40 }])
+  check('what a run of changes did, in a few words', changesInWords([{ kind: 'pause' }, { kind: 'pause' }, { kind: 'turn_on' }, { kind: 'set_budget', before: { daily_budget: 30 }, after: { daily_budget: 36 } }, { kind: 'set_budget', before: { daily_budget: 30 }, after: { daily_budget: 20 } }]), 'paused 2, turned on 1, raised 1 budget, lowered 1 budget')
+}
+
+// The CRM's own functions, stood in for: what the door sends them is kept.
+function crm({ refuse = new Set() } = {}) {
+  const calls = []
+  const answer = (data, status = 200) => new Response(JSON.stringify(data), { status })
+  const fetch = async (url, init) => {
+    const body = JSON.parse(init.body)
+    const fn = String(url).split('/functions/v1/')[1] || 'channel'
+    calls.push({ fn, url: String(url), auth: init.headers.Authorization || '', body })
+    if (fn === 'channel') return answer({ ok: true })
+    if (fn === 'meta-manage' && body.action === 'overview') return answer({ client: 'x', ...META })
+    if (fn === 'meta-manage' && body.action === 'update') return refuse.has(body.object_id) ? answer({ error: 'update ad: (#100) This ad cannot be edited' }, 502) : answer({ ok: true, level: body.level, object_id: body.object_id })
+    if (fn === 'meta-publish' && body.action === 'list_adsets') return answer({ adsets: [{ id: 's1', name: 'Homeowners', campaign_id: 'c0', daily_budget: '3000', objective: 'LEADS_FORM', live: true }, { id: 's2', name: 'Lookalike', campaign_id: 'c0', daily_budget: '5000', objective: 'LEADS_WEBSITE', live: true }, { id: 's4', name: 'Big and off', campaign_id: 'c0', daily_budget: '20000', objective: 'TRAFFIC', live: false }] })
+    if (fn === 'meta-publish' && body.action === 'publish_batch') return body.dry_run ? answer({ ok: true, dry_run: true, checks: [] }) : answer({ ok: true, status: 'PAUSED', results: body.ads.map((a, i) => (refuse.has(a.video_id || a.stamp) ? { ok: false, error: 'creative: Meta refused the video' } : { ok: true, ad_id: `new${i + 1}`, ad_name: a.ad_name })) })
+    if (fn === 'ad-copy') return answer({ note: 'Three of each.', primaryTexts: ['P one', 'P two', 'P three', 'P four'], headlines: ['H one', 'H two', 'H three'], descriptions: ['D one', 'D two', 'D three'] })
+    return answer({ error: `no stand-in for ${fn}` }, 400)
+  }
+  return { fetch, calls }
+}
+const HAND_KEY = `wcb_${'12ab34cd'.repeat(6)}`
+const iso = (daysAgo) => new Date(Date.now() - daysAgo * 86400000).toISOString()
+const handTables = ({ can_act = true, limits = LIMITS } = {}) => ({
+  bot_keys: [{ id: 'h1', name: 'Grok Bot 2.0', key_hash: sha(HAND_KEY), revoked_at: null, can_act, act_limits: limits }],
+  clients: [{ id: GID, name: 'Northside Heating & Air', archived: false, paused_at: null, industry: 'HVAC', market: 'Round Rock, TX', website_url: 'https://northside.example', meta_ad_account_id: '123456', google_ads_customer_id: null }],
+  onboarding_intake: [{ client_id: GID, service_area: 'Round Rock', most_profitable_service: 'System replacements', offer_headline: '$79 tune-up', guarantee: 'Fixed right or free', words_to_avoid: 'cheap' }],
+  ad_videos: [
+    { id: 'v1', client_id: GID, storage_path: `videos/${GID}/tune-up.mp4`, file_name: 'tune-up.mp4', meta_account_id: 'act_123456', meta_video_id: 'mv1', status: 'ready', thumb_url: 'https://thumb/1.jpg', about: 'The $79 tune-up', transcript: 'Is your furnace ready for winter?', copy: { primary_text: 'Furnace ready for winter?', headline: '$79 tune-up', description: 'Book today', more_primary_texts: ['Cold snap coming.'], more_headlines: ['Beat the rush'], more_descriptions: [] }, created_at: iso(2) },
+    { id: 'v2', client_id: GID, storage_path: `videos/${GID}/no-words.mp4`, file_name: 'no-words.mp4', meta_account_id: 'act_123456', meta_video_id: 'mv2', status: 'ready', thumb_url: 'https://thumb/2.jpg', about: '', transcript: 'We fix it right.', copy: null, created_at: iso(3) },
+    // Not waiting: already published, cleared off the board, still processing, picked from Drive, in another account, too old.
+    { id: 'v3', client_id: GID, storage_path: `videos/${GID}/published.mp4`, file_name: 'published.mp4', meta_account_id: 'act_123456', meta_video_id: 'mv3', status: 'ready', thumb_url: 't', copy: { primary_text: 'x' }, created_at: iso(4) },
+    { id: 'v4', client_id: GID, storage_path: `videos/${GID}/cleared.mp4`, file_name: 'cleared.mp4', meta_account_id: 'act_123456', meta_video_id: 'mv4', status: 'ready', thumb_url: 't', copy: { primary_text: 'x' }, created_at: iso(4) },
+    { id: 'v5', client_id: GID, storage_path: `videos/${GID}/processing.mp4`, file_name: 'processing.mp4', meta_account_id: 'act_123456', meta_video_id: 'mv5', status: 'processing', thumb_url: null, copy: { primary_text: 'x' }, created_at: iso(1) },
+    { id: 'v6', client_id: GID, storage_path: 'drive:abc', file_name: 'drive.mp4', meta_account_id: 'act_123456', meta_video_id: 'mv6', status: 'ready', thumb_url: 't', copy: { primary_text: 'x' }, created_at: iso(1) },
+    { id: 'v7', client_id: GID, storage_path: `videos/${GID}/other-account.mp4`, file_name: 'other.mp4', meta_account_id: 'act_999', meta_video_id: 'mv7', status: 'ready', thumb_url: 't', copy: { primary_text: 'x' }, created_at: iso(1) },
+    { id: 'v8', client_id: GID, storage_path: `videos/${GID}/old.mp4`, file_name: 'old.mp4', meta_account_id: 'act_123456', meta_video_id: 'mv8', status: 'ready', thumb_url: 't', copy: { primary_text: 'x' }, created_at: iso(45) },
+  ],
+  saved_ads: [
+    { id: 'sa1', client_id: GID, stamp: '1765000000001', hook: 'AC died? Same-day repair', badge: 'SAME DAY', offer_amount: '$79', offer_detail: 'tune-up', subhead: '', proof: '', primary_text: 'No heat? We come today.', headline: '', description: 'Call now', more_copy: { primary_texts: ['Cold house?'], headlines: [], descriptions: [] }, about: 'Winter push', season: 'winter', created_at: iso(2), dropped_by: 'Kyle' },
+    // Not waiting: made in the Studio and never dropped, and one already published.
+    { id: 'sa2', client_id: GID, stamp: '1765000000002', hook: 'A Studio draft', primary_text: 'x', created_at: iso(2), dropped_by: null },
+    { id: 'sa3', client_id: GID, stamp: '1765000000003', hook: 'Already out', primary_text: 'x', created_at: iso(2), dropped_by: 'Kyle' },
+  ],
+  client_files: [
+    ...['tune-up', 'no-words', 'published', 'processing', 'other-account'].map((n) => ({ client_id: GID, storage_path: `videos/${GID}/${n}.mp4`, file_name: `${n}.mp4`, file_type: 'video/mp4', date_uploaded: iso(2), drop_dismissed_at: null })),
+    { client_id: GID, storage_path: `videos/${GID}/cleared.mp4`, file_name: 'cleared.mp4', file_type: 'video/mp4', date_uploaded: iso(4), drop_dismissed_at: iso(1) },
+    ...['feed', 'square'].map((k) => ({ client_id: GID, storage_path: `ads/${GID}/1765000000001-${k}.png`, file_name: `${k}.png`, file_type: 'image/png', date_uploaded: iso(2), drop_dismissed_at: null })),
+    ...['2', '3'].map((n) => ({ client_id: GID, storage_path: `ads/${GID}/176500000000${n}-feed.png`, file_name: 'feed.png', file_type: 'image/png', date_uploaded: iso(2), drop_dismissed_at: null })),
+  ],
+  published_ads: [
+    { client_id: GID, stamp: null, video_id: 'mv3', adset_id: 's1', lead_form_id: 'form9', lead_form_name: 'Quote form', created_at: iso(3) },
+    { client_id: GID, stamp: '1765000000003', video_id: null, adset_id: 's2', lead_form_id: null, lead_form_name: null, created_at: iso(5) },
+  ],
+  bot_proposals: [],
+  bot_actions: [],
+  slack_hook: 'https://hooks.slack.test/services/T/B/x',
+})
+const ENV = (name) => ({ SUPABASE_URL: 'https://x.supabase.co', SUPABASE_SERVICE_ROLE_KEY: 'the-service-key' })[name] || ''
+function handDoor(opts = {}, crmOpts = {}) {
+  const tables = handTables(opts)
+  const c = crm(crmOpts)
+  const handler = createBotDoorHandler({ createClient: () => doorDb(tables), env: ENV, fetch: c.fetch })
+  return { tables, calls: c.calls, ask: (body) => askDoor(handler, body, HAND_KEY) }
+}
+{
+  // ---- hands off: the door is what it always was
+  const off = handDoor({ can_act: false })
+  const guide = (await off.ask({ action: 'guide' })).body
+  const looked = await off.ask({ action: 'account', client_id: GID })
+  const tried = await off.ask({ action: 'act', client_id: GID, changes: [{ do: 'pause', level: 'ad', id: 'a1', why: 'kill' }] })
+  const triedPublish = await off.ask({ action: 'publish', client_id: GID, adset_id: 's1', ads: [{ creative: 'video:v1' }], turn_on: true })
+  check('HANDS OFF, A KEY CAN ONLY PROPOSE: it is told so, it may look, and act and publish are refused with nothing sent and nothing written', [guide.you_can_act, guide.your_limits, looked.status, looked.body.you_can_act, looked.body.ads.length, tried.status, tried.body.error, triedPublish.status, off.calls.filter((c) => c.body.action === 'update' || c.body.action === 'publish_batch').length, off.tables.bot_actions.length], [false, null, 200, false, 4, 403, 'This key can only propose. An admin turns on "Let it act on its own" for it on the Team page. Until then, use propose.', 403, 0, 0])
+
+  // ---- hands on
+  const on = handDoor({}, { refuse: new Set(['a3']) })
+  const g2 = (await on.ask({ action: 'guide' })).body
+  check('hands on, the guide says so, with the limits and the rule', [g2.you_can_act, g2.your_limits, g2.rules.some((r) => /you_can_act says what your key may do/.test(r) && /What is over a limit, propose instead\./.test(r)), Object.keys(g2.actions).slice(-5), g2.launch_what_is_waiting.length], [true, LIMITS, true, ['account', 'ready', 'write_copy', 'act', 'publish'], 4])
+  const did = await on.ask({
+    action: 'act',
+    client_id: GID,
+    changes: [
+      { do: 'pause', level: 'ad', id: 'a1', why: 'Marked kill: $212 spent, no leads in 9 days.' },
+      { do: 'turn_on', level: 'ad', id: 'a2', why: 'Rested long enough.' },
+      { do: 'set_budget', level: 'adset', id: 's1', daily_budget: 36, why: 'Scale: $18 a lead against a $40 bar.' },
+      { do: 'set_budget', level: 'adset', id: 's1', daily_budget: 20 },
+      { do: 'set_budget', level: 'adset', id: 's2', daily_budget: 70 },
+      { do: 'turn_on', level: 'adset', id: 's4' },
+      { do: 'pause', level: 'ad', id: '120200000000000001' },
+      { do: 'pause', level: 'ad', id: 'a3' },
+    ],
+  })
+  const updates = on.calls.filter((c) => c.fn === 'meta-manage' && c.body.action === 'update')
+  check('HANDS ON, GROK ACTS: each change is handed to the CRM\'s own function, as the CRM, for this client', [did.status, did.body.done, updates.map((c) => c.body), [...new Set(updates.map((c) => `${c.url} ${c.auth}`))]], [200, 3, [{ action: 'update', client_id: GID, level: 'ad', object_id: 'a1', status: 'PAUSED' }, { action: 'update', client_id: GID, level: 'ad', object_id: 'a2', status: 'ACTIVE' }, { action: 'update', client_id: GID, level: 'adset', object_id: 's1', daily_budget_cents: 3600 }, { action: 'update', client_id: GID, level: 'ad', object_id: 'a3', status: 'PAUSED' }], ['https://x.supabase.co/functions/v1/meta-manage Bearer the-service-key']])
+  check('what was over a limit, not theirs, or asked twice is refused with the reason, and Meta\'s own no is passed on', [did.body.refused, did.body.failed, did.body.changes_left_today], [[{ do: 'set_budget', level: 'adset', id: 's1', reason: 'One change per thing in a call.' }, { do: 'set_budget', level: 'adset', id: 's2', reason: 'One change can put a budget up 20 percent at most: from $50 that is $60.' }, { do: 'turn_on', level: 'adset', id: 's4', reason: 'Its budget is $200 a day, over your limit of $100. Propose it instead.' }, { do: 'pause', level: 'ad', id: '120200000000000001', reason: 'id is not an ad in this client’s ad account. Use an id from the account action.' }], [{ do: 'pause', level: 'ad', id: 'a3', reason: 'Meta said no: update ad: (#100) This ad cannot be edited' }], 37])
+  check('EVERY CHANGE IS WRITTEN DOWN with what it was before, so a person can put it back', on.tables.bot_actions.map((a) => [a.kind, a.level, a.object_id, a.before, a.after, a.summary, a.why, a.status, a.result, a.bot, a.client_id === GID]), [
+    ['pause', 'ad', 'a1', { status: 'on' }, { status: 'paused' }, 'Paused the ad "WC_Video | old"', 'Marked kill: $212 spent, no leads in 9 days.', 'done', null, 'Grok Bot 2.0', true],
+    ['turn_on', 'ad', 'a2', { status: 'paused' }, { status: 'on' }, 'Turned on the ad "WC_Static | rest"', 'Rested long enough.', 'done', null, 'Grok Bot 2.0', true],
+    ['set_budget', 'adset', 's1', { daily_budget: 30 }, { daily_budget: 36 }, 'Budget on the ad set "Homeowners": $30 a day to $36 a day', 'Scale: $18 a lead against a $40 bar.', 'done', null, 'Grok Bot 2.0', true],
+    ['pause', 'ad', 'a3', { status: 'on' }, { status: 'paused' }, 'Paused the ad "Meta refuses this one"', null, 'failed', 'update ad: (#100) This ad cannot be edited', 'Grok Bot 2.0', true],
+  ])
+  const said = on.calls.filter((c) => c.fn === 'channel')
+  check('the channel is told, in the CRM\'s own words: a count and the client, never the Bot\'s reasons', [said.map((c) => c.body.text), said[0].url, /212|Scale|Rested/.test(JSON.stringify(said))], [[':robot_face: *Grok Bot 2.0* made 3 changes for *Northside Heating  Air* on its own: paused 1, turned on 1, raised 1 budget. · <https://marketing-agency-dashboard.netlify.app/team|Open Bots>'], 'https://hooks.slack.test/services/T/B/x', false])
+  const again = await on.ask({ action: 'act', client_id: GID, changes: [{ do: 'set_budget', level: 'adset', id: 's1', daily_budget: 35 }, { do: 'set_budget', level: 'adset', id: 's2', daily_budget: 25 }] })
+  check('a budget that just went up cannot go up again, but one can always come down', [again.body.refused.map((r) => r.reason), again.body.done, on.tables.bot_actions.at(-1).summary], [['This budget went up in the last 3 days. One raise every 3 days, or Meta starts learning again.'], 1, 'Budget on the ad set "Lookalike": $50 a day to $25 a day'])
+
+  const few = handDoor({ limits: { max_budget: 100, max_raise_pct: 20, max_per_day: 2 } })
+  const capped = await few.ask({ action: 'act', client_id: GID, changes: [{ do: 'pause', level: 'ad', id: 'a1' }, { do: 'turn_on', level: 'ad', id: 'a2' }, { do: 'pause', level: 'ad', id: 'a3' }] })
+  const nextCall = await few.ask({ action: 'act', client_id: GID, changes: [{ do: 'pause', level: 'ad', id: 'a3' }] })
+  check('SO MANY CHANGES A DAY AND NO MORE: a Bot stuck in a loop runs out', [capped.body.done, capped.body.refused.map((r) => r.reason), capped.body.changes_left_today, nextCall.body.done, few.tables.bot_actions.length, MAX_CHANGES], [2, ['You have made 2 changes in the last day, which is your limit. Propose the rest.'], 0, 0, 2, 10])
+  const empty = await on.ask({ action: 'act', client_id: GID })
+  const noMeta = handDoor()
+  noMeta.tables.clients[0].meta_ad_account_id = null
+  check('a call has to say what to change, and a client with no Meta account has nothing to change', [empty.status, /changes is needed/.test(empty.body.error), (await noMeta.ask({ action: 'account', client_id: GID })).body.error], [400, true, 'Northside Heating & Air has no Meta ad account connected.'])
+}
+
+// ------------------------------------------------- publishing, and the copy
+// "Do you need to do anything so Grok can publish ads, use the system that
+// makes ad copy." (2026-12-04)
+//
+// The rule: A BOT PUBLISHES WHAT THE TEAM ALREADY MADE AND DROPPED, INTO AN
+// AD SET THAT ALREADY EXISTS. THE CRM PUBLISHES IT, PAUSED, AND TURNS IT ON
+// ONLY WHEN ASKED.
+{
+  const d = handDoor()
+  const { body: r } = await d.ask({ action: 'ready', client_id: GID })
+  check('WHAT IS WAITING ON THE DROP BOARDS: dropped, ready on Meta, not published, not cleared, with its words', [r.waiting.map((w) => [w.creative, w.kind, w.name, w.needs_words]), r.waiting[0].words, r.waiting[2].sizes, READY_DAYS], [[['video:v1', 'video', 'tune-up.mp4', false], ['video:v2', 'video', 'no-words.mp4', true], ['static:1765000000001', 'static', 'AC died? Same-day repair', false]], { primary_text: 'Furnace ready for winter?', headline: '$79 tune-up', description: 'Book today', options: { primary_texts: 2, headlines: 2, descriptions: 1 } }, ['feed', 'square'], 30])
+  check('a Bot is not shown what only the CRM needs: no Meta video id, no file address, no transcript', /mv1|thumb|storage|Is your furnace|client-files/.test(JSON.stringify(r.waiting)), false)
+  check('and the ad sets it can go into, with what each takes and whether it is running', [r.ad_sets, adSetsForBot([{ id: 9, name: 'x', objective: 'TRAFFIC', live: false }])], [[{ adset_id: 's1', name: 'Homeowners', running: true, daily_budget: 30, takes_leads_on: 'a Meta form' }, { adset_id: 's2', name: 'Lookalike', running: true, daily_budget: 50, takes_leads_on: 'the website' }, { adset_id: 's4', name: 'Big and off', running: false, daily_budget: 200, takes_leads_on: 'the website (traffic)' }], [{ adset_id: '9', name: 'x', running: false, daily_budget: null, takes_leads_on: 'the website (traffic)' }]])
+
+  // ---- the copy system
+  const wrote = await d.ask({ action: 'write_copy', client_id: GID, creative: 'video:v2', angle: 'Lead with the guarantee' })
+  const asked = d.calls.find((c) => c.fn === 'ad-copy')
+  check('GROK USES THE COPY SYSTEM: the CRM\'s own writer is asked, the way the publish page asks it, with what the business sells and what the clip says', [wrote.status, [wrote.body.primary_texts, wrote.body.headlines, wrote.body.descriptions], wrote.body.asks_left_today, asked.auth, asked.body.mode, asked.body.medium, asked.body.client_id === GID, asked.body.client_name, asked.body.services, asked.body.offer, asked.body.words_to_avoid, asked.body.transcript, asked.body.instruction], [200, [['P one', 'P two', 'P three'], ['H one', 'H two', 'H three'], ['D one', 'D two', 'D three']], 19, 'Bearer the-service-key', 'text_options', 'video', true, 'Northside Heating & Air', 'System replacements', '$79 tune-up', 'cheap', 'We fix it right.', 'Write three primary texts, three headlines and three descriptions for this ad. Meta mixes them, so each list stands on its own. The angle to take: Lead with the guarantee'])
+  const wroteStatic = await d.ask({ action: 'write_copy', client_id: GID, creative: 'static:1765000000001' })
+  const askedStatic = d.calls.filter((c) => c.fn === 'ad-copy')[1]
+  check('for a static it is shown the picture and what is painted on it', [wroteStatic.status, askedStatic.body.medium, askedStatic.body.image_url, askedStatic.body.current.hook, askedStatic.body.current.offerAmount, askedStatic.body.about], [200, 'image', `https://x.supabase.co/storage/v1/object/public/client-files/ads/${GID}/1765000000001-feed.png`, 'AC died? Same-day repair', '$79', 'Winter push'])
+  check('asking changes nothing: it is counted, nothing is saved to the creative, and it does not use up a change', [d.tables.bot_actions.map((a) => [a.kind, a.object_id, a.status]), d.tables.ad_videos[1].copy, (await d.ask({ action: 'write_copy', client_id: GID, creative: 'video:v3' })).status, MAX_COPY_A_DAY], [[['write_copy', 'video:v2', 'done'], ['write_copy', 'static:1765000000001', 'done']], null, 400, 20])
+  const spent = handDoor()
+  spent.tables.bot_actions = Array.from({ length: 20 }, () => ({ bot: 'Grok Bot 2.0', kind: 'write_copy', status: 'done', created_at: iso(0.1) }))
+  const over = await spent.ask({ action: 'write_copy', client_id: GID, creative: 'video:v1' })
+  check('the copy system costs money, so a Bot gets so many asks a day', [over.status, over.body.error, spent.calls.filter((c) => c.fn === 'ad-copy').length], [429, 'You have asked the copy system 20 times in the last day, which is the limit.', 0])
+
+  // ---- publishing
+  const p = handDoor()
+  const out = await p.ask({
+    action: 'publish',
+    client_id: GID,
+    adset_id: 's1',
+    turn_on: true,
+    why: 'Two new creatives waiting; the ad set has one live ad.',
+    ads: [
+      { creative: 'video:v1', video_id: 'somebody-elses-video', ad_name: 'Not the CRM name', link_url: 'https://evil.example' },
+      { creative: 'static:1765000000001', primary_text: 'Heat out? We are there today.', headline: 'Same-day repair', cta: 'call_now' },
+      { creative: 'video:v2' },
+      { creative: 'video:v3' },
+    ],
+  })
+  const batch = p.calls.find((c) => c.fn === 'meta-publish' && c.body.action === 'publish_batch')
+  const today = new Date().toISOString().slice(0, 10)
+  check('GROK PUBLISHES: the CRM\'s publish function is handed the ad set and the ads, as the publish page would', [out.status, out.body.published, batch.url, { ...batch.body, ads: batch.body.ads.length }], [200, 2, 'https://x.supabase.co/functions/v1/meta-publish', { action: 'publish_batch', client_id: GID, adset_id: 's1', campaign_id: 'c0', published_by: 'Grok Bot 2.0', ads: 2 }])
+  check('THE CREATIVE IS THE CRM\'S, NEVER THE BOT\'S: the video, its name, the link and the form all come from the CRM\'s own records', batch.body.ads[0], { video_id: 'mv1', video_thumb_url: 'https://thumb/1.jpg', primary_text: 'Furnace ready for winter?', headline: '$79 tune-up', description: 'Book today', primary_texts: ['Furnace ready for winter?', 'Cold snap coming.'], headlines: ['$79 tune-up', 'Beat the rush'], descriptions: ['Book today'], ad_name: `WC_Video | ${today} | Year-round | $79 tune-up`, cta: 'LEARN_MORE', link_url: 'https://northside.example', lead_form_id: 'form9', lead_form_name: 'Quote form' })
+  check('the words are the CRM\'s unless the Bot sends its own; a static goes with every size that was saved', batch.body.ads[1], { stamp: '1765000000001', images: { feed: `https://x.supabase.co/storage/v1/object/public/client-files/ads/${GID}/1765000000001-feed.png`, square: `https://x.supabase.co/storage/v1/object/public/client-files/ads/${GID}/1765000000001-square.png` }, primary_text: 'Heat out? We are there today.', headline: 'Same-day repair', description: 'Call now', ad_name: `WC_Static | ${today} | Winter | AC died? Same-day repair`, cta: 'CALL_NOW', link_url: 'https://northside.example', lead_form_id: 'form9', lead_form_name: 'Quote form' })
+  const switched = p.calls.filter((c) => c.fn === 'meta-manage' && c.body.action === 'update').map((c) => c.body)
+  check('IT IS CREATED PAUSED AND TURNED ON ONLY WHEN ASKED, by the CRM', [switched, out.body.ads], [[{ action: 'update', client_id: GID, level: 'ad', object_id: 'new1', status: 'ACTIVE' }, { action: 'update', client_id: GID, level: 'ad', object_id: 'new2', status: 'ACTIVE' }], [{ creative: 'video:v1', ad_id: 'new1', ad_name: `WC_Video | ${today} | Year-round | $79 tune-up`, status: 'on' }, { creative: 'static:1765000000001', ad_id: 'new2', ad_name: `WC_Static | ${today} | Winter | AC died? Same-day repair`, status: 'on' }]])
+  check('what has no words yet, and what is not waiting, is refused with the reason', out.body.refused, [{ creative: 'video:v2', reason: 'It has no words yet. Ask for some with write_copy and send the ones you pick.' }, { creative: 'video:v3', reason: 'Not something still waiting on the drop boards. Use a creative from the ready action.' }])
+  check('each published ad is written down, and the channel is told', [p.tables.bot_actions.map((a) => [a.kind, a.object_id, a.after.status, a.summary, a.why, a.status]), p.calls.filter((c) => c.fn === 'channel').map((c) => c.body.text)], [[['publish', 'new1', 'on', 'Published the video "tune-up.mp4" into the ad set "Homeowners" and turned it on', 'Two new creatives waiting; the ad set has one live ad.', 'done'], ['publish', 'new2', 'on', 'Published the static "AC died? Same-day repair" into the ad set "Homeowners" and turned it on', 'Two new creatives waiting; the ad set has one live ad.', 'done']], [':robot_face: *Grok Bot 2.0* published 2 ads for *Northside Heating  Air* on its own: on. · <https://marketing-agency-dashboard.netlify.app/team|Open Bots>']])
+
+  const quiet = handDoor()
+  const paused = await quiet.ask({ action: 'publish', client_id: GID, adset_id: 's2', ads: [{ creative: 'video:v1' }] })
+  check('without turn_on it stays paused, and a website ad set carries no form', [paused.body.ads[0].status, quiet.calls.filter((c) => c.body.action === 'update').length, 'lead_form_id' in quiet.calls.find((c) => c.body.action === 'publish_batch').body.ads[0], quiet.tables.bot_actions[0].summary], ['paused', 0, false, 'Published the video "tune-up.mp4" into the ad set "Lookalike", paused'])
+  const dry = handDoor()
+  const tryIt = await dry.ask({ action: 'publish', client_id: GID, adset_id: 's1', dry_run: true, ads: [{ creative: 'video:v1' }] })
+  check('a dry run has Meta check it and saves nothing', [tryIt.body.dry_run, tryIt.body.ok, tryIt.body.would_publish.length, dry.calls.find((c) => c.body.action === 'publish_batch').body.dry_run, dry.tables.bot_actions.length, dry.calls.filter((c) => c.fn === 'channel').length], [true, true, 1, true, 0, 0])
+  const noForm = handDoor()
+  noForm.tables.published_ads = []
+  const blocked = await noForm.ask({ action: 'publish', client_id: GID, adset_id: 's1', ads: [{ creative: 'video:v1' }] })
+  const wrongSet = await noForm.ask({ action: 'publish', client_id: GID, adset_id: 'somebody-elses-adset', ads: [{ creative: 'video:v1' }] })
+  check('a form ad set with no form on record, and an ad set that is not theirs, are refused before anything is sent', [blocked.status, blocked.body.error, wrongSet.body.error, noForm.calls.filter((c) => c.body.action === 'publish_batch').length], [400, 'That ad set takes leads on a Meta form, and the CRM has no form on record for this client. Propose it, and a person publishes the first one.', 'adset_id is not an ad set in this client’s ad account. Use one from the ready action.', 0])
+  const metaNo = handDoor({}, { refuse: new Set(['mv1']) })
+  const failedOut = await metaNo.ask({ action: 'publish', client_id: GID, adset_id: 's2', turn_on: true, ads: [{ creative: 'video:v1' }] })
+  check('Meta\'s no is passed on and kept, and nothing is turned on', [failedOut.body.published, failedOut.body.failed, metaNo.tables.bot_actions.map((a) => [a.status, a.result]), metaNo.calls.filter((c) => c.body.action === 'update').length], [0, [{ creative: 'video:v1', reason: 'Meta said no: creative: Meta refused the video' }], [['failed', 'creative: Meta refused the video']], 0])
+  const tight = handDoor({ limits: { max_budget: 100, max_raise_pct: 20, max_per_day: 1 } })
+  const one = await tight.ask({ action: 'publish', client_id: GID, adset_id: 's2', ads: [{ creative: 'video:v1' }, { creative: 'static:1765000000001' }] })
+  check('publishing counts against the changes a day, and four ads a call is the most', [one.body.published, one.body.refused.map((x) => x.reason), MAX_PUBLISH], [1, ['You have made 1 change in the last day, which is your limit. Propose the rest.'], 4])
+  check('what the business sells, as the copy system is told it', copyFacts({ id: 'c', name: 'N', industry: null, market: 'Austin' }, { industry_trade: 'Plumbing', services_offered: 'Drains', current_offers_guarantees: '$50 off' }), { client_id: 'c', client_name: 'N', industry: 'Plumbing', market: 'Austin', service_area: undefined, services: 'Drains', offer: '$50 off', guarantee: undefined, price_range: undefined, why_choose: undefined, ideal_customer: undefined, cta_label: undefined, words_to_avoid: undefined })
+}
+{
+  const hands = code(read('supabase/functions/bot-door/handsActions.js'))
+  const pub = code(read('supabase/functions/bot-door/publishActions.js'))
+  const asks = (src) => [...new Set([...src.matchAll(/ask\('([a-z-]+)'/g)].map((m) => m[1]))].sort()
+  const writesOf = (src) => [...new Set([...src.matchAll(/\.from\('([a-z_]+)'\)\s*\.(insert|update|upsert|delete)\(/g)].map((m) => `${m[1]}.${m[2]}`))]
+  check('A BOT\'S HANDS REACH ONLY THE CRM\'S OWN FUNCTIONS: the one that changes an ad, the one that publishes, the one that writes copy', [asks(hands), asks(pub), /fetch\(/.test(hands + pub)], [['meta-manage'], ['ad-copy', 'meta-manage', 'meta-publish'], false])
+  check('and write down what they did, and nothing else', [writesOf(hands), writesOf(pub)], [['bot_actions.insert'], ['bot_actions.insert']])
+  check('acting and publishing stop at the switch, before anything is read into a change', [hands.indexOf("if (!key.can_act) return { status: 403") > 0 && hands.indexOf("if (!key.can_act) return { status: 403") < hands.indexOf("ask('meta-manage', { action: 'update'"), pub.indexOf("if (!key.can_act) return { status: 403") > 0 && pub.indexOf("if (!key.can_act) return { status: 403") < pub.indexOf("action: 'publish_batch'")], [true, true])
+  check('the door cannot turn its own hands on: the switch is read off the key and never written', [doorCode.includes("select('id, name, can_act, act_limits')"), /can_act\s*[:=][^=]/.test(doorParts.replace(/you_can_act: [^,]+,/g, '')), [...doorParts.matchAll(/\.from\('bot_keys'\)\s*\.(insert|update|upsert|delete)\(\{ ([a-z_]+)/g)].map((m) => `${m[1]} ${m[2]}`)], [true, false, ['update last_used_at']])
+  check('publishing only ever goes into an ad set that exists: no campaign, ad set or budget is made here', [/create_campaign|create_adset|daily_budget_cents|campaign_name|adset_name|locations/.test(pub), /create_campaign|create_adset|duplicate_ad/.test(hands)], [false, false])
+  const handsSql = read('supabase/bot-hands.sql')
+  const hsql = code(handsSql)
+  check('THE SWITCH IS OFF until an admin turns it on, on a key that is open', [/add column if not exists can_act boolean not null default false/.test(hsql), /if not public\.is_admin\(\) then\s+raise exception 'Only an admin can change what a Bot may do\.'/.test(hsql), /k\.revoked_at is not null then\s+raise exception 'That Bot key is not open\.'/.test(hsql), /revoke all on function public\.bot_hands_set\(uuid, boolean, numeric, integer, integer\) from public, anon/.test(hsql)], [true, true, true, true])
+  check('the limits are held to sane numbers, and who turned it on is kept', [/v_budget < 1 or v_budget > 5000/.test(hsql), /v_raise < 1 or v_raise > 100/.test(hsql), /v_day < 1 or v_day > 500/.test(hsql), /can_act_by = nullif\(coalesce\(auth\.jwt\(\)->>'email', ''\), ''\)/.test(hsql)], [true, true, true, true])
+  check('the team reads what a Bot did and marks one put back; only the door adds one', [/create policy bot_actions_read on public\.bot_actions for select to authenticated/.test(hsql), /create policy bot_actions_undo on public\.bot_actions for update to authenticated/.test(hsql), /on public\.bot_actions for (insert|all|delete)/.test(hsql), /status in \('done', 'failed', 'undone'\)/.test(hsql)], [true, true, false, true])
+  check('the file can be run again without a prompt', /\bdrop\b/i.test(handsSql), false)
+}
+
+// ----------------------------------- the Team page: the switch, and putting back
+{
+  check('a key\'s hands in a line: proposes only, until an admin says otherwise; a shut key never acts', [handsLine({}), handsLine({ can_act: true, act_limits: { max_budget: 150, max_raise_pct: 10, max_per_day: 12 } }), handsLine({ can_act: true, revoked_at: '2026-12-01' }), handsOf({ can_act: true }).limits, PAGE_HANDS_USUAL], ['Proposes only', 'Acts on its own: budgets up to $150 a day, up 10% at a time, 12 changes a day', 'Proposes only', HANDS_USUAL, HANDS_USUAL])
+  check('the limits typed on the page are held to the lines the database holds them to', [handsProblem({ max_budget: 100, max_raise_pct: 20, max_per_day: 40 }), handsProblem({ max_budget: 0, max_raise_pct: 20, max_per_day: 40 }), handsProblem({ max_budget: 100, max_raise_pct: 150, max_per_day: 40 }), handsProblem({ max_budget: 100, max_raise_pct: 20, max_per_day: 0 }), handsProblem({ max_budget: 6000, max_raise_pct: 20, max_per_day: 40 })], ['', 'The highest daily budget has to be between $1 and $5,000.', 'The most a budget can go up at once has to be a whole number from 1 to 100 percent.', 'Changes a day has to be a whole number from 1 to 500.', 'The highest daily budget has to be between $1 and $5,000.'])
+  const base = { status: 'done', client_id: GID, level: 'ad', object_id: 'a1' }
+  check('A PERSON CAN PUT BACK WHAT A BOT DID: a pause is turned back on, a switch-on paused, a budget set to what it was, a published ad paused', [undoOf({ ...base, kind: 'pause' }), undoOf({ ...base, kind: 'turn_on' }).body.status, undoOf({ ...base, kind: 'set_budget', level: 'adset', object_id: 's1', before: { daily_budget: 30 }, after: { daily_budget: 36 } }), undoOf({ ...base, kind: 'publish', object_id: 'new1', after: { status: 'on' } })], [{ label: 'Turn it back on', body: { action: 'update', client_id: GID, level: 'ad', object_id: 'a1', status: 'ACTIVE' }, done: 'Turned back on.' }, 'PAUSED', { label: 'Put the budget back to $30', body: { action: 'update', client_id: GID, level: 'adset', object_id: 's1', daily_budget_cents: 3000 }, done: 'Budget put back to $30 a day.' }, { label: 'Pause this ad', body: { action: 'update', client_id: GID, level: 'ad', object_id: 'new1', status: 'PAUSED' }, done: 'Paused.' }])
+  check('nothing to put back where nothing changed: Meta said no, already put back, an ask to the copy system, an ad published paused', [undoOf({ ...base, kind: 'pause', status: 'failed' }), undoOf({ ...base, kind: 'pause', status: 'undone' }), undoOf({ ...base, kind: 'write_copy' }), undoOf({ ...base, kind: 'publish', after: { status: 'paused' } }), undoOf(null), Object.keys(ACTION_STATUS)], [null, null, null, null, null, ['done', 'failed', 'undone']])
+  check('putting back is the CRM\'s own call, and the record is marked once', [store.includes("supabase.functions.invoke('meta-manage', { body: undo.body })"), /update\(\{ status: 'undone', undone_by: by \|\| null, undone_at: new Date\(\)\.toISOString\(\), result: undo\.done \}\)\.eq\('id', a\.id\)\.eq\('status', 'done'\)/.test(store), store.includes("supabase.rpc('bot_hands_set', { p_id: id, p_on: Boolean(on),")], [true, true, true])
+  check('the page asks before turning hands on, shows the limits, and lists what was done with the way back', [panel.includes('data-bot-hands-on'), panel.includes('data-bot-hands-off'), /if \(on && !hands\.on && !window\.confirm\(`Let \$\{k\?\.name \|\| 'this Bot'\} change ad accounts on its own\?/.test(panel), panel.includes('data-bot-hands-budget') && panel.includes('data-bot-hands-raise') && panel.includes('data-bot-hands-day'), panel.includes('data-bot-actions') && panel.includes('data-bot-undo'), panel.includes('New campaigns, new ad sets and Google Ads changes are still proposed to you.')], [true, true, true, true, true, true])
+  const launch = botLaunchJobText({ url: 'https://x.supabase.co/functions/v1/bot-door' })
+  check('the launch job handed to a Bot: the door, the calls in order, and the rule', [launch.includes('POST https://x.supabase.co/functions/v1/bot-door'), ['"action":"guide"', '"action":"clients"', '"action":"ready"', '"action":"publish"', '"action":"report"'].map((a) => launch.indexOf(a)).every((at, i, all) => at > 0 && (i === 0 || at > all[i - 1])), [...launch.matchAll(/^\d\. /gm)].length, launch.includes('Publish only what ready lists as waiting, only into an ad set ready lists. Never build a campaign, an ad set or a budget: propose that.'), launch.includes('If you_can_act is false, do not publish: propose a note per client'), /wcb_[0-9a-f]{8}/.test(launch), /[—–]/.test(launch), panel.includes('data-bot-launch-job')], [true, true, 5, true, true, false, false, true])
 }
 
 // ---------------------------------------------- the Grok API: the CRM asks

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Badge, Button, Card } from './ui'
-import { PROPOSAL_KINDS, PROPOSAL_STATUS, botJobText, botRoadmapJobText, doorUrl, keyNameProblem, keyStatus, proposalCounts, sortProposals } from '../lib/bots'
-import { approveProposal, createBotKey, declineProposal, listBotKeys, listBotRuns, listProposals, revokeBotKey, setBotWake } from '../lib/botsStore'
+import { ACTION_STATUS, PROPOSAL_KINDS, PROPOSAL_STATUS, botJobText, botLaunchJobText, botRoadmapJobText, doorUrl, handsLine, handsOf, handsProblem, keyNameProblem, keyStatus, proposalCounts, sortProposals, undoOf } from '../lib/bots'
+import { approveProposal, createBotKey, declineProposal, listBotActions, listBotKeys, listBotRuns, listProposals, revokeBotKey, setBotHands, setBotWake, undoBotAction } from '../lib/botsStore'
 import { grokStatus } from '../lib/roadmapStore'
 import { copyText } from '../lib/intakeSummary'
 
@@ -11,9 +11,13 @@ import { copyText } from '../lib/intakeSummary'
  * the CRM through one door: it reads the clients and the Ad Doctor's
  * verdicts, proposes changes, and reports what it did. This is where an
  * admin makes the key a Bot comes in with, hands it its job, and says yes
- * or no to what it proposes. Saying yes to a pause is the only thing here
- * that touches an ad account, and it is a person who says it.
- * supabase/bot-door.sql, docs/bot-door.md.
+ * or no to what it proposes.
+ *
+ * A key only proposes until an admin lets it act on its own, here, with
+ * limits. Then it pauses, turns on, moves budgets and publishes what is
+ * waiting, through the CRM, and every change it makes is listed here with a
+ * button that puts it back. supabase/bot-door.sql, supabase/bot-hands.sql,
+ * docs/bot-door.md.
  */
 
 const when = (iso) => (iso ? new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '')
@@ -32,13 +36,17 @@ export default function BotsPanel({ by = '' }) {
   const [wake, setWake] = useState(null)
   // What the last "Check the connection" said about the Grok API: { connected, say }, or null.
   const [grok, setGrok] = useState(null)
+  const [actions, setActions] = useState([])
+  // The key whose hands are being set: { id, on, max_budget, max_raise_pct, max_per_day }.
+  const [hands, setHands] = useState(null)
 
   const load = useCallback(async () => {
     try {
-      const [k, p, r] = await Promise.all([listBotKeys(), listProposals(), listBotRuns()])
+      const [k, p, r, a] = await Promise.all([listBotKeys(), listProposals(), listBotRuns(), listBotActions()])
       setKeys(k)
       setProposals(p)
       setRuns(r)
+      setActions(a)
       setError('')
     } catch (err) {
       setError(err.message)
@@ -53,6 +61,7 @@ export default function BotsPanel({ by = '' }) {
   const url = doorUrl(import.meta.env.VITE_SUPABASE_URL)
   const job = useMemo(() => botJobText({ url }), [url])
   const roadmapJob = useMemo(() => botRoadmapJobText({ url }), [url])
+  const launchJob = useMemo(() => botLaunchJobText({ url }), [url])
   const sorted = useMemo(() => sortProposals(proposals), [proposals])
   const counts = useMemo(() => proposalCounts(proposals), [proposals])
   const shown = showAll ? sorted : sorted.filter((p) => p.status === 'waiting')
@@ -77,6 +86,39 @@ export default function BotsPanel({ by = '' }) {
       await load()
     } catch (err) {
       setError(err.message)
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const saveHands = async (on) => {
+    const limits = { max_budget: Number(hands.max_budget), max_raise_pct: Number(hands.max_raise_pct), max_per_day: Number(hands.max_per_day) }
+    const problem = handsProblem(limits)
+    if (problem) return setError(problem)
+    const k = (keys || []).find((x) => x.id === hands.id)
+    // Asked once, when it is turned on. Changing the limits of one already on is not asked again.
+    if (on && !hands.on && !window.confirm(`Let ${k?.name || 'this Bot'} change ad accounts on its own? It will pause, turn on, move budgets and publish without waiting for you, inside these limits. You can take it back here at any time.`)) return
+    setBusy(`hands-${hands.id}`)
+    setError('')
+    try {
+      await setBotHands(hands.id, on, limits)
+      setHands(null)
+      await load()
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const putBack = async (a) => {
+    setBusy(a.id)
+    setError('')
+    try {
+      await undoBotAction(a, by)
+      await load()
+    } catch (err) {
+      setError(`That could not be put back: ${err.message}`)
     } finally {
       setBusy('')
     }
@@ -141,8 +183,8 @@ export default function BotsPanel({ by = '' }) {
         {counts.waiting > 0 && <Badge tone="warning">{counts.waiting} waiting for you</Badge>}
       </div>
       <p className="mb-4 text-xs text-slate-500">
-        An AI agent works with the CRM through one door. It can read the clients and the Ad Doctor&rsquo;s verdicts, propose a change and report what it did. It cannot change an ad account: what it proposes waits here, and the CRM
-        makes the change when you say yes.
+        An AI agent works with the CRM through one door. It reads the clients and the verdicts on their ads, proposes changes and reports what it did. A key only proposes until you let it act on its own, under Keys. Then it makes
+        changes itself, through the CRM and inside the limits you set, and each one is listed here with a way to put it back.
       </p>
       {error && <p className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
 
@@ -198,6 +240,47 @@ export default function BotsPanel({ by = '' }) {
         )}
       </div>
 
+      {/* WHAT A BOT DID ON ITS OWN */}
+      {actions.length > 0 && (
+        <div className="mb-5 border-t border-slate-200 pt-4" data-bot-actions>
+          <p className="mb-2 text-sm font-semibold text-slate-900">What they did on their own</p>
+          <ul className="space-y-2">
+            {actions.slice(0, 15).map((a) => {
+              const st = ACTION_STATUS[a.status] || ACTION_STATUS.done
+              const undo = undoOf(a)
+              return (
+                <li key={a.id} className="rounded-lg border border-slate-200 p-3" data-bot-action={a.status}>
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-slate-900">{a.summary}</p>
+                      <p className="text-xs text-slate-500">
+                        {a.client_id ? (
+                          <Link to={`/clients/${a.client_id}`} className="hover:underline">
+                            {a.clients?.name || 'A client'}
+                          </Link>
+                        ) : null}
+                        {` · ${a.bot} · ${when(a.created_at)}`}
+                        {a.status === 'undone' && a.undone_by ? ` · put back by ${a.undone_by}` : ''}
+                      </p>
+                      {a.why && <p className="mt-1 text-xs text-slate-600">{a.why}</p>}
+                      {a.result && <p className={`mt-1 text-xs ${a.status === 'failed' ? 'text-red-700' : 'text-slate-500'}`}>{a.result}</p>}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Badge tone={st.tone}>{st.label}</Badge>
+                      {undo && (
+                        <Button size="sm" variant="outline" disabled={busy === a.id} onClick={() => putBack(a)} data-bot-undo>
+                          {busy === a.id ? 'Working…' : undo.label}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+      )}
+
       {/* THE KEYS */}
       <div className="mb-5 border-t border-slate-200 pt-4" data-bot-keys>
         <p className="mb-2 text-sm font-semibold text-slate-900">Keys</p>
@@ -237,9 +320,19 @@ export default function BotsPanel({ by = '' }) {
                       {k.last_used_at ? ` · last used ${when(k.last_used_at)}` : ''}
                       {!k.revoked_at && k.wake_url ? ' · woken when a roadmap is ready' : ''}
                     </p>
+                    {!k.revoked_at && (
+                      <p className={`text-xs ${handsOf(k).on ? 'font-medium text-amber-700' : 'text-slate-500'}`} data-bot-hands-line={handsOf(k).on ? 'on' : 'off'}>
+                        {handsLine(k)}
+                      </p>
+                    )}
                   </div>
                   <div className="flex items-center gap-2">
                     <Badge tone={st.tone}>{st.label}</Badge>
+                    {!k.revoked_at && (
+                      <Button size="sm" variant="ghost" onClick={() => setHands(hands?.id === k.id ? null : { id: k.id, on: handsOf(k).on, ...handsOf(k).limits })} data-bot-hands-open>
+                        {handsOf(k).on ? 'Its limits' : 'Let it act on its own'}
+                      </Button>
+                    )}
                     {!k.revoked_at && (
                       <Button size="sm" variant="ghost" onClick={() => setWake(wake?.id === k.id ? null : { id: k.id, url: k.wake_url || '', secret: '' })} data-bot-wake-open>
                         {k.wake_url ? 'Wake address' : 'Add a wake address'}
@@ -251,6 +344,41 @@ export default function BotsPanel({ by = '' }) {
                       </Button>
                     )}
                   </div>
+                  {hands?.id === k.id && (
+                    <div className="w-full rounded-lg border border-amber-200 bg-amber-50 p-3" data-bot-hands>
+                      <p className="text-xs text-slate-700">
+                        With this on, {k.name} does not wait for you. It pauses ads, turns them on, moves budgets and publishes what is waiting on the drop boards, through the CRM. Pausing and lowering a budget are never limited. Raising one is held to the numbers below, and the same budget can go up once every 3 days. New campaigns, new ad sets and Google Ads changes are still proposed to you.
+                      </p>
+                      <div className="mt-2 grid gap-2 sm:grid-cols-3">
+                        <label className="block text-xs text-slate-600">
+                          Highest daily budget it may set or switch on ($)
+                          <input type="number" min="1" max="5000" value={hands.max_budget} onChange={(e) => setHands({ ...hands, max_budget: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" data-bot-hands-budget />
+                        </label>
+                        <label className="block text-xs text-slate-600">
+                          Most a budget can go up at once (%)
+                          <input type="number" min="1" max="100" value={hands.max_raise_pct} onChange={(e) => setHands({ ...hands, max_raise_pct: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" data-bot-hands-raise />
+                        </label>
+                        <label className="block text-xs text-slate-600">
+                          Changes a day
+                          <input type="number" min="1" max="500" value={hands.max_per_day} onChange={(e) => setHands({ ...hands, max_per_day: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" data-bot-hands-day />
+                        </label>
+                      </div>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        <Button size="sm" disabled={busy === `hands-${k.id}`} onClick={() => saveHands(true)} data-bot-hands-on>
+                          {busy === `hands-${k.id}` ? 'Saving…' : hands.on ? 'Save the limits' : 'Let it act on its own'}
+                        </Button>
+                        {hands.on && (
+                          <Button size="sm" variant="outline" disabled={busy === `hands-${k.id}`} onClick={() => saveHands(false)} data-bot-hands-off>
+                            Back to proposing only
+                          </Button>
+                        )}
+                        <Button size="sm" variant="ghost" onClick={() => setHands(null)}>
+                          Cancel
+                        </Button>
+                      </div>
+                      {k.can_act && k.can_act_by && <p className="mt-2 text-xs text-slate-500">Turned on by {k.can_act_by}, {when(k.can_act_at)}.</p>}
+                    </div>
+                  )}
                   {wake?.id === k.id && (
                     <div className="w-full rounded-lg bg-slate-50 p-3" data-bot-wake>
                       <p className="text-xs text-slate-600">
@@ -314,6 +442,8 @@ export default function BotsPanel({ by = '' }) {
           <li>Give the Bot its job: copy the text below into a new skill, and run it once while you watch.</li>
           <li>Put it on a schedule (a routine), for example every morning at 7:30.</li>
           <li>Each morning, say yes or no to what it proposed, here.</li>
+          <li>To have it make changes without waiting for you: press &ldquo;Let it act on its own&rdquo; on its key above and set its limits.</li>
+          <li>To have it publish what the team drops in: give it the launch job at the bottom.</li>
           <li>For roadmaps: give it the second job below too. It reads each new 90-day roadmap and hands the steps out to the team as tasks. To have it start the moment a roadmap is ready, add a wake address on its key above.</li>
         </ol>
         <p className="mt-3 text-xs font-medium text-slate-600">The door</p>
@@ -337,6 +467,15 @@ export default function BotsPanel({ by = '' }) {
         </div>
         <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap rounded bg-slate-50 p-3 text-xs leading-relaxed text-slate-800" data-bot-roadmap-job>
           {roadmapJob}
+        </pre>
+        <div className="mt-3 flex items-center justify-between gap-2">
+          <p className="text-xs font-medium text-slate-600">The launch job: publish what the team dropped in</p>
+          <Button size="sm" variant="outline" onClick={() => copy('launch-job', launchJob)} data-bot-launch-job-copy>
+            {copied === 'launch-job' ? '✓ Copied' : 'Copy the job'}
+          </Button>
+        </div>
+        <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap rounded bg-slate-50 p-3 text-xs leading-relaxed text-slate-800" data-bot-launch-job>
+          {launchJob}
         </pre>
       </details>
 

@@ -1,0 +1,323 @@
+// The Bot door: publishing an ad, and the copy system.
+//
+// "Do you need to do anything so Grok can publish ads, use the system that
+// makes ad copy." (2026-12-04)
+//
+// A Bot publishes what is already WAITING ON THE DROP BOARDS: a clip or a
+// static somebody on the team made and dropped into the CRM, not yet
+// published and not cleared. It never brings a picture or a video of its
+// own. The creative, its Meta video id and its pictures are read from the
+// CRM here, never taken from the Bot.
+//
+// THE CRM PUBLISHES IT. This hands the ad to meta-publish, the function the
+// publish page uses, so it lands in Meta the same way: named the same,
+// recorded in published_ads, created PAUSED. Then, if the Bot asked and its
+// hands are on, the CRM turns it on.
+//
+// IT GOES INTO AN AD SET THAT ALREADY EXISTS in that client's account. So
+// publishing never adds a budget: the ad set spends what it was already
+// spending, across one more ad. Building a new campaign or ad set is still a
+// person's job (a Bot proposes it).
+//
+// THE WORDS are the ones the CRM already wrote for that creative (copy-ahead
+// writes them when it is dropped). A Bot can ask the copy system for fresh
+// ones with write_copy, the same call the publish page makes, and send the
+// ones it picks.
+//
+// Plain JavaScript with what it needs handed in, bundled into model.js
+// (`npm run bot-model`) and run in Node by scripts/check-bot-door.mjs.
+
+import { AD_KINDS, adKindName, metaAdName } from '../../../src/lib/adNaming.js'
+import { textOptionsForPublish } from '../../../src/lib/textOptions.js'
+import { handsLimits } from './handsActions.js'
+
+/** How many ads one publish call may carry. Each takes Meta several seconds. */
+export const MAX_PUBLISH = 4
+/** How many times a day one Bot may ask the copy system to write. Each ask costs money. */
+export const MAX_COPY_A_DAY = 20
+/** How far back a dropped creative is still waiting, the same as the drop boards. */
+export const READY_DAYS = 30
+
+// The same asks the publish page and copy-ahead make.
+const INSTRUCTION = 'Write three primary texts, three headlines and three descriptions for this ad. Meta mixes them, so each list stands on its own.'
+// A saved ad's file: ads/<client>/<stamp>-<size>.<ext> (src/lib/staticDrops.js).
+const STAMP_RE = /\/(\d+)-(\w+)\.(?:png|jpe?g|webp)$/i
+const CTAS = new Set(['BOOK_NOW', 'CALL_NOW', 'CONTACT_US', 'GET_OFFER', 'GET_QUOTE', 'LEARN_MORE', 'SIGN_UP'])
+const NOT_ON = 'This key can only propose. An admin turns on "Let it act on its own" for it on the Team page. Until then, use propose.'
+
+const clean = (v) => String(v ?? '').trim()
+const clip = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n)
+const three = (list) => (Array.isArray(list) ? list.map(clean).filter(Boolean).slice(0, 3) : [])
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+const actId = (raw) => {
+  const bare = clean(raw).replace(/^act_/i, '')
+  return bare ? `act_${bare}` : ''
+}
+const bucketUrl = (supabaseUrl, path) => `${supabaseUrl}/storage/v1/object/public/client-files/${String(path).split('/').map(encodeURIComponent).join('/')}`
+
+/** What the business sells, off the client row and their onboarding answers: the fields copy-ahead sends. */
+export function copyFacts(client, intake) {
+  const i = intake || {}
+  return {
+    client_id: client.id,
+    client_name: client.name,
+    industry: client.industry || i.industry_trade,
+    market: client.market,
+    service_area: i.service_area,
+    services: i.service_want_more || i.most_profitable_service || i.services_offered,
+    offer: i.offer_headline || i.current_offers_guarantees,
+    guarantee: i.guarantee,
+    price_range: i.typical_price_range,
+    why_choose: i.why_people_choose,
+    ideal_customer: i.ideal_customer,
+    cta_label: i.cta_offering,
+    words_to_avoid: i.words_to_avoid,
+  }
+}
+
+/** A creative's words as a Bot sees them: the first of each, and how many more Meta would mix. */
+const wordsFor = (copy) => {
+  const c = copy || {}
+  if (!clean(c.primary_text)) return null
+  const more = textOptionsForPublish(c)
+  return { primary_text: clean(c.primary_text), headline: clean(c.headline), description: clean(c.description), options: more ? { primary_texts: more.primary_texts.length, headlines: more.headlines.length, descriptions: more.descriptions.length } : null }
+}
+
+/**
+ * What is waiting on the drop boards for one client: the clips and statics
+ * dropped into the CRM in the last 30 days, not published, not cleared.
+ * Each carries what the door needs to publish it (kept out of what a Bot is
+ * shown: see readyForBot).
+ */
+export async function readyCreatives({ supabase, client, supabaseUrl, now = new Date() }) {
+  const since = new Date(now.getTime() - READY_DAYS * 86400000).toISOString()
+  const account = actId(client.meta_ad_account_id)
+  const [videos, statics, files, published] = await Promise.all([
+    supabase.from('ad_videos').select('id, client_id, storage_path, file_name, meta_account_id, meta_video_id, status, thumb_url, about, transcript, copy, created_at').eq('client_id', client.id).gte('created_at', since).order('created_at', { ascending: false }),
+    supabase.from('saved_ads').select('id, client_id, stamp, hook, badge, offer_amount, offer_detail, subhead, proof, primary_text, headline, description, more_copy, about, season, created_at, dropped_by').eq('client_id', client.id).gte('created_at', since).order('created_at', { ascending: false }),
+    supabase.from('client_files').select('client_id, storage_path, file_name, file_type, date_uploaded, drop_dismissed_at, drop_note').eq('client_id', client.id).gte('date_uploaded', since),
+    supabase.from('published_ads').select('client_id, stamp, video_id').eq('client_id', client.id),
+  ])
+  for (const r of [videos, statics, files, published]) if (r.error) throw new Error(r.error.message)
+
+  const doneStamps = new Set((published.data || []).map((p) => clean(p.stamp)).filter(Boolean))
+  const doneVideos = new Set((published.data || []).map((p) => clean(p.video_id)).filter(Boolean))
+  const cleared = new Set()
+  const dropped = new Set()
+  const pictures = new Map()
+  const notes = new Map()
+  for (const f of files.data || []) {
+    const path = clean(f.storage_path)
+    const m = path.match(STAMP_RE)
+    if (m) {
+      if (f.drop_dismissed_at) cleared.add(`s:${m[1]}`)
+      if (!pictures.has(m[1])) pictures.set(m[1], {})
+      pictures.get(m[1])[m[2].toLowerCase()] = bucketUrl(supabaseUrl, path)
+      if (clean(f.drop_note) && !notes.has(m[1])) notes.set(m[1], clean(f.drop_note))
+    }
+    if (clean(f.file_type).startsWith('video/') && !path.startsWith('drive:')) {
+      if (f.drop_dismissed_at) cleared.add(`v:${path}`)
+      else dropped.add(path)
+    }
+  }
+
+  const out = []
+  for (const v of videos.data || []) {
+    // A clip dropped into the CRM, sent to this client's account, ready on
+    // Meta's side, not cleared and not published.
+    if (v.meta_account_id !== account || !dropped.has(v.storage_path) || cleared.has(`v:${v.storage_path}`)) continue
+    if (v.status !== 'ready' || !v.meta_video_id || !v.thumb_url || doneVideos.has(clean(v.meta_video_id))) continue
+    const copy = v.copy || {}
+    out.push({ creative: `video:${v.id}`, kind: 'video', name: clean(v.file_name) || 'video', about: clean(v.about), dropped: String(v.created_at).slice(0, 10), copy, transcript: clean(v.transcript), ad: { video_id: v.meta_video_id, video_thumb_url: v.thumb_url }, ad_name: adKindName(clean(copy.ad_name) || metaAdName({ hook: clean(copy.headline) || clean(v.file_name).replace(/\.[a-z0-9]+$/i, ''), date: now, kind: AD_KINDS.video }), AD_KINDS.video) })
+  }
+  for (const s of statics.data || []) {
+    const stamp = clean(s.stamp)
+    const images = pictures.get(stamp)
+    // An editor's drop with its pictures still in the bucket.
+    if (!s.dropped_by || !images || doneStamps.has(stamp) || cleared.has(`s:${stamp}`)) continue
+    const more = s.more_copy || {}
+    const copy = { primary_text: s.primary_text, headline: clean(s.headline) || clean(s.hook), description: s.description, more_primary_texts: more.primary_texts, more_headlines: more.headlines, more_descriptions: more.descriptions }
+    out.push({
+      creative: `static:${stamp}`,
+      kind: 'static',
+      name: clean(s.hook) || `static ${stamp}`,
+      about: clean(s.about) || notes.get(stamp) || '',
+      dropped: String(s.created_at).slice(0, 10),
+      copy,
+      painted: { badge: clean(s.badge), hook: clean(s.hook), offerAmount: clean(s.offer_amount), offerDetail: clean(s.offer_detail), subhead: clean(s.subhead), proof: clean(s.proof) },
+      picture: images.feed || images.square || images.story,
+      ad: { stamp, images },
+      ad_name: metaAdName({ season: s.season, hook: clean(s.hook) || clean(s.headline), date: now, kind: AD_KINDS.static }),
+    })
+  }
+  return out
+}
+
+/** A waiting creative as a Bot is shown it. */
+const readyForBot = (r) => ({ creative: r.creative, kind: r.kind, name: r.name, about: r.about || null, dropped: r.dropped, words: wordsFor(r.copy), needs_words: !wordsFor(r.copy), ...(r.kind === 'static' ? { sizes: Object.keys(r.ad.images) } : {}) })
+
+/** The ad sets a new ad can go into, off meta-publish's own list, as a Bot is shown them. */
+export const adSetsForBot = (list) =>
+  (list || []).map((a) => ({
+    adset_id: String(a.id),
+    name: String(a.name || a.id),
+    running: Boolean(a.live),
+    daily_budget: Number(a.daily_budget) ? Number(a.daily_budget) / 100 : null,
+    takes_leads_on: a.objective === 'LEADS_FORM' ? 'a Meta form' : a.objective === 'LEADS_WEBSITE' ? 'the website' : 'the website (traffic)',
+  }))
+
+/**
+ * The door's three calls about new ads:
+ *
+ *   ready      { client_id }   what is waiting on the drop boards, with its
+ *                              words, and the ad sets it can go into.
+ *   write_copy { client_id, creative, angle? }
+ *                              asks the CRM's copy system for three primary
+ *                              texts, headlines and descriptions. Changes
+ *                              nothing. So many a day.
+ *   publish    { client_id, adset_id, ads: [{ creative, primary_text?,
+ *                headline?, description?, cta? }], turn_on?, dry_run? }
+ *                              only a key whose hands are on.
+ *
+ * key is the bot_keys row; ask(fn, body) calls one of the CRM's own
+ * functions and answers { ok, data, error }; post(text) tells the channel.
+ */
+export async function publishActions({ supabase, action, body, bot, key, client, ask, post, supabaseUrl, now = new Date() }) {
+  if (!client.meta_ad_account_id) return { status: 400, body: { error: `${client.name} has no Meta ad account connected.` } }
+  const ready = await readyCreatives({ supabase, client, supabaseUrl, now })
+  const since = new Date(now.getTime() - 86400000).toISOString()
+  const today = async () => {
+    const { data, error } = await supabase.from('bot_actions').select('kind, status').eq('bot', bot).gte('created_at', since)
+    if (error) throw new Error(error.message)
+    return (data || []).filter((r) => r.status !== 'failed')
+  }
+
+  if (action === 'ready') {
+    const sets = await ask('meta-publish', { action: 'list_adsets', client_id: client.id })
+    if (!sets.ok) return { status: 502, body: { error: `The CRM could not read this account's ad sets from Meta: ${clip(sets.error, 300)}` } }
+    return {
+      status: 200,
+      body: {
+        client: { id: client.id, name: client.name },
+        waiting: ready.map(readyForBot),
+        ad_sets: adSetsForBot(sets.data?.adsets),
+        you_can_act: Boolean(key.can_act),
+        how: key.can_act
+          ? 'Publish a waiting creative into a running ad set with publish. It keeps the words shown unless you send your own. It is created paused; send turn_on: true to switch it on. Publishing never adds a budget.'
+          : 'This key can only propose. Propose a note naming the creative and the ad set it should go into.',
+      },
+    }
+  }
+
+  if (action === 'write_copy') {
+    const r = ready.find((x) => x.creative === clean(body.creative))
+    if (!r) return { status: 400, body: { error: 'creative has to be one from the ready action: something still waiting on the drop boards.' } }
+    const used = (await today()).filter((a) => a.kind === 'write_copy').length
+    if (used >= MAX_COPY_A_DAY) return { status: 429, body: { error: `You have asked the copy system ${MAX_COPY_A_DAY} times in the last day, which is the limit.` } }
+    const { data: intake } = await supabase.from('onboarding_intake').select('*').eq('client_id', client.id).maybeSingle()
+    const angle = clip(body.angle, 300)
+    const out = await ask('ad-copy', {
+      mode: 'text_options',
+      medium: r.kind === 'video' ? 'video' : 'image',
+      emojis: true,
+      ...copyFacts(client, intake),
+      about: r.about,
+      ...(r.kind === 'video' ? { transcript: r.transcript, current: { primaryText: '', headline: '', description: '' } } : { image_url: r.picture, current: { ...r.painted, primaryText: '', headline: '', description: '' } }),
+      instruction: angle ? `${INSTRUCTION} The angle to take: ${angle}` : INSTRUCTION,
+    })
+    if (!out.ok) return { status: 502, body: { error: `The copy system could not write: ${clip(out.error, 300)}` } }
+    const words = { primary_texts: three(out.data?.primaryTexts), headlines: three(out.data?.headlines), descriptions: three(out.data?.descriptions) }
+    if (!words.primary_texts.length) return { status: 502, body: { error: clip(out.data?.note, 300) || 'The copy system did not return a primary text.' } }
+    const { error } = await supabase.from('bot_actions').insert({ client_id: client.id, bot, kind: 'write_copy', level: r.kind, object_id: r.creative, object_name: clip(r.name, 200), summary: `Asked the copy system for words for the ${r.kind} "${clip(r.name, 120)}"`, why: angle || null, status: 'done' })
+    if (error) throw new Error(error.message)
+    return { status: 200, body: { creative: r.creative, ...words, note: clip(out.data?.note, 500) || null, asks_left_today: MAX_COPY_A_DAY - used - 1, how: 'Nothing is saved or published. Send the ones you pick with publish.' } }
+  }
+
+  // publish
+  if (!key.can_act) return { status: 403, body: { error: NOT_ON, you_can_act: false } }
+  const limits = handsLimits(key)
+  const adsetId = clean(body.adset_id)
+  const list = Array.isArray(body.ads) ? body.ads.slice(0, MAX_PUBLISH) : []
+  const dry = body.dry_run === true
+  if (!adsetId) return { status: 400, body: { error: 'adset_id is needed: an ad set from the ready action.' } }
+  if (!list.length) return { status: 400, body: { error: 'ads is needed: a list of { creative }, up to four.' } }
+
+  const sets = await ask('meta-publish', { action: 'list_adsets', client_id: client.id })
+  if (!sets.ok) return { status: 502, body: { error: `The CRM could not read this account's ad sets from Meta: ${clip(sets.error, 300)}` } }
+  const adset = (sets.data?.adsets || []).find((a) => String(a.id) === adsetId)
+  if (!adset) return { status: 400, body: { error: 'adset_id is not an ad set in this client’s ad account. Use one from the ready action.' } }
+
+  // A form ad needs its form. The CRM uses the one this ad set, or else this
+  // client, last published with.
+  let form = null
+  if (adset.objective === 'LEADS_FORM') {
+    const { data: past, error } = await supabase.from('published_ads').select('adset_id, lead_form_id, lead_form_name, created_at').eq('client_id', client.id).not('lead_form_id', 'is', null).order('created_at', { ascending: false }).limit(40)
+    if (error) throw new Error(error.message)
+    form = (past || []).find((p) => String(p.adset_id) === adsetId) || (past || [])[0] || null
+    if (!form) return { status: 400, body: { error: 'That ad set takes leads on a Meta form, and the CRM has no form on record for this client. Propose it, and a person publishes the first one.' } }
+  }
+
+  const used = (await today()).filter((a) => a.kind !== 'write_copy').length
+  let room = limits.max_per_day - used
+  const ads = []
+  const refused = []
+  const picked = new Set()
+  for (const raw of list) {
+    const id = clean(raw?.creative)
+    const r = ready.find((x) => x.creative === id)
+    if (!r) { refused.push({ creative: id, reason: 'Not something still waiting on the drop boards. Use a creative from the ready action.' }); continue }
+    if (picked.has(id)) { refused.push({ creative: id, reason: 'Given twice in one call.' }); continue }
+    if (!dry && room <= 0) { refused.push({ creative: id, reason: `You have made ${plural(limits.max_per_day, 'change')} in the last day, which is your limit. Propose the rest.` }); continue }
+    const own = clip(raw?.primary_text, 2000)
+    // Its own words, or else the CRM's, with every option the CRM wrote.
+    const copy = own ? { primary_text: own, headline: clip(raw?.headline, 200) || clean(r.copy.headline), description: clip(raw?.description, 200) || clean(r.copy.description) } : r.copy
+    if (!clean(copy.primary_text)) { refused.push({ creative: id, reason: 'It has no words yet. Ask for some with write_copy and send the ones you pick.' }); continue }
+    const cta = clean(raw?.cta).toUpperCase() || 'LEARN_MORE'
+    if (!CTAS.has(cta)) { refused.push({ creative: id, reason: `cta has to be one of ${[...CTAS].join(', ')}.` }); continue }
+    picked.add(id)
+    room -= 1
+    ads.push({ r, ad: { ...r.ad, primary_text: clean(copy.primary_text), headline: clean(copy.headline), description: clean(copy.description), ...(textOptionsForPublish(copy) || {}), ad_name: r.ad_name, cta, ...(client.website_url ? { link_url: client.website_url } : {}), ...(form ? { lead_form_id: form.lead_form_id, lead_form_name: form.lead_form_name } : {}) } })
+  }
+  if (!ads.length) return { status: 200, body: { published: 0, ads: [], refused, failed: [] } }
+
+  const sent = await ask('meta-publish', { action: 'publish_batch', client_id: client.id, adset_id: adsetId, campaign_id: adset.campaign_id, published_by: bot, ads: ads.map((a) => a.ad), ...(dry ? { dry_run: true } : {}) })
+  if (dry) return { status: sent.ok ? 200 : 502, body: sent.ok ? { dry_run: true, ok: true, would_publish: ads.map((a) => ({ creative: a.r.creative, ad_name: a.ad.ad_name })), into: String(adset.name || adsetId), refused, note: 'Meta checked it and nothing was saved.' } : { dry_run: true, ok: false, error: `Meta said no: ${clip(sent.error, 400)}`, refused } }
+
+  const results = Array.isArray(sent.data?.results) ? sent.data.results : []
+  const into = `the ad set "${clip(adset.name || adsetId, 120)}"`
+  const published = []
+  const failed = []
+  for (const [i, a] of ads.entries()) {
+    const res = results[i] || {}
+    const adId = clean(res.ad_id)
+    if (!sent.ok || !res.ok || !adId) {
+      const reason = clip(res.error || sent.error || 'Meta did not make the ad.', 300)
+      failed.push({ creative: a.r.creative, reason: `Meta said no: ${reason}` })
+      const { error } = await supabase.from('bot_actions').insert({ client_id: client.id, bot, kind: 'publish', level: 'ad', object_name: clip(a.ad.ad_name, 200), summary: `Tried to publish the ${a.r.kind} "${clip(a.r.name, 120)}" into ${into}`, why: clip(body.why, 500) || null, status: 'failed', result: reason })
+      if (error) throw new Error(error.message)
+      continue
+    }
+    // Created paused. Turned on only when asked.
+    let on = false
+    let onNote = null
+    if (body.turn_on === true) {
+      const t = await ask('meta-manage', { action: 'update', client_id: client.id, level: 'ad', object_id: adId, status: 'ACTIVE' })
+      on = t.ok
+      if (!t.ok) onNote = `Published, but Meta would not turn it on: ${clip(t.error, 300)}`
+    }
+    const summary = `Published the ${a.r.kind} "${clip(a.r.name, 120)}" into ${into}${on ? ' and turned it on' : ', paused'}`
+    const { error } = await supabase.from('bot_actions').insert({ client_id: client.id, bot, kind: 'publish', level: 'ad', object_id: adId, object_name: clip(a.ad.ad_name, 200), before: {}, after: { status: on ? 'on' : 'paused', adset_id: adsetId, creative: a.r.creative }, summary, why: clip(body.why, 500) || null, status: 'done', result: onNote })
+    if (error) throw new Error(error.message)
+    published.push({ creative: a.r.creative, ad_id: adId, ad_name: a.ad.ad_name, status: on ? 'on' : 'paused', ...(onNote ? { note: onNote } : {}) })
+  }
+
+  if (published.length) {
+    try {
+      const on = published.filter((p) => p.status === 'on').length
+      await post(`:robot_face: *${bot}* published ${plural(published.length, 'ad')} for *${String(client.name).replace(/[<>&]/g, '')}* on its own: ${on === published.length ? 'on' : on ? `${on} on, ${published.length - on} paused` : 'paused, waiting to be turned on'}.`)
+    } catch {
+      // published and written down either way
+    }
+  }
+  return { status: 200, body: { published: published.length, ads: published, refused, failed, into: String(adset.name || adsetId), note: 'Each ad is in Meta and written down in the CRM, where a person can pause it.' } }
+}

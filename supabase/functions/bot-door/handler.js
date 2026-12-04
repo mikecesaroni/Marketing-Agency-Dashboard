@@ -4,12 +4,21 @@
 //
 // A Bot calls the door with its key and can READ (the clients, their
 // numbers, the Ad Doctor's verdict on every Meta ad, the CRM's verdicts on
-// their Google keywords and search terms, a client's 90-day roadmap),
-// PROPOSE (pause this ad, and why), HAND OUT the steps of a roadmap as tasks
-// for the team, and REPORT (what it did on this run). Nothing here changes
-// an ad account: a proposal waits in the CRM for a person, and the CRM makes
-// the change. So whatever a Bot is told, or tricked into asking, the door
-// cannot spend, pause or publish, and it cannot write to a client.
+// their Google keywords and search terms, a client's 90-day roadmap, their
+// ad account as it stands, what is waiting to be published), PROPOSE (pause
+// this ad, and why), HAND OUT the steps of a roadmap as tasks for the team,
+// and REPORT (what it did on this run).
+//
+// A KEY CAN ONLY PROPOSE UNTIL AN ADMIN TURNS ITS HANDS ON (the Team page,
+// supabase/bot-hands.sql). With them on, the same key can ACT: pause, turn
+// on, move a budget, publish what is waiting, each inside the key's limits
+// and each written down (handsActions.js, publishActions.js). With them
+// off, whatever a Bot is told, or tricked into asking, the door cannot
+// spend, pause or publish. Either way it cannot write to a client.
+//
+// THE DOOR NEVER TALKS TO AN AD PLATFORM. A change is handed to the CRM's
+// own functions, the ones a person's click uses, so a Bot never signs in to
+// an ad account and never holds its key.
 //
 // The key is the credential, checked here against bot_keys (only its
 // SHA-256 is stored).
@@ -35,9 +44,16 @@
 //   roadmap  { client_id }        their 90-day roadmap, step by step, and the team
 //   team                          who a step can be given to
 //   delegate { client_id, assignments: [{ step, to, due?, note? }] }
+//   account  { client_id }        their Meta account as it stands: on, paused, budgets
+//   ready    { client_id }        what is waiting on the drop boards, and the ad sets
+//   write_copy { client_id, creative, angle? }   the CRM's copy system writes
+//   act      { client_id, changes: [{ do, level, id, daily_budget?, why }] }   hands on only
+//   publish  { client_id, adset_id, ads: [{ creative, ... }], turn_on? }       hands on only
 
 import { diagnoseAds } from '../../../src/lib/adDoctorRules.js'
 import { googleAds } from './googleActions.js'
+import { handsActions, handsLimits } from './handsActions.js'
+import { publishActions } from './publishActions.js'
 import { roadmapActions, roadmapFlags } from './roadmapActions.js'
 
 const CORS = {
@@ -62,10 +78,11 @@ const KINDS = new Set(['pause_ad', 'note'])
 const MAX_PROPOSALS = 20
 
 const GUIDE = {
-  what: 'The Bot door of The Working Class Marketing CRM. You read what the CRM knows, propose changes, hand out the steps of a client’s 90-day roadmap to the team, and report what you did. You cannot change an ad account from here, and you must not try anywhere else.',
+  what: 'The Bot door of The Working Class Marketing CRM. You read what the CRM knows, propose changes, hand out the steps of a client’s 90-day roadmap to the team, and report what you did. Every change to an ad account is made by the CRM, through this door, and nowhere else.',
   rules: [
-    'Never sign in to Meta, Google Ads or any ad account, and never change one. The CRM makes every change, after a person approves your proposal.',
-    'Use the verdict the CRM gives for each ad. Do not recompute it. kill: propose pausing it. scale: say so in a note. watch and learning: leave alone unless you have a specific reason.',
+    'Never sign in to Meta, Google Ads or any ad account. Every change is made by the CRM, through this door.',
+    'you_can_act says what your key may do. false: you propose, and a person decides. true: an admin has let you make changes yourself with act and publish, inside your_limits. Say why on every change. What is over a limit, propose instead.',
+    'Use the verdict the CRM gives for each ad. Do not recompute it. kill: pause it (act when you can, else propose pausing it). scale: say so in a note, or raise its ad set’s budget inside your limits. watch and learning: leave alone unless you have a specific reason.',
     `The agency standard is at least ${LEADS_A_WEEK} leads a week per client. Call out any client under it.`,
     'One proposal per ad. Say why in plain words with the numbers you were given. No guesses.',
     'A client on Google has a "google" part in the ads answer: a flag on any running campaign that is spending with nothing to show, the CRM’s verdict on each keyword (waste, expensive, winner) and the search terms to block. The CRM cannot change Google Ads, so propose one note for that client naming what to block and what to pause, with the dollars, and a person makes the change.',
@@ -83,9 +100,15 @@ const GUIDE = {
     roadmap: { client_id: 'uuid from clients' },
     team: {},
     delegate: { client_id: 'uuid', assignments: [{ step: 'a step id from roadmap', to: 'a name from the team list', due: 'YYYY-MM-DD, inside the step’s phase', note: 'optional, one line, up to 300 characters' }] },
+    account: { client_id: 'uuid from clients' },
+    ready: { client_id: 'uuid from clients' },
+    write_copy: { client_id: 'uuid', creative: 'a creative from ready', angle: 'optional, one line: the angle to take' },
+    act: { client_id: 'uuid', changes: [{ do: 'pause | turn_on | set_budget', level: 'ad | adset | campaign', id: 'an id from account', daily_budget: 'dollars a day, for set_budget', why: 'the reason and the numbers, up to 500 characters' }] },
+    publish: { client_id: 'uuid', adset_id: 'an ad set from ready', ads: [{ creative: 'a creative from ready', primary_text: 'optional: your own words in place of the ones shown', headline: 'optional', description: 'optional', cta: 'optional, LEARN_MORE unless you say' }], turn_on: 'true to switch the new ads on; without it they are created paused', why: 'the reason, up to 500 characters' },
   },
+  launch_what_is_waiting: ['clients', 'for each client on Meta that is not paused: ready', 'for anything waiting: publish it into the running ad set it fits (write_copy first if it has no words, or you want better ones)', 'report'],
   roadmap_hand_out: ['clients', 'for each client whose roadmap.to_hand_out is more than 0: roadmap', 'delegate, one call per client: each open step to the person whose line of work fits it, due inside its phase', 'report'],
-  morning_ad_check: ['clients', 'for each client with ads that is not paused: ads (Meta, and Google when they are on it)', 'propose a pause_ad for each Meta kill; a note for each scale, for each client under the lead standard, and one for each client whose Google has a flagged campaign, keywords marked waste or search terms to block', 'report'],
+  morning_ad_check: ['clients', 'for each client with ads that is not paused: ads (Meta, and Google when they are on it)', 'for each Meta kill: pause it with act when you_can_act, else propose a pause_ad; a note for each scale, for each client under the lead standard, and one for each client whose Google has a flagged campaign, keywords marked waste or search terms to block', 'report'],
 }
 
 /**
@@ -104,7 +127,7 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
     // The key is the credential. Only its hash is stored, so it is hashed and looked up.
     const key = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '').trim()
     if (!/^wcb_[0-9a-f]{48}$/.test(key)) return json({ error: 'A Bot key is needed: the header "Authorization: Bearer <key>".' }, 401)
-    const { data: holder } = await supabase.from('bot_keys').select('id, name').eq('key_hash', await sha256(key)).is('revoked_at', null).maybeSingle()
+    const { data: holder } = await supabase.from('bot_keys').select('id, name, can_act, act_limits').eq('key_hash', await sha256(key)).is('revoked_at', null).maybeSingle()
     if (!holder) return json({ error: 'That key is not valid, or it has been shut.' }, 401)
     await supabase.from('bot_keys').update({ last_used_at: new Date().toISOString() }).eq('id', holder.id)
     const bot = String(holder.name)
@@ -130,7 +153,7 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
     }
 
     try {
-      if (action === 'guide') return json({ bot, ...GUIDE })
+      if (action === 'guide') return json({ bot, you_can_act: Boolean(holder.can_act), your_limits: holder.can_act ? handsLimits(holder) : null, ...GUIDE })
 
       if (action === 'clients') {
         const since = daysAgo(14)
@@ -182,7 +205,7 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
       const clientFor = async () => {
         const id = String(body.client_id || '')
         if (!UUID.test(id)) return null
-        const { data } = await supabase.from('clients').select('id, name, archived, paused_at, meta_ad_account_id, google_ads_customer_id').eq('id', id).maybeSingle()
+        const { data } = await supabase.from('clients').select('id, name, archived, paused_at, industry, market, website_url, meta_ad_account_id, google_ads_customer_id').eq('id', id).maybeSingle()
         return data && !data.archived ? data : null
       }
       const adRows = (clientId) =>
@@ -307,6 +330,34 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
           if (typeof hook === 'string' && hook) await call(hook, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) })
         }
         const out = await roadmapActions({ supabase, action, body, bot, clientId: client?.id || '', post })
+        return json({ bot, ...out.body }, out.status)
+      }
+
+      // The ad account as it stands, changing it, and publishing what is
+      // waiting (handsActions.js, publishActions.js). Changing and
+      // publishing are refused there unless an admin turned this key's hands on.
+      if (['account', 'act', 'ready', 'write_copy', 'publish'].includes(action)) {
+        const client = await clientFor()
+        if (!client) return json({ error: 'client_id is needed: the id of an active client, from the clients action.' }, 400)
+        // One of the CRM's own functions, called the way the CRM's own
+        // scheduled jobs call each other.
+        const ask = async (fn, payload) => {
+          try {
+            const service = env('SUPABASE_SERVICE_ROLE_KEY')
+            const res = await call(`${env('SUPABASE_URL')}/functions/v1/${fn}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${service}`, apikey: service }, body: JSON.stringify(payload) })
+            const data = await res.json().catch(() => null)
+            if (!res.ok || (data && data.error)) return { ok: false, data, error: String((data && data.error) || `${fn} answered ${res.status}`) }
+            return { ok: true, data }
+          } catch (err) {
+            return { ok: false, data: null, error: err instanceof Error ? err.message : String(err) }
+          }
+        }
+        const post = async (text) => {
+          const { data: hook } = await supabase.rpc('slack_webhook')
+          if (typeof hook === 'string' && hook) await call(hook, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: `${text} · <${appUrl}/team|Open Bots>` }) })
+        }
+        const given = { supabase, action, body, bot, key: holder, client, ask, post }
+        const out = action === 'account' || action === 'act' ? await handsActions(given) : await publishActions({ ...given, supabaseUrl: env('SUPABASE_URL') })
         return json({ bot, ...out.body }, out.status)
       }
 

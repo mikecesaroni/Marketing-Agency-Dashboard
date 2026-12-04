@@ -14,10 +14,13 @@ works with the CRM through one door. Through it a Bot can:
 
 - **Hand out** the steps of a client's 90-day roadmap to the team, as tasks.
 
-It cannot change an ad account, and it cannot write to a client. A proposal
-waits on the Team page. A person says yes, and the CRM makes the change the
-way it always has. A handed-out step is a task on the Tasks tab, for the
-person the Bot picked.
+- **Act on its own**, once an admin lets it (below): pause, turn on, move a
+  budget, publish what is waiting on the drop boards.
+
+Out of the box it cannot change an ad account: a proposal waits on the Team
+page, a person says yes, and the CRM makes the change the way it always
+has. It can never write to a client. A handed-out step is a task on the
+Tasks tab, for the person the Bot picked.
 
 ## Why it is built this way
 
@@ -166,9 +169,56 @@ and a JSON body.
 | `roadmap` with `client_id` | That client's 90-day roadmap, step by step, with who has each step, and the team. |
 | `team` | Who a step can be given to, and what each person does. |
 | `delegate` with `client_id`, `assignments` | Hands out up to 30 steps: `step` (an id from `roadmap`), `to` (a name from the team), `due`, and an optional one-line `note`. Each becomes a task. Says what was refused and why. |
+| `account` with `client_id` | Their Meta account as it stands, read off Meta at that moment: every campaign, ad set and ad, on or paused, with its daily budget. |
+| `ready` with `client_id` | What is waiting on the drop boards (dropped, not published, not cleared) with the words the CRM wrote for it, and the ad sets it can go into. |
+| `write_copy` with `client_id`, `creative` | The CRM's copy system writes three primary texts, headlines and descriptions for that creative. Changes nothing. 20 a day. |
+| `act` with `client_id`, `changes` | **Hands on only.** Up to 10 changes: `do` (`pause`, `turn_on`, `set_budget`), `level`, `id`, `daily_budget`, `why`. |
+| `publish` with `client_id`, `adset_id`, `ads` | **Hands on only.** Publishes up to 4 waiting creatives into an ad set that exists. `turn_on: true` switches them on; `dry_run: true` has Meta check it and saves nothing. |
 
 Anything else is refused. So is a call with no key, a wrong key or a key
 that has been shut.
+
+## Letting a Bot act on its own
+
+"I want Grok to have full access to do anything possible in the CRM and ad
+accounts." (2026-12-04)
+
+On the Team page, under Keys, each open key has **Let it act on its own**.
+It is off until an admin turns it on, and it asks first. With it on, that
+key's `act` and `publish` calls are carried out there and then, without
+waiting for a person. With it off they are refused and the Bot proposes.
+
+The change is still made by the CRM. The door hands it to `meta-manage` and
+`meta-publish`, the functions a person's click uses, so a Bot never signs
+in to Meta and never holds its key.
+
+What holds it:
+
+- **Only that client's own account.** Each id is checked against the
+  account as Meta shows it at that moment.
+- **Pausing and lowering a budget are never limited.** They only spend less.
+- **Raising a budget** is held to three numbers the admin sets on the key:
+  the highest daily budget it may set or switch on (usual: $100), the most
+  one change can raise it (usual: 20%), and the same budget once every 3
+  days. The 20% and the 3 days are the CRM's own rule for a person
+  (`src/lib/metaKnowledge.js`): more and Meta starts learning again.
+- **Turning on** an ad set or campaign whose budget is over the ceiling is
+  refused.
+- **So many changes a day** (usual: 40), which stops a Bot stuck in a loop.
+- **Publishing never adds a budget.** A Bot publishes only what the team
+  already made and dropped, into an ad set that already exists. The video
+  or picture, its name, the link and the lead form all come from the CRM's
+  records, never from the Bot. It is created paused and turned on only
+  when the Bot asks.
+- **Everything is written down** in `bot_actions` with what it was before.
+  "What they did on their own" on the Team page lists each change with a
+  button that puts it back, and the channel is told in the CRM's words.
+
+Still a person's job, so a Bot proposes it: building a new campaign or ad
+set, anything over a limit, and every change in Google Ads (the CRM has no
+function that writes to Google Ads yet).
+
+To take it back: **Back to proposing only** on the key, or **Shut** it.
 
 ### Google, in the `ads` answer
 
@@ -208,6 +258,7 @@ it in Google Ads.
 | The tables, the two key functions, the reasons | `supabase/bot-door.sql` |
 | The door | `supabase/functions/bot-door/handler.js` (what it does), `index.ts` (the hand-over), `model.js` (the bundle: `npm run bot-model`) |
 | Google, in the `ads` answer | `supabase/functions/bot-door/googleActions.js`, on the rules in `src/lib/googleSearchRules.js` |
+| Acting on its own: the switch, the limits, the record | `supabase/bot-hands.sql`; `supabase/functions/bot-door/handsActions.js` (`account`, `act`) and `publishActions.js` (`ready`, `write_copy`, `publish`) |
 | The roadmap and handing out | `supabase/functions/bot-door/roadmapActions.js`; `supabase/bot-roadmap.sql` |
 | The words: the job text, how a proposal is said | `src/lib/bots.js` |
 | The reads and writes, approving a pause | `src/lib/botsStore.js` |

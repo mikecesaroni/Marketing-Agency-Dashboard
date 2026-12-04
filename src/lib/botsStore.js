@@ -8,9 +8,10 @@
 
 import { supabase } from './supabaseClient'
 import { readFunctionError } from './functionError'
+import { undoOf } from './bots'
 
 export async function listBotKeys() {
-  const { data, error } = await supabase.from('bot_keys').select('id, name, hint, created_at, last_used_at, revoked_at, wake_url').order('created_at', { ascending: false })
+  const { data, error } = await supabase.from('bot_keys').select('id, name, hint, created_at, last_used_at, revoked_at, wake_url, can_act, act_limits, can_act_by, can_act_at').order('created_at', { ascending: false })
   if (error) throw error
   return data || []
 }
@@ -35,6 +36,42 @@ export async function revokeBotKey(id) {
 export async function setBotWake(id, url, secret) {
   const { error } = await supabase.rpc('bot_wake_set', { p_id: id, p_url: url || '', p_secret: secret || '' })
   if (error) throw error
+}
+
+/**
+ * Lets a Bot act on its own, or takes that away, and sets its limits
+ * (supabase/bot-hands.sql). Only an admin; the database checks.
+ */
+export async function setBotHands(id, on, limits = {}) {
+  const { data, error } = await supabase.rpc('bot_hands_set', { p_id: id, p_on: Boolean(on), p_max_budget: Number(limits.max_budget), p_max_raise_pct: Number(limits.max_raise_pct), p_max_per_day: Number(limits.max_per_day) })
+  if (error) throw error
+  return data
+}
+
+/** What Bots did on their own, newest first. */
+export async function listBotActions() {
+  const { data, error } = await supabase
+    .from('bot_actions')
+    .select('id, client_id, bot, kind, level, object_id, object_name, before, after, summary, why, status, result, undone_by, undone_at, created_at, clients(name)')
+    .order('created_at', { ascending: false })
+    .limit(60)
+  if (error) throw error
+  return data || []
+}
+
+/**
+ * Puts back a change a Bot made: the CRM sends the opposite change to Meta,
+ * the same call the rest of the CRM uses, and the record is marked put
+ * back. On Meta's no, nothing is marked and the reason is thrown.
+ */
+export async function undoBotAction(a, by = '') {
+  const undo = undoOf(a)
+  if (!undo) throw new Error('There is nothing to put back on that one.')
+  const { data, error } = await supabase.functions.invoke('meta-manage', { body: undo.body })
+  if (error) throw new Error((await readFunctionError(error)).detail || error.message)
+  if (data?.error) throw new Error(String(data.error))
+  const { error: saveErr } = await supabase.from('bot_actions').update({ status: 'undone', undone_by: by || null, undone_at: new Date().toISOString(), result: undo.done }).eq('id', a.id).eq('status', 'done')
+  if (saveErr) throw saveErr
 }
 
 export async function listProposals() {
