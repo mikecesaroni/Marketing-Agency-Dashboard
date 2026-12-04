@@ -34,6 +34,8 @@
 // levels down, capped at 60 folders (see expandFolders). Drive's "in parents"
 // means the direct parent only, and clients keep their photos in subfolders.
 
+import { createCallerGuard } from '../_shared/callerGuard.js'
+
 const DRIVE = 'https://www.googleapis.com/drive/v3'
 const TOKEN_URL = 'https://oauth2.googleapis.com/token'
 
@@ -231,8 +233,16 @@ async function expandFolders(folderIds: string[], token: string): Promise<{ ids:
   return { ids, subfolders }
 }
 
+// Who may call this: the CRM itself, or somebody on the team who is signed
+// in. Nobody else (../_shared/callerGuard.js has the reasons).
+const callerCheck = createCallerGuard({ env: (name: string) => Deno.env.get(name) || '' })
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return json({}, 200)
+
+  // Who is calling, before anything is read or done: it lists and hands over the files in any client's Drive folders.
+  const caller = await callerCheck(req)
+  if (!caller.ok) return json({ error: caller.error, reason: caller.reason, ...(caller.auth_status ? { auth_status: caller.auth_status } : {}) }, caller.status)
 
   const supabaseUrl = Deno.env.get('SUPABASE_URL')!
   const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!

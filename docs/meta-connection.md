@@ -303,6 +303,15 @@ No key, the public key, a made-up token, or a login nobody added to the
 team gets "Sign in to the CRM first" and nothing reaches Meta. If the check
 itself cannot be made, the call is refused.
 
+The same check is on six more functions that were open the same way, each
+before it reads anything: `client-chat` (it hands Claude tools that change
+an ad account and calls them with the service key, so open it was a way
+round the lock), `meta-access-check`, `drive-assets`, `meta-ad-leads`,
+`drive-video-register` and `lead-forms`. They are built and deployed the
+same way (`npm run function-model -- <name>`, then `deploy.ts`); the build
+without the check, to go back to, is commit
+`44fa10394454642774d44e06e839d3ed6d82ce1c`.
+
 If somebody on the team sees that message while signed in: sign out and in
 again (a session that has gone stale), then look at the function's logs.
 

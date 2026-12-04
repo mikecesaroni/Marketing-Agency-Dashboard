@@ -27,6 +27,8 @@
 //
 // Takes no body.
 
+import { createCallerGuard } from '../_shared/callerGuard.js'
+
 const META_API_VERSION = 'v21.0'
 
 function json(body: unknown, status = 200) {
@@ -80,8 +82,16 @@ async function allGranted(
   return found
 }
 
+// Who may call this: the CRM itself, or somebody on the team who is signed
+// in. Nobody else (../_shared/callerGuard.js has the reasons).
+const callerCheck = createCallerGuard({ env: (name: string) => Deno.env.get(name) || '' })
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return json({}, 200)
+
+  // Who is calling, before anything is read or done: it answers with every client's id, ad account and Page.
+  const caller = await callerCheck(req)
+  if (!caller.ok) return json({ error: caller.error, reason: caller.reason, ...(caller.auth_status ? { auth_status: caller.auth_status } : {}) }, caller.status)
 
   const token = Deno.env.get('META_ACCESS_TOKEN')
   if (!token) return json({ error: 'META_ACCESS_TOKEN is not set on this project.' }, 500)

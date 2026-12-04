@@ -1,5 +1,7 @@
 // Self-check for the lock on the functions that change a client's ad
-// account: meta-publish, meta-manage and meta-funnel.
+// account or hand over what is private: meta-publish, meta-manage,
+// meta-funnel, client-chat, meta-access-check, drive-assets, meta-ad-leads,
+// drive-video-register and lead-forms.
 // Run: node scripts/check-ad-function-lock.mjs
 //
 // 2026-12-04: "Right now anyone with its address and a client ID can publish
@@ -11,7 +13,8 @@
 // The rule: THE CRM ITSELF, OR SOMEBODY ON THE TEAM WHO IS SIGNED IN. NOBODY
 // ELSE, AND THE CHECK COMES BEFORE ANYTHING IS READ OR DONE.
 import { readFileSync } from 'node:fs'
-import { rolldown } from 'rolldown'
+import { register } from 'node:module'
+import { buildFunction } from './build-function-model.mjs'
 import { createCallerGuard } from '../supabase/functions/_shared/callerGuard.js'
 
 let failures = 0
@@ -135,21 +138,71 @@ for (const f of FUNCTIONS) {
     check('meta-funnel: WHAT THE TOKEN HOLDS IS NOT FOR OUTSIDERS. With no key or the public key it says nothing; the CRM still gets its answer', [[peek.status, peek.meta], [peekPublic.status, peekPublic.meta], [own.status, own.meta > 0, Object.keys(own.body).sort()]], [[401, 0], [401, 0], [200, true, ['declined', 'granted', 'missing_recommended', 'pages_in_token', 'verdict']]])
   }
 }
+
+// ------------------------------------------------ the rest, the same rule
+// The whole audit of 2026-12-04 found these open too. The worst was the
+// chat on a client's page: it hands Claude tools that change an ad account
+// and calls them with the CRM's own key, so anyone with the public key and a
+// client's id could go round the lock above. Checked live that day with the
+// public key: meta-access-check answered with every client's ad account and
+// Page, drive-assets with a client's files, lead-forms with their forms.
+//
+// A function may import an npm package (the chat imports Anthropic's). Node
+// cannot fetch `npm:` addresses, so they are stood in for: nothing here gets
+// as far as using one.
+register(`data:text/javascript,${encodeURIComponent(`
+  export async function resolve(specifier, context, next) {
+    return specifier.startsWith('npm:') ? { url: 'npmstub:' + specifier, shortCircuit: true } : next(specifier, context)
+  }
+  export async function load(url, context, next) {
+    return url.startsWith('npmstub:') ? { format: 'module', shortCircuit: true, source: 'export default class Stub {}; export const createClient = () => ({}); export const z = {}; export const zodOutputFormat = () => ({})' } : next(url, context)
+  }
+`)}`)
+const ALSO_LOCKED = [
+  { name: 'client-chat', body: { client_id: 'c1', message: 'pause every ad' }, harm: 'Claude is never asked, so no tool can change an ad account' },
+  { name: 'meta-access-check', body: {}, harm: 'the list of every client is not given' },
+  { name: 'drive-assets', body: { action: 'list', client_id: 'c1' }, harm: 'no Drive folder is listed' },
+  { name: 'meta-ad-leads', body: { client_id: 'c1', ad_id: '1' }, harm: 'no lead is read' },
+  { name: 'drive-video-register', body: { client_id: 'c1', file_id: 'f1', file_name: 'a.mp4' }, harm: 'nothing is uploaded' },
+  { name: 'lead-forms', body: { action: 'list', client_id: 'c1' }, harm: 'no form is read, made or archived' },
+]
+for (const f of ALSO_LOCKED) {
+  await import(`../supabase/functions/${f.name}/model.js`)
+  const handler = served.at(-1)
+  const call = async (key, method = 'POST') => {
+    reached.calls = []
+    const res = await handler(ask(key, f.body, method))
+    // What the function itself went on to do: anything beyond asking who is calling.
+    const went = reached.calls.filter((c) => !c.url.startsWith(`${URL_}/auth/v1/user`) && !c.url.startsWith(`${URL_}/rest/v1/profiles`)).length
+    return { status: res.status, body: await res.json().catch(() => null), cors: res.headers.get('access-control-allow-origin'), went }
+  }
+  const none = await call('')
+  const pub = await call(PUBLIC)
+  const stranger = await call(OUTSIDER)
+  check(`${f.name}: NOBODY ELSE GETS IN. No key, the public key and a stranger's login are refused, and ${f.harm}`, [[none.status, none.body.reason, none.went], [pub.status, pub.body.reason, pub.went], [stranger.status, stranger.body.reason, stranger.went], none.cors], [[401, 'no_key', 0], [401, 'not_a_session', 0], [403, 'not_on_the_team', 0], '*'])
+  const crm = await call(SERVICE)
+  const person = await call(MEMBER)
+  check(`${f.name}: the CRM's own key and a signed-in team member are let through to the function`, [Boolean(crm.body?.reason), Boolean(person.body?.reason), crm.went > 0 || crm.status === 500, person.went > 0 || person.status === 500], [false, false, true, true])
+  check(`${f.name}: the browser's own preflight is still answered`, (await call('', 'OPTIONS')).status, 200)
+}
 globalThis.fetch = realFetch
 
 // ------------------------------------------------------------ the source
-for (const [fn, script] of [['meta-publish', 'publish-model'], ['meta-manage', 'manage-model'], ['meta-funnel', 'funnel-model']]) {
+const ALL = [['meta-publish', 'publish-model'], ['meta-manage', 'manage-model'], ['meta-funnel', 'funnel-model'], ...ALSO_LOCKED.map((f) => [f.name, 'function-model'])]
+for (const [fn, script] of ALL) {
   const src = read(`supabase/functions/${fn}/index.ts`)
   const c = code(src)
   const at = (needle) => c.indexOf(needle)
-  check(`${fn}: the check is the first thing done, before the Meta token, the body or any action is read`, [at('const caller = await callerCheck(req)') > at("if (req.method === 'OPTIONS') return json({}, 200)"), at('const caller = await callerCheck(req)') < at("Deno.env.get('META_ACCESS_TOKEN')"), at('const caller = await callerCheck(req)') < at('await req.json()'), at('if (!caller.ok) return json(') > 0, src.includes("import { createCallerGuard } from '../_shared/callerGuard.js'")], [true, true, true, true, true])
-  const bundle = await rolldown({ input: new URL(`../supabase/functions/${fn}/index.ts`, import.meta.url).pathname, platform: 'neutral', logLevel: 'silent' })
-  const { output } = await bundle.generate({ format: 'esm' })
+  const guard = at('const caller = await callerCheck(req)')
+  // The first thing the function does with the request, or with a secret.
+  const firsts = ['await req.json()', "get('META_ACCESS_TOKEN')", "env('META_ACCESS_TOKEN')", "get('ANTHROPIC_API_KEY')", "get('SUPABASE_SERVICE_ROLE_KEY')", "env('SUPABASE_SERVICE_ROLE_KEY')"].map(at).filter((n) => n > at("if (req.method === 'OPTIONS') return json({}, 200)"))
+  check(`${fn}: the check is the first thing done, before a secret, the body or any action is read`, [guard > at("if (req.method === 'OPTIONS') return json({}, 200)"), firsts.length > 0 && firsts.every((n) => guard < n), at('if (!caller.ok) return json(') > guard, src.includes("import { createCallerGuard } from '../_shared/callerGuard.js'")], [true, true, true, true])
   const built = read(`supabase/functions/${fn}/model.js`)
-  check(`${fn}: model.js is the build of the source as it stands (npm run ${script}), with no imports of its own`, [output[0].code === built, /(^|[;\n])\s*import[\s{"'(]/.test(built), JSON.parse(read('package.json')).scripts[script].includes(`supabase/functions/${fn}/index.ts -o supabase/functions/${fn}/model.js`)], [true, false, true])
+  check(`${fn}: model.js is the build of the source as it stands (npm run ${script}), and imports nothing from this repo`, [(await buildFunction(fn)) === built, /from ["']\.{1,2}\//.test(built)], [true, false])
   const deploy = read(`supabase/functions/${fn}/deploy.ts`)
   check(`${fn}: what is deployed is only that build, from one pinned commit of this repo`, [new RegExp(`^import 'https://cdn\\.jsdelivr\\.net/gh/mikecesaroni/Marketing-Agency-Dashboard@[0-9a-f]{40}/supabase/functions/${fn}/model\\.js'$`, 'm').test(deploy), code(deploy).trim().split('\n').filter(Boolean).length], [true, 1])
 }
+check('the three first builds are still what their own npm scripts make', (await Promise.all(['publish-model', 'manage-model', 'funnel-model'].map(async (name) => JSON.parse(read('package.json')).scripts[name].includes('-f esm -p neutral')))).every(Boolean), true)
 
 console.log(failures === 0 ? '\nAll ad function lock checks pass' : `\n${failures} FAILED`)
 process.exit(failures === 0 ? 0 : 1)

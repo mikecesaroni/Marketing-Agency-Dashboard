@@ -35,6 +35,8 @@
 //     pages_manage_posts, or the picture is wrong) fails the create with
 //     cover_refused, so the Studio can offer the same form without it.
 
+import { createCallerGuard } from '../_shared/callerGuard.js'
+
 const GRAPH = 'https://graph.facebook.com/v21.0'
 
 // Standard fields Meta prefills from the viewer's profile. Kept identical to
@@ -228,8 +230,16 @@ export function notAssignedHelp(clientName: string): string {
   )
 }
 
+// Who may call this: the CRM itself, or somebody on the team who is signed
+// in. Nobody else (../_shared/callerGuard.js has the reasons).
+const callerCheck = createCallerGuard({ env: (name: string) => Deno.env.get(name) || '' })
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return json({}, 200)
+
+  // Who is calling, before anything is read or done: it makes and archives lead forms on a client's Facebook Page.
+  const caller = await callerCheck(req)
+  if (!caller.ok) return json({ error: caller.error, reason: caller.reason, ...(caller.auth_status ? { auth_status: caller.auth_status } : {}) }, caller.status)
 
   const token = Deno.env.get('META_ACCESS_TOKEN')
   if (!token) return json({ error: 'META_ACCESS_TOKEN is not set on this project.' }, 500)

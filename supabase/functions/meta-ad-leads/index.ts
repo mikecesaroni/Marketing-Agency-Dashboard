@@ -21,6 +21,8 @@
 //
 // Secrets: META_ACCESS_TOKEN.
 
+import { createCallerGuard } from '../_shared/callerGuard.js'
+
 const GRAPH = 'https://graph.facebook.com/v21.0'
 
 function json(body: unknown, status = 200) {
@@ -110,8 +112,16 @@ export function prettyQuestion(key: string): string {
   return s ? s.charAt(0).toUpperCase() + s.slice(1) : ''
 }
 
+// Who may call this: the CRM itself, or somebody on the team who is signed
+// in. Nobody else (../_shared/callerGuard.js has the reasons).
+const callerCheck = createCallerGuard({ env: (name: string) => env(name) || '' })
+
 export async function serve(req: Request): Promise<Response> {
   if (req.method === 'OPTIONS') return json({}, 200)
+
+  // Who is calling, before anything is read or done: it hands over the name, phone and email of a client's leads.
+  const caller = await callerCheck(req)
+  if (!caller.ok) return json({ error: caller.error, reason: caller.reason, ...(caller.auth_status ? { auth_status: caller.auth_status } : {}) }, caller.status)
   const token = env('META_ACCESS_TOKEN')
   if (!token) return json({ error: 'META_ACCESS_TOKEN is not set on this project.' }, 500)
   const supabaseUrl = env('SUPABASE_URL')!

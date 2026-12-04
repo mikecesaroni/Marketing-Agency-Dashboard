@@ -35,6 +35,8 @@
 //
 // Secrets: META_ACCESS_TOKEN.
 
+import { createCallerGuard } from '../_shared/callerGuard.js'
+
 const GRAPH = 'https://graph.facebook.com/v21.0'
 
 const CORS = {
@@ -49,8 +51,16 @@ function json(body: unknown, status = 200) {
   })
 }
 
+// Who may call this: the CRM itself, or somebody on the team who is signed
+// in. Nobody else (../_shared/callerGuard.js has the reasons).
+const callerCheck = createCallerGuard({ env: (name: string) => Deno.env.get(name) || '' })
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return json({}, 200)
+
+  // Who is calling, before anything is read or done: it uploads a video into a client's ad account.
+  const caller = await callerCheck(req)
+  if (!caller.ok) return json({ error: caller.error, reason: caller.reason, ...(caller.auth_status ? { auth_status: caller.auth_status } : {}) }, caller.status)
 
   const token = Deno.env.get('META_ACCESS_TOKEN')
   if (!token) {

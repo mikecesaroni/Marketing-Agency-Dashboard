@@ -25,6 +25,7 @@
 // images may arrive as base64. The Studio's "Make 3 ads" uses it to show the
 // model the client's photos without leaving them in the conversation.
 
+import { createCallerGuard } from '../_shared/callerGuard.js'
 import Anthropic from 'npm:@anthropic-ai/sdk'
 
 const MODEL = 'claude-opus-5'
@@ -216,8 +217,18 @@ function json(body: unknown, status = 200) {
   })
 }
 
+// Who may call this: the CRM itself, or somebody on the team who is signed
+// in. Nobody else (../_shared/callerGuard.js has the reasons).
+const callerCheck = createCallerGuard({ env: (name: string) => Deno.env.get(name) || '' })
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return json({}, 200)
+
+  // Who is calling, before anything is read or done: this function hands Claude tools that change a client's ad
+  // account, and it calls them with the CRM's own key, which the ad functions
+  // always let through. Open, it was a way around their lock.
+  const caller = await callerCheck(req)
+  if (!caller.ok) return json({ error: caller.error, reason: caller.reason, ...(caller.auth_status ? { auth_status: caller.auth_status } : {}) }, caller.status)
 
   const apiKey = Deno.env.get('ANTHROPIC_API_KEY')
   if (!apiKey) {
