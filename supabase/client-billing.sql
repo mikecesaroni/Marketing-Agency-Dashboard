@@ -55,7 +55,7 @@ as $$
   s as (
     select key, value
     from app_settings
-    where key in ('stripe_setup_link', 'stripe_setup_link_amount', 'stripe_setup_500_link', 'stripe_monthly_link', 'stripe_monthly_1500_link', 'stripe_monthly_2500_link', 'stripe_monthly_3500_link')
+    where key in ('stripe_setup_link', 'stripe_setup_link_amount', 'stripe_setup_1500_link', 'stripe_setup_500_link', 'stripe_monthly_link', 'stripe_monthly_1500_link', 'stripe_monthly_2500_link', 'stripe_monthly_3500_link')
   )
   select case when (select id from c) is null then null else jsonb_build_object(
     'client', (select jsonb_build_object(

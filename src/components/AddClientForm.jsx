@@ -22,7 +22,7 @@ export default function AddClientForm({ onSuccess, onClose }) {
   const [name, setName] = useState('')
   const [tier, setTier] = useState('')
   const [adAccountId, setAdAccountId] = useState('')
-  // The setup fee: '' is the plan's own; else 'standard', '500' or 'none'
+  // The setup fee: '' is the plan's own; else 'standard', '1500', '500' or 'none'
   // ("have it be an option when adding a new client", 2026-12-02).
   const [setup, setSetup] = useState('')
   const [links, setLinks] = useState({})

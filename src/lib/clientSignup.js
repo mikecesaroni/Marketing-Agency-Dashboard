@@ -16,7 +16,7 @@
 // Plain JavaScript, so scripts/check-client-signup.mjs runs it in Node.
 
 import { TIER_BY_NUMBER } from './clientTiers.js'
-import { BILLING_LINK_KEYS, SMALL_SETUP_FEE, monthlyLinkFor, packageFor, payLink, setupLinkFor, setupLinks } from './clientBilling.js'
+import { BILLING_LINK_KEYS, FIXED_SETUP_FEES, monthlyLinkFor, packageFor, payLink, setupLinkFor, setupLinks } from './clientBilling.js'
 
 /** The one address of a signup link. */
 export const joinPath = (token) => `/join/${token}`
@@ -32,17 +32,19 @@ export function setupLinkAmount(links) {
 
 /**
  * The setup fees a new link can carry, in the order they are offered: the
- * standard one, the $500 one ("make a new $500 setup fee link and have it
- * be an option when adding a new client", 2026-12-02), and none. Each is
+ * standard one, the fixed ones ($1,500 and $500: "make a new $500 setup fee
+ * link and have it be an option when adding a new client", 2026-12-02, and
+ * "add this as 1500 set up fee option", 2026-12-04), and none. Each is
  * { key, amount, ready }: ready is false when no Stripe link is saved for
- * it, so the maker can show it greyed with the reason.
+ * it, so the maker can show it greyed with the reason. A fixed fee that is
+ * the same amount as the standard one is not offered twice.
  */
 export function setupChoices(links) {
   const saved = setupLinks(links)
   const standard = saved.find((l) => l.key === 'standard')
   return [
     { key: 'standard', amount: standard?.amount || 0, ready: Boolean(standard) },
-    { key: '500', amount: SMALL_SETUP_FEE, ready: saved.some((l) => l.key === '500') },
+    ...FIXED_SETUP_FEES.filter((f) => f.amount !== standard?.amount).map((f) => ({ key: f.key, amount: f.amount, ready: saved.some((l) => l.key === f.key) })),
     { key: 'none', amount: 0, ready: true },
   ]
 }
@@ -51,10 +53,10 @@ export function setupChoices(links) {
  * What a signup link for this plan charges, and what stops one being made.
  *
  * The plan IS the monthly price. The setup fee is the one picked: the
- * amount the standard link charges, $500, or nothing when it is waived. A
+ * amount the standard link charges, $1,500, $500, or nothing when it is waived. A
  * signup page can only send people to links that exist, so it never
  * promises an amount no link charges (the Billing tab's rule). `links` is
- * app_settings as key to value. `setup` is 'standard', '500' or 'none';
+ * app_settings as key to value. `setup` is 'standard', '1500', '500' or 'none';
  * `withSetup` is the older yes or no, read when `setup` is not given.
  *
  * Returns { tier, monthly, setup, problems }; problems is empty when the
@@ -69,8 +71,8 @@ export function signupOffer({ tier, withSetup = true, setup, links = {} } = {}) 
   const choice = setupChoices(links).find((c) => c.key === want) || { key: 'none', amount: 0, ready: true }
   if (!choice.ready) {
     problems.push(
-      choice.key === '500'
-        ? 'There is no $500 setup fee link saved. Add it on Payments, under Stripe, or pick another setup fee.'
+      choice.key !== 'standard'
+        ? `There is no ${money(choice.amount)} setup fee link saved. Add it on Payments, under Stripe, or pick another setup fee.`
         : 'There is no Stripe setup fee link saved (or what it charges is not filled in). Add it on Payments, under Stripe, or choose No setup fee.'
     )
   }

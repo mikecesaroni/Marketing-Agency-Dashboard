@@ -23,6 +23,7 @@ export const BILLING_LINK_KEYS = {
   setup: 'stripe_setup_link',
   setupAmount: 'stripe_setup_link_amount',
   setup500: 'stripe_setup_500_link',
+  setup1500: 'stripe_setup_1500_link',
   monthly: { 998: 'stripe_monthly_link', 1500: 'stripe_monthly_1500_link', 2500: 'stripe_monthly_2500_link', 3500: 'stripe_monthly_3500_link' },
 }
 
@@ -51,18 +52,31 @@ export function payLink(base, clientId, email = '') {
   }
 }
 
-/** What the second setup fee link charges. */
+/** What the smallest setup fee link charges. */
 export const SMALL_SETUP_FEE = 500
 
 /**
+ * The setup fee links that charge a fixed amount, biggest first. What each
+ * charges is in its name, so it has no amount saved beside it. $500 came
+ * first (2026-12-02); $1,500 was added on 2026-12-04 ("add this as 1500
+ * set up fee option to the set up client link"). A new one is a line here,
+ * a box on Payments, Stripe (stripeLinks.js), and its key in the two
+ * database functions that hand links to the client's pages.
+ */
+export const FIXED_SETUP_FEES = [
+  { key: '1500', amount: 1500, setting: BILLING_LINK_KEYS.setup1500 },
+  { key: '500', amount: SMALL_SETUP_FEE, setting: BILLING_LINK_KEYS.setup500 },
+]
+
+/**
  * The saved setup fee links that can be offered, as { key, amount, link }:
- * the standard one (it charges what is saved beside it) and the $500 one.
+ * the standard one (it charges what is saved beside it) and the fixed ones.
  * A link with nothing pasted, or the standard one with no amount, is left out.
  */
 export function setupLinks(links) {
   const standard = { key: 'standard', amount: Number(links?.[BILLING_LINK_KEYS.setupAmount]) || 0, link: String(links?.[BILLING_LINK_KEYS.setup] || '').trim() }
-  const small = { key: '500', amount: SMALL_SETUP_FEE, link: String(links?.[BILLING_LINK_KEYS.setup500] || '').trim() }
-  return [standard, small].filter((l) => l.amount > 0 && l.link)
+  const fixed = FIXED_SETUP_FEES.map((f) => ({ key: f.key, amount: f.amount, link: String(links?.[f.setting] || '').trim() }))
+  return [standard, ...fixed].filter((l) => l.amount > 0 && l.link)
 }
 
 /** The saved setup link that charges exactly this amount, or ''. A client is never sent to a link for another amount. */

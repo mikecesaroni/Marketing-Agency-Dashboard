@@ -3,7 +3,7 @@
 // Run: node scripts/check-client-billing.mjs
 
 import { readFileSync } from 'node:fs'
-import { BILLING_LINK_KEYS, SMALL_SETUP_FEE, STANDARD_MONTHLY_PRICES, billingPath, billingPlan, monthlyLinkFor, packageFor, payLink, setupLinkFor, setupLinks } from '../src/lib/clientBilling.js'
+import { BILLING_LINK_KEYS, FIXED_SETUP_FEES, SMALL_SETUP_FEE, STANDARD_MONTHLY_PRICES, billingPath, billingPlan, monthlyLinkFor, packageFor, payLink, setupLinkFor, setupLinks } from '../src/lib/clientBilling.js'
 import { PORTAL_TABS } from '../src/lib/clientPortal.js'
 
 let failures = 0
@@ -95,6 +95,13 @@ check('a fee gets the link that charges exactly it, or none', [setupLinkFor(500,
 const small = billingPlan({ client: { id: ID, setup_fee: 500, monthly_fee: 1500 }, payments: [], links: WITH500, today: TODAY })
 check('a client who owes $500 is offered the $500 link on their Billing tab', [small.setup.status, small.setup.amount, small.setup.link, small.missing], ['due', 500, `https://buy.stripe.com/s500?client_reference_id=${ID}`, []])
 check('and with no $500 link saved the page says a link is coming', billingPlan({ client: { id: ID, setup_fee: 500, monthly_fee: 1500 }, payments: [], links: LINKS, today: TODAY }).missing, ['setup'])
+// --- the $1,500 setup fee link (2026-12-04): a third, the same way
+const WITH1500 = { ...WITH500, stripe_setup_1500_link: 'https://buy.stripe.com/s1500' }
+check('the fixed setup fees, biggest first, each with the setting its link is saved under', FIXED_SETUP_FEES.map((f) => [f.key, f.amount, f.setting]), [['1500', 1500, 'stripe_setup_1500_link'], ['500', 500, 'stripe_setup_500_link']])
+check('all three setup links, when all three are saved', setupLinks(WITH1500).map((l) => [l.key, l.amount]), [['standard', 2500], ['1500', 1500], ['500', 500]])
+check('$1,500 gets the $1,500 link, and nothing without it', [setupLinkFor(1500, WITH1500), setupLinkFor(1500, WITH500), setupLinkFor(500, WITH1500), setupLinkFor(2500, WITH1500)], ['https://buy.stripe.com/s1500', '', 'https://buy.stripe.com/s500', LINKS.stripe_setup_link])
+const mid = billingPlan({ client: { id: ID, setup_fee: 1500, monthly_fee: 1500 }, payments: [], links: WITH1500, today: TODAY })
+check('a client who owes a $1,500 setup fee is offered the $1,500 setup link, and the $1,500 a month link for the plan', [mid.setup.amount, mid.setup.link, mid.monthly.link.startsWith('https://buy.stripe.com/m1500?'), mid.missing], [1500, `https://buy.stripe.com/s1500?client_reference_id=${ID}`, true, []])
 check('a client on The Foundation is named for it, with what it includes', [packageFor({ foundation: true, monthly_fee: 600 }).name, packageFor({ foundation: true }).includes.length > 3, packageFor({ foundation: false, monthly_fee: 600 }).name], ['The Foundation', true, 'Monthly plan'])
 check('the database tells the Billing tab who is on The Foundation', /'tier', tier, 'foundation', foundation,/.test(read('supabase/client-billing.sql')), true)
 

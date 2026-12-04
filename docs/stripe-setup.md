@@ -203,11 +203,15 @@ $2,500, and a new $3,500 slot); any other fee needs a custom Payment Link
 pasted on the client's Payments card, and until then the page says a link
 is on its way. See `docs/client-billing.md`.
 
-A second box, **Setup fee link ($500)**, holds a Payment Link that charges
-$500 once (2026-12-02). A client or a signup that owes exactly $500 is
-offered it, the same way. It is one of the setup fee choices on the signup
-link maker and on the add-client form. The link itself is saved in
-settings, never in the code.
+Two more boxes, **Setup fee link ($1,500)** (2026-12-04) and **Setup fee
+link ($500)** (2026-12-02), each hold a Payment Link that charges that
+amount once. A client or a signup that owes exactly $1,500 or $500 is
+offered the matching one, the same way. Both are setup fee choices on the
+signup link maker and on the add-client form. The links themselves are
+saved in settings, never in the code. Another fixed fee is one line in
+`FIXED_SETUP_FEES` (`src/lib/clientBilling.js`), a box in
+`src/components/StripePanel.jsx`, and its key in `client_billing_load` and
+`client_signup_load`.
 
 ## The fee and the package follow Stripe
 

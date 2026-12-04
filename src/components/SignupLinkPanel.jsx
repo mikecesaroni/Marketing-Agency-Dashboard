@@ -25,7 +25,7 @@ export default function SignupLinkPanel({ onClientMade }) {
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [tier, setTier] = useState('')
-  // Which setup fee the link carries: 'standard', '500' or 'none'.
+  // Which setup fee the link carries: 'standard', '1500', '500' or 'none'.
   const [setup, setSetup] = useState('standard')
   const [links, setLinks] = useState(null)
   const [rows, setRows] = useState(null)
@@ -157,7 +157,7 @@ export default function SignupLinkPanel({ onClientMade }) {
 
         <div>
           <label className="mb-1 block text-sm font-medium text-slate-700">Setup fee</label>
-          <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Setup fee">
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4" role="radiogroup" aria-label="Setup fee">
             {choices.map((c) => {
               const on = setup === c.key
               // Greyed until its Stripe link is saved, once the links are read.

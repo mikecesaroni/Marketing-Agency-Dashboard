@@ -18,8 +18,9 @@ Clients page, **Signup link** (beside New Client):
 - **Plan**: $1,500 plan, Meta and Google, $3,500 plan. The plan is the
   monthly price.
 - **Setup fee**: the amount the standard setup link charges ($2,500
-  today), **$500** (its own Stripe link, added 2026-12-02), or **No setup
-  fee**. One that has no Stripe link saved is greyed out.
+  today), **$1,500** or **$500** (each its own Stripe link, added
+  2026-12-04 and 2026-12-02), or **No setup fee**. One that has no Stripe
+  link saved is greyed out.
 - **Get the link**, then Copy link or Copy message.
 
 Under it, **Links out**: every link and where it stands: Not opened yet,
@@ -29,7 +30,7 @@ valid").
 
 A link can only be made for what Stripe can charge. It uses the same saved
 Payment Links as the client Billing tab (Payments, Stripe): the setup fee
-links (the standard one and the $500 one) and one subscription link per
+links (the standard one, the $1,500 one and the $500 one) and one subscription link per
 price. A plan with no subscription link
 saved gets an amber line saying so instead of a link; today that is the
 $3,500 plan. Odd deals (a $1,750 plan, a split setup fee) still go through

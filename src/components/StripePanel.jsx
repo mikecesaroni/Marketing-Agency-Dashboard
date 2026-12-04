@@ -165,6 +165,7 @@ export default function StripePanel() {
             {[
               ['Setup fee link', 'setup', 'https://buy.stripe.com/...'],
               ['What the setup fee link charges, in dollars (the client’s Billing tab offers it only to a client who owes exactly this)', 'setupAmount', '2500'],
+              ['Setup fee link ($1,500)', 'setup1500', 'https://buy.stripe.com/...'],
               ['Setup fee link ($500)', 'setup500', 'https://buy.stripe.com/...'],
               ['Monthly subscription link ($998)', 'monthly', 'https://buy.stripe.com/...'],
               ['Monthly subscription link ($1,500)', 'monthly1500', 'https://buy.stripe.com/...'],

@@ -141,7 +141,7 @@ begin
     ) end,
     'links', coalesce((
       select jsonb_object_agg(a.key, coalesce(a.value, '')) from app_settings a
-      where a.key in ('stripe_setup_link', 'stripe_setup_link_amount', 'stripe_setup_500_link', 'stripe_monthly_link', 'stripe_monthly_1500_link', 'stripe_monthly_2500_link', 'stripe_monthly_3500_link')
+      where a.key in ('stripe_setup_link', 'stripe_setup_link_amount', 'stripe_setup_1500_link', 'stripe_setup_500_link', 'stripe_monthly_link', 'stripe_monthly_1500_link', 'stripe_monthly_2500_link', 'stripe_monthly_3500_link')
     ), '{}'::jsonb),
     'generated_at', now()
   );
