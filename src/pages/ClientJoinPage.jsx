@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom'
 import { Panel } from '../components/reports/kit'
 import { signupPlan } from '../lib/clientSignup'
 import { loadSignup } from '../lib/clientSignupStore'
+import { SLACK_WHY } from '../lib/slackInvite'
 
 /**
  * A new client's signup, from the private token in the link the agency sent
@@ -456,6 +457,25 @@ function Signup({ token }) {
             )}
           </Step>
         </div>
+
+        {/* The Slack invite, at every stage ("this will be our primary form of
+            communication going forward so join now", 2026-12-04). Not a
+            numbered step: nothing here can tell whether they joined. */}
+        {plan.slack && (
+          <Panel as="section" className="mt-4 p-5 sm:p-6" data-join-slack>
+            <h2 className="text-base font-semibold text-white">Join our Slack</h2>
+            <p className="mt-1 text-sm leading-relaxed text-slate-300">{SLACK_WHY}</p>
+            <a
+              href={plan.slack}
+              target="_blank"
+              rel="noreferrer"
+              className="mt-3 inline-flex min-h-[44px] w-full items-center justify-center rounded-xl border border-white/15 bg-white/[0.04] px-5 text-sm font-semibold text-white transition hover:bg-white/10 sm:w-auto"
+              data-slack-button
+            >
+              Join our Slack
+            </a>
+          </Panel>
+        )}
 
         {plan.stage === 'done' ? (
           <Panel className="mt-4 p-5 text-sm leading-relaxed text-slate-300 sm:p-6" data-join-done>

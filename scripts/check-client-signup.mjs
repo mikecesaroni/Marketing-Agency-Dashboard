@@ -7,7 +7,8 @@
 // LINK THAT CHARGES A DIFFERENT AMOUNT THAN THE SIGNUP OWES, AND THE FORM
 // OPENS ONLY ONCE THE PAYMENTS ARE IN.
 
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { SLACK_INVITE_KEY, SLACK_WHY, slackInvite, slackMessageLines } from '../src/lib/slackInvite.js'
 import { joinPath, setupChoices, setupLinkAmount, signupIsOpen, signupMessage, signupOffer, signupPlan, signupRow, signupStatus, signupSummary, signupsToFinish } from '../src/lib/clientSignup.js'
 
 let failures = 0
@@ -124,6 +125,39 @@ check('what a link charges, in a few words', [signupSummary(row()), signupSummar
 check('the message carries the link and no dashes', [signupMessage({ url: 'https://x/join/t' }).includes('https://x/join/t'), /[—–]/.test(signupMessage({ url: 'u' }))], [true, false])
 // Their words, kept whole ("also make this the message", 2026-12-02).
 check('the message, word for word', signupMessage({ url: 'https://x/join/t' }), 'Here is your link to get started with The Working Class Marketing:\nhttps://x/join/t\n\nIt takes you through payment first, then a short form about your business so we can start building your ads. Once that’s completed, we will get on our first onboarding call!')
+// --- the Slack invite: in the message, on their signup page, at the end of the form
+// "Add Slack link into copy message or have it in the form. And say this will
+// be our primary form of communication going forward so join now" (2026-12-04).
+const INVITE = 'https://join.slack.com/t/acme/shared_invite/zt-abc'
+check('why to join, in their words', SLACK_WHY, 'This will be our primary form of communication going forward, so join now.')
+check('the message with the Slack invite, word for word', signupMessage({ url: 'https://x/join/t', slack: INVITE }), `Here is your link to get started with The Working Class Marketing:\nhttps://x/join/t\n\nIt takes you through payment first, then a short form about your business so we can start building your ads. Once that’s completed, we will get on our first onboarding call!\n\nAlso join our Slack here:\n${INVITE}\n${SLACK_WHY}`)
+check('with no invite saved the message is the one it always was', [signupMessage({ url: 'u', slack: '' }) === signupMessage({ url: 'u' }), slackMessageLines(''), /slack/i.test(signupMessage({ url: 'u' }))], [true, [], false])
+check('no dashes in it either', /[—–]/.test(signupMessage({ url: 'u', slack: INVITE })), false)
+check('only an https Slack address ever goes to a client', [INVITE, ` ${INVITE} `, 'https://the-team.slack.com/archives/C1', 'http://join.slack.com/t/acme', 'https://evil.example/join.slack.com/t/acme', 'https://notslack.com/t/acme', 'https://slack.com.evil.example/t', 'javascript:alert(1)', 'join us', '', null].map(slackInvite), [INVITE, INVITE, 'https://the-team.slack.com/archives/C1', '', '', '', '', '', '', '', ''])
+check('a saved value that is not a Slack link never reaches the message', signupMessage({ url: 'u', slack: 'https://evil.example/x' }) === signupMessage({ url: 'u' }), true)
+check('the signup page is handed the invite with its other settings, and shows it only when one is saved', [SLACK_INVITE_KEY, signupPlan({ ...data(), links: { ...LINKS, [SLACK_INVITE_KEY]: INVITE } }).slack, signupPlan(data()).slack, signupPlan({ ...data(), links: { ...LINKS, [SLACK_INVITE_KEY]: 'https://evil.example/x' } }).slack], ['client_slack_invite', INVITE, '', ''])
+{
+  const join = read('src/pages/ClientJoinPage.jsx')
+  const form = read('src/pages/ClientOnboardingPage.jsx')
+  const panel = read('src/components/SignupLinkPanel.jsx')
+  check('their signup page has the card, with the line and a button that opens Slack in its own tab', [/\{plan\.slack && \(\s*<Panel as="section"[^>]*data-join-slack>/.test(join), join.includes('{SLACK_WHY}'), /href=\{plan\.slack\}\s*target="_blank"\s*rel="noreferrer"/.test(join)], [true, true, true])
+  check('the form says it on the thank-you screen, from what its own token function hands it', [form.includes('setSlack(slackInvite(data.slack_invite))'), /\{slack && \(\s*<div[^>]*data-form-slack>/.test(form), form.includes('{SLACK_WHY}'), /href=\{slack\}\s*target="_blank"\s*rel="noreferrer"/.test(form)], [true, true, true, true])
+  check('Copy message carries the saved invite, and the box to save it is under the maker', [panel.includes('signupMessage({ url: url(made), slack })'), panel.includes('data-signup-slack-input'), panel.includes('saveSlackInvite(slackDraft)')], [true, true, true])
+  const store = read('src/lib/slackInviteStore.js')
+  check('the box refuses anything that is not a Slack link, and an empty box clears it', [store.includes("if (String(value || '').trim() && !clean) throw new Error("), /upsert\(\{ key: SLACK_INVITE_KEY, value: clean,/.test(store)], [true, true])
+  const signupSql = read('supabase/client-signups.sql')
+  const slackSql = read('supabase/client-slack-invite.sql')
+  check('the database hands it to the signup page and the form, and to no other client page', [/'stripe_monthly_3500_link', 'client_slack_invite'\)/.test(signupSql), slackSql.includes("'slack_invite', (select a.value from app_settings a where a.key = 'client_slack_invite'),"), /client_slack_invite/.test(read('supabase/client-billing.sql'))], [true, true, false])
+  // THE INVITE IS SAVED IN SETTINGS, NEVER IN THE CODE: the repo is public
+  // and the link lets whoever holds it into the workspace.
+  const walk = (dir) => readdirSync(new URL(`../${dir}`, import.meta.url)).flatMap((f) => {
+    const p = `${dir}/${f}`
+    if (statSync(new URL(`../${p}`, import.meta.url)).isDirectory()) return walk(p)
+    return /\.(js|jsx|mjs|ts|sql|md|txt|json|html|toml)$/.test(f) ? [p] : []
+  })
+  const real = /join\.slack\.com\/t\/[A-Za-z0-9-]+\/shared_invite\/zt-[A-Za-z0-9-]{8,}/
+  check('no real Slack invite is written anywhere in the code, the SQL or the docs', ['src', 'scripts', 'supabase', 'docs', 'netlify', 'public'].flatMap(walk).filter((p) => real.test(read(p))), [])
+}
 check('a signup is finished once: a client made and not yet told', signupsToFinish([row(), row({ id: 's2', client_id: 'c1' }), row({ id: 's3', client_id: 'c2', finished_at: 'x' })]).map((r) => r.id), ['s2'])
 
 // --- the wiring --------------------------------------------------------------

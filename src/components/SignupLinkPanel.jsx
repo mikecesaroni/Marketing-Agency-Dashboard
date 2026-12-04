@@ -6,6 +6,8 @@ import { copyText } from '../lib/intakeSummary'
 import { publicLink } from '../lib/publicSite'
 import { joinPath, setupChoices, signupMessage, signupOffer, signupStatus, signupSummary } from '../lib/clientSignup'
 import { cancelSignup, createSignup, finishSignups, listSignups, signupLinks } from '../lib/clientSignupStore'
+import { SLACK_WHY } from '../lib/slackInvite'
+import { loadSlackInvite, saveSlackInvite } from '../lib/slackInviteStore'
 
 /**
  * SIGNUP LINKS. Pick the plan, get one link to send a new client: they pay
@@ -33,6 +35,12 @@ export default function SignupLinkPanel({ onClientMade }) {
   const [working, setWorking] = useState(false)
   const [error, setError] = useState('')
   const [copied, setCopied] = useState('')
+  // The Slack invite that goes out with every link: what is saved, what is
+  // typed in the box, and how the last save went.
+  const [slack, setSlack] = useState('')
+  const [slackDraft, setSlackDraft] = useState('')
+  const [slackNote, setSlackNote] = useState({ tone: '', text: '' })
+  const [slackSaving, setSlackSaving] = useState(false)
 
   const load = async () => {
     try {
@@ -51,6 +59,12 @@ export default function SignupLinkPanel({ onClientMade }) {
     signupLinks()
       .then(setLinks)
       .catch(() => setLinks({}))
+    loadSlackInvite()
+      .then((link) => {
+        setSlack(link)
+        setSlackDraft(link)
+      })
+      .catch(() => {})
     load()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -81,6 +95,21 @@ export default function SignupLinkPanel({ onClientMade }) {
       setError(err.message)
     } finally {
       setWorking(false)
+    }
+  }
+
+  const saveSlack = async () => {
+    setSlackSaving(true)
+    setSlackNote({ tone: '', text: '' })
+    try {
+      const link = await saveSlackInvite(slackDraft)
+      setSlack(link)
+      setSlackDraft(link)
+      setSlackNote({ tone: 'ok', text: link ? 'Saved. It goes out with every link from now on.' : 'Cleared. Links go out without it.' })
+    } catch (err) {
+      setSlackNote({ tone: 'bad', text: err.message })
+    } finally {
+      setSlackSaving(false)
     }
   }
 
@@ -208,12 +237,40 @@ export default function SignupLinkPanel({ onClientMade }) {
             <Button variant="dark" onClick={() => copy('made', url(made))} data-signup-copy>
               {copied === 'made' ? 'Copied ✓' : 'Copy link'}
             </Button>
-            <Button variant="outline" onClick={() => copy('made-msg', signupMessage({ url: url(made) }))}>
+            <Button variant="outline" onClick={() => copy('made-msg', signupMessage({ url: url(made), slack }))} data-signup-copy-message>
               {copied === 'made-msg' ? 'Copied ✓' : 'Copy message'}
             </Button>
           </div>
         </div>
       )}
+
+      <div className="rounded-xl border border-slate-200 p-3 sm:p-4" data-signup-slack>
+        <label htmlFor="signup-slack-invite" className="block text-sm font-medium text-slate-700">
+          Slack invite link
+        </label>
+        <p className="mt-0.5 text-xs text-slate-500">
+          Goes in Copy message, on their signup page and at the end of their form, with: “{SLACK_WHY}” {slack ? '' : 'None is saved, so links go out without it.'}
+        </p>
+        <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+          <input
+            id="signup-slack-invite"
+            type="url"
+            value={slackDraft}
+            onChange={(e) => setSlackDraft(e.target.value)}
+            className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400"
+            placeholder="https://join.slack.com/t/..."
+            data-signup-slack-input
+          />
+          <Button variant="outline" onClick={saveSlack} disabled={slackSaving || slackDraft.trim() === slack} data-signup-slack-save>
+            {slackSaving ? 'Saving…' : 'Save'}
+          </Button>
+        </div>
+        {slackNote.text && (
+          <p className={`mt-2 text-xs ${slackNote.tone === 'bad' ? 'text-red-700' : 'text-green-700'}`} data-signup-slack-note>
+            {slackNote.text}
+          </p>
+        )}
+      </div>
 
       <div data-signup-list>
         <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Links out</p>

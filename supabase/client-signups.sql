@@ -100,8 +100,9 @@ revoke all on function public.client_signup_state(uuid) from anon;
 grant execute on function public.client_signup_state(uuid) to authenticated, service_role;
 
 -- 3. Everything the signup page shows, by the token in the link: the plan,
---    what is paid, the Stripe links, and the onboarding form's own link once
---    both payments are in. Null for a token that is not a live signup.
+--    what is paid, the Stripe links, the Slack invite (2026-12-04, the
+--    last key in the list), and the onboarding form's own link once both
+--    payments are in. Null for a token that is not a live signup.
 create or replace function public.client_signup_load(p_token text)
 returns jsonb
 language plpgsql
@@ -141,7 +142,7 @@ begin
     ) end,
     'links', coalesce((
       select jsonb_object_agg(a.key, coalesce(a.value, '')) from app_settings a
-      where a.key in ('stripe_setup_link', 'stripe_setup_link_amount', 'stripe_setup_1500_link', 'stripe_setup_500_link', 'stripe_monthly_link', 'stripe_monthly_1500_link', 'stripe_monthly_2500_link', 'stripe_monthly_3500_link')
+      where a.key in ('stripe_setup_link', 'stripe_setup_link_amount', 'stripe_setup_1500_link', 'stripe_setup_500_link', 'stripe_monthly_link', 'stripe_monthly_1500_link', 'stripe_monthly_2500_link', 'stripe_monthly_3500_link', 'client_slack_invite')
     ), '{}'::jsonb),
     'generated_at', now()
   );

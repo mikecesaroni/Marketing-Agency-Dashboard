@@ -452,13 +452,13 @@ What you can do:
 
 Signup link   /join/:token
 --------------------------
-NOT part of the CRM. A new client's signup link, with its own token: they pay, then fill in the onboarding form, and they are in the CRM without anybody adding them. Nobody is a client until money arrives: the first payment makes the client and books itself to them. Slack hears each step: the new client, each payment ("Payment in"), the form ("Form in").
+NOT part of the CRM. A new client's signup link, with its own token: they pay, then fill in the onboarding form, and are in the CRM with nobody adding them. The first payment makes the client and books itself to them. Slack hears each step: the new client, "Payment in", "Form in".
 
 What is on it:
-  - Their plan and what it includes, then numbered steps: "Pay the setup fee" (not shown when it is waived), "Start your monthly plan", "Tell us about your business". A pay button opens Stripe in one small window over the page (a tab where the browser refuses, as on most phones); the page checks every few seconds, sends that window on to the monthly plan when the setup fee lands, closes it when nothing is owed, then opens their /onboarding form by itself. Then "You are all set". Stripe links can redirect to /join/back after payment, which returns people to their signup.
+  - Their plan and what it includes, then numbered steps: "Pay the setup fee" (unless waived), "Start your monthly plan", "Tell us about your business". A pay button opens Stripe in one small window over the page (a tab on most phones); the page checks every few seconds, sends that window on to the monthly plan once the setup fee lands, closes it when nothing is owed, then opens their /onboarding form itself. Then "You are all set". A "Join our Slack" card shows when an invite is saved. Stripe links can redirect to /join/back after payment, back to their signup.
 
 What you can do:
-  - Made on the Clients page, "Signup link": the business name, the plan (it sets the monthly price) and the setup fee ("$2,500", "$1,500", "$500" or "No setup fee"; each needs its own Stripe link saved on Payments, Stripe; the add-client form has the same choice), then "Get the link" with Copy link and Copy message. "Links out" lists each one: Not opened yet, Opened not paid, one payment in, "Paid, waiting on their form", Signed up; Copy link again or Cancel. A plan with no subscription link saved cannot get a link, and says so. The new client gets Ken's onboarding tasks and the Slack "new client" post automatically.
+  - Made on the Clients page, "Signup link": the business name, the plan (it sets the monthly price) and the setup fee ("$2,500", "$1,500", "$500" or "No setup fee"; each needs its own Stripe link on Payments, Stripe; the add-client form has the same choice), then "Get the link" with Copy link and Copy message. "Slack invite link" under it saves the invite that Copy message, their signup page and the end of their form carry. "Links out" lists each: Not opened yet, Opened not paid, one payment in, "Paid, waiting on their form", Signed up; Copy link again or Cancel. A plan with no subscription link saved cannot get one, and says so. The new client gets Ken's onboarding tasks and the Slack "new client" post by itself.
 
 Ad approval link   /approve/:token
 ----------------------------------

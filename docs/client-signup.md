@@ -119,6 +119,39 @@ and the quarter-hour alert run sweeps for any the page did not get to send.
 
 Every post is logged in `team_digests`, so nothing is posted twice.
 
+## The Slack invite (2026-12-04)
+
+"Add Slack link into copy message or have it in the form. And say this will
+be our primary form of communication going forward so join now."
+
+One invite link, saved on the Clients page under Signup link, in the **Slack
+invite link** box. It goes out in three places, each with the line "This
+will be our primary form of communication going forward, so join now.":
+
+| Where | What the client sees |
+|---|---|
+| **Copy message** on a new signup link | The message ends "Also join our Slack here:", the link, and the line |
+| Their signup page (`/join/...`) | A "Join our Slack" card under the steps, at every stage |
+| Their onboarding form | "One last thing: join our Slack" on the thank-you screen, for every client who sends the form, whichever way they were added |
+
+With no invite saved, all three leave it out and nothing else changes.
+
+The link is in settings (`app_settings.client_slack_invite`), never in the
+code: the repo is public and the link lets whoever holds it into the
+workspace. Only signed-in staff can read that table. The client's pages get
+it through the token functions they already read with (`client_signup_load`
+and `onboarding_link_load`, `supabase/client-slack-invite.sql`). Only an
+https address on slack.com is ever shown.
+
+Two things to know about Slack's side:
+
+- An invite link from Slack can run out (it has an end date and a number of
+  uses, set when it is made). When a client says it does not work, make a
+  new one in Slack and paste it into the box.
+- Whoever joins with it is a full member of the workspace and can open any
+  public channel. Keep the CRM updates channel and anything else that is
+  the team's own private.
+
 ## How a signup becomes a client
 
 **Nobody is a client until money arrives.** A signup is a row in
@@ -162,12 +195,13 @@ checkout lands (the same rescue an ordinary client's first month gets).
 | Reads, writes, finishing a signup | `src/lib/clientSignupStore.js` |
 | The client's page | `src/pages/ClientJoinPage.jsx` |
 | The maker and the list | `src/components/SignupLinkPanel.jsx`, on `src/pages/ClientsPage.jsx` |
+| The Slack invite | `src/lib/slackInvite.js`, `src/lib/slackInviteStore.js`, `supabase/client-slack-invite.sql` |
 | The webhook's signup path | `claimSignup` in `supabase/functions/stripe-webhook/index.ts` (v31) |
 | Link preview | `netlify/lib/preview.js` (`join`), `public/og-get-started.png` |
 
 `client_signup_load(token)` is the only thing the anon key can call: it
-returns the plan, what is paid, the Stripe links and, once both payments are
-in, the onboarding form's token. `client_signup_claim` is the service key's
+returns the plan, what is paid, the Stripe links, the Slack invite and, once
+both payments are in, the onboarding form's token. `client_signup_claim` is the service key's
 alone. The table is the team's (RLS).
 
 Pinned by `scripts/check-client-signup.mjs`, the signup section of

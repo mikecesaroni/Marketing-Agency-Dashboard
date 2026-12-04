@@ -16,6 +16,7 @@
 // Plain JavaScript, so scripts/check-client-signup.mjs runs it in Node.
 
 import { TIER_BY_NUMBER } from './clientTiers.js'
+import { SLACK_INVITE_KEY, slackInvite, slackMessageLines } from './slackInvite.js'
 import { BILLING_LINK_KEYS, FIXED_SETUP_FEES, monthlyLinkFor, packageFor, payLink, setupLinkFor, setupLinks } from './clientBilling.js'
 
 /** The one address of a signup link. */
@@ -143,6 +144,8 @@ export function signupPlan(data) {
     form,
     paid,
     stage: paid && formDone ? 'done' : paid ? 'form' : 'pay',
+    // The Slack invite, when one is saved (slackInvite.js): '' otherwise.
+    slack: slackInvite(links[SLACK_INVITE_KEY]),
   }
 }
 
@@ -185,10 +188,14 @@ export function signupSummary(row) {
   return `${t ? t.short : 'Plan'} · ${setup > 0 ? `${money(setup)} setup + ` : ''}${money(row?.monthly_fee)}/mo`
 }
 
-/** The text to send with the link. Short, plain, no dashes. */
-export function signupMessage({ url = '' } = {}) {
+/**
+ * The text to send with the link. Short, plain, no dashes. With a Slack
+ * invite saved (`slack`), it ends with the invite and why to join.
+ */
+export function signupMessage({ url = '', slack = '' } = {}) {
   // The last line is theirs, word for word ("also make this the message", 2026-12-02).
-  return `Here is your link to get started with The Working Class Marketing:\n${url}\n\nIt takes you through payment first, then a short form about your business so we can start building your ads. Once that’s completed, we will get on our first onboarding call!`
+  const message = `Here is your link to get started with The Working Class Marketing:\n${url}\n\nIt takes you through payment first, then a short form about your business so we can start building your ads. Once that’s completed, we will get on our first onboarding call!`
+  return [message, ...slackMessageLines(slack)].join('\n')
 }
 
 /**

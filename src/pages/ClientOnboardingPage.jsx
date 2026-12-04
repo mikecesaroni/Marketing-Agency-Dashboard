@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import { supabase } from '../lib/supabaseClient'
 import { announceForm } from '../lib/teamBriefClient'
+import { SLACK_WHY, slackInvite } from '../lib/slackInvite'
 import { Button, Input, Select, Textarea } from '../components/ui'
 import {
   RADIUS_CHIPS,
@@ -174,6 +175,8 @@ export default function ClientOnboardingPage() {
 
   const [index, setIndex] = useState(0)
   const [clientName, setClientName] = useState('')
+  // The Slack invite shown once the form is in, when one is saved.
+  const [slack, setSlack] = useState('')
   const [answers, setAnswers] = useState(emptyAnswers)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -195,6 +198,7 @@ export default function ClientOnboardingPage() {
         return
       }
       setClientName(data.client_name || '')
+      setSlack(slackInvite(data.slack_invite))
       setAnswers((prev) => mergeAnswers(prev, data.intake, data.ghl))
       setSubmittedBefore(Boolean(data.intake_submitted_at && (only === 'intake' || data.ghl_submitted_at)))
       // A returning visitor who already sent the business half lands on the
@@ -309,6 +313,21 @@ export default function ClientOnboardingPage() {
             We have what we need to build your ads and set up your account. If anything is missing we
             will come back to you directly rather than sending this form again.
           </p>
+          {slack && (
+            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4" data-form-slack>
+              <p className="text-sm font-semibold text-slate-900">One last thing: join our Slack</p>
+              <p className="mt-1 text-sm text-slate-600">{SLACK_WHY}</p>
+              <a
+                href={slack}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-3 inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-slate-900 px-4 text-sm font-semibold text-white transition hover:bg-slate-800"
+                data-slack-button
+              >
+                Join our Slack
+              </a>
+            </div>
+          )}
           <p className="text-xs text-slate-400">You can reopen this link any time to change an answer.</p>
         </div>
       </div>
