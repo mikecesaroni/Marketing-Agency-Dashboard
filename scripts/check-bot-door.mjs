@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs'
 import { rolldown } from 'rolldown'
 import { MAX_ASSIGNMENTS, dayOne, roadmapActions, roadmapFlags } from '../supabase/functions/bot-door/roadmapActions.js'
-import { GROK, SYSTEM, askFor, createGrokHandOutHandler, pickModel, readAssignments } from '../supabase/functions/grok-hand-out/handler.js'
+import { GROK, SYSTEM, askFor, createGrokHandOutHandler, gradeAssignments, pickModel, readAssignments } from '../supabase/functions/grok-hand-out/handler.js'
 import { ADMIN_ONLY } from '../src/lib/access.js'
 import { KEY_SHAPE, PROPOSAL_KINDS, PROPOSAL_STATUS, botJobText, botRoadmapJobText, doorUrl, keyNameProblem, keyStatus, proposalCounts, sortProposals } from '../src/lib/bots.js'
 
@@ -261,6 +261,20 @@ const SENT = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
   g.tables.roadmap_emails[0].updated_at = '2026-12-01T00:00:00Z'
   const old = await g.ask({ email_id: SENT })
   check('only a roadmap that was really emailed, in the last day, sets it off; a person has to be signed in', [notSent.reason, old.reason, (await g.ask({ client_id: CID })).status, (await g.ask({})).error, g.tables.tasks.length], ['That is not a roadmap that has just been emailed.', 'That is not a roadmap that has just been emailed.', 401, 'Say which client.', 0])
+}
+{
+  // "Connected" has to mean the whole path works: the check asks Grok to
+  // hand out a made-up business's roadmap, and nothing is read or written.
+  const g = grokStandIn({ answer: (sentBody) => { const sent = JSON.parse(sentBody.messages[1].content); const steps = sent.phases.flatMap((p) => p.steps); return JSON.stringify({ assignments: [...steps.slice(0, 5).map((x, i) => ({ step: x.step, to: sent.team[i % sent.team.length].name, due: sent.phases[0].to })), { step: 'made_up', to: sent.team[0].name }, { step: steps[5].step, to: 'A Stranger' }] }) } })
+  const t = await g.ask({ action: 'probe', try_it: true }, 'staff-jwt')
+  const sent = JSON.parse(g.calls.find((c) => c.url.endsWith('/chat/completions')).body.messages[1].content)
+  check('the connection check is a real test: a made-up roadmap is handed out and graded, and nothing is read or written', [t.connected, t.tried.worked, t.tried.placed, t.tried.refused.length, /A test hand-out of a made-up roadmap worked: 5 of \d+ steps placed\./.test(t.say), sent.client, sent.team.length, g.tables.tasks.length, g.tables.bot_runs.length, g.calls.some((c) => c.url.startsWith('https://hooks.slack.example'))], [true, true, 5, 2, true, 'Sample Heating & Air', 4, 0, 0, false])
+  const bad = await grokStandIn({ answer: 'Happy to help!' }).ask({ action: 'probe', try_it: true }, 'staff-jwt')
+  const plain = grokStandIn({ answer: '{}' })
+  await plain.ask({ action: 'probe' }, 'staff-jwt')
+  check('an answer that cannot be used is said plainly, and without try_it Grok is not asked anything', [bad.connected, bad.tried.worked, /did not answer a test hand-out in a form that can be used/.test(bad.say), plain.calls.filter((c) => c.url.endsWith('/chat/completions')).length], [true, false, true, 0])
+  check('grading a hand-out: a step it was not given, a step twice, somebody not on the team', gradeAssignments([{ step: 'a', to: 'Ken' }, { step: 'a', to: 'Ken' }, { step: 'zzz', to: 'Ken' }, { step: 'b', to: 'Nobody' }, { step: 'c', to: ['ken'] }], { phases: [{ steps: [{ step: 'a' }, { step: 'b' }, { step: 'c' }] }], team: [{ name: 'Ken' }] }), { placed: 2, refused: ['"a" was given twice', '"zzz" is not a step it was given', '"b" went to somebody who is not on the team'] })
+  check('the CRM\'s own check runs the real test', /invoke\('grok-hand-out', \{ body: \{ action: 'probe', try_it: true \} \}\)/.test(read('src/lib/roadmapStore.js')), true)
 }
 {
   const src = code(read('supabase/functions/grok-hand-out/handler.js'))

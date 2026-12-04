@@ -80,9 +80,13 @@ export async function handOutRoadmap(clientId) {
   return data || {}
 }
 
-/** Whether the Grok API is connected: { key_set, connected, model, say }. */
+/**
+ * Whether the Grok API is connected: { key_set, connected, model, say }. It
+ * is a real test: Grok is asked to hand out a made-up business's roadmap,
+ * and `say` tells how that went. Nothing is read or written.
+ */
 export async function grokStatus() {
-  const { data, error } = await supabase.functions.invoke('grok-hand-out', { body: { action: 'probe' } })
+  const { data, error } = await supabase.functions.invoke('grok-hand-out', { body: { action: 'probe', try_it: true } })
   if (error) throw new Error((await readFunctionError(error)).detail || error.message)
   return data || {}
 }
