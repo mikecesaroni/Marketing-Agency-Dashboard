@@ -94,14 +94,44 @@ async function apiVersion(token: string): Promise<string> {
   return start
 }
 
-function headersFor(token: string): Record<string, string> {
+// HOW EACH ACCOUNT IS REACHED. Some clients linked their account to our
+// manager account; most added our login as a user on their own account
+// instead. Google wants to be told which: the manager's id for the first,
+// the account's own id for the second, and it refuses the wrong one as "no
+// permission". The nightly sync learned this (google-daily-sync, ask()):
+// try as the manager, and if that is refused, as the account itself. Found
+// again here on the first live read, 2026-12-04: twelve of fourteen clients
+// are the second kind. What worked is remembered for the life of the instance.
+const reachedAs = new Map<string, string>()
+const REFUSED = /permission|refused|not found|USER_PERMISSION_DENIED|CUSTOMER_NOT_FOUND/i
+
+function headersFor(token: string, login: string): Record<string, string> {
   const headers: Record<string, string> = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }
-  // The manager account is how one credential reaches every client account.
-  const login = digits(Deno.env.get('GOOGLE_ADS_LOGIN_CUSTOMER_ID'))
   if (login) headers['login-customer-id'] = login
   const dev = Deno.env.get('GOOGLE_ADS_DEVELOPER_TOKEN')
   if (dev) headers['developer-token'] = dev
   return headers
+}
+
+/**
+ * Runs one request to an account the way that account is reached: as the
+ * manager, or else as the account itself. A refusal for want of permission
+ * means Google did nothing, so trying the other way cannot do a thing twice.
+ */
+async function reaching<T>(customerId: string, run: (login: string) => Promise<T>): Promise<T> {
+  const known = reachedAs.get(customerId)
+  if (known !== undefined) return run(known)
+  const manager = digits(Deno.env.get('GOOGLE_ADS_LOGIN_CUSTOMER_ID'))
+  try {
+    const out = await run(manager)
+    reachedAs.set(customerId, manager)
+    return out
+  } catch (err) {
+    if (manager === customerId || !REFUSED.test(err instanceof Error ? err.message : String(err))) throw err
+    const out = await run(customerId)
+    reachedAs.set(customerId, customerId)
+    return out
+  }
 }
 
 /** What Google said was wrong, read out of its error body. */
@@ -119,26 +149,30 @@ function failure(body: any, status: number): string {
 
 async function search(customerId: string, query: string, token: string): Promise<any[]> {
   const version = await apiVersion(token)
-  const out: any[] = []
-  let pageToken: string | undefined
-  for (let page = 0; page < 20; page++) {
-    const res = await fetch(`https://googleads.googleapis.com/${version}/customers/${customerId}/googleAds:search`, { method: 'POST', headers: headersFor(token), body: JSON.stringify({ query, ...(pageToken ? { pageToken } : {}) }) })
-    const body = await res.json().catch(() => null)
-    if (!res.ok) throw new Error(failure(body, res.status))
-    for (const r of body?.results || []) out.push(r)
-    pageToken = body?.nextPageToken
-    if (!pageToken) break
-  }
-  return out
+  return reaching(customerId, async (login) => {
+    const out: any[] = []
+    let pageToken: string | undefined
+    for (let page = 0; page < 20; page++) {
+      const res = await fetch(`https://googleads.googleapis.com/${version}/customers/${customerId}/googleAds:search`, { method: 'POST', headers: headersFor(token, login), body: JSON.stringify({ query, ...(pageToken ? { pageToken } : {}) }) })
+      const body = await res.json().catch(() => null)
+      if (!res.ok) throw new Error(failure(body, res.status))
+      for (const r of body?.results || []) out.push(r)
+      pageToken = body?.nextPageToken
+      if (!pageToken) break
+    }
+    return out
+  })
 }
 
 /** One kind of change, made (or only checked) by Google. */
 async function mutate(customerId: string, service: string, operations: unknown[], token: string, validateOnly: boolean): Promise<any> {
   const version = await apiVersion(token)
-  const res = await fetch(`https://googleads.googleapis.com/${version}/customers/${customerId}/${service}:mutate`, { method: 'POST', headers: headersFor(token), body: JSON.stringify({ operations, ...(validateOnly ? { validateOnly: true } : {}) }) })
-  const body = await res.json().catch(() => null)
-  if (!res.ok) throw new Error(failure(body, res.status))
-  return body
+  return reaching(customerId, async (login) => {
+    const res = await fetch(`https://googleads.googleapis.com/${version}/customers/${customerId}/${service}:mutate`, { method: 'POST', headers: headersFor(token, login), body: JSON.stringify({ operations, ...(validateOnly ? { validateOnly: true } : {}) }) })
+    const body = await res.json().catch(() => null)
+    if (!res.ok) throw new Error(failure(body, res.status))
+    return body
+  })
 }
 
 const KINDS: Record<string, string> = { SEARCH: 'Search', PERFORMANCE_MAX: 'Performance Max', LOCAL_SERVICES: 'Local Services', DISPLAY: 'Display', VIDEO: 'Video', DEMAND_GEN: 'Demand Gen', SHOPPING: 'Shopping' }

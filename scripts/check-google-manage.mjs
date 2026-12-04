@@ -40,6 +40,10 @@ globalThis.fetch = async (url, init = {}) => {
   if (u.startsWith(`${URL_}/rest/v1/clients`)) return answer([{ id: 'c1', name: 'Northside Heating & Air', google_ads_customer_id: '123-456-7890', google_ads_extra_customer_ids: null }])
   if (u.startsWith('https://googleads.googleapis.com/')) {
     sent.push({ url: u.replace('https://googleads.googleapis.com/', ''), login: init.headers['login-customer-id'], auth: init.headers.Authorization, body })
+    // This client added our login as a user on their own account and never
+    // linked to the manager: Google refuses the manager's id and takes the
+    // account's own. Most clients are like this.
+    if (init.headers['login-customer-id'] !== CID) return answer({ error: { message: 'The caller does not have permission', details: [{ errors: [{ message: "User doesn't have permission to access customer.", errorCode: { authorizationError: 'USER_PERMISSION_DENIED' } }] }] } }, 403)
     if (refuseNext && u.includes(':mutate')) {
       const said = refuseNext
       refuseNext = null
@@ -81,7 +85,9 @@ const mutates = (r) => r.sent.filter((s) => s.url.includes(':mutate'))
     { customer_id: CID, id: '222', name: 'PMax', kind: 'Performance Max', status: 'paused', budget: `customers/${CID}/campaignBudgets/2`, daily_budget: 150.5, shared_budget: false, ad_groups: [] },
     { customer_id: CID, id: '333', name: 'Shared', kind: 'Search', status: 'on', budget: `customers/${CID}/campaignBudgets/3`, daily_budget: 80, shared_budget: true, ad_groups: [] },
   ]])
-  check('it signs in the way the sync does: the newest version Google still answers, through the manager account', [[...new Set(o.sent.map((s) => s.url.split('/')[0]))], [...new Set(o.sent.map((s) => s.login))], [...new Set(o.sent.map((s) => s.auth))], o.sent.every((s) => s.url.startsWith(`v24/customers/${CID}/`))], [['v24'], ['2701038317'], ['Bearer google-token'], true])
+  check('it signs in the way the sync does: the newest version Google still answers, as the manager first and, when that is refused, as the account itself', [[...new Set(o.sent.map((s) => s.url.split('/')[0]))], [...new Set(o.sent.map((s) => s.login))].sort(), o.sent.filter((s) => s.login === CID).length >= 2, [...new Set(o.sent.map((s) => s.auth))], o.sent.every((s) => s.url.startsWith(`v24/customers/${CID}/`))], [['v24'], ['2701038317', CID].sort(), true, ['Bearer google-token'], true])
+  const again = await call({ action: 'overview', client_id: 'c1' })
+  check('and it remembers which way worked: after that, every request goes as the account itself', [...new Set(again.sent.map((s) => s.login))], [CID])
 
   const p = await call({ action: 'set_status', client_id: 'c1', level: 'campaign', object_id: '111', status: 'paused' })
   const g = await call({ action: 'set_status', client_id: 'c1', level: 'ad_group', object_id: '9002', status: 'ENABLED' })

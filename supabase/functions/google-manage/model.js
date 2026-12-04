@@ -221,16 +221,37 @@ async function apiVersion(token) {
 	}
 	return start;
 }
-function headersFor(token) {
+const reachedAs = /* @__PURE__ */ new Map();
+const REFUSED = /permission|refused|not found|USER_PERMISSION_DENIED|CUSTOMER_NOT_FOUND/i;
+function headersFor(token, login) {
 	const headers = {
 		Authorization: `Bearer ${token}`,
 		"Content-Type": "application/json"
 	};
-	const login = digits(Deno.env.get("GOOGLE_ADS_LOGIN_CUSTOMER_ID"));
 	if (login) headers["login-customer-id"] = login;
 	const dev = Deno.env.get("GOOGLE_ADS_DEVELOPER_TOKEN");
 	if (dev) headers["developer-token"] = dev;
 	return headers;
+}
+/**
+* Runs one request to an account the way that account is reached: as the
+* manager, or else as the account itself. A refusal for want of permission
+* means Google did nothing, so trying the other way cannot do a thing twice.
+*/
+async function reaching(customerId, run) {
+	const known = reachedAs.get(customerId);
+	if (known !== void 0) return run(known);
+	const manager = digits(Deno.env.get("GOOGLE_ADS_LOGIN_CUSTOMER_ID"));
+	try {
+		const out = await run(manager);
+		reachedAs.set(customerId, manager);
+		return out;
+	} catch (err) {
+		if (manager === customerId || !REFUSED.test(err instanceof Error ? err.message : String(err))) throw err;
+		const out = await run(customerId);
+		reachedAs.set(customerId, customerId);
+		return out;
+	}
 }
 /** What Google said was wrong, read out of its error body. */
 function failure(body, status) {
@@ -243,39 +264,43 @@ function failure(body, status) {
 }
 async function search(customerId, query, token) {
 	const version = await apiVersion(token);
-	const out = [];
-	let pageToken;
-	for (let page = 0; page < 20; page++) {
-		const res = await fetch(`https://googleads.googleapis.com/${version}/customers/${customerId}/googleAds:search`, {
-			method: "POST",
-			headers: headersFor(token),
-			body: JSON.stringify({
-				query,
-				...pageToken ? { pageToken } : {}
-			})
-		});
-		const body = await res.json().catch(() => null);
-		if (!res.ok) throw new Error(failure(body, res.status));
-		for (const r of body?.results || []) out.push(r);
-		pageToken = body?.nextPageToken;
-		if (!pageToken) break;
-	}
-	return out;
+	return reaching(customerId, async (login) => {
+		const out = [];
+		let pageToken;
+		for (let page = 0; page < 20; page++) {
+			const res = await fetch(`https://googleads.googleapis.com/${version}/customers/${customerId}/googleAds:search`, {
+				method: "POST",
+				headers: headersFor(token, login),
+				body: JSON.stringify({
+					query,
+					...pageToken ? { pageToken } : {}
+				})
+			});
+			const body = await res.json().catch(() => null);
+			if (!res.ok) throw new Error(failure(body, res.status));
+			for (const r of body?.results || []) out.push(r);
+			pageToken = body?.nextPageToken;
+			if (!pageToken) break;
+		}
+		return out;
+	});
 }
 /** One kind of change, made (or only checked) by Google. */
 async function mutate(customerId, service, operations, token, validateOnly) {
 	const version = await apiVersion(token);
-	const res = await fetch(`https://googleads.googleapis.com/${version}/customers/${customerId}/${service}:mutate`, {
-		method: "POST",
-		headers: headersFor(token),
-		body: JSON.stringify({
-			operations,
-			...validateOnly ? { validateOnly: true } : {}
-		})
+	return reaching(customerId, async (login) => {
+		const res = await fetch(`https://googleads.googleapis.com/${version}/customers/${customerId}/${service}:mutate`, {
+			method: "POST",
+			headers: headersFor(token, login),
+			body: JSON.stringify({
+				operations,
+				...validateOnly ? { validateOnly: true } : {}
+			})
+		});
+		const body = await res.json().catch(() => null);
+		if (!res.ok) throw new Error(failure(body, res.status));
+		return body;
 	});
-	const body = await res.json().catch(() => null);
-	if (!res.ok) throw new Error(failure(body, res.status));
-	return body;
 }
 const KINDS = {
 	SEARCH: "Search",
