@@ -312,6 +312,16 @@ same way (`npm run function-model -- <name>`, then `deploy.ts`); the build
 without the check, to go back to, is commit
 `44fa10394454642774d44e06e839d3ed6d82ce1c`.
 
+`weekly-report` and `team-digest` have it too. A schedule calls those, and
+the scheduled jobs used to send only the public key, so they now send a key
+of their own as well (`x-cron-key`, made at random and kept in the vault:
+`supabase/cron-key.sql`). Those two functions let that key in; the others
+do not look at it. `team-digest` still takes `form_submitted` from a
+client's own onboarding page, which it checks against that client's link.
+The builds without the check are in commit
+`d0d0e6db7d9f63ea6e53e39939e75422611d4c29` (`team-digest`'s is
+`function.js`, because that folder already keeps a `model.js` of its own).
+
 If somebody on the team sees that message while signed in: sign out and in
 again (a session that has gone stale), then look at the function's logs.
 

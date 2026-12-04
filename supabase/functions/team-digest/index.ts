@@ -55,6 +55,7 @@
 //                      run sweeps the last three days too
 //                      (supabase/drive-linked.sql stamps when).
 
+import { createCallerGuard } from '../_shared/callerGuard.js'
 import { createClient } from 'npm:@supabase/supabase-js@2'
 // model.js is the bundle in this folder (`npm run brief`), served here from
 // the public repo at a pinned commit through jsDelivr rather than uploaded
@@ -111,6 +112,12 @@ const QUIET_TO = 7
 
 type Body = { action?: string; force?: boolean; dry_run?: boolean; weekly?: boolean; weeks_back?: number; client_id?: string; channel?: string; token?: string; form?: string; task_id?: string; task_ids?: unknown; by?: string; ad_ids?: unknown }
 
+// Who may call this: the CRM itself, somebody on the team who is signed in,
+// or the brief and alerts jobs with the jobs' own key. Nobody else: a call
+// here posts to the team's channel and emails the team
+// (../_shared/callerGuard.js has the reasons).
+const callerCheck = createCallerGuard({ env: (name: string) => Deno.env.get(name) || '', cron: true })
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return json({}, 200)
   if (req.method !== 'POST') return json({ error: 'POST only' }, 405)
@@ -132,6 +139,14 @@ Deno.serve(async (req) => {
     // A cron ping with no body is a brief.
   }
   const action = body.action || 'brief'
+
+  // Who is calling, before anything is read, posted or sent. The one thing a
+  // stranger's browser may ask for is form_submitted, from a client's own
+  // onboarding page, which is checked against that client's link below.
+  if (action !== 'form_submitted') {
+    const caller = await callerCheck(req)
+    if (!caller.ok) return json({ error: caller.error, reason: caller.reason, ...(caller.auth_status ? { auth_status: caller.auth_status } : {}) }, caller.status)
+  }
 
   const slackUrl = async () => {
     const { data } = await supabase.rpc('slack_webhook')

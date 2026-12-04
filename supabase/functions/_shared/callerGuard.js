@@ -20,6 +20,13 @@
 //   profiles (the Team page). A made-up token, the public key, or an account
 //   somebody signed up for without being added to the team gets nothing.
 //
+//   A SCHEDULED JOB, where a function says a schedule calls it (cron: true).
+//   The jobs send a key of their own in x-cron-key, made at random and kept
+//   in the vault (supabase/cron-key.sql). Until then the jobs sent only the
+//   public key, so a function a schedule calls could not tell its own
+//   schedule from a stranger: the weekly report would email every client
+//   for anyone who asked.
+//
 // If the check itself cannot be made (auth is not answering), the call is
 // refused. A lock that opens when it breaks is not a lock.
 //
@@ -38,17 +45,39 @@ const SIGN_IN = 'Sign in to the CRM first. This can only be done by somebody on 
 
 /**
  * Makes the check. env(name) gives the secret or setting of that name, or
- * ''. The check takes the request and answers { ok: true, who } or
+ * ''. cron: true also lets in a scheduled job that sends the jobs' own key.
+ * The check takes the request and answers { ok: true, who } or
  * { ok: false, status, error, reason }.
  */
-export function createCallerGuard({ env, fetch: call = fetch }) {
+export function createCallerGuard({ env, fetch: call = fetch, cron = false }) {
+  // The jobs' key, kept for the life of this instance so the database is
+  // asked once and not on every run.
+  let jobsKey = ''
+  const readJobsKey = async (supabaseUrl, serviceKey) => {
+    const res = await call(`${supabaseUrl}/rest/v1/rpc/cron_key`, { method: 'POST', headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}`, 'Content-Type': 'application/json' }, body: '{}' })
+    if (!res.ok) throw new Error('the jobs key could not be read')
+    const key = await res.json().catch(() => '')
+    return typeof key === 'string' ? key : ''
+  }
+
   return async function callerCheck(req) {
     const supabaseUrl = env('SUPABASE_URL')
     const serviceKey = env('SUPABASE_SERVICE_ROLE_KEY')
     const bearer = String(req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '').trim()
-    if (!bearer) return { ok: false, status: 401, reason: 'no_key', error: SIGN_IN }
+    const given = cron ? String(req.headers.get('x-cron-key') || '').trim() : ''
+    if (!bearer && !given) return { ok: false, status: 401, reason: 'no_key', error: SIGN_IN }
     if (!supabaseUrl || !serviceKey) return { ok: false, status: 503, reason: 'not_set_up', error: 'This function cannot check who is calling, so it will not act. The project secrets are missing.' }
-    if (same(bearer, serviceKey)) return { ok: true, who: 'the CRM' }
+    if (bearer && same(bearer, serviceKey)) return { ok: true, who: 'the CRM' }
+
+    if (given) {
+      try {
+        if (!jobsKey || !same(given, jobsKey)) jobsKey = await readJobsKey(supabaseUrl, serviceKey)
+      } catch {
+        return { ok: false, status: 503, reason: 'check_failed', error: 'Could not check the scheduled job just now. It will run again.' }
+      }
+      if (jobsKey && same(given, jobsKey)) return { ok: true, who: 'a scheduled job' }
+      return { ok: false, status: 401, reason: 'wrong_job_key', error: SIGN_IN }
+    }
 
     try {
       // Whose session is this. The service key only gets the question to

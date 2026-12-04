@@ -34,6 +34,7 @@
 //   { resend: true }                 send again even if this week's was sent
 //   { action: "preview", client_id } the html, subject and text for one client
 
+import { createCallerGuard } from '../_shared/callerGuard.js'
 import {
   buildWeeklyModel,
   eligibility,
@@ -69,9 +70,18 @@ function json(body: unknown, status = 200) {
   })
 }
 
+// Who may call this: the CRM itself, somebody on the team who is signed in,
+// or the weekly job with the jobs' own key. Nobody else: a call here emails
+// clients (../_shared/callerGuard.js has the reasons).
+const callerCheck = createCallerGuard({ env: (name: string) => Deno.env.get(name) || '', cron: true })
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return json({}, 200)
   if (req.method !== 'POST') return json({ error: 'POST only' }, 405)
+
+  // Who is calling, before anything is read or sent.
+  const caller = await callerCheck(req)
+  if (!caller.ok) return json({ error: caller.error, reason: caller.reason, ...(caller.auth_status ? { auth_status: caller.auth_status } : {}) }, caller.status)
 
   const supabaseUrl = Deno.env.get('SUPABASE_URL')!
   const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!

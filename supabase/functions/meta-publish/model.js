@@ -8,15 +8,32 @@ const same = (a, b) => {
 const SIGN_IN = "Sign in to the CRM first. This can only be done by somebody on the team who is signed in.";
 /**
 * Makes the check. env(name) gives the secret or setting of that name, or
-* ''. The check takes the request and answers { ok: true, who } or
+* ''. cron: true also lets in a scheduled job that sends the jobs' own key.
+* The check takes the request and answers { ok: true, who } or
 * { ok: false, status, error, reason }.
 */
-function createCallerGuard({ env, fetch: call = fetch }) {
+function createCallerGuard({ env, fetch: call = fetch, cron = false }) {
+	let jobsKey = "";
+	const readJobsKey = async (supabaseUrl, serviceKey) => {
+		const res = await call(`${supabaseUrl}/rest/v1/rpc/cron_key`, {
+			method: "POST",
+			headers: {
+				apikey: serviceKey,
+				Authorization: `Bearer ${serviceKey}`,
+				"Content-Type": "application/json"
+			},
+			body: "{}"
+		});
+		if (!res.ok) throw new Error("the jobs key could not be read");
+		const key = await res.json().catch(() => "");
+		return typeof key === "string" ? key : "";
+	};
 	return async function callerCheck(req) {
 		const supabaseUrl = env("SUPABASE_URL");
 		const serviceKey = env("SUPABASE_SERVICE_ROLE_KEY");
 		const bearer = String(req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "").trim();
-		if (!bearer) return {
+		const given = cron ? String(req.headers.get("x-cron-key") || "").trim() : "";
+		if (!bearer && !given) return {
 			ok: false,
 			status: 401,
 			reason: "no_key",
@@ -28,10 +45,32 @@ function createCallerGuard({ env, fetch: call = fetch }) {
 			reason: "not_set_up",
 			error: "This function cannot check who is calling, so it will not act. The project secrets are missing."
 		};
-		if (same(bearer, serviceKey)) return {
+		if (bearer && same(bearer, serviceKey)) return {
 			ok: true,
 			who: "the CRM"
 		};
+		if (given) {
+			try {
+				if (!jobsKey || !same(given, jobsKey)) jobsKey = await readJobsKey(supabaseUrl, serviceKey);
+			} catch {
+				return {
+					ok: false,
+					status: 503,
+					reason: "check_failed",
+					error: "Could not check the scheduled job just now. It will run again."
+				};
+			}
+			if (jobsKey && same(given, jobsKey)) return {
+				ok: true,
+				who: "a scheduled job"
+			};
+			return {
+				ok: false,
+				status: 401,
+				reason: "wrong_job_key",
+				error: SIGN_IN
+			};
+		}
 		try {
 			const res = await call(`${supabaseUrl}/auth/v1/user`, { headers: {
 				apikey: serviceKey,

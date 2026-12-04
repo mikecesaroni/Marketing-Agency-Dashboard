@@ -14,7 +14,7 @@
 // ELSE, AND THE CHECK COMES BEFORE ANYTHING IS READ OR DONE.
 import { readFileSync } from 'node:fs'
 import { register } from 'node:module'
-import { buildFunction } from './build-function-model.mjs'
+import { buildFunction, builtName } from './build-function-model.mjs'
 import { createCallerGuard } from '../supabase/functions/_shared/callerGuard.js'
 
 let failures = 0
@@ -34,7 +34,12 @@ const MEMBER = 'a-team-members-session'
 const OUTSIDER = 'a-signed-up-strangers-session'
 const MEMBER_ID = '11111111-2222-4333-8444-555555555555'
 const OUTSIDER_ID = '99999999-2222-4333-8444-555555555555'
+const JOBS_KEY = 'the-scheduled-jobs-own-key-0123456789abcdef'
 const env = (name) => ({ SUPABASE_URL: URL_, SUPABASE_SERVICE_ROLE_KEY: SERVICE, META_ACCESS_TOKEN: 'meta-token' })[name] || ''
+// What the lock says when it refuses. A function's own answer may carry a
+// "reason" of its own, so being refused by the lock means one of these.
+const LOCK_SAYS = new Set(['no_key', 'not_a_session', 'not_on_the_team', 'wrong_job_key', 'check_failed', 'not_set_up'])
+const refused = (body) => LOCK_SAYS.has(body?.reason)
 const answer = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
 
 // Supabase's auth and tables, and Meta, stood in for. What was asked is kept.
@@ -53,13 +58,14 @@ function world({ authDown = false, throws = false } = {}) {
       return answer({ code: 403, error_code: 'bad_jwt', msg: 'invalid claim: missing sub claim' }, 403)
     }
     if (u.startsWith(`${URL_}/rest/v1/profiles`)) return answer(u.includes(MEMBER_ID) ? [{ user_id: MEMBER_ID }] : [])
+    if (u.startsWith(`${URL_}/rest/v1/rpc/cron_key`)) return headers.Authorization === `Bearer ${SERVICE}` ? answer(JOBS_KEY) : answer({ message: 'permission denied' }, 401)
     if (u.startsWith(`${URL_}/rest/v1/clients`)) return answer([{ id: 'c1', name: 'Northside Heating & Air', meta_ad_account_id: '123456', meta_page_id: '1', meta_pixel_id: null }])
     if (u.startsWith('https://graph.facebook.com/')) return answer({ data: [] })
     return answer({}, 404)
   }
   return { fetch, calls }
 }
-const ask = (key, body = { action: 'overview', client_id: 'c1' }, method = 'POST') => new Request('https://x.supabase.co/functions/v1/fn', { method, headers: key ? { authorization: `Bearer ${key}`, 'content-type': 'application/json' } : { 'content-type': 'application/json' }, ...(method === 'POST' ? { body: JSON.stringify(body) } : {}) })
+const ask = (key, body = { action: 'overview', client_id: 'c1' }, method = 'POST', extra = {}) => new Request('https://x.supabase.co/functions/v1/fn', { method, headers: { ...(key ? { authorization: `Bearer ${key}` } : {}), 'content-type': 'application/json', ...extra }, ...(method === 'POST' ? { body: JSON.stringify(body) } : {}) })
 
 // ------------------------------------------------------------- the check
 {
@@ -85,8 +91,21 @@ const ask = (key, body = { action: 'overview', client_id: 'c1' }, method = 'POST
   const dead = await createCallerGuard({ env, fetch: world({ throws: true }).fetch })(ask(MEMBER))
   const unset = await createCallerGuard({ env: () => '', fetch: world().fetch })(ask(MEMBER))
   check('IT FAILS SHUT: when the check cannot be made, the call is refused, and said to be worth trying again', [[down.ok, down.status, down.reason], [dead.ok, dead.status, dead.reason], [unset.ok, unset.status, unset.reason], down.error], [[false, 503, 'check_failed'], [false, 503, 'check_failed'], [false, 503, 'not_set_up'], 'Could not check who is signed in just now. Try again in a moment.'])
+  // A scheduled job sends the public key, as it always did, and the jobs' own key beside it.
+  const job = (key) => ask(PUBLIC, {}, 'POST', key ? { 'x-cron-key': key } : {})
+  const c1 = world()
+  const forJobs = createCallerGuard({ env, fetch: c1.fetch, cron: true })
+  check('A SCHEDULED JOB, with the jobs\' own key, is let in where a function says a schedule calls it', [await forJobs(job(JOBS_KEY)), c1.calls.map((c) => [c.url, c.apikey === SERVICE])], [{ ok: true, who: 'a scheduled job' }, [[`${URL_}/rest/v1/rpc/cron_key`, true]]])
+  await forJobs(job(JOBS_KEY))
+  check('the database is asked for the key once, not on every run', c1.calls.length, 1)
+  check('a wrong key, or the public key alone as the jobs used to send, is refused there too', [(await forJobs(job('not-the-key'))).reason, (await forJobs(job(''))).reason, (await forJobs(ask('', {}, 'POST', { 'x-cron-key': 'not-the-key' }))).reason], ['wrong_job_key', 'not_a_session', 'wrong_job_key'])
+  const c2 = world()
+  const notForJobs = await createCallerGuard({ env, fetch: c2.fetch })(job(JOBS_KEY))
+  check('and it opens nothing on a function no schedule calls: the key is not even looked up', [notForJobs.ok, notForJobs.reason, c2.calls.some((c) => c.url.includes('cron_key'))], [false, 'not_a_session', false])
+  const noDb = await createCallerGuard({ env, fetch: world({ throws: true }).fetch, cron: true })(job(JOBS_KEY))
+  check('if the key cannot be read, the job is refused this time and runs again', [noDb.ok, noDb.status, noDb.reason], [false, 503, 'check_failed'])
   const src = code(read('supabase/functions/_shared/callerGuard.js'))
-  check('the public key is never a way in, and nothing about the caller is kept or written', [/ANON|anon/.test(src), /\.(insert|update|upsert|delete)\(|method: 'POST'/.test(src)], [false, false])
+  check('the public key is never a way in, and nothing about the caller is kept or written', [/ANON|anon/.test(src), /\.(insert|update|upsert|delete)\(/.test(src), [...src.matchAll(/method: 'POST'/g)].length], [false, false, 1])
 }
 
 // ------------------------------------- the two functions, as they are deployed
@@ -149,15 +168,21 @@ for (const f of FUNCTIONS) {
 //
 // A function may import an npm package (the chat imports Anthropic's). Node
 // cannot fetch `npm:` addresses, so they are stood in for: nothing here gets
-// as far as using one.
+// as far as using one. And a build that loads another file of this repo
+// from its pinned commit (team-digest's brief logic) gets this checkout's
+// copy of that file.
+const REPO = new URL('../', import.meta.url).href
 register(`data:text/javascript,${encodeURIComponent(`
+  const PINNED = /^https:\\/\\/cdn\\.jsdelivr\\.net\\/gh\\/mikecesaroni\\/Marketing-Agency-Dashboard@[0-9a-f]{40}\\/(.+)$/
   export async function resolve(specifier, context, next) {
+    const pinned = specifier.match(PINNED)
+    if (pinned) return { url: ${JSON.stringify('REPO_HERE')} + pinned[1], shortCircuit: true }
     return specifier.startsWith('npm:') ? { url: 'npmstub:' + specifier, shortCircuit: true } : next(specifier, context)
   }
   export async function load(url, context, next) {
     return url.startsWith('npmstub:') ? { format: 'module', shortCircuit: true, source: 'export default class Stub {}; export const createClient = () => ({}); export const z = {}; export const zodOutputFormat = () => ({})' } : next(url, context)
   }
-`)}`)
+`).replace(encodeURIComponent('REPO_HERE'), encodeURIComponent(REPO))}`)
 const ALSO_LOCKED = [
   { name: 'client-chat', body: { client_id: 'c1', message: 'pause every ad' }, harm: 'Claude is never asked, so no tool can change an ad account' },
   { name: 'meta-access-check', body: {}, harm: 'the list of every client is not given' },
@@ -182,27 +207,74 @@ for (const f of ALSO_LOCKED) {
   check(`${f.name}: NOBODY ELSE GETS IN. No key, the public key and a stranger's login are refused, and ${f.harm}`, [[none.status, none.body.reason, none.went], [pub.status, pub.body.reason, pub.went], [stranger.status, stranger.body.reason, stranger.went], none.cors], [[401, 'no_key', 0], [401, 'not_a_session', 0], [403, 'not_on_the_team', 0], '*'])
   const crm = await call(SERVICE)
   const person = await call(MEMBER)
-  check(`${f.name}: the CRM's own key and a signed-in team member are let through to the function`, [Boolean(crm.body?.reason), Boolean(person.body?.reason), crm.went > 0 || crm.status === 500, person.went > 0 || person.status === 500], [false, false, true, true])
+  check(`${f.name}: the CRM's own key and a signed-in team member are let through to the function`, [refused(crm.body), refused(person.body), crm.went > 0 || crm.status === 500, person.went > 0 || person.status === 500], [false, false, true, true])
   check(`${f.name}: the browser's own preflight is still answered`, (await call('', 'OPTIONS')).status, 200)
+}
+
+// ------------------------------------------- the two a schedule also calls
+// weekly-report emailed every client for anyone who asked (and again with
+// resend), and gave out each client's private dashboard link. team-digest
+// posted to the team's channel and emailed the team for anyone. A schedule
+// calls both, so they let in the jobs' own key as well.
+const ON_A_SCHEDULE = [
+  { name: 'weekly-report', body: { action: 'preview', client_id: 'c1' }, cronBody: {}, harm: 'no client is read or emailed' },
+  { name: 'team-digest', body: { action: 'status' }, cronBody: { action: 'alerts' }, harm: 'nothing is posted or sent' },
+]
+for (const f of ON_A_SCHEDULE) {
+  await import(`../supabase/functions/${f.name}/${builtName(f.name)}`)
+  const handler = served.at(-1)
+  const call = async (key, body = f.body, extra = {}) => {
+    reached.calls = []
+    const res = await handler(ask(key, body, 'POST', extra))
+    const went = reached.calls.filter((c) => !c.url.startsWith(`${URL_}/auth/v1/user`) && !c.url.startsWith(`${URL_}/rest/v1/profiles`) && !c.url.includes('/rpc/cron_key')).length
+    return { status: res.status, body: await res.json().catch(() => null), went }
+  }
+  const none = await call('')
+  const pub = await call(PUBLIC)
+  const bare = await call(PUBLIC, f.cronBody)
+  const wrong = await call(PUBLIC, f.cronBody, { 'x-cron-key': 'a-guess' })
+  check(`${f.name}: NOBODY ELSE GETS IN. No key, the public key, the bare call a job used to make and a guessed job key are refused, and ${f.harm}`, [[none.status, none.body.reason, none.went], [pub.status, pub.body.reason, pub.went], [bare.status, bare.body.reason, bare.went], [wrong.status, wrong.body.reason, wrong.went]], [[401, 'no_key', 0], [401, 'not_a_session', 0], [401, 'not_a_session', 0], [401, 'wrong_job_key', 0]])
+  const job = await call(PUBLIC, f.body, { 'x-cron-key': JOBS_KEY })
+  const crm = await call(SERVICE)
+  const person = await call(MEMBER)
+  check(`${f.name}: THE SCHEDULE, THE CRM AND THE TEAM STILL WORK: the jobs' key, the service key and a signed-in team member get through`, [refused(job.body), refused(crm.body), refused(person.body), job.went > 0 || job.status === 500], [false, false, false, true])
+}
+{
+  // The one thing a stranger's browser may ask team-digest for: a client's
+  // own onboarding page saying their form is in. It is checked against that
+  // client's link by the function itself, not by this lock.
+  reached.calls = []
+  const res = await served.at(-1)(ask(PUBLIC, { action: 'form_submitted', token: 'not-a-real-link' }))
+  const body = await res.json().catch(() => null)
+  check('team-digest: a client\'s own onboarding page can still say its form is in, with only the public key', [refused(body), res.status !== 401], [false, true])
 }
 globalThis.fetch = realFetch
 
 // ------------------------------------------------------------ the source
-const ALL = [['meta-publish', 'publish-model'], ['meta-manage', 'manage-model'], ['meta-funnel', 'funnel-model'], ...ALSO_LOCKED.map((f) => [f.name, 'function-model'])]
+const ALL = [['meta-publish', 'publish-model'], ['meta-manage', 'manage-model'], ['meta-funnel', 'funnel-model'], ...[...ALSO_LOCKED, ...ON_A_SCHEDULE].map((f) => [f.name, 'function-model'])]
 for (const [fn, script] of ALL) {
   const src = read(`supabase/functions/${fn}/index.ts`)
   const c = code(src)
   const at = (needle) => c.indexOf(needle)
   const guard = at('const caller = await callerCheck(req)')
   // The first thing the function does with the request, or with a secret.
-  const firsts = ['await req.json()', "get('META_ACCESS_TOKEN')", "env('META_ACCESS_TOKEN')", "get('ANTHROPIC_API_KEY')", "get('SUPABASE_SERVICE_ROLE_KEY')", "env('SUPABASE_SERVICE_ROLE_KEY')"].map(at).filter((n) => n > at("if (req.method === 'OPTIONS') return json({}, 200)"))
+  // team-digest has to read which action is asked for first (one of them is a
+  // client's own page), so there the check comes before anything is done with it.
+  const firsts = (fn === 'team-digest' ? ['await slackUrl()', "if (action === 'status')", "supabase.from("] : ['await req.json()', "get('META_ACCESS_TOKEN')", "env('META_ACCESS_TOKEN')", "get('ANTHROPIC_API_KEY')", "get('SUPABASE_SERVICE_ROLE_KEY')", "env('SUPABASE_SERVICE_ROLE_KEY')"]).map((needle) => c.indexOf(needle, at("if (req.method === 'OPTIONS') return json({}, 200)"))).filter((n) => n > 0)
   check(`${fn}: the check is the first thing done, before a secret, the body or any action is read`, [guard > at("if (req.method === 'OPTIONS') return json({}, 200)"), firsts.length > 0 && firsts.every((n) => guard < n), at('if (!caller.ok) return json(') > guard, src.includes("import { createCallerGuard } from '../_shared/callerGuard.js'")], [true, true, true, true])
-  const built = read(`supabase/functions/${fn}/model.js`)
-  check(`${fn}: model.js is the build of the source as it stands (npm run ${script}), and imports nothing from this repo`, [(await buildFunction(fn)) === built, /from ["']\.{1,2}\//.test(built)], [true, false])
+  const built = read(`supabase/functions/${fn}/${builtName(fn)}`)
+  check(`${fn}: ${builtName(fn)} is the build of the source as it stands (npm run ${script}), and imports nothing by a path in this repo`, [(await buildFunction(fn)) === built, /from ["']\.{1,2}\//.test(built)], [true, false])
   const deploy = read(`supabase/functions/${fn}/deploy.ts`)
-  check(`${fn}: what is deployed is only that build, from one pinned commit of this repo`, [new RegExp(`^import 'https://cdn\\.jsdelivr\\.net/gh/mikecesaroni/Marketing-Agency-Dashboard@[0-9a-f]{40}/supabase/functions/${fn}/model\\.js'$`, 'm').test(deploy), code(deploy).trim().split('\n').filter(Boolean).length], [true, 1])
+  check(`${fn}: what is deployed is only that build, from one pinned commit of this repo`, [new RegExp(`^import 'https://cdn\\.jsdelivr\\.net/gh/mikecesaroni/Marketing-Agency-Dashboard@[0-9a-f]{40}/supabase/functions/${fn}/${builtName(fn).replace('.', '\\.')}'$`, 'm').test(deploy), code(deploy).trim().split('\n').filter(Boolean).length], [true, 1])
 }
 check('the three first builds are still what their own npm scripts make', (await Promise.all(['publish-model', 'manage-model', 'funnel-model'].map(async (name) => JSON.parse(read('package.json')).scripts[name].includes('-f esm -p neutral')))).every(Boolean), true)
+
+{
+  const sql = read('supabase/cron-key.sql')
+  const c = sql.replace(/^\s*--.*$/gm, '')
+  check('THE JOBS\' KEY is made at random, kept in the vault, and only the service role (and the jobs) can read it', [/vault\.create_secret\(encode\(extensions\.gen_random_bytes\(32\), 'hex'\), 'cron_key'/.test(c), /revoke all on function public\.cron_key\(\) from public, anon, authenticated/.test(c), /grant execute on function public\.cron_key\(\) to service_role/.test(c), /to (anon|authenticated)/.test(c)], [true, true, true, false])
+  check('it is read from the vault each time a job runs, never written into the job, and a job is only changed once', [c.includes("jsonb_build_object(''x-cron-key'', public.cron_key())"), c.includes("command not like '%x-cron-key%'"), /\bdrop\b/i.test(sql)], [true, true, false])
+}
 
 console.log(failures === 0 ? '\nAll ad function lock checks pass' : `\n${failures} FAILED`)
 process.exit(failures === 0 ? 0 : 1)
