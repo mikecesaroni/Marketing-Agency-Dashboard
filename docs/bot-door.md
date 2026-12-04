@@ -175,6 +175,7 @@ and a JSON body.
 | `act` with `client_id`, `changes` | **Hands on only.** Up to 10 changes: `do` (`pause`, `turn_on`, `set_budget`), `level`, `id`, `daily_budget`, `why`. |
 | `google_account` with `client_id` | Their Google Ads campaigns as they stand, read off Google at that moment: on or paused, daily budget, ad groups. |
 | `google_act` with `client_id`, `changes` | **Only a key ticked for Google Ads.** Up to 20 changes: `do` (`pause`, `turn_on`, `set_budget`, `add_negative`), `level`, `id`, `daily_budget`, `keyword`, `why`. `dry_run: true` has Google check them and change nothing. |
+| `trial_adset` with `client_id`, `adset_id`, `ad_ids`, `daily_budget` | **Only a key ticked for trial ad sets.** Starts one ad set: a copy of `adset_id` in its own campaign, holding copies of up to 6 ads from that campaign, at `daily_budget` dollars a day. Made paused; `turn_on: true` switches it on. `dry_run: true` has the CRM check it and makes nothing. |
 | `publish` with `client_id`, `adset_id`, `ads` | **Hands on only.** Publishes up to 4 waiting creatives into an ad set that exists. `turn_on: true` switches them on; `dry_run: true` has Meta check it and saves nothing. |
 
 Anything else is refused. So is a call with no key, a wrong key or a key
@@ -244,6 +245,36 @@ Google Ads:
 The changes a day are one count, Meta and Google together. Each is written
 to `bot_actions` marked `google`, and the Team page puts it back through
 `google-manage` (a block is taken off again).
+
+**Start trial ad sets on Meta** (`trial_adset`). "Duplicating an existing
+ad set (same audience, form and placements) with a new daily budget, and
+choosing which existing ads go in it. We'd use this for trial ad sets when
+one ad hogs the budget." This is the only way a Bot starts an ad set, and
+it is a copy:
+
+- Meta copies an ad set the client already runs, inside the campaign it is
+  in, so the audience, the placements, what it optimises for and the form's
+  Page are the source's. There is no field for a Bot to write any of them,
+  and no way to make a campaign or an audience.
+- The ads that go in are copies of ads the client already has in that
+  campaign, by the creative they already carry. Six at most.
+- **The budget is small**: never over the key's limit for a new ad set
+  (usual: $30 a day), nor over its ceiling for any budget. Where the
+  campaign holds the budget the copy gets a daily cap out of it instead,
+  so it adds no spend at all.
+- **So many a week for one client** (usual: 2), counted over seven days
+  across every Bot. One a person switched off again still counts.
+- It counts as one of the key's changes for the day.
+- It is made paused, with its ads on inside it, and switched on only when
+  the Bot asks (`turn_on`, or `act` on the ad set later). The copy is
+  paused until its budget is set and an ad is in it, so a step failing
+  halfway leaves a paused ad set, which the answer names.
+- It is written to `bot_actions` as `new_adset` with what it was copied
+  from. On the Team page, one that is on has **Pause this ad set**.
+  Nothing is ever deleted: Meta keeps the paused copy.
+
+`meta-manage`'s `duplicate_adset` makes it
+(`scripts/check-meta-adset-copy.mjs`).
 
 To take it back: **Back to proposing only** on the key, or **Shut** it.
 

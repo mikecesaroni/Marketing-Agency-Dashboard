@@ -411,7 +411,7 @@ export default function BotsPanel({ by = '' }) {
                           <label className="mt-2 flex items-start gap-2 text-xs text-slate-700">
                             <input type="checkbox" checked={Boolean(hands.adsets)} onChange={(e) => setHands({ ...hands, adsets: e.target.checked })} className="mt-0.5" data-bot-power-adsets />
                             <span>
-                              <span className="font-medium">Start trial ad sets on Meta.</span> A copy of an ad set the client already runs (same audience, form and placements), with some of its ads in it. No new campaign and no new audience.
+                              <span className="font-medium">Start trial ad sets on Meta.</span> A copy of an ad set the client already runs (same audience, form and placements), paused, with copies of ads from that campaign in it. No new campaign and no new audience.
                             </span>
                           </label>
                           <div className="mt-2 grid gap-2 sm:grid-cols-3">

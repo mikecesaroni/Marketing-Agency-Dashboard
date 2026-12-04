@@ -164,6 +164,7 @@ const EDITABLE = {
 	ad: /* @__PURE__ */ new Set(["status", "name"])
 };
 const STATUSES = /* @__PURE__ */ new Set(["ACTIVE", "PAUSED"]);
+const MAX_COPY_ADS = 6;
 const WC_PREFIX = "WC_";
 function wcName(name) {
 	const clean = String(name ?? "").trim();
@@ -599,6 +600,116 @@ Deno.serve(async (req) => {
 				name,
 				from_ad_id: adId,
 				status
+			});
+		}
+		if (action === "duplicate_adset") {
+			const adsetId = String(body.adset_id || "").trim();
+			const adIds = [...new Set((Array.isArray(body.ad_ids) ? body.ad_ids : []).map((x) => String(x ?? "").trim()).filter(Boolean))];
+			if (!adsetId) return json({ error: "adset_id is required: the ad set to copy." }, 400);
+			if (!adIds.length) return json({ error: "ad_ids is required: the ads to put in the new ad set." }, 400);
+			if (adIds.length > MAX_COPY_ADS) return json({ error: `A new ad set can start with ${MAX_COPY_ADS} ads at most.` }, 400);
+			const budget = budgetCents(body.daily_budget_cents, "daily_budget_cents");
+			const status = String(body.status || "PAUSED").toUpperCase();
+			if (!STATUSES.has(status)) return json({ error: "status must be ACTIVE or PAUSED." }, 400);
+			const source = await graphGet(encodeURIComponent(adsetId), { fields: "id,name,account_id,campaign_id,daily_budget,lifetime_budget,destination_type,campaign{id,name,daily_budget,lifetime_budget}" }, token);
+			if (actId(String(source?.account_id || "")) !== account) return json({ error: `That ad set does not belong to ${client.name}'s ad account.` }, 400);
+			if (Number(source?.lifetime_budget) > 0 || Number(source?.campaign?.lifetime_budget) > 0) return json({ error: "That ad set runs on a lifetime budget. A copy with a daily budget cannot be made from it here." }, 400);
+			const campaignHoldsBudget = Number(source?.campaign?.daily_budget) > 0;
+			if (!campaignHoldsBudget && !(Number(source?.daily_budget) > 0)) return json({ error: "That ad set has no daily budget, and neither has its campaign, so there is nothing to model the copy on." }, 400);
+			const found = await Promise.all(adIds.map((id) => graphGet(encodeURIComponent(id), { fields: "id,name,account_id,adset_id,creative{id},adset{id,destination_type}" }, token)));
+			for (const ad of found) {
+				if (actId(String(ad?.account_id || "")) !== account) return json({ error: `The ad ${ad?.id || ""} does not belong to ${client.name}'s ad account.` }, 400);
+				if (!ad?.creative?.id) return json({ error: `Could not read the creative on the ad "${ad?.name || ad?.id}".` }, 502);
+				if (String(ad?.adset_id) !== adsetId && String(ad?.adset?.destination_type || "") !== String(source?.destination_type || "")) return json({ error: `The ad "${ad?.name || ad?.id}" sends people somewhere else than this ad set does (a form against a website), so it cannot go in a copy of it.` }, 400);
+			}
+			const name = wcName(String(body.name || `${source.name} - Trial`)).slice(0, 200);
+			const plan = {
+				from_adset_id: adsetId,
+				from_adset_name: String(source.name || ""),
+				campaign_id: String(source.campaign_id || ""),
+				campaign_name: String(source?.campaign?.name || ""),
+				name,
+				budget_on: campaignHoldsBudget ? "campaign" : "adset",
+				daily_budget_cents: budget,
+				ads: found.map((ad) => ({
+					from_ad_id: String(ad.id),
+					name: wcName(String(ad.name || ""))
+				}))
+			};
+			if (body.validate_only === true) return json({
+				ok: true,
+				validate_only: true,
+				...plan,
+				status
+			});
+			const copy = await graphPost(`${encodeURIComponent(adsetId)}/copies`, {
+				deep_copy: false,
+				status_option: "PAUSED",
+				rename_options: { rename_strategy: "NO_RENAME" }
+			}, token, "copy ad set");
+			const newId = String(copy?.copied_adset_id || "");
+			if (!newId) return json({ error: "Meta copied the ad set but did not say which one it made." }, 502);
+			const leftBehind = {
+				adset_id: newId,
+				status: "PAUSED"
+			};
+			try {
+				await graphPost(encodeURIComponent(newId), {
+					name,
+					...campaignHoldsBudget ? { daily_spend_cap: budget } : { daily_budget: budget }
+				}, token, "set the new ad set’s budget");
+			} catch (err) {
+				return json({
+					error: `${err instanceof Error ? err.message : String(err)}. A paused copy was left in the account without its budget set.`,
+					left_behind: leftBehind,
+					...err instanceof GraphError ? { detail: err.detail } : {}
+				}, 502);
+			}
+			const ads = [];
+			const failedAds = [];
+			for (const ad of found) {
+				const adName = wcName(String(ad.name || ""));
+				try {
+					const made = await graphPost(`${account}/ads`, {
+						name: adName,
+						adset_id: newId,
+						creative: { creative_id: ad.creative.id },
+						status: "ACTIVE"
+					}, token, "copy ad");
+					ads.push({
+						ad_id: String(made.id),
+						from_ad_id: String(ad.id),
+						name: adName
+					});
+				} catch (err) {
+					failedAds.push({
+						from_ad_id: String(ad.id),
+						name: adName,
+						error: err instanceof Error ? err.message : String(err)
+					});
+				}
+			}
+			if (!ads.length) return json({
+				error: `The ad set was copied but none of the ads would go in it: ${failedAds[0]?.error || "no reason given"}. A paused, empty copy was left in the account.`,
+				left_behind: leftBehind,
+				failed_ads: failedAds
+			}, 502);
+			let finalStatus = "PAUSED";
+			let turnOnError = "";
+			if (status === "ACTIVE") try {
+				await graphPost(encodeURIComponent(newId), { status: "ACTIVE" }, token, "turn on the new ad set");
+				finalStatus = "ACTIVE";
+			} catch (err) {
+				turnOnError = err instanceof Error ? err.message : String(err);
+			}
+			return json({
+				ok: true,
+				adset_id: newId,
+				...plan,
+				ads,
+				failed_ads: failedAds,
+				status: finalStatus,
+				...turnOnError ? { turn_on_error: turnOnError } : {}
 			});
 		}
 		return json({ error: `Unknown action "${action}".` }, 400);

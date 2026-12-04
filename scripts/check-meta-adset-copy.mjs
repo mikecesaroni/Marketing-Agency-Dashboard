@@ -1,0 +1,126 @@
+// Self-check for meta-manage's duplicate_adset: the copy of an ad set a Bot
+// starts a trial with.
+// Run: node scripts/check-meta-adset-copy.mjs
+//
+// 2026-12-04: "duplicating an existing ad set (same audience, form and
+// placements) with a new daily budget, and choosing which existing ads go in
+// it ... and still no brand-new campaigns or audiences."
+//
+// What runs is model.js, so that is what is called here: the real function,
+// with Meta and Supabase stood in for. What it sends Meta is kept, in order.
+import { readFileSync } from 'node:fs'
+
+let failures = 0
+const check = (name, got, want) => {
+  const ok = JSON.stringify(got) === JSON.stringify(want)
+  if (!ok) failures += 1
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}`)
+  if (!ok) console.log(`        want ${JSON.stringify(want)}\n        got  ${JSON.stringify(got)}`)
+}
+const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
+
+const URL_ = 'https://x.supabase.co'
+const SERVICE = 'service-key-0123456789abcdef'
+const env = { SUPABASE_URL: URL_, SUPABASE_SERVICE_ROLE_KEY: SERVICE, META_ACCESS_TOKEN: 'meta-token' }
+const answer = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
+
+// The client's account is 111. 999 is somebody else's.
+const THINGS = {
+  s1: { id: 's1', name: 'Homeowners', account_id: '111', campaign_id: 'c0', daily_budget: '5000', destination_type: 'ON_AD', campaign: { id: 'c0', name: 'WC_Leads' } },
+  s2: { id: 's2', name: 'In the campaign budget', account_id: '111', campaign_id: 'c1', destination_type: 'ON_AD', campaign: { id: 'c1', name: 'WC_CBO', daily_budget: '9000' } },
+  s3: { id: 's3', name: 'Runs to a date', account_id: '111', campaign_id: 'c0', lifetime_budget: '90000', destination_type: 'ON_AD', campaign: { id: 'c0', name: 'WC_Leads' } },
+  s9: { id: 's9', name: 'Somebody else’s', account_id: '999', campaign_id: 'c9', daily_budget: '5000', destination_type: 'ON_AD', campaign: { id: 'c9', name: 'Theirs' } },
+  a1: { id: 'a1', name: 'WC_Video | hog', account_id: '111', adset_id: 's1', creative: { id: 'cr1' }, adset: { id: 's1', destination_type: 'ON_AD' } },
+  a2: { id: 'a2', name: 'Static | starved', account_id: '111', adset_id: 's1', creative: { id: 'cr2' }, adset: { id: 's1', destination_type: 'ON_AD' } },
+  a3: { id: 'a3', name: 'WC_From the other ad set', account_id: '111', adset_id: 's4', creative: { id: 'cr3' }, adset: { id: 's4', destination_type: 'ON_AD' } },
+  a4: { id: 'a4', name: 'WC_Goes to the website', account_id: '111', adset_id: 's5', creative: { id: 'cr4' }, adset: { id: 's5', destination_type: 'WEBSITE' } },
+  a9: { id: 'a9', name: 'Somebody else’s ad', account_id: '999', adset_id: 's9', creative: { id: 'cr9' }, adset: { id: 's9', destination_type: 'ON_AD' } },
+}
+
+const sent = []
+let refuse = new Set()
+let handler
+globalThis.Deno = { env: { get: (name) => env[name] }, serve: (h) => (handler = h) }
+globalThis.fetch = async (url, init = {}) => {
+  const u = new URL(String(url))
+  if (u.origin === URL_ && u.pathname.startsWith('/rest/v1/clients')) return answer([{ id: 'c1', name: 'Northside Heating & Air', meta_ad_account_id: '111', meta_page_id: 'p1', meta_pixel_id: null }])
+  if (u.origin !== 'https://graph.facebook.com') return answer({}, 404)
+  const path = u.pathname.replace(/^\/v[0-9.]+\//, '')
+  if ((init.method || 'GET') === 'GET') {
+    sent.push({ get: path, fields: u.searchParams.get('fields') })
+    return THINGS[path] ? answer(THINGS[path]) : answer({ error: { message: 'Unsupported get request.', code: 100 } }, 400)
+  }
+  const form = Object.fromEntries(new URLSearchParams(String(init.body)))
+  const token = form.access_token
+  delete form.access_token
+  sent.push({ post: path, form, token })
+  const key = path.endsWith('/copies') ? 'copy' : path === 'act_111/ads' ? `ad:${JSON.parse(form.creative).creative_id}` : form.status && Object.keys(form).length === 1 ? 'turn_on' : 'budget'
+  if (refuse.has(key)) return answer({ error: { message: `Meta refused (${key})`, code: 100 } }, 400)
+  if (key === 'copy') return answer({ copied_adset_id: 'new1', ad_object_ids: [] })
+  if (key.startsWith('ad:')) return answer({ id: `new-${key.slice(3)}` })
+  return answer({ success: true })
+}
+await import('../supabase/functions/meta-manage/model.js')
+const call = async (body, { key = SERVICE, no = [] } = {}) => {
+  sent.length = 0
+  refuse = new Set(no)
+  const res = await handler(new Request(`${URL_}/functions/v1/meta-manage`, { method: 'POST', headers: { ...(key ? { authorization: `Bearer ${key}` } : {}), 'content-type': 'application/json' }, body: JSON.stringify({ action: 'duplicate_adset', client_id: 'c1', ...body }) }))
+  return { status: res.status, body: await res.json().catch(() => null), posts: sent.filter((s) => s.post).map((s) => ({ ...s })), gets: sent.filter((s) => s.get).map((s) => s.get) }
+}
+const want = { adset_id: 's1', ad_ids: ['a2', 'a3'], daily_budget_cents: 2500 }
+
+{
+  const none = await call(want, { key: '' })
+  check('NOBODY BUT THE CRM OR THE TEAM: with no key it says nothing and Meta is never asked', [none.status, none.body.reason, none.gets.length + none.posts.length], [401, 'no_key', 0])
+}
+{
+  const r = await call(want)
+  check('A COPY, MADE BY META ITSELF, PAUSED: then its name and budget, then the chosen ads by the creative they already have', [r.status, r.posts.map((p) => [p.post, p.form])], [200, [
+    ['s1/copies', { deep_copy: 'false', status_option: 'PAUSED', rename_options: '{"rename_strategy":"NO_RENAME"}' }],
+    ['new1', { name: 'WC_Homeowners - Trial', daily_budget: '2500' }],
+    ['act_111/ads', { name: 'WC_Static | starved', adset_id: 'new1', creative: '{"creative_id":"cr2"}', status: 'ACTIVE' }],
+    ['act_111/ads', { name: 'WC_From the other ad set', adset_id: 'new1', creative: '{"creative_id":"cr3"}', status: 'ACTIVE' }],
+  ]])
+  check('it answers with what it made, and the ad set is left paused unless asked', [r.body.ok, r.body.adset_id, r.body.name, r.body.status, r.body.budget_on, r.body.campaign_id, r.body.ads, r.body.failed_ads, [...new Set(r.posts.map((p) => p.token))]], [true, 'new1', 'WC_Homeowners - Trial', 'PAUSED', 'adset', 'c0', [{ ad_id: 'new-cr2', from_ad_id: 'a2', name: 'WC_Static | starved' }, { ad_id: 'new-cr3', from_ad_id: 'a3', name: 'WC_From the other ad set' }], [], ['meta-token']])
+  check('NO CAMPAIGN AND NO AUDIENCE IS MADE: nothing is posted to the account\'s campaigns or ad sets, and no targeting is ever sent', [r.posts.some((p) => /\/(campaigns|adsets)$/.test(p.post)), r.posts.some((p) => 'targeting' in p.form || 'campaign_id' in p.form || 'promoted_object' in p.form)], [false, false])
+}
+{
+  const on = await call({ ...want, ad_ids: ['a2'], name: 'Trial of the rest', status: 'ACTIVE' })
+  check('ASKED TO, IT IS SWITCHED ON LAST: only once the budget is set and an ad is in', [on.body.status, on.posts.map((p) => p.post), on.posts.at(-1).form, on.posts[1].form.name], ['ACTIVE', ['s1/copies', 'new1', 'act_111/ads', 'new1'], { status: 'ACTIVE' }, 'WC_Trial of the rest'])
+  const cbo = await call({ adset_id: 's2', ad_ids: ['a2'], daily_budget_cents: 3000 })
+  check('WHERE THE CAMPAIGN HOLDS THE BUDGET the copy gets a daily cap out of it, not a budget of its own', [cbo.status, cbo.body.budget_on, cbo.posts[1].form], [200, 'campaign', { name: 'WC_In the campaign budget - Trial', daily_spend_cap: '3000' }])
+}
+{
+  const theirs = await call({ ...want, adset_id: 's9' })
+  const theirAd = await call({ ...want, ad_ids: ['a2', 'a9'] })
+  check('ONLY THIS CLIENT\'S OWN ACCOUNT: somebody else\'s ad set, or somebody else\'s ad, is refused before anything is made', [theirs.status, theirs.body.error, theirs.posts.length, theirAd.status, theirAd.body.error, theirAd.posts.length], [400, "That ad set does not belong to Northside Heating & Air's ad account.", 0, 400, "The ad a9 does not belong to Northside Heating & Air's ad account.", 0])
+  const elsewhere = await call({ ...want, ad_ids: ['a4'] })
+  const dated = await call({ ...want, adset_id: 's3' })
+  const many = await call({ ...want, ad_ids: ['1', '2', '3', '4', '5', '6', '7'] })
+  const noAds = await call({ ...want, ad_ids: [] })
+  const tiny = await call({ ...want, daily_budget_cents: 50 })
+  check('what cannot work is refused before anything is made: an ad that sends people somewhere else, an ad set on a lifetime budget, too many ads, none, a budget under a dollar', [[elsewhere.status, elsewhere.body.error, elsewhere.posts.length], [dated.status, dated.body.error, dated.posts.length], [many.status, many.body.error], [noAds.status, noAds.body.error], [tiny.status, tiny.posts.length]], [[400, 'The ad "WC_Goes to the website" sends people somewhere else than this ad set does (a form against a website), so it cannot go in a copy of it.', 0], [400, 'That ad set runs on a lifetime budget. A copy with a daily budget cannot be made from it here.', 0], [400, 'A new ad set can start with 6 ads at most.'], [400, 'ad_ids is required: the ads to put in the new ad set.'], [500, 0]])
+  const dry = await call({ ...want, validate_only: true })
+  check('asked only to check, it reads, checks and makes nothing', [dry.status, dry.body.validate_only, dry.body.name, dry.body.ads.map((a) => a.from_ad_id), dry.posts.length, dry.gets], [200, true, 'WC_Homeowners - Trial', ['a2', 'a3'], 0, ['s1', 'a2', 'a3']])
+}
+{
+  const noBudget = await call({ ...want, status: 'ACTIVE' }, { no: ['budget'] })
+  check('IF THE BUDGET WILL NOT SET, IT STOPS: no ads go in, it is never switched on, and the paused copy left behind is named', [noBudget.status, noBudget.body.left_behind, /A paused copy was left in the account without its budget set\.$/.test(noBudget.body.error), noBudget.posts.map((p) => p.post)], [502, { adset_id: 'new1', status: 'PAUSED' }, true, ['s1/copies', 'new1']])
+  const noCopy = await call(want, { no: ['copy'] })
+  check('if Meta will not copy it, nothing else is tried', [noCopy.status, noCopy.body.error, noCopy.posts.length], [502, 'copy ad set: Meta refused (copy)', 1])
+  const oneAd = await call({ ...want, status: 'ACTIVE' }, { no: ['ad:cr3'] })
+  check('an ad Meta refuses is named and the rest go in', [oneAd.status, oneAd.body.ads.map((a) => a.from_ad_id), oneAd.body.failed_ads, oneAd.body.status], [200, ['a2'], [{ from_ad_id: 'a3', name: 'WC_From the other ad set', error: 'copy ad: Meta refused (ad:cr3)' }], 'ACTIVE'])
+  const noAd = await call({ ...want, status: 'ACTIVE' }, { no: ['ad:cr2', 'ad:cr3'] })
+  check('with no ad in it, it is never switched on, and the empty paused copy is named', [noAd.status, noAd.body.left_behind, noAd.posts.some((p) => p.form.status === 'ACTIVE' && p.post === 'new1')], [502, { adset_id: 'new1', status: 'PAUSED' }, false])
+  const stuck = await call({ ...want, status: 'ACTIVE' }, { no: ['turn_on'] })
+  check('made but not switched on is said as it is: paused, with Meta\'s reason', [stuck.status, stuck.body.ok, stuck.body.status, stuck.body.turn_on_error], [200, true, 'PAUSED', 'turn on the new ad set: Meta refused (turn_on)'])
+}
+{
+  const src = read('supabase/functions/meta-manage/index.ts')
+  const at = src.indexOf("if (action === 'duplicate_adset')")
+  const part = src.slice(at, src.indexOf("return json({ error: `Unknown action", at))
+  check('in the source: whose ad set it is gets checked before the copy, the copy is always made paused, and the switch-on comes after the ads', [part.indexOf('!== account') > 0 && part.indexOf('!== account') < part.indexOf('/copies`'), /status_option: 'PAUSED'/.test(part), /status_option: (status|'ACTIVE')/.test(part), part.indexOf('`${account}/ads`') < part.indexOf("{ status: 'ACTIVE' }, token, 'turn on the new ad set'"), read('supabase/functions/meta-manage/model.js').includes('duplicate_adset')], [true, true, false, true, true])
+}
+
+console.log(failures ? `\n${failures} FAILED` : '\nAll ad set copy checks pass')
+process.exit(failures ? 1 : 0)

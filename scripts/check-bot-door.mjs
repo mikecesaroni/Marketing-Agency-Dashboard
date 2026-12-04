@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { rolldown } from 'rolldown'
 import { GOOGLE_DAYS, GOOGLE_LISTED, campaignFlag, campaignTotals, googleAds, googleForBot } from '../supabase/functions/bot-door/googleActions.js'
+import { ADSET_WEEK_DAYS, MAX_TRIAL_ADS, judgeTrial } from '../supabase/functions/bot-door/adsetActions.js'
 import { createBotDoorHandler } from '../supabase/functions/bot-door/handler.js'
 import { MAX_GOOGLE_CHANGES, googleAccountForBot, googleChangesInWords, judgeGoogleChange } from '../supabase/functions/bot-door/googleHands.js'
 import { HANDS_USUAL, MAX_CHANGES, POWERS_USUAL, RAISE_EVERY_DAYS, accountForBot, changesInWords, handsLimits, handsPowers, judgeChange } from '../supabase/functions/bot-door/handsActions.js'
@@ -199,7 +200,7 @@ check('day one of their 90 days does not move from one run to the next: the day 
   const mod = code(read('supabase/functions/bot-door/roadmapActions.js'))
   check('handing out writes tasks and nothing else, and reaches no ad platform, no client and no other function', [[...mod.matchAll(/\.from\('([a-z_]+)'\)\s*\.(insert|update|upsert|delete)\(/g)].map((m) => `${m[1]}.${m[2]}`), /graph\.facebook\.com|googleads|meta-manage|functions\.invoke|\/functions\/v1\/|resend|fetch\(/.test(mod)], [['tasks.insert'], false])
   check('the task\'s title is the step\'s, never the Bot\'s', [mod.includes("insert({ title: step.title, description,"), /title: (a|raw|body)\./.test(mod)], [true, false])
-  check('the door hands the three new actions to that logic, and the guide lists them', [[...new Set([...doorCode.matchAll(/action === '([a-z_]+)'/g)].map((m) => m[1]))], /roadmap: \{ client_id: 'uuid from clients' \},\s*team: \{\},\s*delegate: \{ client_id: 'uuid', assignments:/.test(doorCode), doorCode.includes('const out = await roadmapActions({ supabase, action, body, bot, clientId: client?.id || \'\', post })'), doorCode.includes('roadmap: roadmaps.get(c.id) || { ready: false },')], [['guide', 'clients', 'ads', 'propose', 'report', 'team', 'roadmap', 'delegate', 'account', 'act', 'google_account', 'google_act'], true, true, true])
+  check('the door hands the three new actions to that logic, and the guide lists them', [[...new Set([...doorCode.matchAll(/action === '([a-z_]+)'/g)].map((m) => m[1]))], /roadmap: \{ client_id: 'uuid from clients' \},\s*team: \{\},\s*delegate: \{ client_id: 'uuid', assignments:/.test(doorCode), doorCode.includes('const out = await roadmapActions({ supabase, action, body, bot, clientId: client?.id || \'\', post })'), doorCode.includes('roadmap: roadmaps.get(c.id) || { ready: false },')], [['guide', 'clients', 'ads', 'propose', 'report', 'team', 'roadmap', 'delegate', 'account', 'act', 'google_account', 'google_act', 'trial_adset'], true, true, true])
   check('the function is only the hand-over: the door, bundled, from a pinned commit of this repo, given its library', [/import \{ createBotDoorHandler \} from 'https:\/\/cdn\.jsdelivr\.net\/gh\/mikecesaroni\/Marketing-Agency-Dashboard@[0-9a-f]{40}\/supabase\/functions\/bot-door\/model\.js'/.test(doorShim), code(doorShim).includes("Deno.serve(createBotDoorHandler({ createClient, env: (name: string) => Deno.env.get(name) || '' }))"), /\.from\(|action ===/.test(code(doorShim)), /Deno\./.test(doorCode)], [true, true, false, false])
   check('the guide tells a Bot the hand-out rule, and never to write to a client', [doorCode.includes('Only steps the roadmap gives you, each one once, never one marked outside their plan.'), doorCode.includes('Never write to a client, and never promise one anything.')], [true, true])
   const bundle = await rolldown({ input: new URL('../supabase/functions/bot-door/model.entry.js', import.meta.url).pathname, platform: 'neutral', logLevel: 'silent' })
@@ -410,7 +411,7 @@ const LIMITS = { max_budget: 100, max_raise_pct: 20, max_per_day: 40 }
 }
 
 // The CRM's own functions, stood in for: what the door sends them is kept.
-function crm({ refuse = new Set() } = {}) {
+function crm({ refuse = new Set(), meta = META } = {}) {
   const calls = []
   const answer = (data, status = 200) => new Response(JSON.stringify(data), { status })
   const fetch = async (url, init) => {
@@ -418,7 +419,15 @@ function crm({ refuse = new Set() } = {}) {
     const fn = String(url).split('/functions/v1/')[1] || 'channel'
     calls.push({ fn, url: String(url), auth: init.headers.Authorization || '', body })
     if (fn === 'channel') return answer({ ok: true })
-    if (fn === 'meta-manage' && body.action === 'overview') return answer({ client: 'x', ...META })
+    if (fn === 'meta-manage' && body.action === 'overview') return answer({ client: 'x', ...meta })
+    // A copy of an ad set, as meta-manage answers it: the plan, then what it made.
+    if (fn === 'meta-manage' && body.action === 'duplicate_adset') {
+      const src = meta.adsets.find((x) => x.id === body.adset_id)
+      if (refuse.has(body.adset_id)) return answer({ error: 'set the new ad set’s budget: (#100) Budget is too low. A paused copy was left in the account without its budget set.', left_behind: { adset_id: 'left1', status: 'PAUSED' } }, 502)
+      const plan = { from_adset_id: src.id, from_adset_name: src.name, campaign_id: src.campaign_id, name: `WC_${body.name || `${src.name} - Trial`}`, budget_on: src.daily_budget ? 'adset' : 'campaign', daily_budget_cents: body.daily_budget_cents }
+      if (body.validate_only) return answer({ ok: true, validate_only: true, ...plan, status: body.status })
+      return answer({ ok: true, adset_id: 'new-s', ...plan, ads: body.ad_ids.filter((id) => !refuse.has(id)).map((id, i) => ({ ad_id: `na${i + 1}`, from_ad_id: id, name: `WC_copy of ${id}` })), failed_ads: body.ad_ids.filter((id) => refuse.has(id)).map((id) => ({ from_ad_id: id, name: id, error: 'copy ad: Meta refused the creative' })), status: body.status })
+    }
     if (fn === 'meta-manage' && body.action === 'update') return refuse.has(body.object_id) ? answer({ error: 'update ad: (#100) This ad cannot be edited' }, 502) : answer({ ok: true, level: body.level, object_id: body.object_id })
     if (fn === 'meta-publish' && body.action === 'list_adsets') return answer({ adsets: [{ id: 's1', name: 'Homeowners', campaign_id: 'c0', daily_budget: '3000', objective: 'LEADS_FORM', live: true }, { id: 's2', name: 'Lookalike', campaign_id: 'c0', daily_budget: '5000', objective: 'LEADS_WEBSITE', live: true }, { id: 's4', name: 'Big and off', campaign_id: 'c0', daily_budget: '20000', objective: 'TRAFFIC', live: false }] })
     if (fn === 'meta-publish' && body.action === 'publish_batch') return body.dry_run ? answer({ ok: true, dry_run: true, checks: [] }) : answer({ ok: true, status: 'PAUSED', results: body.ads.map((a, i) => (refuse.has(a.video_id || a.stamp) ? { ok: false, error: 'creative: Meta refused the video' } : { ok: true, ad_id: `new${i + 1}`, ad_name: a.ad_name })) })
@@ -502,7 +511,7 @@ function handDoor(opts = {}, crmOpts = {}) {
   // ---- hands on
   const on = handDoor({}, { refuse: new Set(['a3']) })
   const g2 = (await on.ask({ action: 'guide' })).body
-  check('hands on, the guide says so, with the limits and the rule', [g2.you_can_act, g2.your_limits, g2.rules.some((r) => /you_can_act says what your key may do/.test(r) && /What is over a limit, propose instead\./.test(r)), Object.keys(g2.actions).slice(-7), g2.launch_what_is_waiting.length, g2.you_may], [true, LIMITS, true, ['account', 'ready', 'write_copy', 'act', 'google_account', 'google_act', 'publish'], 4, { change_google_ads: false, start_trial_ad_sets: false }])
+  check('hands on, the guide says so, with the limits and the rule', [g2.you_can_act, g2.your_limits, g2.rules.some((r) => /you_can_act says what your key may do/.test(r) && /What is over a limit, propose instead\./.test(r)), Object.keys(g2.actions).slice(-8), g2.launch_what_is_waiting.length, g2.you_may], [true, LIMITS, true, ['account', 'ready', 'write_copy', 'act', 'google_account', 'google_act', 'trial_adset', 'publish'], 4, { change_google_ads: false, start_trial_ad_sets: false }])
   const did = await on.ask({
     action: 'act',
     client_id: GID,
@@ -539,6 +548,80 @@ function handDoor(opts = {}, crmOpts = {}) {
   const noMeta = handDoor()
   noMeta.tables.clients[0].meta_ad_account_id = null
   check('a call has to say what to change, and a client with no Meta account has nothing to change', [empty.status, /changes is needed/.test(empty.body.error), (await noMeta.ask({ action: 'account', client_id: GID })).body.error], [400, true, 'Northside Heating & Air has no Meta ad account connected.'])
+}
+
+// ------------------------------------------------------- a trial ad set
+// "Creating ad sets on Meta. Specifically, duplicating an existing ad set
+// (same audience, form and placements) with a new daily budget, and choosing
+// which existing ads go in it ... new ad sets capped at $30 a day, at most 2
+// new ad sets per client per week, and still no brand-new campaigns or
+// audiences." (2026-12-04)
+//
+// The rule: A BOT STARTS AN AD SET ONLY AS A COPY OF ONE THE CLIENT RUNS,
+// WITH ADS THEY HAVE, UNDER A SMALL BUDGET, SO MANY A WEEK, AND ONLY ON A KEY
+// AN ADMIN TICKED FOR IT.
+{
+  // One more ad than META has, in the campaign that holds its own budget.
+  const META_T = { ...META, ads: [...META.ads, { id: 'a5', name: 'In the budgeted campaign', adset_id: 's3', campaign_id: 'c1', status: 'ACTIVE', effective_status: 'ACTIVE' }] }
+  const acct = accountForBot(META_T)
+  const P = { google: false, adsets: true, max_adset_budget: 30, max_adsets_week: 2 }
+  const t = (b, limits = LIMITS, powers = P, made = 0) => judgeTrial(b, acct, limits, powers, made)
+  const ok = t({ adset_id: 's1', ad_ids: ['a2', 'a3', 'a2'], daily_budget: 25 })
+  check('A TRIAL AD SET IS A COPY: of an ad set in this client\'s account, with ads from its own campaign', [[ok.source.id, ok.ads.map((a) => a.id), ok.budget, ok.cap], t({ adset_id: '120200000000000009', ad_ids: ['a1'], daily_budget: 20 }).refused, t({ adset_id: 's1', ad_ids: ['120200000000000001'], daily_budget: 20 }).refused, t({ adset_id: 's3', ad_ids: ['a1'], daily_budget: 20 }).refused, t({ adset_id: 's1', ad_ids: [], daily_budget: 20 }).refused, t({ adset_id: 's1', ad_ids: ['1', '2', '3', '4', '5', '6', '7'], daily_budget: 20 }).refused, MAX_TRIAL_ADS], [['s1', ['a2', 'a3'], 25, 30], 'adset_id is not an ad set in this client’s ad account. Use an ad set id from the account action.', '120200000000000001 is not an ad in this client’s ad account. Use ad ids from the account action.', 'The ad "WC_Video | old" is in another campaign. Pick ads from the campaign the ad set is in.', 'ad_ids is needed: the ads to put in the new ad set, by id from the account action.', 'A new ad set can start with 6 ads at most.', 6])
+  check('ITS BUDGET IS SMALL: never over the key\'s limit for a new ad set, nor over its ceiling for any budget', [t({ adset_id: 's1', ad_ids: ['a2'], daily_budget: 30 }).budget, t({ adset_id: 's1', ad_ids: ['a2'], daily_budget: 30.01 }).refused, t({ adset_id: 's1', ad_ids: ['a2'], daily_budget: 25 }, { ...LIMITS, max_budget: 20 }).refused, t({ adset_id: 's1', ad_ids: ['a2'], daily_budget: 0.5 }).refused, t({ adset_id: 's1', ad_ids: ['a2'] }).refused], [30, '$30.01 a day is over your limit of $30 for a new ad set. Propose it instead.', '$25 a day is over your limit of $20 for a new ad set. Propose it instead.', 'daily_budget is needed, in dollars, at least $1.', 'daily_budget is needed, in dollars, at least $1.'])
+  check('SO MANY A WEEK FOR ONE CLIENT and no more', [t({ adset_id: 's1', ad_ids: ['a2'], daily_budget: 20 }, LIMITS, P, 1).budget, t({ adset_id: 's1', ad_ids: ['a2'], daily_budget: 20 }, LIMITS, P, 2).refused, ADSET_WEEK_DAYS, POWERS_USUAL], [20, 'This client already got 2 new ad sets in the last 7 days, and 2 is the limit. Propose it instead.', 7, { max_adset_budget: 30, max_adsets_week: 2 }])
+
+  const trial = (o = {}) => handDoor({ limits: { ...LIMITS, adsets: true }, ...(o.door || {}) }, { meta: META_T, ...(o.crm || {}) })
+  const copies = (d) => d.calls.filter((c) => c.fn === 'meta-manage' && c.body.action === 'duplicate_adset')
+  const want = { action: 'trial_adset', client_id: GID, adset_id: 's1', ad_ids: ['a2', 'a3'], daily_budget: 25, why: 'One ad takes 92% of the spend; these two never got a test.' }
+
+  // ---- not ticked, and hands off
+  const plain = handDoor({}, { meta: META_T })
+  const tried = await plain.ask(want)
+  const off = handDoor({ can_act: false, limits: { ...LIMITS, adsets: true } }, { meta: META_T })
+  const triedOff = await off.ask(want)
+  check('NOT TICKED, A KEY CANNOT START AN AD SET, hands on or off: it is told why, and nothing is sent or written', [tried.status, tried.body.error, triedOff.status, triedOff.body.error, [...plain.calls, ...off.calls].length, plain.tables.bot_actions.length], [403, 'This key may not start ad sets. An admin ticks "Start trial ad sets on Meta" for it on the Team page. Until then, propose it in a note.', 403, 'This key can only propose. An admin turns on "Let it act on its own" for it on the Team page. Until then, use propose.', 0, 0])
+
+  // ---- ticked
+  const d = trial()
+  const guide = (await d.ask({ action: 'guide' })).body
+  check('ticked, the guide says so, with what a new ad set is held to, and when to use one', [guide.you_may, guide.your_limits, guide.rules.some((r) => /If you_may\.start_trial_ad_sets is true you can start a trial ad set with trial_adset/.test(r) && /You cannot make a campaign or an audience/.test(r)), Object.keys(guide.actions.trial_adset)], [{ change_google_ads: false, start_trial_ad_sets: true }, { ...LIMITS, max_adset_budget: 30, max_adsets_week: 2 }, true, ['client_id', 'adset_id', 'ad_ids', 'daily_budget', 'name', 'turn_on', 'why', 'dry_run']])
+  const did = await d.ask(want)
+  check('TICKED, GROK STARTS A TRIAL AD SET: the copy is handed to the CRM\'s own function, as the CRM, for this client, paused', [did.status, copies(d).map((c) => c.body), copies(d).map((c) => `${c.url} ${c.auth}`), did.body.done, did.body.ad_set, did.body.ads.map((a) => [a.id, a.copy_of]), did.body.changes_left_today, did.body.new_ad_sets_left_this_week], [200, [{ action: 'duplicate_adset', client_id: GID, adset_id: 's1', ad_ids: ['a2', 'a3'], daily_budget_cents: 2500, status: 'PAUSED' }], ['https://x.supabase.co/functions/v1/meta-manage Bearer the-service-key'], true, { id: 'new-s', name: 'WC_Homeowners - Trial', status: 'paused', daily_budget: 25, budget: 'its own daily budget', copy_of: { id: 's1', name: 'Homeowners' } }, [['na1', 'a2'], ['na2', 'a3']], 39, 1])
+  check('it is written down, with what it was copied from, and the channel is told in the CRM\'s own words', [d.tables.bot_actions.map((a) => [a.kind, a.level, a.object_id, a.object_name, a.before, a.after, a.summary, a.why, a.status, a.result]), d.calls.filter((c) => c.fn === 'channel').map((c) => c.body.text), /92%/.test(JSON.stringify(d.calls.filter((c) => c.fn === 'channel')))], [[['new_adset', 'adset', 'new-s', 'WC_Homeowners - Trial', { copied_from: 's1', copied_from_name: 'Homeowners' }, { status: 'paused', daily_budget: 25, budget_on: 'adset', ads: ['na1', 'na2'] }, 'Started the trial ad set "WC_Homeowners - Trial", a copy of "Homeowners", at $25 a day with 2 ads (paused)', 'One ad takes 92% of the spend; these two never got a test.', 'done', null]], [':robot_face: *Grok Bot 2.0* started a trial ad set for *Northside Heating  Air* on its own: at $25 a day, 2 ads, paused. · <https://marketing-agency-dashboard.netlify.app/team|Open Bots>'], false])
+
+  // ---- switched on, in a campaign that holds the budget, and the week's limit
+  const second = await d.ask({ ...want, adset_id: 's3', ad_ids: ['a5'], daily_budget: 30, name: 'Trial of the rest', turn_on: true })
+  const third = await d.ask(want)
+  const row = d.tables.bot_actions.at(-1)
+  check('asked to, it is switched on; where the campaign holds the budget the copy gets a daily cap out of it; and a person can switch it off', [second.status, copies(d)[1].body, second.body.ad_set.status, second.body.ad_set.budget, row.summary, undoOf(row), undoOf(d.tables.bot_actions[0])], [200, { action: 'duplicate_adset', client_id: GID, adset_id: 's3', ad_ids: ['a5'], daily_budget_cents: 3000, name: 'Trial of the rest', status: 'ACTIVE' }, 'on', 'a daily cap out of the campaign’s budget, which this ad set shares', 'Started the trial ad set "WC_Trial of the rest", a copy of "In the campaign budget", capped at $30 a day of its campaign’s budget with 1 ad (on)', { fn: 'meta-manage', label: 'Pause this ad set', body: { action: 'update', client_id: GID, level: 'adset', object_id: 'new-s', status: 'PAUSED' }, done: 'Paused.' }, null])
+  check('THE THIRD IN A WEEK IS REFUSED, before anything is sent, whichever Bot started the others and even if a person switched one off', [third.status, third.body.error, third.body.new_ad_sets_left_this_week, copies(d).length, d.tables.bot_actions.length], [400, 'This client already got 2 new ad sets in the last 7 days, and 2 is the limit. Propose it instead.', 0, 2, 2])
+  const others = trial()
+  others.tables.bot_actions.push({ client_id: GID, bot: 'Another Bot', kind: 'new_adset', status: 'undone', created_at: iso(3) }, { client_id: GID, bot: 'Another Bot', kind: 'new_adset', status: 'done', created_at: iso(6) }, { client_id: GID, bot: 'Another Bot', kind: 'new_adset', status: 'failed', created_at: iso(1) }, { client_id: GID, bot: 'Another Bot', kind: 'new_adset', status: 'done', created_at: iso(8) }, { client_id: 'someone-else', bot: 'Another Bot', kind: 'new_adset', status: 'done', created_at: iso(1) })
+  const blocked = await others.ask(want)
+  const older = trial()
+  older.tables.bot_actions.push({ client_id: GID, bot: 'Another Bot', kind: 'new_adset', status: 'done', created_at: iso(6) }, { client_id: GID, bot: 'Another Bot', kind: 'new_adset', status: 'failed', created_at: iso(1) }, { client_id: GID, bot: 'Another Bot', kind: 'new_adset', status: 'done', created_at: iso(8) })
+  check('the week is counted for the client across every Bot: one switched off still counts, one Meta refused does not, nor one from eight days ago', [blocked.status, copies(others).length, (await older.ask(want)).status, copies(older).length], [400, 0, 200, 1])
+
+  // ---- a dry run, Meta's no, the day's count
+  const dry = trial()
+  const tryIt = await dry.ask({ ...want, dry_run: true })
+  check('a dry run has the CRM check it and make nothing: nothing is written and the channel hears nothing', [tryIt.status, tryIt.body.dry_run, tryIt.body.would_do, copies(dry).map((c) => c.body.validate_only), dry.tables.bot_actions.length, dry.calls.filter((c) => c.fn === 'channel').length], [200, true, { copy_of: { id: 's1', name: 'Homeowners' }, name: 'WC_Homeowners - Trial', daily_budget: 25, budget: 'its own daily budget', ads: [{ id: 'a2', name: 'WC_Static | rest' }, { id: 'a3', name: 'Meta refuses this one' }], starts: 'paused' }, [true], 0, 0])
+  const no = trial({ crm: { refuse: new Set(['s1']) } })
+  const refusedByMeta = await no.ask(want)
+  const toldAfterNo = no.calls.filter((c) => c.fn === 'channel').length
+  const afterNo = await no.ask({ ...want, adset_id: 's2' })
+  check('META\'S OWN NO IS PASSED ON and written down as failed, with the paused copy it left behind; it does not use up the week', [refusedByMeta.status, refusedByMeta.body.error, refusedByMeta.body.left_behind, no.tables.bot_actions[0].status, no.tables.bot_actions[0].object_id, undoOf(no.tables.bot_actions[0]), toldAfterNo, afterNo.status, afterNo.body.new_ad_sets_left_this_week], [502, 'Meta said no: set the new ad set’s budget: (#100) Budget is too low. A paused copy was left in the account without its budget set.', { ad_set_id: 'left1', status: 'paused', note: 'A paused copy was left in the account. Tell a person; do not turn it on.' }, 'failed', 'left1', null, 0, 200, 1])
+  const some = trial({ crm: { refuse: new Set(['a3']) } })
+  const partly = await some.ask(want)
+  check('an ad Meta would not copy is named, and the ad set is still made with the rest', [partly.status, partly.body.ads.map((a) => a.copy_of), partly.body.ads_meta_refused, some.tables.bot_actions[0].after.ads], [200, ['a2'], [{ copy_of: 'a3', reason: 'copy ad: Meta refused the creative' }], ['na1']])
+  const few = trial({ door: { limits: { ...LIMITS, adsets: true, max_per_day: 1 } } })
+  await few.ask({ action: 'act', client_id: GID, changes: [{ do: 'pause', level: 'ad', id: 'a1' }] })
+  const spent = await few.ask(want)
+  check('a new ad set counts toward the changes a key may make in a day', [spent.status, spent.body.error, copies(few).length], [400, 'You have made 1 change in the last day, which is your limit. Propose it instead.', 0])
+
+  const src = code(read('supabase/functions/bot-door/adsetActions.js'))
+  check('STARTING AN AD SET REACHES ONLY THE CRM\'S OWN FUNCTION, as a copy and nothing else, writes down what it did, and stops at both switches before anything is read', [[...new Set([...src.matchAll(/ask\('([a-z-]+)'/g)].map((m) => m[1]))], [...new Set([...src.matchAll(/action: '([a-z_]+)'/g)].map((m) => m[1]))], [...new Set([...src.matchAll(/\.from\('([a-z_]+)'\)\s*\.(insert|update|upsert|delete)\(/g)].map((m) => `${m[1]}.${m[2]}`))], /fetch\(|graph\.facebook|create_campaign|create_adset|targeting|locations/.test(src), src.indexOf('if (!key.can_act) return { status: 403') > 0 && src.indexOf('if (!key.can_act) return { status: 403') < src.indexOf('if (!powers.adsets) return { status: 403') && src.indexOf('if (!powers.adsets) return { status: 403') < src.indexOf("ask('meta-manage'")], [['meta-manage'], ['overview', 'duplicate_adset'], ['bot_actions.insert'], false, true])
 }
 
 // ------------------------------------------------- a Bot's hands in Google
