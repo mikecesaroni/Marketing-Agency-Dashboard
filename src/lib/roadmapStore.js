@@ -65,3 +65,24 @@ export async function emailRoadmap(clientId) {
   if (data?.error) throw new Error(String(data.error))
   return data || {}
 }
+
+/**
+ * Has Grok hand out this client's roadmap now: the CRM asks Grok (the xAI
+ * API, with the agency's key saved in Supabase) who should do each open
+ * step, and makes the tasks (supabase/functions/grok-hand-out). Returns
+ * what the function said: { handed, handed_out, refused, left } or
+ * { handed: 0, reason }.
+ */
+export async function handOutRoadmap(clientId) {
+  const { data, error } = await supabase.functions.invoke('grok-hand-out', { body: { client_id: clientId } })
+  if (error) throw new Error((await readFunctionError(error)).detail || error.message)
+  if (data?.error) throw new Error(String(data.error))
+  return data || {}
+}
+
+/** Whether the Grok API is connected: { key_set, connected, model, say }. */
+export async function grokStatus() {
+  const { data, error } = await supabase.functions.invoke('grok-hand-out', { body: { action: 'probe' } })
+  if (error) throw new Error((await readFunctionError(error)).detail || error.message)
+  return data || {}
+}

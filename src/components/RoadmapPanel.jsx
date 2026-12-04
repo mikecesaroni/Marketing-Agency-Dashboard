@@ -5,7 +5,7 @@ import { CHECKUP, CHECKUP_GROUPS, cleanCheckup, formatCheckup, toggleAnswer } fr
 import { LEVELS, ROADMAP_NEEDS, buildRoadmap, dayLabel } from '../lib/roadmap'
 import { emailAddress, emailStatus } from '../lib/roadmapEmail'
 import { downloadRoadmapPdf } from '../lib/roadmapPdfDownload'
-import { emailRoadmap, lastRoadmapEmail, roadmapHandOut, saveCheckup } from '../lib/roadmapStore'
+import { emailRoadmap, handOutRoadmap, lastRoadmapEmail, roadmapHandOut, saveCheckup } from '../lib/roadmapStore'
 
 /**
  * THE 90-DAY ROADMAP on a client's page.
@@ -69,6 +69,7 @@ export default function RoadmapPanel({ client, intake, onIntake }) {
   // The newest attempt to email it to them: undefined while loading, null when none.
   const [emailed, setEmailed] = useState(undefined)
   const [sending, setSending] = useState(false)
+  const [handing, setHanding] = useState(false)
   const to = emailAddress(intake?.contact_email)
 
   // Who has each step, once a Bot has handed them out as tasks: { step id: { to, due, done } }.
@@ -142,6 +143,28 @@ export default function RoadmapPanel({ client, intake, onIntake }) {
     }
   }
 
+  // Grok is asked who should do each open step, and the tasks are made.
+  const handOut = async () => {
+    setHanding(true)
+    setNote({ tone: '', text: '' })
+    try {
+      const said = await handOutRoadmap(client.id)
+      const who = {}
+      for (const s of said.handed_out || []) for (const p of s.to || []) who[p] = (who[p] || 0) + 1
+      const names = Object.entries(who).map(([n, c]) => `${n} ${c}`).join(', ')
+      setNote(
+        said.handed
+          ? { tone: 'ok', text: `Grok handed out ${said.handed} ${said.handed === 1 ? 'step' : 'steps'}: ${names}.${said.left ? ` ${said.left} still open.` : ''} They are on the Tasks tab.` }
+          : { tone: 'bad', text: `Nothing was handed out: ${said.reason || (said.refused?.[0]?.reason ? `Grok's picks were refused (${said.refused[0].reason})` : 'no reason was given.')}` }
+      )
+      setHanded(await roadmapHandOut(client.id).catch(() => handed))
+    } catch (err) {
+      setNote({ tone: 'bad', text: `Nothing was handed out: ${err.message || 'unknown reason'}` })
+    } finally {
+      setHanding(false)
+    }
+  }
+
   const download = async () => {
     setMaking(true)
     setNote({ tone: '', text: '' })
@@ -181,6 +204,11 @@ export default function RoadmapPanel({ client, intake, onIntake }) {
           {!editing && (
             <Button variant="outline" onClick={open} data-roadmap-edit>
               {progress.answered ? 'Edit the checkup' : 'Fill in the checkup'}
+            </Button>
+          )}
+          {roadmap.ready && !editing && (
+            <Button variant="outline" onClick={handOut} disabled={handing} title="Grok picks who on the team does each step and by when; the tasks land on the Tasks tab" data-roadmap-hand-out>
+              {handing ? 'Handing out…' : 'Hand out the steps'}
             </Button>
           )}
           {roadmap.ready && !editing && (

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { Badge, Button, Card } from './ui'
 import { PROPOSAL_KINDS, PROPOSAL_STATUS, botJobText, botRoadmapJobText, doorUrl, keyNameProblem, keyStatus, proposalCounts, sortProposals } from '../lib/bots'
 import { approveProposal, createBotKey, declineProposal, listBotKeys, listBotRuns, listProposals, revokeBotKey, setBotWake } from '../lib/botsStore'
+import { grokStatus } from '../lib/roadmapStore'
 import { copyText } from '../lib/intakeSummary'
 
 /**
@@ -29,6 +30,8 @@ export default function BotsPanel({ by = '' }) {
   const [showAll, setShowAll] = useState(false)
   // The wake address being typed for one key: { id, url, secret }, or null.
   const [wake, setWake] = useState(null)
+  // What the last "Check the connection" said about the Grok API: { connected, say }, or null.
+  const [grok, setGrok] = useState(null)
 
   const load = useCallback(async () => {
     try {
@@ -53,6 +56,17 @@ export default function BotsPanel({ by = '' }) {
   const sorted = useMemo(() => sortProposals(proposals), [proposals])
   const counts = useMemo(() => proposalCounts(proposals), [proposals])
   const shown = showAll ? sorted : sorted.filter((p) => p.status === 'waiting')
+
+  const checkGrok = async () => {
+    setBusy('grok')
+    try {
+      setGrok(await grokStatus())
+    } catch (err) {
+      setGrok({ connected: false, say: err.message || 'That check did not go through.' })
+    } finally {
+      setBusy('')
+    }
+  }
 
   const saveWake = async () => {
     setBusy(`wake-${wake.id}`)
@@ -271,6 +285,24 @@ export default function BotsPanel({ by = '' }) {
             {busy === 'make' ? 'Making…' : 'Make a key'}
           </Button>
         </form>
+      </div>
+
+      {/* THE GROK API: the CRM asks Grok itself, with the agency's own key. */}
+      <div className="mb-5 border-t border-slate-200 pt-4" data-grok-api>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm font-semibold text-slate-900">Grok API</p>
+          <Button size="sm" variant="outline" disabled={busy === 'grok'} onClick={checkGrok} data-grok-check>
+            {busy === 'grok' ? 'Checking…' : 'Check the connection'}
+          </Button>
+        </div>
+        <p className="mt-1 text-sm text-slate-600">
+          With your xAI key saved, the CRM asks Grok who should do each step of a new 90-day roadmap and puts the tasks on the Tasks tab, the moment the roadmap is emailed. No Bot to set up. The key goes in Supabase, under Edge Functions, Secrets, as XAI_API_KEY. Never paste it here or in a message.
+        </p>
+        {grok && (
+          <p className={`mt-2 rounded-lg px-3 py-2 text-sm ${grok.connected ? 'border border-green-200 bg-green-50 text-green-800' : 'border border-amber-200 bg-amber-50 text-amber-900'}`} data-grok-status={grok.connected ? 'connected' : 'not'}>
+            {grok.say}
+          </p>
+        )}
       </div>
 
       {/* HOW TO CONNECT ONE */}
