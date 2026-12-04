@@ -259,9 +259,14 @@ it is a copy:
 - The ads that go in are copies of ads the client already has in that
   campaign, by the creative they already carry. Six at most.
 - **The budget is small**: never over the key's limit for a new ad set
-  (usual: $30 a day), nor over its ceiling for any budget. Where the
-  campaign holds the budget the copy gets a daily cap out of it instead,
-  so it adds no spend at all.
+  (usual: $30 a day), nor over its ceiling for any budget.
+- **Where the campaign holds the budget**, as most of ours do, the copy
+  gets no budget of its own and adds no spend. It takes a share of the
+  campaign's: a daily cap so it never takes more, and the same figure held
+  for it (Meta's minimum spend target) so the ad set with the history does
+  not take it all. Half the campaign's budget at most, so the trial cannot
+  starve the ad set it came from. If Meta will not hold the share, the cap
+  still stands and the answer says so.
 - **So many a week for one client** (usual: 2), counted over seven days
   across every Bot. One a person switched off again still counts.
 - It counts as one of the key's changes for the day.

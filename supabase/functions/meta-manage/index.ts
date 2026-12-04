@@ -795,9 +795,15 @@ Deno.serve(async (req) => {
     // step failing halfway leaves a paused ad set and not one running on the
     // source's budget.
     //
-    // Where the campaign holds the budget there is none to set on an ad set.
-    // The copy gets a daily spend cap instead: it shares the campaign's
-    // budget and can never take more of it than that.
+    // Where the campaign holds the budget there is none to set on an ad set,
+    // and most campaigns here are built that way. The copy takes its share
+    // out of the campaign's budget instead: a daily spend cap, so it can
+    // never take more than that, and the same figure as a minimum spend
+    // target, so Meta does not hand the whole budget to the ad set that
+    // already has the history and leave the trial with nothing. The cap is
+    // what makes it safe and has to go on; the target is best effort, asked
+    // for on its own so a no to it cannot cost the cap. Either way the
+    // campaign spends what it spent before.
     // -----------------------------------------------------------------------
     if (action === 'duplicate_adset') {
       const adsetId = String(body.adset_id || '').trim()
@@ -852,6 +858,7 @@ Deno.serve(async (req) => {
         name,
         budget_on: campaignHoldsBudget ? 'campaign' : 'adset',
         daily_budget_cents: budget,
+        ...(campaignHoldsBudget ? { campaign_daily_budget_cents: Number(source.campaign.daily_budget) } : {}),
         ads: found.map((ad: any) => ({ from_ad_id: String(ad.id), name: wcName(String(ad.name || '')) })),
       }
       // Everything above is reading and checking. Asked only to check, stop here.
@@ -878,6 +885,17 @@ Deno.serve(async (req) => {
         // The copy exists, paused, still on the source's budget. Said plainly
         // so nobody finds it later and switches it on.
         return json({ error: `${err instanceof Error ? err.message : String(err)}. A paused copy was left in the account without its budget set.`, left_behind: leftBehind, ...(err instanceof GraphError ? { detail: err.detail } : {}) }, 502)
+      }
+
+      let shareHeld = false
+      let shareError = ''
+      if (campaignHoldsBudget) {
+        try {
+          await graphPost(encodeURIComponent(newId), { daily_min_spend_target: budget }, token, 'hold a share of the campaign’s budget')
+          shareHeld = true
+        } catch (err) {
+          shareError = err instanceof Error ? err.message : String(err)
+        }
       }
 
       // The ads go in switched on. The ad set is what holds them back until
@@ -908,7 +926,16 @@ Deno.serve(async (req) => {
         }
       }
 
-      return json({ ok: true, adset_id: newId, ...plan, ads, failed_ads: failedAds, status: finalStatus, ...(turnOnError ? { turn_on_error: turnOnError } : {}) })
+      return json({
+        ok: true,
+        adset_id: newId,
+        ...plan,
+        ...(campaignHoldsBudget ? { share_held: shareHeld, ...(shareError ? { share_error: shareError } : {}) } : {}),
+        ads,
+        failed_ads: failedAds,
+        status: finalStatus,
+        ...(turnOnError ? { turn_on_error: turnOnError } : {}),
+      })
     }
 
     return json({ error: `Unknown action "${action}".` }, 400)

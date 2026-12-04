@@ -54,7 +54,7 @@ globalThis.fetch = async (url, init = {}) => {
   const token = form.access_token
   delete form.access_token
   sent.push({ post: path, form, token })
-  const key = path.endsWith('/copies') ? 'copy' : path === 'act_111/ads' ? `ad:${JSON.parse(form.creative).creative_id}` : form.status && Object.keys(form).length === 1 ? 'turn_on' : 'budget'
+  const key = path.endsWith('/copies') ? 'copy' : path === 'act_111/ads' ? `ad:${JSON.parse(form.creative).creative_id}` : form.status && Object.keys(form).length === 1 ? 'turn_on' : 'daily_min_spend_target' in form ? 'share' : 'budget'
   if (refuse.has(key)) return answer({ error: { message: `Meta refused (${key})`, code: 100 } }, 400)
   if (key === 'copy') return answer({ copied_adset_id: 'new1', ad_object_ids: [] })
   if (key.startsWith('ad:')) return answer({ id: `new-${key.slice(3)}` })
@@ -88,7 +88,9 @@ const want = { adset_id: 's1', ad_ids: ['a2', 'a3'], daily_budget_cents: 2500 }
   const on = await call({ ...want, ad_ids: ['a2'], name: 'Trial of the rest', status: 'ACTIVE' })
   check('ASKED TO, IT IS SWITCHED ON LAST: only once the budget is set and an ad is in', [on.body.status, on.posts.map((p) => p.post), on.posts.at(-1).form, on.posts[1].form.name], ['ACTIVE', ['s1/copies', 'new1', 'act_111/ads', 'new1'], { status: 'ACTIVE' }, 'WC_Trial of the rest'])
   const cbo = await call({ adset_id: 's2', ad_ids: ['a2'], daily_budget_cents: 3000 })
-  check('WHERE THE CAMPAIGN HOLDS THE BUDGET the copy gets a daily cap out of it, not a budget of its own', [cbo.status, cbo.body.budget_on, cbo.posts[1].form], [200, 'campaign', { name: 'WC_In the campaign budget - Trial', daily_spend_cap: '3000' }])
+  check('WHERE THE CAMPAIGN HOLDS THE BUDGET the copy gets no budget of its own: a cap out of the campaign\'s, and the same held for it, asked for apart', [cbo.status, cbo.body.budget_on, cbo.body.campaign_daily_budget_cents, cbo.posts[1].form, cbo.posts[2].form, cbo.body.share_held, cbo.posts.some((p) => 'daily_budget' in p.form)], [200, 'campaign', 9000, { name: 'WC_In the campaign budget - Trial', daily_spend_cap: '3000' }, { daily_min_spend_target: '3000' }, true, false])
+  const noShare = await call({ adset_id: 's2', ad_ids: ['a2'], daily_budget_cents: 3000, status: 'ACTIVE' }, { no: ['share'] })
+  check('a no to the share does not cost the cap: it is still made, with its ads, and switched on as asked', [noShare.status, noShare.body.share_held, noShare.body.share_error, noShare.body.ads.length, noShare.body.status], [200, false, 'hold a share of the campaign’s budget: Meta refused (share)', 1, 'ACTIVE'])
 }
 {
   const theirs = await call({ ...want, adset_id: 's9' })

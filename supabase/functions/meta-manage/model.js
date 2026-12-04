@@ -631,6 +631,7 @@ Deno.serve(async (req) => {
 				name,
 				budget_on: campaignHoldsBudget ? "campaign" : "adset",
 				daily_budget_cents: budget,
+				...campaignHoldsBudget ? { campaign_daily_budget_cents: Number(source.campaign.daily_budget) } : {},
 				ads: found.map((ad) => ({
 					from_ad_id: String(ad.id),
 					name: wcName(String(ad.name || ""))
@@ -664,6 +665,14 @@ Deno.serve(async (req) => {
 					left_behind: leftBehind,
 					...err instanceof GraphError ? { detail: err.detail } : {}
 				}, 502);
+			}
+			let shareHeld = false;
+			let shareError = "";
+			if (campaignHoldsBudget) try {
+				await graphPost(encodeURIComponent(newId), { daily_min_spend_target: budget }, token, "hold a share of the campaign’s budget");
+				shareHeld = true;
+			} catch (err) {
+				shareError = err instanceof Error ? err.message : String(err);
 			}
 			const ads = [];
 			const failedAds = [];
@@ -706,6 +715,10 @@ Deno.serve(async (req) => {
 				ok: true,
 				adset_id: newId,
 				...plan,
+				...campaignHoldsBudget ? {
+					share_held: shareHeld,
+					...shareError ? { share_error: shareError } : {}
+				} : {},
 				ads,
 				failed_ads: failedAds,
 				status: finalStatus,

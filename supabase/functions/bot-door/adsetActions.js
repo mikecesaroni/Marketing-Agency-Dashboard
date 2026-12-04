@@ -21,6 +21,10 @@
 //     off Meta at that moment, and the ads in the same campaign as the ad set.
 //   - The new ad set's budget is never over the key's limit for a new ad
 //     set, nor over its ceiling for any budget.
+//   - Where the campaign holds the budget (most are built that way), the
+//     copy takes its share out of that budget and adds no spend. It may ask
+//     for half of it at most, so a trial cannot starve the ad set it was
+//     copied from.
 //   - So many new ad sets for one client in seven days and no more, counted
 //     across every Bot.
 //   - It counts toward the key's changes for the day.
@@ -49,7 +53,9 @@ const NOT_TICKED = 'This key may not start ad sets. An admin ticks "Start trial 
 
 /**
  * A trial ad set a Bot asked for, held against the account and the key.
- * Returns { refused: reason }, or what to send: { source, ads, budget, cap }.
+ * Returns { refused: reason }, or what to send: { source, ads, budget, cap,
+ * share } (share is { of: the campaign's daily budget } when the copy lives
+ * on its campaign's budget, else null).
  * madeThisWeek is how many new ad sets this client got from Bots in the last
  * seven days.
  */
@@ -75,8 +81,19 @@ export function judgeTrial(raw, account, limits, powers, madeThisWeek = 0) {
   if (!Number.isFinite(budget) || budget < MIN_BUDGET) return { refused: `daily_budget is needed, in dollars, at least ${money(MIN_BUDGET)}.` }
   if (budget > cap) return { refused: `${money(budget)} a day is over your limit of ${money(cap)} for a new ad set. Propose it instead.` }
 
+  // An ad set with no budget of its own lives on its campaign's.
+  let share = null
+  if (source.daily_budget === null || source.daily_budget === undefined) {
+    const campaign = account.campaigns.find((c) => c.id === source.campaign_id)
+    const whole = campaign ? campaign.daily_budget : null
+    if (whole === null || whole === undefined) return { refused: 'This ad set has no daily budget, and neither has its campaign, so a copy cannot be given one. Propose it instead.' }
+    const half = Math.floor(whole * 50) / 100
+    if (budget > half) return { refused: `${money(budget)} a day is more than half of this campaign’s ${money(whole)} a day. A trial takes its share out of the campaign’s budget, so ask for ${money(half)} or less.` }
+    share = { of: whole }
+  }
+
   if (madeThisWeek >= powers.max_adsets_week) return { refused: `This client already got ${plural(madeThisWeek, 'new ad set')} in the last ${ADSET_WEEK_DAYS} days, and ${powers.max_adsets_week} is the limit. Propose it instead.` }
-  return { source, ads, budget, cap }
+  return { source, ads, budget, cap, share }
 }
 
 /**
@@ -130,8 +147,11 @@ export async function adsetActions({ supabase, body, bot, key, client, ask, post
     ...(dryRun ? { validate_only: true } : {}),
   })
   const d = sent.data || {}
-  const onCampaign = d.budget_on === 'campaign'
-  const budgetWords = onCampaign ? `capped at ${money(j.budget)} a day of its campaign’s budget` : `at ${money(j.budget)} a day`
+  const onCampaign = Boolean(j.share)
+  // Held for it and capped, or only capped where Meta would not hold a share.
+  const held = onCampaign && (dryRun || d.share_held !== false)
+  const budgetWords = !onCampaign ? `at ${money(j.budget)} a day` : held ? `on ${money(j.budget)} a day out of its campaign’s ${money(j.share.of)}` : `capped at ${money(j.budget)} a day of its campaign’s ${money(j.share.of)}`
+  const budgetKind = !onCampaign ? 'its own daily budget' : held ? 'a share of the campaign’s budget: that much a day held for it, and never more. The campaign spends what it did before.' : 'a daily cap out of the campaign’s budget. Meta would not hold a share for it, so it gets what the campaign gives it, up to the cap.'
 
   if (dryRun) {
     if (!sent.ok) return { status: 400, body: { dry_run: true, error: `The CRM’s check said no: ${clip(sent.error, 300)}`, ...left } }
@@ -139,7 +159,7 @@ export async function adsetActions({ supabase, body, bot, key, client, ask, post
       status: 200,
       body: {
         dry_run: true,
-        would_do: { copy_of: { id: j.source.id, name: j.source.name }, name: d.name, daily_budget: j.budget, budget: onCampaign ? 'a daily cap out of the campaign’s budget, which this ad set shares' : 'its own daily budget', ads: j.ads.map((a) => ({ id: a.id, name: a.name })), starts: turnOn ? 'on' : 'paused' },
+        would_do: { copy_of: { id: j.source.id, name: j.source.name }, name: d.name, daily_budget: j.budget, budget: budgetKind, ads: j.ads.map((a) => ({ id: a.id, name: a.name })), starts: turnOn ? 'on' : 'paused' },
         ...left,
         note: 'Checked and nothing was made.',
       },
@@ -160,7 +180,7 @@ export async function adsetActions({ supabase, body, bot, key, client, ask, post
     object_id: got ? String(got.adset_id) : leftBehind || null,
     object_name: name,
     before: { copied_from: j.source.id, copied_from_name: clip(j.source.name, 200) },
-    after: { status: on ? 'on' : 'paused', daily_budget: j.budget, budget_on: onCampaign ? 'campaign' : 'adset', ads: got ? (got.ads || []).map((a) => String(a.ad_id)) : [] },
+    after: { status: on ? 'on' : 'paused', daily_budget: j.budget, budget_on: onCampaign ? 'campaign' : 'adset', ...(onCampaign ? { share_held: held } : {}), ads: got ? (got.ads || []).map((a) => String(a.ad_id)) : [] },
     summary,
     why: clip(body.why, 500) || null,
     status: sent.ok ? 'done' : 'failed',
@@ -182,7 +202,7 @@ export async function adsetActions({ supabase, body, bot, key, client, ask, post
     status: 200,
     body: {
       done: true,
-      ad_set: { id: String(got.adset_id), name, status: on ? 'on' : 'paused', daily_budget: j.budget, budget: onCampaign ? 'a daily cap out of the campaign’s budget, which this ad set shares' : 'its own daily budget', copy_of: { id: j.source.id, name: j.source.name } },
+      ad_set: { id: String(got.adset_id), name, status: on ? 'on' : 'paused', daily_budget: j.budget, budget: budgetKind, copy_of: { id: j.source.id, name: j.source.name } },
       ads: (got.ads || []).map((a) => ({ id: String(a.ad_id), copy_of: String(a.from_ad_id), name: a.name })),
       ads_meta_refused: (got.failed_ads || []).map((a) => ({ copy_of: String(a.from_ad_id), reason: clip(a.error, 300) })),
       ...(got.turn_on_error ? { not_turned_on: clip(got.turn_on_error, 300) } : {}),
