@@ -277,6 +277,50 @@ on the next attempt.
   existing ad set's locations or budget is a separate, and more dangerous,
   feature — it can alter something that is live and spending.
 
+## Who may call meta-publish and meta-manage
+
+Both functions act with the system user token, which reaches every client's
+ad account. Until 2026-12-04 neither looked at who was asking. Checked that
+day: `meta-publish` answered a call carrying no key at all with a client's
+campaigns, and `meta-manage` did the same for the site's public key, which
+anybody can read out of the site. A client's id is not a secret either (it
+is in the address of every picture they have in the public bucket). So
+anyone with a function's address and a client id could list an account,
+publish into it, switch ads on or move a budget.
+
+Now each function checks the caller first, before it reads the Meta token,
+the request or the action (`supabase/functions/_shared/callerGuard.js`). A
+call is let through from two places and nowhere else:
+
+- **The CRM itself**, with the project's service key: the Bot door, the
+  chat on a client's page, the scheduled jobs.
+- **Somebody on the team, signed in.** The browser sends that person's
+  session; auth is asked whose it is, and they have to be on the Team page
+  (a row in `profiles`).
+
+No key, the public key, a made-up token, or a login nobody added to the
+team gets "Sign in to the CRM first" and nothing reaches Meta. If the check
+itself cannot be made, the call is refused.
+
+If somebody on the team sees that message while signed in: sign out and in
+again (a session that has gone stale), then look at the function's logs.
+
+### Deploying these two functions
+
+Each is too long to deploy by pasting its source. `index.ts` is still the
+function; `npm run publish-model` / `npm run manage-model` builds it into
+`model.js` beside it, and `deploy.ts` is the few lines that are actually
+deployed: they load that build from this repo at a pinned commit. So a
+change is: edit `index.ts`, rebuild, push, put the new commit id in
+`deploy.ts`, and deploy `deploy.ts` as the function's `index.ts`
+(`meta-publish` with JWT verification off, `meta-manage` with it on).
+`scripts/check-ad-function-lock.mjs` calls the built functions and fails
+when a `model.js` is behind its source.
+
+To go back to how either function was before the lock: deploy its
+`deploy.ts` pinned to commit `fc379020e5522805be9511d9a75bcbf89b14e93f`,
+which is the same function without the check.
+
 ## Naming: everything we create starts WC_
 
 Every campaign, ad set and ad the CRM creates in a client's account is named

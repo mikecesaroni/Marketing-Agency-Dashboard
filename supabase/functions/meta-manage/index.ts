@@ -29,6 +29,8 @@
 // also not created here -- that needs a composited image, which is the Ad
 // Studio's job.
 
+import { createCallerGuard } from '../_shared/callerGuard.js'
+
 const META_API_VERSION = 'v21.0'
 const GRAPH = `https://graph.facebook.com/${META_API_VERSION}`
 
@@ -175,8 +177,17 @@ function clampRadius(miles: unknown): number {
   return Math.min(Math.max(Math.round(n), MIN_RADIUS_MILES), MAX_RADIUS_MILES)
 }
 
+// Who may call this: the CRM itself, or somebody on the team who is signed
+// in. Nobody else (../_shared/callerGuard.js has the reasons).
+const callerCheck = createCallerGuard({ env: (name: string) => Deno.env.get(name) || '' })
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return json({}, 200)
+
+  // Before anything is read or done: this function acts with a token that
+  // reaches every client's ad account.
+  const caller = await callerCheck(req)
+  if (!caller.ok) return json({ error: caller.error, reason: caller.reason, ...(caller.auth_status ? { auth_status: caller.auth_status } : {}) }, caller.status)
 
   const token = Deno.env.get('META_ACCESS_TOKEN')
   if (!token) {
