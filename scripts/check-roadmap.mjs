@@ -6,7 +6,11 @@
 // step promises work outside their plan without saying so, and every number
 // it quotes names its source.
 import { existsSync, readFileSync } from 'node:fs'
-import { renderToBuffer } from '@react-pdf/renderer'
+import { createElement } from 'react'
+import { Circle, Document, Font, Image, Page, Path, Svg, Text, View, renderToBuffer } from '@react-pdf/renderer'
+import { rolldown } from 'rolldown'
+import { emailAddress, firstName, roadmapEmail } from '../src/lib/roadmapEmail.js'
+import { STUCK_AFTER_MS, createRoadmapEmailHandler } from '../supabase/functions/roadmap-email/handler.js'
 import { CHECKUP, CHECKUP_GROUPS, CHECKUP_KEYS, answerLabel, checkupProgress, cleanCheckup, formatCheckup, toggleAnswer } from '../src/lib/marketingCheckup.js'
 import { ADDONS_PER_PHASE, AREAS, EVIDENCE, LEAD_STANDARD, LEVELS, PHASES, PHASE_SIZE, PLAN_COVERS, ROADMAP_NEEDS, buildRoadmap, leadMath, levelOf, planCovers, reviewTarget } from '../src/lib/roadmap.js'
 import { phaseScale, roadmapDocument, roadmapFileName, stepHeight } from '../src/lib/roadmapPdf.js'
@@ -127,6 +131,137 @@ const dl = read('src/lib/roadmapPdfDownload.js')
 check('the PDF library is loaded on the click, never with the page', [/await Promise\.all\(\[import\('@react-pdf\/renderer'\), import\('\.\/roadmapPdf\.js'\)\]\)/.test(dl), /^import .*(@react-pdf|roadmapPdf(\.js)?')/m.test(dl), /@react-pdf|roadmapPdf'/.test(panel)], [true, false, false])
 check('the roadmap is on every client\'s page, with its own jump pill', [read('src/pages/ClientDetailPage.jsx').includes('<RoadmapPanel client={client} intake={intake} onIntake={setIntake} />'), read('src/pages/ClientDetailPage.jsx').includes("{ id: 'roadmap', label: 'Roadmap' }")], [true, true])
 check('a roadmap is never saved, only the answers, and to the column the form writes', [/from\('onboarding_intake'\)\.update\(change\)/.test(read('src/lib/roadmapStore.js')), /checkup: cleanCheckup\(checkup\)/.test(read('src/lib/roadmapStore.js')), /alter table public\.onboarding_intake add column if not exists checkup jsonb/.test(read('supabase/onboarding-checkup.sql'))], [true, true, true])
+
+// ------------------------------------------------------------ the email
+// "Make it so it automatically emails it to the client after it's made."
+const mail = roadmapEmail({ roadmap: weak, owner: 'Dale Smith' })
+check('the email says what is attached, the three phases in order, and what costs them most', [mail.subject, mail.text.split('\n')[0], mail.text.includes('1. Catch every lead (Dec 7 to Jan 5)\n2. Get found (Jan 6 to Feb 4)\n3. Scale what works (Feb 5 to Mar 6)'), mail.text.includes('The three things costing you most right now: Phone and lead response, Lead follow-up and Reviews.'), mail.text.trim().endsWith('The Working Class Marketing')], ['Your 90-day roadmap, Northside Heating & Air', 'Hi Dale,', true, true, true])
+check('it leaves the score out, makes no promise, and has no long dashes', [/\b22\b|out of 100/.test(mail.text), /guarantee/i.test(mail.text), /[—–]/.test(mail.text + mail.html)], [false, false, false])
+check('a name is written into the HTML safely', [mail.html.includes('Northside Heating &amp; Air'), roadmapEmail({ roadmap: { ...weak, name: '<b>x</b>' }, owner: '' }).html.includes('<b>x</b>')], [true, false])
+check('with nothing leaking it says so', /scaling what already works/.test(roadmapEmail({ roadmap: strong, owner: '' }).text), true)
+check('who it greets', ['Dale Smith', ' maria ', 'J', 'Dale & Kim', '', null, '12345'].map(firstName), ['Dale', 'maria', '', 'Dale', '', '', ''])
+check('only a real address is ever written to', [' Owner@Northside.example ', 'a@b', 'not an email', 'a@b.com, c@d.com', '', null].map(emailAddress), ['owner@northside.example', '', '', '', '', ''])
+
+// The function, every way in, on a stand-in database and a stand-in mail
+// service. The PDF it draws is real.
+const CLIENT = '11111111-2222-4333-8444-555555555555'
+const TOKEN = 'a'.repeat(36)
+function standIn({ intake = { ...WEAK, owner_name: 'Dale', contact_email: 'Owner@Northside.example ' }, submitted = true, archived = false, env = {}, mailFails = false } = {}) {
+  const tables = {
+    onboarding_links: [{ token: TOKEN, client_id: CLIENT, revoked: false, intake_submitted_at: submitted ? '2026-12-04T10:00:00Z' : null }],
+    clients: [{ id: CLIENT, name: 'Northside Heating & Air', tier: 1, foundation: false, monthly_fee: 1500, archived }],
+    onboarding_intake: [{ client_id: CLIENT, ...intake }],
+    roadmap_emails: [],
+  }
+  const sent = []
+  const clock = { at: Date.parse('2026-12-04T15:00:00Z') }
+  let n = 0
+  const from = (name) => {
+    const rows = tables[name]
+    const q = { filters: [], insert: null, update: null }
+    const hit = () => rows.filter((r) => q.filters.every(([k, v]) => r[k] === v))
+    const api = {
+      select: () => api,
+      eq: (k, v) => (q.filters.push([k, v]), api),
+      insert: (row) => ((q.insert = row), api),
+      update: (change) => ((q.update = change), api),
+      maybeSingle: async () => ({ data: hit()[0] || null, error: null }),
+      single: async () => {
+        if (!q.insert) return { data: hit()[0] || null, error: null }
+        // The one-automatic-row-per-client index.
+        if (q.insert.auto && rows.some((r) => r.auto && r.client_id === q.insert.client_id)) return { data: null, error: { message: 'duplicate key' } }
+        const row = { id: `row${++n}`, updated_at: new Date(clock.at).toISOString(), ...q.insert }
+        rows.push(row)
+        return { data: row, error: null }
+      },
+      then: (done) => {
+        if (q.update) for (const r of hit()) Object.assign(r, q.update)
+        done({ data: null, error: null })
+      },
+    }
+    return api
+  }
+  const settings = { SUPABASE_URL: 'https://x.supabase.co', SUPABASE_SERVICE_ROLE_KEY: 'service', SUPABASE_ANON_KEY: 'anon', RESEND_API_KEY: 're_key', REPORT_FROM: 'Agency <reports@agency.example>', ...env }
+  const handle = createRoadmapEmailHandler({
+    createClient: () => ({ from, auth: { getUser: async (jwt) => ({ data: { user: jwt === 'staff-jwt' ? { email: 'ethan@agency.example' } : null } }) } }),
+    createElement,
+    pdf: { Circle, Document, Font, Image, Page, Path, Svg, Text, View },
+    renderToBuffer,
+    env: (k) => settings[k] || '',
+    assets: at('public'),
+    now: () => new Date(clock.at),
+    fetch: async (url, init = {}) => {
+      if (String(url).includes('/auth/v1/settings')) return { ok: init.headers?.apikey === 'new-style-key' }
+      sent.push({ url, auth: init.headers.Authorization, ...JSON.parse(init.body) })
+      return mailFails ? { ok: false, status: 422, json: async () => ({ message: 'The domain is not verified.' }) } : { ok: true, status: 200, json: async () => ({ id: 're_123' }) }
+    },
+  })
+  const ask = async (body, bearer = '', method = 'POST') => {
+    const res = await handle(new Request('https://x/functions/v1/roadmap-email', { method, headers: { 'Content-Type': 'application/json', ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}) }, ...(method === 'POST' ? { body: JSON.stringify(body) } : {}) }))
+    return { status: res.status, ...(await res.json().catch(() => ({}))) }
+  }
+  return { ask, sent, tables, clock }
+}
+{
+  const s = standIn()
+  const first = await ask1(s, { token: TOKEN, pdf: 'JVBERi0xLjQK', to: 'someone.else@evil.example' })
+  check('THE FORM COMES IN: the roadmap is emailed to the address on their form, with the PDF attached', [first.sent, first.to, s.sent.length, s.sent[0].to, s.sent[0].from, s.sent[0].subject, s.sent[0].attachments[0].filename, s.sent[0].url, s.sent[0].auth], [true, 'owner@northside.example', 1, ['owner@northside.example'], 'Agency <reports@agency.example>', 'Your 90-day roadmap, Northside Heating & Air', 'Northside-Heating-Air-90-Day-Roadmap.pdf', 'https://api.resend.com/emails', 'Bearer re_key'])
+  const pdfBytes = Buffer.from(s.sent[0].attachments[0].content, 'base64')
+  check('what is attached is a real PDF drawn here, seven pages, never what the caller sent', [pdfBytes.subarray(0, 5).toString(), pages(pdfBytes), pdfBytes.length > 40000, s.sent[0].attachments.length, s.sent[0].attachments[0].content.startsWith('JVBERi0xLjQK')], ['%PDF-', 7, true, 1, false])
+  check('and it is written down: sent, to whom, the score, the mail service\'s id', s.tables.roadmap_emails.map((r) => [r.auto, r.status, r.to_email, r.score, r.detail]), [[true, 'sent', 'owner@northside.example', 22, 're_123']])
+  const again = await ask1(s, { token: TOKEN })
+  check('IT IS SENT ONCE: the form sent in again does not email them again', [again.sent, again.reason, s.sent.length, s.tables.roadmap_emails.length], [false, 'Already emailed when their form came in.', 1, 1])
+  const noAuth = await s.ask({ client_id: CLIENT })
+  const byHand = await s.ask({ client_id: CLIENT }, 'staff-jwt')
+  check('somebody on the team can send it again, signed in, and it says who did', [[noAuth.status, noAuth.error], byHand.sent, s.sent.length, s.tables.roadmap_emails.at(-1).auto, s.tables.roadmap_emails.at(-1).sent_by, s.tables.roadmap_emails.at(-1).status], [[401, 'Sign in to the CRM to send a roadmap.'], true, 2, false, 'ethan@agency.example', 'sent'])
+}
+async function ask1(s, body) {
+  return s.ask(body)
+}
+check('a token that is not a sent-in form gets nothing, and nothing is written', await (async () => { const s = standIn({ submitted: false }); const a = await s.ask({ token: TOKEN }); const b = await s.ask({ token: 'b'.repeat(36) }); const c = await s.ask({ token: 'short' }); return [a.reason, b.reason, c.error, s.sent.length, s.tables.roadmap_emails.length] })(), ['That is not a form that has been sent in.', 'That is not a form that has been sent in.', 'Say which client.', 0, 0])
+{
+  const s = standIn({ intake: { owner_name: 'Dale', contact_email: 'o@n.example', checkup: { gbp: 'no', lsa: 'none' } } })
+  const short = await s.ask({ token: TOKEN })
+  check('too few answers: nothing is sent, and the reason is written down for the team', [short.sent, short.status, short.reason, s.sent.length, s.tables.roadmap_emails[0].status], [false, 'skipped', 'Not enough checkup answers yet: 2 of the 16 key answers are in.', 0, 'skipped'])
+  Object.assign(s.tables.onboarding_intake[0], WEAK, { contact_email: 'o@n.example' })
+  const later = await s.ask({ token: TOKEN })
+  check('and when the form is sent in again complete, it goes, on the same row', [later.sent, s.sent.length, s.tables.roadmap_emails.length, s.tables.roadmap_emails[0].status], [true, 1, 1, 'sent'])
+}
+check('no email on the form, an archived client: skipped, with the reason', [await (async () => { const s = standIn({ intake: { ...WEAK, contact_email: 'not an email' } }); return [(await s.ask({ token: TOKEN })).reason, s.sent.length] })(), await (async () => { const s = standIn({ archived: true }); return [(await s.ask({ token: TOKEN })).reason, s.sent.length] })()], [['There is no email address on their form.', 0], ['The client is archived.', 0]])
+{
+  const off = standIn({ env: { RESEND_API_KEY: '' } })
+  const a = await off.ask({ token: TOKEN })
+  const bad = standIn({ mailFails: true })
+  const b = await bad.ask({ token: TOKEN })
+  check('mail not set up, or the mail service says no: failed, with what it said, and it can be tried again', [[a.status, a.reason], [b.status, b.reason, bad.tables.roadmap_emails[0].status, bad.tables.roadmap_emails[0].detail], (await bad.ask({ token: TOKEN })).status, bad.sent.length], [['failed', 'Email is not set up: add RESEND_API_KEY and REPORT_FROM in Supabase.'], ['failed', 'The domain is not verified.', 'failed', 'The domain is not verified.'], 'failed', 2])
+}
+{
+  const s = standIn()
+  s.tables.roadmap_emails.push({ id: 'stuck', client_id: CLIENT, auto: true, status: 'sending', updated_at: new Date(s.clock.at - 60000).toISOString() })
+  const busy = await s.ask({ token: TOKEN })
+  s.clock.at += STUCK_AFTER_MS
+  const retried = await s.ask({ token: TOKEN })
+  check('two calls at once send one email; a send that died part way is tried again after five minutes', [busy.reason, s.sent.length === 1 && retried.sent, s.tables.roadmap_emails.length], ['Already being sent.', true, 1])
+}
+{
+  const s = standIn({ env: { REPORT_REPLY_TO: 'hello@agency.example', REPORT_BCC: 'team@agency.example' } })
+  await s.ask({ token: TOKEN })
+  const probeNo = await s.ask({ action: 'probe' }, 'wrong')
+  const probe = await s.ask({ action: 'probe' }, 'anon')
+  const probeNew = await s.ask({ action: 'probe' }, 'new-style-key')
+  check('replies and a copy go where the weekly reports\' do', [s.sent[0].reply_to, s.sent[0].bcc], ['hello@agency.example', ['team@agency.example']])
+  check('the probe draws a made-up business and sends nothing; it needs a key the project accepts', [probeNo.status, [probe.ok, probe.starts, probe.steps, probe.bytes > 40000, probe.can_email], probeNew.ok, s.sent.length, s.tables.roadmap_emails.length], [401, [true, '%PDF-', [6, 6, 6], true, true], true, 1, 1])
+  check('only POST', [(await s.ask({}, '', 'GET')).status, (await s.ask({})).error], [405, 'Say which client.'])
+}
+// The function loads model.js, built from handler.js and the app's own
+// files. It has to be the build of what is in the repo now.
+{
+  const bundle = await rolldown({ input: at('supabase/functions/roadmap-email/model.entry.js'), platform: 'neutral', logLevel: 'silent' })
+  const { output } = await bundle.generate({ format: 'esm', minify: true })
+  check('model.js is the build of the source as it stands (npm run roadmap-model)', output[0].code === read('supabase/functions/roadmap-email/model.js'), true)
+  const model = read('supabase/functions/roadmap-email/model.js')
+  check('and it has no imports of its own, so it loads from one address', /(^|[;\n])\s*import[\s{"'(]/.test(model), false)
+}
 
 console.log(failures === 0 ? '\nAll roadmap checks pass' : `\n${failures} FAILED`)
 process.exit(failures ? 1 : 0)
