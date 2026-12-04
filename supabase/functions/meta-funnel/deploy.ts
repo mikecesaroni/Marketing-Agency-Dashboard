@@ -6,6 +6,8 @@
 // After changing index.ts or what it imports: rebuild, push, put the new commit id in the
 // address below, and deploy THIS file as the function's index.ts.
 //
-// Deploy with JWT verification OFF, as it has been.
+// Deploy with JWT verification OFF. The function checks who is calling
+// itself, before anything else (../_shared/callerGuard.js): the CRM's own
+// service key, or somebody on the team who is signed in.
 
-import 'https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@6da50c5e8b22bf35a0a1b1f42b0b29f2badfc3e6/supabase/functions/meta-funnel/model.js'
+import 'https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@0a8a9a6bc37d3e2067a74ec28649a16019d0b597/supabase/functions/meta-funnel/model.js'

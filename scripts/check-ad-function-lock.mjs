@@ -1,11 +1,12 @@
-// Self-check for the lock on the two functions that change a client's ad
-// account, meta-publish and meta-manage.
+// Self-check for the lock on the functions that change a client's ad
+// account: meta-publish, meta-manage and meta-funnel.
 // Run: node scripts/check-ad-function-lock.mjs
 //
 // 2026-12-04: "Right now anyone with its address and a client ID can publish
 // ads into your clients' accounts." Checked that day and true: meta-publish
 // answered with a client's campaigns to a call carrying no key at all, and
-// meta-manage did the same for the site's public key.
+// meta-manage did the same for the site's public key. meta-funnel, with no
+// key and no client, listed every Facebook Page the agency's token holds.
 //
 // The rule: THE CRM ITSELF, OR SOMEBODY ON THE TEAM WHO IS SIGNED IN. NOBODY
 // ELSE, AND THE CHECK COMES BEFORE ANYTHING IS READ OR DONE.
@@ -100,11 +101,13 @@ globalThis.fetch = async (url, init) => {
 }
 await import('../supabase/functions/meta-publish/model.js')
 await import('../supabase/functions/meta-manage/model.js')
+await import('../supabase/functions/meta-funnel/model.js')
 const FUNCTIONS = [
   { name: 'meta-publish', handler: served[0], body: { action: 'list_campaigns', client_id: 'c1' } },
   { name: 'meta-manage', handler: served[1], body: { action: 'overview', client_id: 'c1' } },
+  { name: 'meta-funnel', handler: served[2], body: { action: 'list_audiences', client_id: 'c1' } },
 ]
-check('both functions are there to call', served.length, 2)
+check('all three functions are there to call', served.length, 3)
 for (const f of FUNCTIONS) {
   const call = async (key, body = f.body, method = 'POST') => {
     reached.calls = []
@@ -121,14 +124,21 @@ for (const f of FUNCTIONS) {
   check(`${f.name}: THE CRM AND THE TEAM STILL WORK. The Bot door's key and a signed-in team member are let through to Meta`, [[crm.status, crm.meta > 0, crm.clients], [person.status, person.meta > 0, person.clients]], [[200, true, 1], [200, true, 1]])
   const pre = await call('', undefined, 'OPTIONS')
   check(`${f.name}: the browser's own preflight is still answered`, [pre.status, pre.meta], [200, 0])
-  const write = f.name === 'meta-manage' ? { action: 'update', client_id: 'c1', level: 'ad', object_id: '1', status: 'ACTIVE' } : { action: 'pause_ad', client_id: 'c1', ad_id: '1' }
+  const write = { 'meta-manage': { action: 'update', client_id: 'c1', level: 'ad', object_id: '1', status: 'ACTIVE' }, 'meta-publish': { action: 'pause_ad', client_id: 'c1', ad_id: '1' }, 'meta-funnel': { action: 'create_funnel', client_id: 'c1', adsets: [{ name: 'x' }], locations: [{ type: 'city', key: '1' }] } }[f.name]
   const tried = await call(PUBLIC, write)
   check(`${f.name}: a change asked for with the public key never happens`, [tried.status, tried.meta], [401, 0])
+  if (f.name === 'meta-funnel') {
+    // The one call that needs no client: what the agency's own token can see.
+    const peek = await call('', { action: 'connection_check' })
+    const peekPublic = await call(PUBLIC, { action: 'connection_check' })
+    const own = await call(SERVICE, { action: 'connection_check' })
+    check('meta-funnel: WHAT THE TOKEN HOLDS IS NOT FOR OUTSIDERS. With no key or the public key it says nothing; the CRM still gets its answer', [[peek.status, peek.meta], [peekPublic.status, peekPublic.meta], [own.status, own.meta > 0, Object.keys(own.body).sort()]], [[401, 0], [401, 0], [200, true, ['declined', 'granted', 'missing_recommended', 'pages_in_token', 'verdict']]])
+  }
 }
 globalThis.fetch = realFetch
 
 // ------------------------------------------------------------ the source
-for (const [fn, script] of [['meta-publish', 'publish-model'], ['meta-manage', 'manage-model']]) {
+for (const [fn, script] of [['meta-publish', 'publish-model'], ['meta-manage', 'manage-model'], ['meta-funnel', 'funnel-model']]) {
   const src = read(`supabase/functions/${fn}/index.ts`)
   const c = code(src)
   const at = (needle) => c.indexOf(needle)
