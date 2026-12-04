@@ -21,6 +21,14 @@
 // only while its campaign is running (and, for a keyword, while it is on);
 // the rest are counted, and their money is left out of the totals.
 //
+// A WHOLE CAMPAIGN GETS A FLAG, because the keyword rules miss two things.
+// Performance Max and Local Services have no keywords at all, and a Search
+// campaign can spend real money across many keywords that are each too
+// small to judge (the live data on 2026-12-04 had three running Search
+// campaigns like that: spending, no conversions, no keyword marked waste).
+// So the same two lines a keyword is held to are held to a running
+// campaign's total: spending with no conversions, or too dear a conversion.
+//
 // THE CRM CANNOT CHANGE GOOGLE ADS. There is nothing here to approve into a
 // change the way a Meta pause is: a Bot proposes a note naming what to block
 // and what to pause, and a person does it in Google Ads.
@@ -77,6 +85,14 @@ export function campaignTotals(rows) {
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 const dollars = (n) => `$${round(n).toLocaleString('en-US')}`
 
+/** What is wrong with a running campaign as a whole, by the lines a keyword is held to. Or null. */
+export function campaignFlag(c, rules = RULES) {
+  if (c.status !== 'running') return null
+  if (c.conversions === 0 && c.spend >= rules.deadSpend) return `${dollars(c.spend)} spent with no conversions`
+  if (c.cost_per_conversion !== null && c.cost_per_conversion > rules.badCpl) return `${dollars(c.cost_per_conversion)} a conversion, over the $${rules.badCpl} line`
+  return null
+}
+
 /** A client's Google Ads as a Bot is handed them, from the three tables' rows. */
 export function googleForBot({ campaigns, keywords, terms }) {
   if (!campaigns.length && !keywords.length && !terms.length) return { connected: true, note: `No Google Ads numbers in the last ${GOOGLE_DAYS} days.`, campaigns: [], keywords: [], search_terms_to_block: [] }
@@ -102,7 +118,13 @@ export function googleForBot({ campaigns, keywords, terms }) {
 
   const spend = list.reduce((n, c) => n + c.spend, 0)
   const conversions = list.reduce((n, c) => n + c.conversions, 0)
+  const flagged = list.map((c) => ({ ...c, flag: campaignFlag(c) }))
+  const dead = flagged.filter((c) => c.flag && c.conversions === 0)
+  const dear = flagged.filter((c) => c.flag && c.conversions > 0)
+  const running = list.length - off.size
   const findings = [
+    dead.length ? `${plural(dead.length, 'running campaign')} with no conversions, ${dollars(dead.reduce((n, c) => n + c.spend, 0))} spent` : '',
+    dear.length ? `${plural(dear.length, 'running campaign')} over $${RULES.badCpl} a conversion` : '',
     waste.deadKeywords ? `${dollars(waste.wasted)} on ${plural(waste.deadKeywords, 'running keyword')} with no conversions` : '',
     count('expensive') ? `${plural(count('expensive'), 'keyword')} over $${RULES.badCpl} a conversion` : '',
     block.length ? `${plural(block.length, 'search term')} to block, ${dollars(waste.savable)} spent on them` : '',
@@ -111,9 +133,9 @@ export function googleForBot({ campaigns, keywords, terms }) {
   return {
     connected: true,
     window: `the last ${GOOGLE_DAYS} days, Google Ads`,
-    in_a_line: findings.length ? `${findings.join('; ')}.` : 'Nothing obviously wasted on what is running.',
-    account: { spend: round(spend), clicks: list.reduce((n, c) => n + c.clicks, 0), conversions: Math.round(conversions * 10) / 10, cost_per_conversion: conversions > 0 ? round(spend / conversions) : null, campaigns_running: list.length - off.size },
-    campaigns: list.map(({ id: _id, ...c }) => c),
+    in_a_line: !running ? 'No Google campaign is running.' : findings.length ? `${findings.join('; ')}.` : 'Nothing obviously wasted on what is running.',
+    account: { spend: round(spend), clicks: list.reduce((n, c) => n + c.clicks, 0), conversions: Math.round(conversions * 10) / 10, cost_per_conversion: conversions > 0 ? round(spend / conversions) : null, campaigns_running: running },
+    campaigns: flagged.map(({ id: _id, ...c }) => c),
     wasted_on_running_keywords: waste.wasted,
     spent_on_search_terms_to_block: waste.savable,
     keywords: acted.slice(0, GOOGLE_LISTED).map((k) => ({ keyword: k.keyword, match: String(k.matchType).toLowerCase(), campaign: k.campaign, ad_group: k.adGroup, verdict: k.verdict, why: k.signal, spend: k.cost, clicks: k.clicks, conversions: k.conversions, cost_per_conversion: k.cpl })),
@@ -125,10 +147,11 @@ export function googleForBot({ campaigns, keywords, terms }) {
       expensive: `over $${RULES.badCpl} a conversion`,
       winner: `${RULES.winnerConversions} or more conversions`,
       a_search_term_to_block: `$${RULES.termDeadSpend} with no conversions, or $${RULES.junkTermSpend} on a search that is plainly not a customer (sure: true)`,
+      a_campaign_flag: `the same two lines held to a whole running campaign: $${RULES.deadSpend} or more spent with no conversions, or over $${RULES.badCpl} a conversion`,
       a_conversion: 'whatever the account counts as one in Google Ads: a call, a form, a booked lead',
-      listed: 'only keywords that are on, in campaigns that are running. Local Services and Performance Max have no keywords, so judge those on the campaign line.',
+      listed: 'only keywords that are on, in campaigns that are running. Local Services and Performance Max have no keywords, so those are judged on the campaign line and its flag.',
     },
-    what_to_do: 'Propose one note for this client: the search terms to block, sure ones first, and the keywords marked waste, with the dollars. The CRM cannot change Google Ads, so a person makes the change there.',
+    what_to_do: 'Propose one note for this client: any running campaign with a flag, the search terms to block (sure ones first) and the keywords marked waste, with the dollars. If no campaign is running, say so in your report. The CRM cannot change Google Ads, so a person makes the change there.',
   }
 }
 

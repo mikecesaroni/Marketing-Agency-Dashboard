@@ -180,6 +180,11 @@ same answer, over the same 30 days:
 - the account's spend, clicks, conversions and cost per conversion, and each
   campaign (Search, Performance Max, Local Services) with whether it is
   running;
+- a **flag** on a running campaign that spent $75 or more with no
+  conversions, or costs over $200 a conversion. Performance Max and Local
+  Services have no keywords, and a Search campaign can spend real money
+  across keywords that are each too small to judge, so the keyword rules
+  alone miss these. If nothing is running at all, it says so;
 - every keyword marked **waste**, **expensive** or **winner**, with the
   reason and the dollars, worst first (up to 40; the rest are counted);
 - the **search terms to block**, the sure ones first (somebody looking for a
