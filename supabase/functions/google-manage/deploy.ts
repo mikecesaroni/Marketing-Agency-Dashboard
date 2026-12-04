@@ -11,4 +11,4 @@
 // itself (../_shared/callerGuard.js): the CRM's own service key, or somebody
 // on the team who is signed in.
 
-import 'https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@2dda416cc89780583595dbdb2df2c7e4949896c1/supabase/functions/google-manage/model.js'
+import 'https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@b8de3b9ab5ec165e48c332ccfea808dde6a01567/supabase/functions/google-manage/model.js'
