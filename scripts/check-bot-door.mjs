@@ -1089,7 +1089,7 @@ const COELHO_QUESTIONS = [
   { type: 'CUSTOM', key: 'own_or_rent', label: 'Do you own or rent the home?', options: ['Own', 'Rent'] },
   { type: 'CUSTOM', key: 'service_needed', label: 'What service do you need?', options: ['Repair', 'Replacement', 'Maintenance'] },
   { type: 'CUSTOM', key: 'system_age', label: 'How old is your system?', options: ['0-5 years', '6-10 years', '11-15 years', '16+ years', 'Not sure'] },
-  { type: 'CUSTOM', key: 'when_needed', label: 'When do you need service?', options: ['Emergency/ASAP', 'This week', 'This month', 'Flexible'] },
+  { type: 'CUSTOM', key: 'when_needed', label: 'When do you need service?', options: ['Emergency / ASAP', 'This week', 'This month', 'Flexible'] },
   { type: 'CUSTOM', key: 'system_issue', label: "What's going on with your system?" },
 ]
 const COELHO_SPEC = {
@@ -1131,7 +1131,7 @@ const MLC_FORM = {
   check('COELHO\'S FORM, the questions map 1:1 onto the GoHighLevel fields, with the prefilled ones first', [questions.map((q) => (q.type === 'CUSTOM' ? q.label : q.type)), custom.map((q) => q.key), custom.map((q) => (q.options || []).map((o) => o.value)), custom.find((q) => q.key === 'system_age').options.map((o) => o.key), custom.find((q) => q.key === 'system_issue').options], [
     ['FULL_NAME', 'PHONE', 'EMAIL', 'ZIP', 'Do you own or rent the home?', 'What service do you need?', 'How old is your system?', 'When do you need service?', "What's going on with your system?"],
     ['own_or_rent', 'service_needed', 'system_age', 'when_needed', 'system_issue'],
-    [['Own', 'Rent'], ['Repair', 'Replacement', 'Maintenance'], ['0-5 years', '6-10 years', '11-15 years', '16+ years', 'Not sure'], ['Emergency/ASAP', 'This week', 'This month', 'Flexible'], []],
+    [['Own', 'Rent'], ['Repair', 'Replacement', 'Maintenance'], ['0-5 years', '6-10 years', '11-15 years', '16+ years', 'Not sure'], ['Emergency / ASAP', 'This week', 'This month', 'Flexible'], []],
     ['0_5_years', '6_10_years', '11_15_years', '16_years', 'not_sure'],
     undefined,
   ])
