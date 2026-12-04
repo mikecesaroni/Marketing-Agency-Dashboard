@@ -59,14 +59,14 @@ export function handsLimits(key) {
 export const POWERS_USUAL = { max_adset_budget: 30, max_adsets_week: 2 }
 /**
  * The extra things a key may do on its own, each off until an admin turns it
- * on for that key: change Google Ads, and start trial ad sets on Meta. A key
- * whose hands are off has neither.
+ * on for that key: change Google Ads, start trial ad sets on Meta, and make
+ * lead forms. A key whose hands are off has none of them.
  */
 export function handsPowers(key) {
   const l = (key && key.act_limits) || {}
   const on = Boolean(key && key.can_act)
   const n = (v, usual) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : usual)
-  return { google: on && l.google === true, adsets: on && l.adsets === true, max_adset_budget: n(l.max_adset_budget, POWERS_USUAL.max_adset_budget), max_adsets_week: Math.round(n(l.max_adsets_week, POWERS_USUAL.max_adsets_week)) }
+  return { google: on && l.google === true, adsets: on && l.adsets === true, lead_forms: on && l.lead_forms === true, max_adset_budget: n(l.max_adset_budget, POWERS_USUAL.max_adset_budget), max_adsets_week: Math.round(n(l.max_adsets_week, POWERS_USUAL.max_adsets_week)) }
 }
 
 const state = (o) => (String(o.status || '').toUpperCase() === 'ACTIVE' ? 'on' : String(o.status || '').toUpperCase() === 'PAUSED' ? 'paused' : String(o.status || 'unknown').toLowerCase())

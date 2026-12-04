@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs'
 import { rolldown } from 'rolldown'
 import { GOOGLE_DAYS, GOOGLE_LISTED, campaignFlag, campaignTotals, googleAds, googleForBot } from '../supabase/functions/bot-door/googleActions.js'
 import { ADSET_WEEK_DAYS, MAX_TRIAL_ADS, judgeTrial } from '../supabase/functions/bot-door/adsetActions.js'
+import { applyEdits, buildPayload, formForBot, specFromForm } from '../supabase/functions/bot-door/leadFormActions.js'
 import { MAX_BOT_WAITING, MAX_DROPS_A_DAY, MAX_IMAGE_BYTES, MIN_IMAGE_WIDTH, safeImageUrl, shapeOf, sniffImage } from '../supabase/functions/bot-door/dropActions.js'
 import { createBotDoorHandler } from '../supabase/functions/bot-door/handler.js'
 import { MAX_GOOGLE_CHANGES, googleAccountForBot, googleChangesInWords, judgeGoogleChange } from '../supabase/functions/bot-door/googleHands.js'
@@ -352,7 +353,7 @@ async function askDoor(handler, body, key = BOT_KEY) {
   const handler = createBotDoorHandler({ createClient: () => db, env: () => '', fetch: async (...a) => sent.push(a) })
   check('THE DOOR ITSELF, CALLED: no key, a made-up key and a key that was shut are all turned away', [(await askDoor(handler, { action: 'guide' }, '')).status, (await askDoor(handler, { action: 'guide' }, `wcb_${'0'.repeat(48)}`)).status, (await askDoor(handler, { action: 'ads', client_id: GID }, SHUT_KEY)).status], [401, 401, 401])
   const guide = (await askDoor(handler, { action: 'guide' })).body
-  check('the guide every Bot reads first tells it about Google: the verdicts, to act only if this key may, and otherwise a note', [guide.bot, guide.rules.some((r) => /A client on Google has a "google" part in the ads answer: a flag on any running campaign that is spending with nothing to show/.test(r) && /If you_may\.change_google_ads is true, act on it with google_act/.test(r) && /Otherwise propose one note for that client/.test(r)), /Google when they are on it/.test(guide.morning_ad_check[1]), /otherwise one note for each client whose Google has a flagged campaign, keywords marked waste or search terms to block/.test(guide.morning_ad_check[3]), guide.you_may, tables.bot_keys[0].last_used_at > '2026'], ['Grok Bot 2.0', true, true, true, { change_google_ads: false, start_trial_ad_sets: false }, true])
+  check('the guide every Bot reads first tells it about Google: the verdicts, to act only if this key may, and otherwise a note', [guide.bot, guide.rules.some((r) => /A client on Google has a "google" part in the ads answer: a flag on any running campaign that is spending with nothing to show/.test(r) && /If you_may\.change_google_ads is true, act on it with google_act/.test(r) && /Otherwise propose one note for that client/.test(r)), /Google when they are on it/.test(guide.morning_ad_check[1]), /otherwise one note for each client whose Google has a flagged campaign, keywords marked waste or search terms to block/.test(guide.morning_ad_check[3]), guide.you_may, tables.bot_keys[0].last_used_at > '2026'], ['Grok Bot 2.0', true, true, true, { change_google_ads: false, start_trial_ad_sets: false, make_lead_forms: false }, true])
   const { status, body: got } = await askDoor(handler, { action: 'ads', client_id: GID })
   check('A CLIENT ON GOOGLE GETS GOOGLE VERDICTS, even with no Meta ads at all', [status, got.client, got.note, got.ads, got.google.connected, got.google.account.spend, got.google.keywords.map((k) => `${k.keyword}: ${k.verdict}`), got.google.search_terms_to_block.map((t) => t.search_term)], [200, { id: GID, name: 'Northside Heating & Air', paused: false }, 'No Meta ad numbers in the last 30 days.', [], true, 770, ['air conditioner: waste', 'ac install: expensive', 'ac repair near me: winner'], ['hvac jobs near me', 'air conditioner brands']])
   check('it is their last 30 days and only theirs: nothing older, and nobody else\'s rows', [JSON.stringify(got).includes('old waste'), JSON.stringify(got).includes('not theirs'), got.google.campaigns.length, GOOGLE_DAYS], [false, false, 3, 30])
@@ -419,7 +420,7 @@ const LIMITS = { max_budget: 100, max_raise_pct: 20, max_per_day: 40 }
 }
 
 // The CRM's own functions, stood in for: what the door sends them is kept.
-function crm({ refuse = new Set(), meta = META, pictures = {} } = {}) {
+function crm({ refuse = new Set(), meta = META, pictures = {}, formsByClient = {} } = {}) {
   const calls = []
   const answer = (data, status = 200) => new Response(JSON.stringify(data), { status })
   const fetch = async (url, init) => {
@@ -448,6 +449,8 @@ function crm({ refuse = new Set(), meta = META, pictures = {} } = {}) {
     if (fn === 'google-manage' && body.action === 'overview') return answer(GOOGLE_NOW)
     if (fn === 'google-manage') return refuse.has(body.object_id || body.campaign_id) ? answer({ error: 'The campaign cannot be modified: CAMPAIGN_NOT_MODIFIABLE' }, 502) : answer({ ok: true, customer_id: body.customer_id, ...(body.validate_only ? { validated_only: true } : {}), ...(body.action === 'add_negative' ? { criterion: body.validate_only ? '' : `customers/${body.customer_id}/campaignCriteria/${body.campaign_id}~77` } : {}) })
     if (fn === 'ad-copy') return answer({ note: 'Three of each.', primaryTexts: ['P one', 'P two', 'P three', 'P four'], headlines: ['H one', 'H two', 'H three'], descriptions: ['D one', 'D two', 'D three'] })
+    if (fn === 'lead-forms' && body.action === 'list') return answer({ forms: formsByClient[body.client_id] || [], page_access: true, lead_terms_accepted: true })
+    if (fn === 'lead-forms' && body.action === 'create_prepared') return refuse.has('form') ? answer({ error: 'Could not create the form: (#200) Permissions error' }, 502) : answer({ ok: true, form_id: '1185000000000999', name: body.prepared?.name })
     return answer({ error: `no stand-in for ${fn}` }, 400)
   }
   return { fetch, calls }
@@ -525,7 +528,7 @@ function handDoor(opts = {}, crmOpts = {}) {
   // ---- hands on
   const on = handDoor({}, { refuse: new Set(['a3']) })
   const g2 = (await on.ask({ action: 'guide' })).body
-  check('hands on, the guide says so, with the limits and the rule', [g2.you_can_act, g2.your_limits, g2.rules.some((r) => /you_can_act says what your key may do/.test(r) && /What is over a limit, propose instead\./.test(r)), Object.keys(g2.actions).slice(-9), g2.launch_what_is_waiting.length, g2.you_may], [true, LIMITS, true, ['account', 'ready', 'write_copy', 'act', 'google_account', 'google_act', 'trial_adset', 'drop_static', 'publish'], 4, { change_google_ads: false, start_trial_ad_sets: false }])
+  check('hands on, the guide says so, with the limits and the rule', [g2.you_can_act, g2.your_limits, g2.rules.some((r) => /you_can_act says what your key may do/.test(r) && /What is over a limit, propose instead\./.test(r)), Object.keys(g2.actions).slice(-9), g2.launch_what_is_waiting.length, g2.you_may], [true, LIMITS, true, ['act', 'google_account', 'google_act', 'trial_adset', 'drop_static', 'publish', 'lead_forms', 'intake', 'make_lead_form'], 4, { change_google_ads: false, start_trial_ad_sets: false, make_lead_forms: false }])
   const did = await on.ask({
     action: 'act',
     client_id: GID,
@@ -600,7 +603,7 @@ function handDoor(opts = {}, crmOpts = {}) {
   // ---- ticked
   const d = trial()
   const guide = (await d.ask({ action: 'guide' })).body
-  check('ticked, the guide says so, with what a new ad set is held to, and when to use one', [guide.you_may, guide.your_limits, guide.rules.some((r) => /If you_may\.start_trial_ad_sets is true you can start a trial ad set with trial_adset/.test(r) && /You cannot make a campaign or an audience/.test(r)), Object.keys(guide.actions.trial_adset)], [{ change_google_ads: false, start_trial_ad_sets: true }, { ...LIMITS, max_adset_budget: 30, max_adsets_week: 2 }, true, ['client_id', 'adset_id', 'ad_ids', 'daily_budget', 'name', 'turn_on', 'why', 'dry_run']])
+  check('ticked, the guide says so, with what a new ad set is held to, and when to use one', [guide.you_may, guide.your_limits, guide.rules.some((r) => /If you_may\.start_trial_ad_sets is true you can start a trial ad set with trial_adset/.test(r) && /You cannot make a campaign or an audience/.test(r)), Object.keys(guide.actions.trial_adset)], [{ change_google_ads: false, start_trial_ad_sets: true, make_lead_forms: false }, { ...LIMITS, max_adset_budget: 30, max_adsets_week: 2 }, true, ['client_id', 'adset_id', 'ad_ids', 'daily_budget', 'name', 'turn_on', 'why', 'dry_run']])
   const did = await d.ask(want)
   check('TICKED, GROK STARTS A TRIAL AD SET: the copy is handed to the CRM\'s own function, as the CRM, for this client, paused', [did.status, copies(d).map((c) => c.body), copies(d).map((c) => `${c.url} ${c.auth}`), did.body.done, did.body.ad_set, did.body.ads.map((a) => [a.id, a.copy_of]), did.body.changes_left_today, did.body.new_ad_sets_left_this_week], [200, [{ action: 'duplicate_adset', client_id: GID, adset_id: 's1', ad_ids: ['a2', 'a3'], daily_budget_cents: 2500, status: 'PAUSED' }], ['https://x.supabase.co/functions/v1/meta-manage Bearer the-service-key'], true, { id: 'new-s', name: 'WC_Homeowners - Trial', status: 'paused', daily_budget: 25, budget: 'its own daily budget', copy_of: { id: 's1', name: 'Homeowners' } }, [['na1', 'a2'], ['na2', 'a3']], 39, 1])
   check('it is written down, with what it was copied from, and the channel is told in the CRM\'s own words', [d.tables.bot_actions.map((a) => [a.kind, a.level, a.object_id, a.object_name, a.before, a.after, a.summary, a.why, a.status, a.result]), d.calls.filter((c) => c.fn === 'channel').map((c) => c.body.text), /92%/.test(JSON.stringify(d.calls.filter((c) => c.fn === 'channel')))], [[['new_adset', 'adset', 'new-s', 'WC_Homeowners - Trial', { copied_from: 's1', copied_from_name: 'Homeowners' }, { status: 'paused', daily_budget: 25, budget_on: 'adset', ads: ['na1', 'na2'] }, 'Started the trial ad set "WC_Homeowners - Trial", a copy of "Homeowners", at $25 a day with 2 ads (paused)', 'One ad takes 92% of the spend; these two never got a test.', 'done', null]], [':robot_face: *Grok Bot 2.0* started a trial ad set for *Northside Heating  Air* on its own: at $25 a day, 2 ads, paused. · <https://marketing-agency-dashboard.netlify.app/team|Open Bots>'], false])
@@ -787,7 +790,7 @@ function handDoor(opts = {}, crmOpts = {}) {
   check('A MADE-UP NEGATIVE IS REFUSED: the word the business sells, a term on the wrong campaign, a broad match', [j({ do: 'add_negative', id: '111', keyword: 'ac repair' }).refused, j({ do: 'add_negative', id: '222', keyword: 'hvac jobs near me' }).refused, j({ do: 'add_negative', id: '111', keyword: 'hvac jobs near me', match: 'broad' }).refused, j({ do: 'add_negative', id: '111' }).refused], ['That is not a search term the CRM lists to block for this client. Use one from search_terms_to_block in the ads action, exactly as written.', 'That search term did not show in this campaign. Block it on the campaign the ads action gives for it.', 'match has to be exact or phrase.', 'keyword is needed: the search term to block, exactly as the ads action lists it.'])
   check('only this client\'s own Google account, and only these four things', [j({ do: 'pause', level: 'campaign', id: '999' }).refused, j({ do: 'pause', level: 'ad_group', id: '111' }).refused, j({ do: 'remove', level: 'campaign', id: '111' }).refused, j({ do: 'pause', level: 'keyword', id: '111' }).refused], ['id is not a campaign in this client’s Google Ads account. Use an id from the google_account action.', 'id is not an ad group in this client’s Google Ads account. Use an id from the google_account action.', 'do has to be pause, turn_on, set_budget or add_negative.', 'level has to be campaign or ad_group.'])
   check('what a run of Google changes did, in a few words', googleChangesInWords([{ kind: 'pause' }, { kind: 'add_negative' }, { kind: 'add_negative' }, { kind: 'set_budget', before: { daily_budget: 50 }, after: { daily_budget: 20 } }]), 'paused 1, lowered 1 budget, blocked 2 search terms')
-  check('IT IS ITS OWN SWITCH: a key with its hands on may not change Google Ads until an admin ticks that too, and a key with its hands off never may', [handsPowers({ can_act: true, act_limits: {} }), handsPowers({ can_act: true, act_limits: { google: true, adsets: true, max_adset_budget: 45, max_adsets_week: 3 } }), handsPowers({ can_act: false, act_limits: { google: true, adsets: true } }).google, POWERS_USUAL], [{ google: false, adsets: false, max_adset_budget: 30, max_adsets_week: 2 }, { google: true, adsets: true, max_adset_budget: 45, max_adsets_week: 3 }, false, { max_adset_budget: 30, max_adsets_week: 2 }])
+  check('IT IS ITS OWN SWITCH: a key with its hands on may not change Google Ads until an admin ticks that too, and a key with its hands off never may', [handsPowers({ can_act: true, act_limits: {} }), handsPowers({ can_act: true, act_limits: { google: true, adsets: true, lead_forms: true, max_adset_budget: 45, max_adsets_week: 3 } }), handsPowers({ can_act: false, act_limits: { google: true, adsets: true, lead_forms: true } }).google, handsPowers({ can_act: false, act_limits: { lead_forms: true } }).lead_forms, POWERS_USUAL], [{ google: false, adsets: false, lead_forms: false, max_adset_budget: 30, max_adsets_week: 2 }, { google: true, adsets: true, lead_forms: true, max_adset_budget: 45, max_adsets_week: 3 }, false, false, { max_adset_budget: 30, max_adsets_week: 2 }])
 }
 {
   const withGoogle = (o = {}) => {
@@ -805,7 +808,7 @@ function handDoor(opts = {}, crmOpts = {}) {
 
   const g = withGoogle({ door: { limits: { ...LIMITS, google: true } }, crm: { refuse: new Set(['444']) } })
   const guide = (await g.ask({ action: 'guide' })).body
-  check('ticked, the guide says so', [guide.you_may, guide.your_limits], [{ change_google_ads: true, start_trial_ad_sets: false }, LIMITS])
+  check('ticked, the guide says so', [guide.you_may, guide.your_limits], [{ change_google_ads: true, start_trial_ad_sets: false, make_lead_forms: false }, LIMITS])
   const did = await g.ask({
     action: 'google_act',
     client_id: GID,
@@ -960,7 +963,7 @@ function handDoor(opts = {}, crmOpts = {}) {
   check('the page has a tick for each extra, asks before adding one, and they only show on a key whose hands are on', [panel.includes('data-bot-power-google') && panel.includes('data-bot-power-adsets'), panel.includes('{hands.on && (\n                        <div className="mt-3 border-t border-amber-200 pt-3" data-bot-powers>'), /if \(adding\.length && !window\.confirm\(/.test(panel), store.includes("supabase.rpc('bot_powers_set', { p_id: id, p_google: Boolean(powers.google), p_adsets: Boolean(powers.adsets),")], [true, true, true, true])
   check('nothing to put back where nothing changed: Meta said no, already put back, an ask to the copy system, an ad published paused', [undoOf({ ...base, kind: 'pause', status: 'failed' }), undoOf({ ...base, kind: 'pause', status: 'undone' }), undoOf({ ...base, kind: 'write_copy' }), undoOf({ ...base, kind: 'publish', after: { status: 'paused' } }), undoOf(null), Object.keys(ACTION_STATUS)], [null, null, null, null, null, ['done', 'failed', 'undone']])
   check('putting back is the CRM\'s own call, and the record is marked once', [store.includes("supabase.functions.invoke(undo.fn, { body: undo.body })"), /update\(\{ status: 'undone', undone_by: by \|\| null, undone_at: new Date\(\)\.toISOString\(\), result: undo\.done \}\)\.eq\('id', a\.id\)\.eq\('status', 'done'\)/.test(store), store.includes("supabase.rpc('bot_hands_set', { p_id: id, p_on: Boolean(on),")], [true, true, true])
-  check('the page asks before turning hands on, shows the limits, and lists what was done with the way back', [panel.includes('data-bot-hands-on'), panel.includes('data-bot-hands-off'), /if \(on && !hands\.on && !window\.confirm\(`Let \$\{k\?\.name \|\| 'this Bot'\} change Meta ad accounts on its own\?/.test(panel), panel.includes('data-bot-hands-budget') && panel.includes('data-bot-hands-raise') && panel.includes('data-bot-hands-day'), panel.includes('data-bot-actions') && panel.includes('data-bot-undo'), panel.includes('Google Ads changes and new ad sets are proposed too, unless you tick them below once this is on.')], [true, true, true, true, true, true])
+  check('the page asks before turning hands on, shows the limits, and lists what was done with the way back', [panel.includes('data-bot-hands-on'), panel.includes('data-bot-hands-off'), /if \(on && !hands\.on && !window\.confirm\(`Let \$\{k\?\.name \|\| 'this Bot'\} change Meta ad accounts on its own\?/.test(panel), panel.includes('data-bot-hands-budget') && panel.includes('data-bot-hands-raise') && panel.includes('data-bot-hands-day'), panel.includes('data-bot-actions') && panel.includes('data-bot-undo'), panel.includes('Google Ads changes, new ad sets and new lead forms are proposed too, unless you tick them below once this is on.')], [true, true, true, true, true, true])
   const launch = botLaunchJobText({ url: 'https://x.supabase.co/functions/v1/bot-door' })
   check('the launch job handed to a Bot: the door, the calls in order, and the rule', [launch.includes('POST https://x.supabase.co/functions/v1/bot-door'), ['"action":"guide"', '"action":"clients"', '"action":"ready"', '"action":"publish"', '"action":"report"'].map((a) => launch.indexOf(a)).every((at, i, all) => at > 0 && (i === 0 || at > all[i - 1])), [...launch.matchAll(/^\d\. /gm)].length, launch.includes('Publish only what ready lists as waiting, only into an ad set ready lists. Never build a campaign, an ad set or a budget: propose that.'), launch.includes('If you_can_act is false, do not publish: propose a note per client'), /wcb_[0-9a-f]{8}/.test(launch), /[—–]/.test(launch), panel.includes('data-bot-launch-job')], [true, true, 5, true, true, false, false, true])
 }
@@ -1067,6 +1070,130 @@ check('the roadmap job handed to a Bot: the door, the five calls in order, and t
   check('one task per roadmap step per client, held by the database', [/alter table public\.tasks add column if not exists roadmap_step text/.test(sqlR), /create unique index if not exists tasks_one_per_roadmap_step on public\.tasks \(client_id, roadmap_step\) where roadmap_step is not null/.test(sqlR)], [true, true])
   check('a Bot can be woken when a roadmap is ready: only an admin sets where, and the key that goes with it lives in the vault', [/if not public\.is_admin\(\) then/.test(sqlR), /perform vault\.create_secret\(v_secret, v_name,/.test(sqlR), /wake_url text/.test(sqlR), /secret text|wake_key text/.test(sqlR.replace(/p_secret text|v_secret text|^\s*secret text;$/gm, '')), /after insert or update of status on public\.roadmap_emails/.test(sqlR)], [true, true, true, false, true])
   check('the wake call says which client and nothing about them, and can never fail an email', [/'event', 'roadmap_ready'/.test(sqlR), /checkup|contact_email|to_email/.test(sqlR), /exception when others then\s+null;/.test(sqlR)], [true, false, true])
+}
+
+// ------------------------------------------------------- instant forms
+// A Bot can read a client's Meta instant forms and their intake answers, and
+// can make a NEW form: from a full spec, or by copying one (MCL Construction's
+// "MLC LEAD FORM") onto another client with edits. A dry run creates nothing.
+// A real create needs its own tick. Nothing here edits or archives a form
+// that was already on the Page.
+const MCL = '44444444-5555-4666-8777-888888888888'
+const MLC_FORM_ID = '1185124027370290'
+const PAGE = '100200300'
+const COELHO_QUESTIONS = [
+  { type: 'FULL_NAME' },
+  { type: 'PHONE' },
+  { type: 'EMAIL' },
+  { type: 'ZIP' },
+  { type: 'CUSTOM', key: 'own_or_rent', label: 'Do you own or rent the home?', options: ['Own', 'Rent'] },
+  { type: 'CUSTOM', key: 'service_needed', label: 'What service do you need?', options: ['Repair', 'Replacement', 'Maintenance'] },
+  { type: 'CUSTOM', key: 'system_age', label: 'How old is your system?', options: ['0-5 years', '6-10 years', '11-15 years', '16+ years', 'Not sure'] },
+  { type: 'CUSTOM', key: 'when_needed', label: 'When do you need service?', options: ['Emergency/ASAP', 'This week', 'This month', 'Flexible'] },
+  { type: 'CUSTOM', key: 'system_issue', label: "What's going on with your system?" },
+]
+const COELHO_SPEC = {
+  name: 'Coelho Paiva Heating & Air lead form',
+  questions: COELHO_QUESTIONS,
+  privacy_policy_url: 'https://coelho.example/privacy',
+  privacy_policy_link_text: 'Privacy Policy',
+  locale: 'EN_US',
+  headline: 'Tell us about your system',
+  intro: { title: 'Coelho Paiva Heating & Air', content: ['A real person calls you back', 'No obligation'], button_text: 'Continue' },
+  thank_you: { title: 'Thanks, we got it', body: 'Someone from Coelho Paiva will call you shortly.', website_url: 'https://coelho.example' },
+  follow_up_url: 'https://coelho.example',
+  higher_intent: true,
+}
+const coelhoClient = { id: GID, name: 'Coelho Paiva Heating & Air', meta_page_id: PAGE, privacy_policy_url: 'https://coelho.example/privacy', website_url: 'https://coelho.example' }
+const MLC_FORM = {
+  id: MLC_FORM_ID,
+  name: 'MLC LEAD FORM',
+  status: 'ACTIVE',
+  locale: 'EN_US',
+  created_time: '2026-06-01T12:00:00+0000',
+  leads_count: 80,
+  questions: [
+    { type: 'FULL_NAME', key: 'full_name' },
+    { type: 'PHONE', key: 'phone_number' },
+    { type: 'CUSTOM', key: 'project_type', label: 'What kind of project is this?', options: [{ key: 'remodel', value: 'Remodel' }, { key: 'new_build', value: 'New build' }] },
+  ],
+  privacy_policy_url: 'https://mcl.example/privacy',
+  question_page_custom_headline: 'Tell us about the job',
+  context_card: { title: 'MCL Construction', style: 'PARAGRAPH_STYLE', content: ['We will call you back'], button_text: 'Continue' },
+  thank_you_page: { title: 'Thanks, we got it', body: 'MCL will be in touch.', button_type: 'VIEW_WEBSITE', button_text: 'Visit our website', website_url: 'https://mcl.example' },
+  follow_up_action_url: 'https://mcl.example',
+  is_optimized_for_quality: true,
+}
+{
+  const built = buildPayload({ spec: COELHO_SPEC, client: coelhoClient })
+  const questions = JSON.parse(built.would_send.body.questions)
+  const custom = questions.filter((q) => q.type === 'CUSTOM')
+  check('COELHO\'S FORM, the questions map 1:1 onto the GoHighLevel fields, with the prefilled ones first', [questions.map((q) => (q.type === 'CUSTOM' ? q.label : q.type)), custom.map((q) => q.key), custom.map((q) => (q.options || []).map((o) => o.value)), custom.find((q) => q.key === 'system_age').options.map((o) => o.key), custom.find((q) => q.key === 'system_issue').options], [
+    ['FULL_NAME', 'PHONE', 'EMAIL', 'ZIP', 'Do you own or rent the home?', 'What service do you need?', 'How old is your system?', 'When do you need service?', "What's going on with your system?"],
+    ['own_or_rent', 'service_needed', 'system_age', 'when_needed', 'system_issue'],
+    [['Own', 'Rent'], ['Repair', 'Replacement', 'Maintenance'], ['0-5 years', '6-10 years', '11-15 years', '16+ years', 'Not sure'], ['Emergency/ASAP', 'This week', 'This month', 'Flexible'], []],
+    ['0_5_years', '6_10_years', '11_15_years', '16_years', 'not_sure'],
+    undefined,
+  ])
+  check('a dry run is the exact create, token aside, and a copy with those edits is the same create', [built.would_send.method, built.would_send.path, built.would_send.body.name, JSON.parse(built.would_send.body.privacy_policy), built.would_send.body.locale, built.would_send.body.is_optimized_for_quality, JSON.parse(built.would_send.body.context_card).style, JSON.parse(built.would_send.body.thank_you_page).button_type, 'access_token' in built.would_send.body, 'status' in built.would_send.body, buildPayload({ spec: applyEdits(specFromForm(MLC_FORM), COELHO_SPEC), client: coelhoClient }).would_send.body], ['POST', `${'https://graph.facebook.com/v21.0'}/${PAGE}/leadgen_forms`, 'WC_Coelho Paiva Heating & Air lead form', { url: 'https://coelho.example/privacy', link_text: 'Privacy Policy' }, 'EN_US', 'true', 'LIST_STYLE', 'VIEW_WEBSITE', false, false, built.would_send.body])
+  check('copying does not bring the other Page\'s cover, and a typed question stays typed', [JSON.parse(buildPayload({ spec: specFromForm(MLC_FORM), client: coelhoClient }).would_send.body.questions).find((q) => q.key === 'project_type').options.map((o) => o.value), buildPayload({ spec: specFromForm(MLC_FORM), client: coelhoClient }).would_send.body.context_card.includes('cover'), formForBot(MLC_FORM).id], [['Remodel', 'New build'], false, MLC_FORM_ID])
+}
+{
+  const formsByClient = { [MCL]: [MLC_FORM] }
+  const open = (opts = {}) => {
+    const door = handDoor(opts.door || { can_act: false }, { formsByClient, ...(opts.crm || {}) })
+    const row = door.tables.clients[0]
+    row.meta_page_id = PAGE
+    row.privacy_policy_url = 'https://coelho.example/privacy'
+    row.name = 'Coelho Paiva Heating & Air'
+    door.tables.clients.push({ id: MCL, name: 'MCL Construction', archived: false, paused_at: null, meta_page_id: '555666777', website_url: 'https://mcl.example', privacy_policy_url: 'https://mcl.example/privacy' })
+    return door
+  }
+  const why = 'Match the questions being set up in Coelho Paiva\'s GoHighLevel, modeled on MCL\'s MLC LEAD FORM.'
+  const off = open()
+  const listed = await off.ask({ action: 'lead_forms', client_id: MCL })
+  const intake = await off.ask({ action: 'intake', client_id: GID })
+  const dry = await off.ask({ action: 'make_lead_form', client_id: GID, why, dry_run: true, ...COELHO_SPEC })
+  const refused = await off.ask({ action: 'make_lead_form', client_id: GID, why, ...COELHO_SPEC })
+  check('ANY KEY CAN READ forms and intake, and a dry run of Coelho\'s form creates nothing', [listed.status, listed.body.forms[0].name, listed.body.forms[0].questions.at(-1).label, intake.body.answers.most_profitable_service, intake.body.filled_in, dry.status, dry.body.dry_run, dry.body.would_send.body.name, dry.body.you_may, off.calls.filter((c) => c.fn === 'lead-forms' && c.body.action === 'create_prepared').length, off.tables.bot_actions.length], [200, 'MLC LEAD FORM', 'What kind of project is this?', 'System replacements', true, 200, true, 'WC_Coelho Paiva Heating & Air lead form', { make_lead_forms: false }, 0, 0])
+  check('THE TICK IS OFF: a real create is refused, in words, and nothing is sent', [refused.status, refused.body.error, refused.body.you_may, off.calls.filter((c) => c.body.action === 'create_prepared').length], [403, 'This key may not make lead forms. An admin ticks "Make lead forms" for it on the Team page, under its limits. A dry_run still works. Until then, describe the form in a note.', { make_lead_forms: false }, 0])
+
+  const on = open({ door: { can_act: true, limits: { ...LIMITS, lead_forms: true } } })
+  const paused = open({ door: { can_act: true, limits: { ...LIMITS, lead_forms: true } } })
+  paused.tables.clients[0].paused_at = '2026-12-01'
+  const pausedTry = await paused.ask({ action: 'make_lead_form', client_id: GID, why, dry_run: true, ...COELHO_SPEC })
+  const copied = await on.ask({ action: 'make_lead_form', client_id: GID, why, dry_run: true, copy_from: { client_id: MCL, form_id: MLC_FORM_ID }, edits: COELHO_SPEC })
+  const made = await on.ask({ action: 'make_lead_form', client_id: GID, why, copy_from: { client_id: MCL, form_id: MLC_FORM_ID }, edits: COELHO_SPEC })
+  const creates = on.calls.filter((c) => c.fn === 'lead-forms' && c.body.action === 'create_prepared')
+  const lists = on.calls.filter((c) => c.fn === 'lead-forms' && c.body.action === 'list')
+  const row = on.tables.bot_actions.at(-1)
+  check('A PAUSED CLIENT IS REFUSED before anything is read, and a copy with edits sends the same body as the full spec', [pausedTry.status, /paused/.test(pausedTry.body.error), paused.calls.length, copied.body.would_send.body, copied.body.copied_from.form_id, lists.map((c) => c.body.client_id)], [400, true, 0, dry.body.would_send.body, MLC_FORM_ID, [MCL, MCL]])
+  check('TICKED, IT CREATES that new form through the CRM and writes it down. The original is only read', [made.status, made.body.form, creates.map((c) => [c.body.client_id, c.body.prepared.name, c.auth]), lists.every((c) => c.body.action === 'list'), on.calls.some((c) => c.body.action === 'archive' || c.body.action === 'update'), row && [row.kind, row.object_id, row.status, row.why, row.after.created, row.client_id === GID]], [200, { id: '1185000000000999', name: 'WC_Coelho Paiva Heating & Air lead form', page_id: PAGE }, [[GID, 'WC_Coelho Paiva Heating & Air lead form', 'Bearer the-service-key']], true, false, ['lead_form', '1185000000000999', 'done', why, true, true]])
+  check('PUTTING IT BACK archives the form this call just made, and nothing else', undoOf(row), { fn: 'lead-forms', label: 'Archive this form', body: { action: 'archive', client_id: GID, form_id: '1185000000000999' }, done: 'Archived in Meta. It leaves the forms list and cannot go on a new ad. Meta does not delete a form, and its leads stay downloadable.' })
+
+  const few = open({ door: { can_act: true, limits: { ...LIMITS, max_per_day: 1, lead_forms: true } } })
+  few.tables.bot_actions.push({ bot: 'Grok Bot 2.0', kind: 'pause', status: 'done', created_at: new Date().toISOString() })
+  const capped = await few.ask({ action: 'make_lead_form', client_id: GID, why, ...COELHO_SPEC })
+  check('IT COUNTS TOWARD THE DAY\'S CHANGES', [capped.status, /your limit/.test(capped.body.error), few.calls.filter((c) => c.body.action === 'create_prepared').length], [400, true, 0])
+
+  const no = open({ door: { can_act: true, limits: { ...LIMITS, lead_forms: true } }, crm: { refuse: new Set(['form']) } })
+  const refusedByMeta = await no.ask({ action: 'make_lead_form', client_id: GID, why, ...COELHO_SPEC })
+  check('META\'S NO IS PASSED ON and written down as failed, with nothing to put back', [refusedByMeta.status, /Permissions error/.test(refusedByMeta.body.error), no.tables.bot_actions[0].status, undoOf(no.tables.bot_actions[0])], [502, true, 'failed', null])
+
+  const both = await on.ask({ action: 'make_lead_form', client_id: GID, why, dry_run: true, copy_from: { client_id: MCL, form_id: MLC_FORM_ID }, questions: COELHO_QUESTIONS })
+  const longWhy = await on.ask({ action: 'make_lead_form', client_id: GID, why: 'x'.repeat(501), dry_run: true, ...COELHO_SPEC })
+  const missing = await on.ask({ action: 'make_lead_form', client_id: GID, why, dry_run: true, copy_from: { client_id: MCL, form_id: '999' } })
+  check('a spec and a copy in one call is refused, why has a limit, and a form id has to be one', [both.status, /not both/.test(both.body.error), longWhy.status, missing.status], [400, true, 400, 400])
+
+  const src = code(read('supabase/functions/bot-door/leadFormActions.js'))
+  check('THE DOOR DOES NOT TALK TO META: it asks lead-forms, holds no token, and never archives', [/META_ACCESS_TOKEN/.test(src), /\bfetch\(/.test(src), [...new Set([...src.matchAll(/ask\('([a-z-]+)'/g)].map((m) => m[1]))], [...new Set([...src.matchAll(/action: '([a-z_]+)'/g)].map((m) => m[1]))], /action: 'archive'|status: 'ARCHIVED'/.test(src)], [false, false, ['lead-forms'], ['list', 'create_prepared'], false])
+  const sqlF = read('supabase/bot-lead-forms.sql')
+  check('THE TICK IS AN ADMIN\'S, on a key whose hands are already on, and the file adds no column', [/create or replace function public\.bot_lead_forms_set\(/.test(sqlF), /if not k\.can_act then/.test(sqlF), /Only an admin can change what a Bot may do/.test(sqlF), /revoke all on function public\.bot_lead_forms_set\(uuid, boolean\) from public, anon/.test(sqlF), /alter table/.test(sqlF), /\bdrop\b/i.test(sqlF)], [true, true, true, true, false, false])
+  const panel = read('src/components/BotsPanel.jsx')
+  const store = read('src/lib/botsStore.js')
+  check('the Team page has the tick, next to the others, and saving it is its own call', [panel.includes('data-bot-power-lead-forms'), /powers\.lead_forms && !was\.lead_forms/.test(panel), store.includes("supabase.rpc('bot_lead_forms_set', { p_id: id, p_on: Boolean(on) })"), handsLine({ can_act: true, act_limits: { lead_forms: true } }).endsWith('lead forms')], [true, true, true, true])
+  const guide = (await on.ask({ action: 'guide' })).body
+  check('the guide a Bot reads names the three calls and the tick', [guide.you_may.make_lead_forms, guide.rules.some((r) => /make_lead_form creates a new instant form/.test(r) && /you_may\.make_lead_forms is false/.test(r)), Object.keys(guide.actions).slice(-3)], [true, true, ['lead_forms', 'intake', 'make_lead_form']])
 }
 
 console.log(failures === 0 ? '\nAll Bot door checks pass' : `\n${failures} FAILED`)

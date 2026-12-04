@@ -178,6 +178,9 @@ and a JSON body.
 | `trial_adset` with `client_id`, `adset_id`, `ad_ids`, `daily_budget` | **Only a key ticked for trial ad sets.** Starts one ad set: a copy of `adset_id` in its own campaign, holding copies of up to 6 ads from that campaign, at `daily_budget` dollars a day. Made paused; `turn_on: true` switches it on. `dry_run: true` has the CRM check it and makes nothing. |
 | `drop_static` with `client_id`, `name`, `about`, `images` | **Any open key.** Hands in a static the Bot made: one to three pictures, one per shape (a web address or `{ "data": "<base64>" }`). It lands on the Content page's static board marked as made by that Bot, and **waits for a person**: no Bot can publish it until somebody approves it there. |
 | `publish` with `client_id`, `adset_id`, `ads` | **Hands on only.** Publishes up to 4 waiting creatives into an ad set that exists. `turn_on: true` switches them on; `dry_run: true` has Meta check it and saves nothing. |
+| `lead_forms` with `client_id` | **Any open key.** The instant forms on that client's Facebook Page: id, name, status, locale, questions, privacy policy link, intro, thank-you page, created time. Read only. |
+| `intake` with `client_id` | **Any open key.** What that client answered on the onboarding form (`onboarding_intake`), including the checkup. Read only. The GoHighLevel account step is not in this answer. |
+| `make_lead_form` with `client_id`, `why` | **A new instant form.** A full spec, or `copy_from` another client's form with `edits`. `dry_run: true` checks it and creates nothing, even when the tick is off. A real create needs the **Make lead forms** tick. It cannot change or archive a form that is already there. A paused client is refused. |
 
 Anything else is refused. So is a call with no key, a wrong key or a key
 that has been shut.
@@ -220,7 +223,7 @@ What holds it:
 
 Still a person's job, so a Bot proposes it: building a new campaign,
 anything over a limit, and, unless they are ticked for that key (next),
-changes in Google Ads and new ad sets.
+changes in Google Ads, new ad sets and new lead forms.
 
 ### Two extras, each its own tick
 
@@ -283,6 +286,37 @@ it is a copy:
 (`scripts/check-meta-adset-copy.mjs`).
 
 To take it back: **Back to proposing only** on the key, or **Shut** it.
+
+### Make lead forms
+
+A person already builds instant forms in the CRM: the client page, Create
+lead form. That screen is the easier way for somebody on the team. These
+three calls are for a Bot, and they use the same `lead-forms` function that
+screen uses, so a Bot never holds the Meta token.
+
+- `lead_forms` lists the forms on the client's Page.
+- `intake` returns that client's onboarding answers, from `onboarding_intake`.
+- `make_lead_form` creates a **new** form. Two ways: a full spec (`name`,
+  `questions`, privacy policy URL and link text, `intro`, `thank_you`,
+  `locale`, ...), or `copy_from: { client_id, form_id }` with `edits` applied
+  on top. The original form is only read. A copy does not bring the cover
+  photo, because that photo lives on the other Page.
+
+`dry_run: true` validates and returns `would_send`, the exact fields that
+would be posted, with no access token in them, and creates nothing. It works
+while the tick is off. A real create needs **Make lead forms**, which is off
+until an admin ticks it (Team, the key, Its limits, once hands are on). It
+counts as one of the key's changes for the day. A paused client is refused.
+
+Every real create is a row in `bot_actions` (`kind` `lead_form`). Meta's API
+does not delete an instant form. **Put back** on the Team page archives the
+form this row just created (`lead-forms` archive): it leaves the list and
+cannot be used on a new ad, and its leads stay downloadable in Meta. The
+button only sends the id written on that row. Nothing in the door can
+archive or edit a form the Bot did not just create.
+
+The questions should match what is being set up in the client's GoHighLevel,
+one for one. `key` on a custom question is the name that mapping uses.
 
 ## A static a Bot made
 
