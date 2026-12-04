@@ -158,8 +158,9 @@ export const POWERS_USUAL = { max_adset_budget: 30, max_adsets_week: 2 }
 
 /**
  * Whether a key acts on its own, and inside what. A shut key never does.
- * powers are the two extras an admin ticks on top: changing Google Ads, and
- * starting trial ad sets on Meta. Neither counts unless the hands are on.
+ * powers are the extras an admin ticks on top: changing Google Ads, starting
+ * trial ad sets on Meta, and making lead forms. None of them counts unless
+ * the hands are on.
  */
 export function handsOf(key) {
   const l = key?.act_limits || {}
@@ -168,7 +169,7 @@ export function handsOf(key) {
   return {
     on,
     limits: { max_budget: n(l.max_budget, HANDS_USUAL.max_budget), max_raise_pct: n(l.max_raise_pct, HANDS_USUAL.max_raise_pct), max_per_day: n(l.max_per_day, HANDS_USUAL.max_per_day) },
-    powers: { google: on && l.google === true, adsets: on && l.adsets === true, max_adset_budget: n(l.max_adset_budget, POWERS_USUAL.max_adset_budget), max_adsets_week: n(l.max_adsets_week, POWERS_USUAL.max_adsets_week) },
+    powers: { google: on && l.google === true, adsets: on && l.adsets === true, lead_forms: on && l.lead_forms === true, max_adset_budget: n(l.max_adset_budget, POWERS_USUAL.max_adset_budget), max_adsets_week: n(l.max_adsets_week, POWERS_USUAL.max_adsets_week) },
   }
 }
 
@@ -176,7 +177,7 @@ export function handsOf(key) {
 export function handsLine(key) {
   const h = handsOf(key)
   if (!h.on) return 'Proposes only'
-  const extras = [h.powers.google ? 'Google Ads too' : '', h.powers.adsets ? `trial ad sets up to ${usd(h.powers.max_adset_budget)} a day, ${h.powers.max_adsets_week} a client a week` : ''].filter(Boolean)
+  const extras = [h.powers.google ? 'Google Ads too' : '', h.powers.adsets ? `trial ad sets up to ${usd(h.powers.max_adset_budget)} a day, ${h.powers.max_adsets_week} a client a week` : '', h.powers.lead_forms ? 'lead forms' : ''].filter(Boolean)
   return `Acts on its own: budgets up to ${usd(h.limits.max_budget)} a day, up ${h.limits.max_raise_pct}% at a time, ${h.limits.max_per_day} changes a day${extras.length ? `. ${extras.join(', ')}` : ''}`
 }
 
@@ -229,6 +230,12 @@ export function undoOf(a) {
   if (a.kind === 'publish' && a.after?.status === 'on') return { fn, label: 'Pause this ad', body: { ...base, level: 'ad', status: 'PAUSED' }, done: 'Paused.' }
   // A trial ad set a Bot started: switched off. Meta keeps it, paused.
   if (a.kind === 'new_adset' && a.after?.status === 'on') return { fn, label: 'Pause this ad set', body: { ...base, level: 'adset', status: 'PAUSED' }, done: 'Paused.' }
+  // A form this Bot just created. Meta does not delete one, so putting it
+  // back archives it. The id is the one the create wrote down, which is the
+  // only form this button can reach.
+  if (a.kind === 'lead_form' && a.after?.created === true && /^\d{5,30}$/.test(String(a.object_id || ''))) {
+    return { fn: 'lead-forms', label: 'Archive this form', body: { action: 'archive', client_id: a.client_id, form_id: a.object_id }, done: 'Archived in Meta. It leaves the forms list and cannot go on a new ad. Meta does not delete a form, and its leads stay downloadable.' }
+  }
   return null
 }
 

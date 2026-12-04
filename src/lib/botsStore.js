@@ -59,6 +59,18 @@ export async function setBotPowers(id, powers = {}) {
   return data
 }
 
+/**
+ * Ticks or unticks making lead forms, on a key whose hands are on
+ * (supabase/bot-lead-forms.sql). Only an admin; the database checks.
+ * Kept apart from bot_powers_set so a page that has not run that file can
+ * still save the other ticks.
+ */
+export async function setBotLeadForms(id, on) {
+  const { data, error } = await supabase.rpc('bot_lead_forms_set', { p_id: id, p_on: Boolean(on) })
+  if (error) throw error
+  return data
+}
+
 /** What Bots did on their own, newest first. */
 export async function listBotActions() {
   const { data, error } = await supabase

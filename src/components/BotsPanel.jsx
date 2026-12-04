@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Badge, Button, Card } from './ui'
 import { ACTION_STATUS, PROPOSAL_KINDS, PROPOSAL_STATUS, botJobText, botLaunchJobText, botRoadmapJobText, doorUrl, handsLine, handsOf, handsProblem, keyNameProblem, keyStatus, powersProblem, proposalCounts, sortProposals, undoOf } from '../lib/bots'
-import { approveProposal, createBotKey, declineProposal, listBotActions, listBotKeys, listBotRuns, listProposals, revokeBotKey, setBotHands, setBotPowers, setBotWake, undoBotAction } from '../lib/botsStore'
+import { approveProposal, createBotKey, declineProposal, listBotActions, listBotKeys, listBotRuns, listProposals, revokeBotKey, setBotHands, setBotLeadForms, setBotPowers, setBotWake, undoBotAction } from '../lib/botsStore'
 import { grokStatus } from '../lib/roadmapStore'
 import { copyText } from '../lib/intakeSummary'
 
@@ -113,18 +113,19 @@ export default function BotsPanel({ by = '' }) {
 
   // The two extras on a key whose hands are on: Google Ads, and trial ad sets.
   const savePowers = async () => {
-    const powers = { google: Boolean(hands.google), adsets: Boolean(hands.adsets), max_adset_budget: Number(hands.max_adset_budget), max_adsets_week: Number(hands.max_adsets_week) }
+    const powers = { google: Boolean(hands.google), adsets: Boolean(hands.adsets), lead_forms: Boolean(hands.lead_forms), max_adset_budget: Number(hands.max_adset_budget), max_adsets_week: Number(hands.max_adsets_week) }
     const problem = powersProblem(powers)
     if (problem) return setError(problem)
     const k = (keys || []).find((x) => x.id === hands.id)
     const was = handsOf(k).powers
-    const adding = [powers.google && !was.google ? 'change Google Ads (pause and turn on campaigns and ad groups, move budgets, block search terms)' : '', powers.adsets && !was.adsets ? `start trial ad sets on Meta, up to $${powers.max_adset_budget} a day each` : ''].filter(Boolean)
+    const adding = [powers.google && !was.google ? 'change Google Ads (pause and turn on campaigns and ad groups, move budgets, block search terms)' : '', powers.adsets && !was.adsets ? `start trial ad sets on Meta, up to $${powers.max_adset_budget} a day each` : '', powers.lead_forms && !was.lead_forms ? 'make new instant forms on a client’s Facebook Page' : ''].filter(Boolean)
     // Asked once, when something is added. Taking one away, or changing a number, is not asked.
     if (adding.length && !window.confirm(`Let ${k?.name || 'this Bot'} also ${adding.join(', and ')} on its own?`)) return
     setBusy(`powers-${hands.id}`)
     setError('')
     try {
       await setBotPowers(hands.id, powers)
+      await setBotLeadForms(hands.id, powers.lead_forms)
       setHands(null)
       await load()
     } catch (err) {
@@ -370,7 +371,7 @@ export default function BotsPanel({ by = '' }) {
                   {hands?.id === k.id && (
                     <div className="w-full rounded-lg border border-amber-200 bg-amber-50 p-3" data-bot-hands>
                       <p className="text-xs text-slate-700">
-                        With this on, {k.name} does not wait for you. It pauses ads, turns them on, moves budgets and publishes what is waiting on the drop boards, through the CRM. Pausing and lowering a budget are never limited. Raising one is held to the numbers below, and the same budget can go up once every 3 days. New campaigns are always proposed to you. Google Ads changes and new ad sets are proposed too, unless you tick them below once this is on.
+                        With this on, {k.name} does not wait for you. It pauses ads, turns them on, moves budgets and publishes what is waiting on the drop boards, through the CRM. Pausing and lowering a budget are never limited. Raising one is held to the numbers below, and the same budget can go up once every 3 days. New campaigns are always proposed to you. Google Ads changes, new ad sets and new lead forms are proposed too, unless you tick them below once this is on.
                       </p>
                       <div className="mt-2 grid gap-2 sm:grid-cols-3">
                         <label className="block text-xs text-slate-600">
@@ -412,6 +413,12 @@ export default function BotsPanel({ by = '' }) {
                             <input type="checkbox" checked={Boolean(hands.adsets)} onChange={(e) => setHands({ ...hands, adsets: e.target.checked })} className="mt-0.5" data-bot-power-adsets />
                             <span>
                               <span className="font-medium">Start trial ad sets on Meta.</span> A copy of an ad set the client already runs (same audience, form and placements), paused, with copies of ads from that campaign in it. No new campaign and no new audience.
+                            </span>
+                          </label>
+                          <label className="mt-2 flex items-start gap-2 text-xs text-slate-700">
+                            <input type="checkbox" checked={Boolean(hands.lead_forms)} onChange={(e) => setHands({ ...hands, lead_forms: e.target.checked })} className="mt-0.5" data-bot-power-lead-forms />
+                            <span>
+                              <span className="font-medium">Make lead forms on Meta.</span> A new instant form on the client’s Facebook Page, from a full spec or a copy of another client’s form. It cannot change or delete a form that is already there. Putting one back archives the new form. Meta does not delete it.
                             </span>
                           </label>
                           <div className="mt-2 grid gap-2 sm:grid-cols-3">

@@ -284,6 +284,42 @@ async function leadTermsAccepted(pageId, pToken) {
 function leadTermsHelp(clientName, pageId) {
 	return `${clientName}'s Facebook Page has not accepted Meta's Lead Ads terms yet, and a Page needs them before its first instant form. Someone with full control of the Page opens https://www.facebook.com/ads/leadgen/tos?page_id=${pageId}, accepts, then try again.`;
 }
+const PREPARED_KEYS = /* @__PURE__ */ new Set([
+	"name",
+	"questions",
+	"privacy_policy",
+	"follow_up_action_url",
+	"locale",
+	"is_optimized_for_quality",
+	"block_display_for_non_targeted_viewer",
+	"question_page_custom_headline",
+	"context_card",
+	"thank_you_page"
+]);
+function preparedFields(raw) {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { error: "prepared is needed: the would_send.body a dry run returned." };
+	const src = raw;
+	const payload = {};
+	for (const key of Object.keys(src)) {
+		if (!PREPARED_KEYS.has(key)) return { error: `prepared.${key} is not a field a new form can carry. A form is only created, never edited.` };
+		if (src[key] === void 0 || src[key] === null || src[key] === "") continue;
+		if (typeof src[key] !== "string") return { error: `prepared.${key} has to be text, the way a dry run returns it.` };
+		payload[key] = src[key];
+	}
+	if (!payload.name || !payload.questions || !payload.privacy_policy || !payload.follow_up_action_url || !payload.locale) return { error: "A prepared form needs a name, questions, a privacy policy, a follow-up address and a locale." };
+	let questions;
+	let privacy;
+	try {
+		questions = JSON.parse(payload.questions);
+		privacy = JSON.parse(payload.privacy_policy);
+	} catch {
+		return { error: "The questions or the privacy policy could not be read." };
+	}
+	if (!Array.isArray(questions) || questions.length === 0) return { error: "A prepared form needs at least one question." };
+	if (!privacy?.url || !/^https?:\/\//i.test(String(privacy.url))) return { error: "A prepared form needs a privacy policy URL." };
+	if (!/^[A-Z]{2}_[A-Z]{2}$/.test(payload.locale)) return { error: "locale looks like EN_US." };
+	return { payload };
+}
 /** What to do when the system user is not assigned the Page. */
 function notAssignedHelp(clientName) {
 	return `the CRM's Meta login (our system user) is not assigned to ${clientName}'s Facebook Page. In Meta Business Settings go to Users, then System users, pick ours, click Assign assets, choose Pages, tick ${clientName}'s Page, turn on full control (Manage Page) and save. Then try again.`;
@@ -320,7 +356,7 @@ Deno.serve(async (req) => {
 		if (!client.meta_page_id) return json({ error: `${client.name} has no Facebook Page ID set. Instant forms live on the Page, so there is nowhere to put one yet.` }, 400);
 		const { token: pToken, page: hasPageToken, tasks: pageTasks } = await pageToken(client.meta_page_id, token);
 		if (action === "list") {
-			const res = await fetch(`${GRAPH}/${client.meta_page_id}/leadgen_forms?fields=id,name,status,leads_count,expired_leads_count,created_time,questions{type,key,label,options},privacy_policy_url,thank_you_page,follow_up_action_url,is_optimized_for_quality,question_page_custom_headline,context_card{title,style,content,button_text}&limit=50&access_token=${encodeURIComponent(pToken)}`);
+			const res = await fetch(`${GRAPH}/${client.meta_page_id}/leadgen_forms?fields=id,name,status,locale,leads_count,expired_leads_count,created_time,questions{type,key,label,options},privacy_policy_url,thank_you_page,follow_up_action_url,is_optimized_for_quality,question_page_custom_headline,context_card{title,style,content,button_text}&limit=50&access_token=${encodeURIComponent(pToken)}`);
 			const found = await res.json();
 			if (!res.ok) return json({ error: found?.error?.message || `Meta returned ${res.status}` }, 502);
 			return json({
@@ -378,6 +414,53 @@ Deno.serve(async (req) => {
 				ok: true,
 				form: (withCover?.error ? await read("id,name,status,created_time,context_card{id,title,style,button_text}") : null) || withCover,
 				cover_read_error: withCover?.error?.message || null
+			});
+		}
+		if (action === "create_prepared") {
+			const prepared = preparedFields(body.prepared);
+			if (prepared.error || !prepared.payload) return json({ error: prepared.error }, 400);
+			const payload = prepared.payload;
+			const form = new URLSearchParams(payload);
+			form.set("access_token", pToken);
+			const res = await fetch(`${GRAPH}/${client.meta_page_id}/leadgen_forms`, {
+				method: "POST",
+				headers: { "Content-Type": "application/x-www-form-urlencoded" },
+				body: form
+			});
+			const made = await res.json();
+			if (!res.ok || !made?.id) {
+				const detail = made?.error?.error_user_msg || made?.error?.message || `Meta returned ${res.status}`;
+				const metaError = made?.error ? {
+					code: made.error.code ?? null,
+					subcode: made.error.error_subcode ?? null,
+					type: made.error.type ?? null,
+					title: made.error.error_user_title ?? null,
+					user_msg: made.error.error_user_msg ?? null,
+					fbtrace_id: made.error.fbtrace_id ?? null
+				} : null;
+				console.error("lead-forms create_prepared refused", client.name, JSON.stringify(metaError));
+				const permission = Number(made?.error?.code) === 200 || /permission/i.test(String(detail));
+				if (permission && !hasPageToken) return json({
+					error: `Could not create the form: ${notAssignedHelp(client.name)}`,
+					page_access: false,
+					meta_error: metaError
+				}, 502);
+				if (permission && await leadTermsAccepted(client.meta_page_id, pToken) === false) return json({
+					error: `Could not create the form: ${leadTermsHelp(client.name, client.meta_page_id)}`,
+					lead_terms_accepted: false,
+					meta_error: metaError
+				}, 502);
+				return json({
+					error: `Could not create the form: ${detail}`,
+					meta_error: metaError
+				}, 502);
+			}
+			return json({
+				ok: true,
+				form_id: made.id,
+				name: payload.name,
+				with_cover: false,
+				cover_dropped: false
 			});
 		}
 		if (action !== "create") return json({ error: `Unknown action "${action}".` }, 400);
