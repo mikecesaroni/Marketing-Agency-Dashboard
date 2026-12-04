@@ -190,6 +190,8 @@ const ALSO_LOCKED = [
   { name: 'meta-ad-leads', body: { client_id: 'c1', ad_id: '1' }, harm: 'no lead is read' },
   { name: 'drive-video-register', body: { client_id: 'c1', file_id: 'f1', file_name: 'a.mp4' }, harm: 'nothing is uploaded' },
   { name: 'lead-forms', body: { action: 'list', client_id: 'c1' }, harm: 'no form is read, made or archived' },
+  // New on 2026-12-04, and locked from its first day: it changes clients' Google Ads accounts.
+  { name: 'google-manage', body: { action: 'overview', client_id: 'c1' }, harm: 'Google Ads is never asked' },
 ]
 for (const f of ALSO_LOCKED) {
   await import(`../supabase/functions/${f.name}/model.js`)

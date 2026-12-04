@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Badge, Button, Card } from './ui'
-import { ACTION_STATUS, PROPOSAL_KINDS, PROPOSAL_STATUS, botJobText, botLaunchJobText, botRoadmapJobText, doorUrl, handsLine, handsOf, handsProblem, keyNameProblem, keyStatus, proposalCounts, sortProposals, undoOf } from '../lib/bots'
-import { approveProposal, createBotKey, declineProposal, listBotActions, listBotKeys, listBotRuns, listProposals, revokeBotKey, setBotHands, setBotWake, undoBotAction } from '../lib/botsStore'
+import { ACTION_STATUS, PROPOSAL_KINDS, PROPOSAL_STATUS, botJobText, botLaunchJobText, botRoadmapJobText, doorUrl, handsLine, handsOf, handsProblem, keyNameProblem, keyStatus, powersProblem, proposalCounts, sortProposals, undoOf } from '../lib/bots'
+import { approveProposal, createBotKey, declineProposal, listBotActions, listBotKeys, listBotRuns, listProposals, revokeBotKey, setBotHands, setBotPowers, setBotWake, undoBotAction } from '../lib/botsStore'
 import { grokStatus } from '../lib/roadmapStore'
 import { copyText } from '../lib/intakeSummary'
 
@@ -97,11 +97,34 @@ export default function BotsPanel({ by = '' }) {
     if (problem) return setError(problem)
     const k = (keys || []).find((x) => x.id === hands.id)
     // Asked once, when it is turned on. Changing the limits of one already on is not asked again.
-    if (on && !hands.on && !window.confirm(`Let ${k?.name || 'this Bot'} change ad accounts on its own? It will pause, turn on, move budgets and publish without waiting for you, inside these limits. You can take it back here at any time.`)) return
+    if (on && !hands.on && !window.confirm(`Let ${k?.name || 'this Bot'} change Meta ad accounts on its own? It will pause, turn on, move budgets and publish without waiting for you, inside these limits. You can take it back here at any time.`)) return
     setBusy(`hands-${hands.id}`)
     setError('')
     try {
       await setBotHands(hands.id, on, limits)
+      setHands(null)
+      await load()
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy('')
+    }
+  }
+
+  // The two extras on a key whose hands are on: Google Ads, and trial ad sets.
+  const savePowers = async () => {
+    const powers = { google: Boolean(hands.google), adsets: Boolean(hands.adsets), max_adset_budget: Number(hands.max_adset_budget), max_adsets_week: Number(hands.max_adsets_week) }
+    const problem = powersProblem(powers)
+    if (problem) return setError(problem)
+    const k = (keys || []).find((x) => x.id === hands.id)
+    const was = handsOf(k).powers
+    const adding = [powers.google && !was.google ? 'change Google Ads (pause and turn on campaigns and ad groups, move budgets, block search terms)' : '', powers.adsets && !was.adsets ? `start trial ad sets on Meta, up to $${powers.max_adset_budget} a day each` : ''].filter(Boolean)
+    // Asked once, when something is added. Taking one away, or changing a number, is not asked.
+    if (adding.length && !window.confirm(`Let ${k?.name || 'this Bot'} also ${adding.join(', and ')} on its own?`)) return
+    setBusy(`powers-${hands.id}`)
+    setError('')
+    try {
+      await setBotPowers(hands.id, powers)
       setHands(null)
       await load()
     } catch (err) {
@@ -329,7 +352,7 @@ export default function BotsPanel({ by = '' }) {
                   <div className="flex items-center gap-2">
                     <Badge tone={st.tone}>{st.label}</Badge>
                     {!k.revoked_at && (
-                      <Button size="sm" variant="ghost" onClick={() => setHands(hands?.id === k.id ? null : { id: k.id, on: handsOf(k).on, ...handsOf(k).limits })} data-bot-hands-open>
+                      <Button size="sm" variant="ghost" onClick={() => setHands(hands?.id === k.id ? null : { id: k.id, on: handsOf(k).on, ...handsOf(k).limits, ...handsOf(k).powers })} data-bot-hands-open>
                         {handsOf(k).on ? 'Its limits' : 'Let it act on its own'}
                       </Button>
                     )}
@@ -347,7 +370,7 @@ export default function BotsPanel({ by = '' }) {
                   {hands?.id === k.id && (
                     <div className="w-full rounded-lg border border-amber-200 bg-amber-50 p-3" data-bot-hands>
                       <p className="text-xs text-slate-700">
-                        With this on, {k.name} does not wait for you. It pauses ads, turns them on, moves budgets and publishes what is waiting on the drop boards, through the CRM. Pausing and lowering a budget are never limited. Raising one is held to the numbers below, and the same budget can go up once every 3 days. New campaigns, new ad sets and Google Ads changes are still proposed to you.
+                        With this on, {k.name} does not wait for you. It pauses ads, turns them on, moves budgets and publishes what is waiting on the drop boards, through the CRM. Pausing and lowering a budget are never limited. Raising one is held to the numbers below, and the same budget can go up once every 3 days. New campaigns are always proposed to you. Google Ads changes and new ad sets are proposed too, unless you tick them below once this is on.
                       </p>
                       <div className="mt-2 grid gap-2 sm:grid-cols-3">
                         <label className="block text-xs text-slate-600">
@@ -376,6 +399,36 @@ export default function BotsPanel({ by = '' }) {
                           Cancel
                         </Button>
                       </div>
+                      {hands.on && (
+                        <div className="mt-3 border-t border-amber-200 pt-3" data-bot-powers>
+                          <p className="text-xs font-semibold text-slate-800">It may also, on its own:</p>
+                          <label className="mt-2 flex items-start gap-2 text-xs text-slate-700">
+                            <input type="checkbox" checked={Boolean(hands.google)} onChange={(e) => setHands({ ...hands, google: e.target.checked })} className="mt-0.5" data-bot-power-google />
+                            <span>
+                              <span className="font-medium">Change Google Ads.</span> Pause and turn on campaigns and ad groups, take a budget down any time, put one up inside the limits above, and block search terms. It can only block a search term the CRM itself lists for that client.
+                            </span>
+                          </label>
+                          <label className="mt-2 flex items-start gap-2 text-xs text-slate-700">
+                            <input type="checkbox" checked={Boolean(hands.adsets)} onChange={(e) => setHands({ ...hands, adsets: e.target.checked })} className="mt-0.5" data-bot-power-adsets />
+                            <span>
+                              <span className="font-medium">Start trial ad sets on Meta.</span> A copy of an ad set the client already runs (same audience, form and placements), with some of its ads in it. No new campaign and no new audience.
+                            </span>
+                          </label>
+                          <div className="mt-2 grid gap-2 sm:grid-cols-3">
+                            <label className="block text-xs text-slate-600">
+                              Most a new ad set may spend a day ($)
+                              <input type="number" min="1" max="500" value={hands.max_adset_budget} onChange={(e) => setHands({ ...hands, max_adset_budget: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" data-bot-power-adset-budget />
+                            </label>
+                            <label className="block text-xs text-slate-600">
+                              New ad sets per client a week
+                              <input type="number" min="1" max="20" value={hands.max_adsets_week} onChange={(e) => setHands({ ...hands, max_adsets_week: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" data-bot-power-adset-week />
+                            </label>
+                          </div>
+                          <Button size="sm" className="mt-2" disabled={busy === `powers-${k.id}`} onClick={savePowers} data-bot-powers-save>
+                            {busy === `powers-${k.id}` ? 'Saving…' : 'Save these'}
+                          </Button>
+                        </div>
+                      )}
                       {k.can_act && k.can_act_by && <p className="mt-2 text-xs text-slate-500">Turned on by {k.can_act_by}, {when(k.can_act_at)}.</p>}
                     </div>
                   )}

@@ -173,6 +173,8 @@ and a JSON body.
 | `ready` with `client_id` | What is waiting on the drop boards (dropped, not published, not cleared) with the words the CRM wrote for it, and the ad sets it can go into. |
 | `write_copy` with `client_id`, `creative` | The CRM's copy system writes three primary texts, headlines and descriptions for that creative. Changes nothing. 20 a day. |
 | `act` with `client_id`, `changes` | **Hands on only.** Up to 10 changes: `do` (`pause`, `turn_on`, `set_budget`), `level`, `id`, `daily_budget`, `why`. |
+| `google_account` with `client_id` | Their Google Ads campaigns as they stand, read off Google at that moment: on or paused, daily budget, ad groups. |
+| `google_act` with `client_id`, `changes` | **Only a key ticked for Google Ads.** Up to 20 changes: `do` (`pause`, `turn_on`, `set_budget`, `add_negative`), `level`, `id`, `daily_budget`, `keyword`, `why`. `dry_run: true` has Google check them and change nothing. |
 | `publish` with `client_id`, `adset_id`, `ads` | **Hands on only.** Publishes up to 4 waiting creatives into an ad set that exists. `turn_on: true` switches them on; `dry_run: true` has Meta check it and saves nothing. |
 
 Anything else is refused. So is a call with no key, a wrong key or a key
@@ -214,9 +216,34 @@ What holds it:
   "What they did on their own" on the Team page lists each change with a
   button that puts it back, and the channel is told in the CRM's words.
 
-Still a person's job, so a Bot proposes it: building a new campaign or ad
-set, anything over a limit, and every change in Google Ads (the CRM has no
-function that writes to Google Ads yet).
+Still a person's job, so a Bot proposes it: building a new campaign,
+anything over a limit, and, unless they are ticked for that key (next),
+changes in Google Ads and new ad sets.
+
+### Two extras, each its own tick
+
+"Two more things we need opened up, with the same kind of limits and undo
+log." (2026-12-04) When an admin turned a key's hands on, the screen said
+Google Ads and new ad sets stayed with a person. So each is a separate tick
+on the key, under its limits, off until an admin puts it on, and gone again
+if the key's hands are turned off.
+
+**Change Google Ads** (`google_account`, `google_act`). The CRM's own
+function `google-manage` makes the change, so a Bot never signs in to
+Google Ads:
+
+- pause or turn on a campaign or an ad group;
+- change a campaign's daily budget: down any time, up by the same rules as
+  Meta (the ceiling, the percent, once every 3 days). A budget shared by
+  several campaigns is left to a person;
+- block a search term (a negative keyword). **Only a search term the CRM
+  itself lists to block for that client**, on a campaign that term showed
+  in, exact match unless it asks for phrase. A made-up negative, the word
+  the business sells, would quietly switch a campaign off.
+
+The changes a day are one count, Meta and Google together. Each is written
+to `bot_actions` marked `google`, and the Team page puts it back through
+`google-manage` (a block is taken off again).
 
 To take it back: **Back to proposing only** on the key, or **Shut** it.
 
@@ -258,6 +285,7 @@ it in Google Ads.
 | The tables, the two key functions, the reasons | `supabase/bot-door.sql` |
 | The door | `supabase/functions/bot-door/handler.js` (what it does), `index.ts` (the hand-over), `model.js` (the bundle: `npm run bot-model`) |
 | Google, in the `ads` answer | `supabase/functions/bot-door/googleActions.js`, on the rules in `src/lib/googleSearchRules.js` |
+| Google Ads changes | `supabase/functions/google-manage` (the CRM's function: status, budget, negatives; `scripts/check-google-manage.mjs`), `supabase/functions/bot-door/googleHands.js` (what a Bot may do with it) |
 | Acting on its own: the switch, the limits, the record | `supabase/bot-hands.sql`; `supabase/functions/bot-door/handsActions.js` (`account`, `act`) and `publishActions.js` (`ready`, `write_copy`, `publish`) |
 | The roadmap and handing out | `supabase/functions/bot-door/roadmapActions.js`; `supabase/bot-roadmap.sql` |
 | The words: the job text, how a proposal is said | `src/lib/bots.js` |

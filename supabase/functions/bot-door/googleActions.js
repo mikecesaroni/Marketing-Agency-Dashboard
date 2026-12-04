@@ -82,6 +82,16 @@ export function campaignTotals(rows) {
     .sort((a, b) => b.spend - a.spend)
 }
 
+/** The campaigns (ids) a search term showed in, the one it cost most in first. */
+const showedIn = (terms, term) => {
+  const cost = new Map()
+  for (const r of terms || []) {
+    if (String(r.search_term || '').toLowerCase() !== term || !r.campaign_id) continue
+    cost.set(String(r.campaign_id), (cost.get(String(r.campaign_id)) || 0) + (Number(r.cost) || 0))
+  }
+  return [...cost.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id)
+}
+
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 const dollars = (n) => `$${round(n).toLocaleString('en-US')}`
 
@@ -135,12 +145,12 @@ export function googleForBot({ campaigns, keywords, terms }) {
     window: `the last ${GOOGLE_DAYS} days, Google Ads`,
     in_a_line: !running ? 'No Google campaign is running.' : findings.length ? `${findings.join('; ')}.` : 'Nothing obviously wasted on what is running.',
     account: { spend: round(spend), clicks: list.reduce((n, c) => n + c.clicks, 0), conversions: Math.round(conversions * 10) / 10, cost_per_conversion: conversions > 0 ? round(spend / conversions) : null, campaigns_running: running },
-    campaigns: flagged.map(({ id: _id, ...c }) => c),
+    campaigns: flagged.map(({ id, ...c }) => ({ campaign_id: id, ...c })),
     wasted_on_running_keywords: waste.wasted,
     spent_on_search_terms_to_block: waste.savable,
     keywords: acted.slice(0, GOOGLE_LISTED).map((k) => ({ keyword: k.keyword, match: String(k.matchType).toLowerCase(), campaign: k.campaign, ad_group: k.adGroup, verdict: k.verdict, why: k.signal, spend: k.cost, clicks: k.clicks, conversions: k.conversions, cost_per_conversion: k.cpl })),
     keyword_counts: { waste: count('waste'), expensive: count('expensive'), winner: count('winner'), ok: count('ok'), too_young_to_judge: count('young'), waste_or_expensive_but_already_off: stopped },
-    search_terms_to_block: block.slice(0, GOOGLE_LISTED).map((t) => ({ search_term: t.term, sure: t.certain, why: t.why.replace(' \u2014 ', ': '), spend: t.cost, clicks: t.clicks, campaign: t.campaign, matched_keyword: t.matchedKeyword })),
+    search_terms_to_block: block.slice(0, GOOGLE_LISTED).map((t) => ({ search_term: t.term, campaign_id: showedIn(terms, t.term)[0] || null, sure: t.certain, why: t.why.replace(' \u2014 ', ': '), spend: t.cost, clicks: t.clicks, campaign: t.campaign, matched_keyword: t.matchedKeyword })),
     search_terms_to_block_in_all: block.length,
     the_rules: {
       waste: `$${RULES.deadSpend} spent or ${RULES.deadClicks} clicks on one keyword, with no conversions`,
@@ -151,8 +161,19 @@ export function googleForBot({ campaigns, keywords, terms }) {
       a_conversion: 'whatever the account counts as one in Google Ads: a call, a form, a booked lead',
       listed: 'only keywords that are on, in campaigns that are running. Local Services and Performance Max have no keywords, so those are judged on the campaign line and its flag.',
     },
-    what_to_do: 'Propose one note for this client: any running campaign with a flag, the search terms to block (sure ones first) and the keywords marked waste, with the dollars. If no campaign is running, say so in your report. The CRM cannot change Google Ads, so a person makes the change there.',
+    what_to_do: 'If google_account says you may change Google Ads: pause a flagged campaign, or take its budget down, and block the search terms listed here, with google_act. Otherwise propose one note for this client naming them, with the dollars, and a person makes the change. If no campaign is running, say so in your report.',
   }
+}
+
+/**
+ * Every search term the CRM would block for a client, and the campaigns each
+ * showed in: what a Bot is allowed to add as a negative, and where
+ * (googleHands.js). A Map of term => { campaigns: [ids], sure, spend }.
+ */
+export async function googleBlockList({ supabase, clientId, now = new Date() }) {
+  const since = isoDay(new Date(now.getTime() - GOOGLE_DAYS * 86400000))
+  const terms = await every(() => supabase.from('google_search_term_daily').select('id, client_id, date, campaign_id, campaign_name, ad_group_id, search_term, keyword_text, match_type, status, impressions, clicks, cost, conversions').eq('client_id', clientId).gte('date', since).order('id'))
+  return new Map(negativeCandidates(terms).map((t) => [t.term, { campaigns: showedIn(terms, t.term), sure: t.certain, spend: t.cost }]))
 }
 
 /** A client's Google Ads over the last 30 days, with the verdicts. */

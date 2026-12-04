@@ -58,6 +58,9 @@ export function botJobText({ url = '', keyName = 'WC_CRM_KEY' } = {}) {
     '   {"action":"act","client_id":"<id>","changes":[{"do":"pause","level":"ad","id":"<ad_id>","why":"<the reasons, with the numbers>"}]}',
     '   do is pause, turn_on or set_budget (with "daily_budget" in dollars, on an ad set or campaign from {"action":"account","client_id":"<id>"}). What act refuses, propose.',
     '   For Google, one "note" per client that has a flagged campaign, keywords marked waste or search terms to block, naming them with the dollars. The CRM cannot change Google Ads, so a person makes that change.',
+    '   Unless the guide said you_may.change_google_ads is true. Then make those changes yourself: {"action":"google_account","client_id":"<id>"} for the campaigns as they stand, and',
+    '   {"action":"google_act","client_id":"<id>","changes":[{"do":"pause","level":"campaign","id":"<campaign_id>","why":"<the flag, with the dollars>"},{"do":"add_negative","id":"<campaign_id>","keyword":"<a search term to block, exactly as listed>"}]}',
+    '   Note only what google_act refuses.',
     '5. {"action":"report","job":"Morning ad check","summary":"<what you checked and what you found>","numbers":{"clients_checked":0,"proposals_made":0}}',
     '',
     'RULES:',
@@ -147,18 +150,40 @@ export const HANDS_USUAL = { max_budget: 100, max_raise_pct: 20, max_per_day: 40
 
 const usd = (n) => `$${(Math.round(Number(n) * 100) / 100).toLocaleString('en-US')}`
 
-/** Whether a key acts on its own, and inside what. A shut key never does. */
+/** The usual size of the two extras (supabase/functions/bot-door/handsActions.js POWERS_USUAL). */
+export const POWERS_USUAL = { max_adset_budget: 30, max_adsets_week: 2 }
+
+/**
+ * Whether a key acts on its own, and inside what. A shut key never does.
+ * powers are the two extras an admin ticks on top: changing Google Ads, and
+ * starting trial ad sets on Meta. Neither counts unless the hands are on.
+ */
 export function handsOf(key) {
   const l = key?.act_limits || {}
   const n = (v, usual) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : usual)
-  return { on: Boolean(key?.can_act) && !key?.revoked_at, limits: { max_budget: n(l.max_budget, HANDS_USUAL.max_budget), max_raise_pct: n(l.max_raise_pct, HANDS_USUAL.max_raise_pct), max_per_day: n(l.max_per_day, HANDS_USUAL.max_per_day) } }
+  const on = Boolean(key?.can_act) && !key?.revoked_at
+  return {
+    on,
+    limits: { max_budget: n(l.max_budget, HANDS_USUAL.max_budget), max_raise_pct: n(l.max_raise_pct, HANDS_USUAL.max_raise_pct), max_per_day: n(l.max_per_day, HANDS_USUAL.max_per_day) },
+    powers: { google: on && l.google === true, adsets: on && l.adsets === true, max_adset_budget: n(l.max_adset_budget, POWERS_USUAL.max_adset_budget), max_adsets_week: n(l.max_adsets_week, POWERS_USUAL.max_adsets_week) },
+  }
 }
 
 /** A key's hands in a line, for under its name. */
 export function handsLine(key) {
   const h = handsOf(key)
   if (!h.on) return 'Proposes only'
-  return `Acts on its own: budgets up to ${usd(h.limits.max_budget)} a day, up ${h.limits.max_raise_pct}% at a time, ${h.limits.max_per_day} changes a day`
+  const extras = [h.powers.google ? 'Google Ads too' : '', h.powers.adsets ? `trial ad sets up to ${usd(h.powers.max_adset_budget)} a day, ${h.powers.max_adsets_week} a client a week` : ''].filter(Boolean)
+  return `Acts on its own: budgets up to ${usd(h.limits.max_budget)} a day, up ${h.limits.max_raise_pct}% at a time, ${h.limits.max_per_day} changes a day${extras.length ? `. ${extras.join(', ')}` : ''}`
+}
+
+/** What is wrong with the two extras' numbers, or '' (the same lines the database holds them to). */
+export function powersProblem({ max_adset_budget, max_adsets_week } = {}) {
+  const b = Number(max_adset_budget)
+  const w = Number(max_adsets_week)
+  if (!Number.isFinite(b) || b < 1 || b > 500) return 'The most a new ad set may spend a day has to be between $1 and $500.'
+  if (!Number.isInteger(w) || w < 1 || w > 20) return 'New ad sets per client a week has to be a whole number from 1 to 20.'
+  return ''
 }
 
 /** What is wrong with a set of limits, or '' (the same lines the database holds them to). */
@@ -180,22 +205,43 @@ export const ACTION_STATUS = {
 }
 
 /**
- * How a person puts back a change a Bot made: the button's words, what the
- * CRM sends to meta-manage, and what is written on the record. null when
- * there is nothing to put back (it failed, it is already put back, it was
- * only an ask to the copy system, or the ad was published paused).
+ * How a person puts back a change a Bot made: the button's words, which of
+ * the CRM's functions makes the change (fn) and what it is sent, and what is
+ * written on the record. null when there is nothing to put back (it failed,
+ * it is already put back, it was only an ask to the copy system, or the ad
+ * was published paused).
  */
 export function undoOf(a) {
   if (!a || a.status !== 'done' || !a.object_id || !a.client_id) return null
+  if (a.platform === 'google') return undoGoogle(a)
+  const fn = 'meta-manage'
   const base = { action: 'update', client_id: a.client_id, level: a.level, object_id: a.object_id }
-  if (a.kind === 'pause') return { label: 'Turn it back on', body: { ...base, status: 'ACTIVE' }, done: 'Turned back on.' }
-  if (a.kind === 'turn_on') return { label: 'Pause it again', body: { ...base, status: 'PAUSED' }, done: 'Paused again.' }
+  if (a.kind === 'pause') return { fn, label: 'Turn it back on', body: { ...base, status: 'ACTIVE' }, done: 'Turned back on.' }
+  if (a.kind === 'turn_on') return { fn, label: 'Pause it again', body: { ...base, status: 'PAUSED' }, done: 'Paused again.' }
   if (a.kind === 'set_budget') {
     const was = Number(a.before?.daily_budget)
     if (!Number.isFinite(was) || was < 1) return null
-    return { label: `Put the budget back to ${usd(was)}`, body: { ...base, daily_budget_cents: Math.round(was * 100) }, done: `Budget put back to ${usd(was)} a day.` }
+    return { fn, label: `Put the budget back to ${usd(was)}`, body: { ...base, daily_budget_cents: Math.round(was * 100) }, done: `Budget put back to ${usd(was)} a day.` }
   }
-  if (a.kind === 'publish' && a.after?.status === 'on') return { label: 'Pause this ad', body: { ...base, level: 'ad', status: 'PAUSED' }, done: 'Paused.' }
+  if (a.kind === 'publish' && a.after?.status === 'on') return { fn, label: 'Pause this ad', body: { ...base, level: 'ad', status: 'PAUSED' }, done: 'Paused.' }
+  // A trial ad set a Bot started: switched off. Meta keeps it, paused.
+  if (a.kind === 'new_adset' && a.after?.status === 'on') return { fn, label: 'Pause this ad set', body: { ...base, level: 'adset', status: 'PAUSED' }, done: 'Paused.' }
+  return null
+}
+
+/** The same, for a change made in Google Ads: google-manage makes it, in the account the change was in. */
+function undoGoogle(a) {
+  const fn = 'google-manage'
+  const base = { client_id: a.client_id, ...(a.after?.customer_id ? { customer_id: a.after.customer_id } : {}) }
+  const status = (to) => ({ ...base, action: 'set_status', level: a.level, object_id: a.object_id, status: to })
+  if (a.kind === 'pause') return { fn, label: 'Turn it back on', body: status('ENABLED'), done: 'Turned back on.' }
+  if (a.kind === 'turn_on') return { fn, label: 'Pause it again', body: status('PAUSED'), done: 'Paused again.' }
+  if (a.kind === 'set_budget') {
+    const was = Number(a.before?.daily_budget)
+    if (!Number.isFinite(was) || was < 1) return null
+    return { fn, label: `Put the budget back to ${usd(was)}`, body: { ...base, action: 'set_budget', campaign_id: a.object_id, daily_budget_cents: Math.round(was * 100) }, done: `Budget put back to ${usd(was)} a day.` }
+  }
+  if (a.kind === 'add_negative' && a.after?.criterion) return { fn, label: 'Take the block off', body: { ...base, action: 'remove_negative', criterion: a.after.criterion }, done: 'Block taken off.' }
   return null
 }
 

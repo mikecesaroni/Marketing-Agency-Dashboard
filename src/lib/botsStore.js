@@ -48,11 +48,22 @@ export async function setBotHands(id, on, limits = {}) {
   return data
 }
 
+/**
+ * Ticks or unticks the two extras on a key whose hands are on: changing
+ * Google Ads, and starting trial ad sets on Meta, with how big and how many
+ * (supabase/bot-hands.sql, bot_powers_set). Only an admin; the database checks.
+ */
+export async function setBotPowers(id, powers = {}) {
+  const { data, error } = await supabase.rpc('bot_powers_set', { p_id: id, p_google: Boolean(powers.google), p_adsets: Boolean(powers.adsets), p_max_adset_budget: Number(powers.max_adset_budget), p_max_adsets_week: Number(powers.max_adsets_week) })
+  if (error) throw error
+  return data
+}
+
 /** What Bots did on their own, newest first. */
 export async function listBotActions() {
   const { data, error } = await supabase
     .from('bot_actions')
-    .select('id, client_id, bot, kind, level, object_id, object_name, before, after, summary, why, status, result, undone_by, undone_at, created_at, clients(name)')
+    .select('id, client_id, bot, platform, kind, level, object_id, object_name, before, after, summary, why, status, result, undone_by, undone_at, created_at, clients(name)')
     .order('created_at', { ascending: false })
     .limit(60)
   if (error) throw error
@@ -60,14 +71,14 @@ export async function listBotActions() {
 }
 
 /**
- * Puts back a change a Bot made: the CRM sends the opposite change to Meta,
- * the same call the rest of the CRM uses, and the record is marked put
- * back. On Meta's no, nothing is marked and the reason is thrown.
+ * Puts back a change a Bot made: the CRM sends the opposite change to Meta
+ * or to Google, through the same function that made it, and the record is
+ * marked put back. On their no, nothing is marked and the reason is thrown.
  */
 export async function undoBotAction(a, by = '') {
   const undo = undoOf(a)
   if (!undo) throw new Error('There is nothing to put back on that one.')
-  const { data, error } = await supabase.functions.invoke('meta-manage', { body: undo.body })
+  const { data, error } = await supabase.functions.invoke(undo.fn, { body: undo.body })
   if (error) throw new Error((await readFunctionError(error)).detail || error.message)
   if (data?.error) throw new Error(String(data.error))
   const { error: saveErr } = await supabase.from('bot_actions').update({ status: 'undone', undone_by: by || null, undone_at: new Date().toISOString(), result: undo.done }).eq('id', a.id).eq('status', 'done')

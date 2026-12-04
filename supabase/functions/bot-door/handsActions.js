@@ -55,6 +55,20 @@ export function handsLimits(key) {
   return { max_budget: n(l.max_budget, HANDS_USUAL.max_budget), max_raise_pct: n(l.max_raise_pct, HANDS_USUAL.max_raise_pct), max_per_day: Math.round(n(l.max_per_day, HANDS_USUAL.max_per_day)) }
 }
 
+/** What an admin has let a key do beyond the usual, and how far (supabase/bot-hands.sql, bot_powers_set). */
+export const POWERS_USUAL = { max_adset_budget: 30, max_adsets_week: 2 }
+/**
+ * The extra things a key may do on its own, each off until an admin turns it
+ * on for that key: change Google Ads, and start trial ad sets on Meta. A key
+ * whose hands are off has neither.
+ */
+export function handsPowers(key) {
+  const l = (key && key.act_limits) || {}
+  const on = Boolean(key && key.can_act)
+  const n = (v, usual) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : usual)
+  return { google: on && l.google === true, adsets: on && l.adsets === true, max_adset_budget: n(l.max_adset_budget, POWERS_USUAL.max_adset_budget), max_adsets_week: Math.round(n(l.max_adsets_week, POWERS_USUAL.max_adsets_week)) }
+}
+
 const state = (o) => (String(o.status || '').toUpperCase() === 'ACTIVE' ? 'on' : String(o.status || '').toUpperCase() === 'PAUSED' ? 'paused' : String(o.status || 'unknown').toLowerCase())
 const row = (o, extra = {}) => ({ id: String(o.id), name: String(o.name || o.id), status: state(o), delivering: String(o.effective_status || '').toUpperCase() === 'ACTIVE', ...extra })
 

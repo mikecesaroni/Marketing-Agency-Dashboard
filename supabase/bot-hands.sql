@@ -113,9 +113,12 @@ begin
     raise exception 'Changes a day has to be between 1 and 500.';
   end if;
   v_limits := jsonb_build_object('max_budget', v_budget, 'max_raise_pct', v_raise, 'max_per_day', v_day);
+  -- Turned on, the limits are set and what else the key may do is kept.
+  -- Turned off, everything it was allowed goes with it, so turning it on
+  -- again later starts from the usual.
   update public.bot_keys
      set can_act = coalesce(p_on, false),
-         act_limits = v_limits,
+         act_limits = case when coalesce(p_on, false) then coalesce(act_limits, '{}'::jsonb) || v_limits else v_limits end,
          can_act_by = nullif(coalesce(auth.jwt()->>'email', ''), ''),
          can_act_at = now()
    where id = p_id;
@@ -123,3 +126,64 @@ begin
 end $$;
 revoke all on function public.bot_hands_set(uuid, boolean, numeric, integer, integer) from public, anon;
 grant execute on function public.bot_hands_set(uuid, boolean, numeric, integer, integer) to authenticated;
+
+-- 2026-12-04, later the same day: "Two more things we need opened up, with
+-- the same kind of limits and undo log": changes in Google Ads, and trial ad
+-- sets on Meta. When an admin turned a key's hands on, the screen said those
+-- two stayed with a person. So each is its own tick on the key, off until an
+-- admin puts it on, and only on a key whose hands are on.
+--
+--   google            may change Google Ads through the door: pause and turn
+--                     on campaigns and ad groups, move a campaign's budget
+--                     inside the limits above, block a search term the CRM
+--                     lists
+--   adsets            may start a trial ad set on Meta: a copy of one the
+--                     client already runs, with some of its ads
+--   max_adset_budget  the most a new ad set may spend a day, in dollars
+--   max_adsets_week   how many new ad sets one client may get in a week
+
+-- Which ad platform a change was made on.
+alter table public.bot_actions add column if not exists platform text not null default 'meta';
+
+create or replace function public.bot_powers_set(
+  p_id uuid,
+  p_google boolean,
+  p_adsets boolean,
+  p_max_adset_budget numeric default null,
+  p_max_adsets_week integer default null
+) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  k record;
+  v_budget numeric;
+  v_week integer;
+  v_limits jsonb;
+begin
+  if not public.is_admin() then
+    raise exception 'Only an admin can change what a Bot may do.';
+  end if;
+  select b.id, b.act_limits, b.revoked_at, b.can_act into k from public.bot_keys b where b.id = p_id;
+  if k.id is null or k.revoked_at is not null then
+    raise exception 'That Bot key is not open.';
+  end if;
+  if not k.can_act then
+    raise exception 'Let this Bot act on its own first. These are extras on top of that.';
+  end if;
+  v_budget := coalesce(p_max_adset_budget, nullif(k.act_limits->>'max_adset_budget', '')::numeric, 30);
+  v_week := coalesce(p_max_adsets_week, nullif(k.act_limits->>'max_adsets_week', '')::integer, 2);
+  if v_budget < 1 or v_budget > 500 then
+    raise exception 'The most a new ad set may spend a day has to be between $1 and $500.';
+  end if;
+  if v_week < 1 or v_week > 20 then
+    raise exception 'New ad sets per client a week has to be between 1 and 20.';
+  end if;
+  v_limits := coalesce(k.act_limits, '{}'::jsonb) || jsonb_build_object('google', coalesce(p_google, false), 'adsets', coalesce(p_adsets, false), 'max_adset_budget', v_budget, 'max_adsets_week', v_week);
+  update public.bot_keys
+     set act_limits = v_limits,
+         can_act_by = nullif(coalesce(auth.jwt()->>'email', ''), ''),
+         can_act_at = now()
+   where id = p_id;
+  return v_limits;
+end $$;
+revoke all on function public.bot_powers_set(uuid, boolean, boolean, numeric, integer) from public, anon;
+grant execute on function public.bot_powers_set(uuid, boolean, boolean, numeric, integer) to authenticated;
