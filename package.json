@@ -13,6 +13,7 @@
     "publish-model": "rolldown supabase/functions/meta-publish/index.ts -o supabase/functions/meta-publish/model.js -f esm -p neutral",
     "manage-model": "rolldown supabase/functions/meta-manage/index.ts -o supabase/functions/meta-manage/model.js -f esm -p neutral",
     "funnel-model": "rolldown supabase/functions/meta-funnel/index.ts -o supabase/functions/meta-funnel/model.js -f esm -p neutral",
+    "function-model": "node scripts/build-function-model.mjs",
     "check": "oxlint && for f in scripts/check-*.mjs; do node \"$f\" || exit 1; done",
     "prebuild": "oxlint && npm run guide && node scripts/check-agent-guide.mjs",
     "build": "vite build",
