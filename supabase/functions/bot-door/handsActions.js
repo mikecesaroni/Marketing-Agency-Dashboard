@@ -58,15 +58,55 @@ export function handsLimits(key) {
 /** What an admin has let a key do beyond the usual, and how far (supabase/bot-hands.sql, bot_powers_set). */
 export const POWERS_USUAL = { max_adset_budget: 30, max_adsets_week: 2 }
 /**
- * The extra things a key may do on its own, each off until an admin turns it
- * on for that key: change Google Ads, start trial ad sets on Meta, and make
- * lead forms. A key whose hands are off has none of them.
+ * The you_may switches, in the order the guide lists them. Each line is the
+ * name the guide shows and the key it is stored under in act_limits.
+ *
+ * THIS IS THE LIST. A new permission is one line here, and the door reads it
+ * from handsPowers. Full access turns every line on. Nothing else mentions
+ * full access, so a switch added later is covered without anyone remembering
+ * to wire it.
+ */
+export const YOU_MAY = [
+  ['change_google_ads', 'google'],
+  ['start_trial_ad_sets', 'adsets'],
+  ['make_lead_forms', 'lead_forms'],
+]
+/**
+ * What this key may do, resolved in one place.
+ *
+ * Each you_may switch is off until an admin ticks it, and none of them count
+ * unless the key may act. Full access (act_limits.full_access) turns every
+ * switch on, including ones added to YOU_MAY later, and it means the key may
+ * act on its own even when the can_act column is still off. A shut key may
+ * do none of it. The numbers (how big a trial ad set, how many a week) are
+ * limits, not switches, and full access does not move them.
  */
 export function handsPowers(key) {
   const l = (key && key.act_limits) || {}
-  const on = Boolean(key && key.can_act)
+  const revoked = Boolean(key && key.revoked_at)
+  const full = !revoked && l.full_access === true
+  const on = !revoked && (Boolean(key && key.can_act) || full)
   const n = (v, usual) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : usual)
-  return { google: on && l.google === true, adsets: on && l.adsets === true, lead_forms: on && l.lead_forms === true, max_adset_budget: n(l.max_adset_budget, POWERS_USUAL.max_adset_budget), max_adsets_week: Math.round(n(l.max_adsets_week, POWERS_USUAL.max_adsets_week)) }
+  const powers = {}
+  for (const [, stored] of YOU_MAY) powers[stored] = on && (full || l[stored] === true)
+  powers.full_access = full
+  powers.acting = on
+  powers.max_adset_budget = n(l.max_adset_budget, POWERS_USUAL.max_adset_budget)
+  powers.max_adsets_week = Math.round(n(l.max_adsets_week, POWERS_USUAL.max_adsets_week))
+  return powers
+}
+
+/** The you_may object the guide hands a Bot: effective values, not the stored ticks. */
+export function youMay(key) {
+  const p = handsPowers(key)
+  const out = {}
+  for (const [name, stored] of YOU_MAY) out[name] = p[stored] === true
+  return out
+}
+
+/** Whether this key may act on its own. Full access counts. A shut key does not. */
+export function mayAct(key) {
+  return handsPowers(key).acting === true
 }
 
 const state = (o) => (String(o.status || '').toUpperCase() === 'ACTIVE' ? 'on' : String(o.status || '').toUpperCase() === 'PAUSED' ? 'paused' : String(o.status || 'unknown').toLowerCase())
@@ -166,9 +206,9 @@ export async function handsActions({ supabase, action, body, bot, key, client, a
         client: { id: client.id, name: client.name },
         as_of: 'now, read off Meta',
         ...account,
-        you_can_act: Boolean(key.can_act),
-        your_limits: key.can_act ? limits : null,
-        how: key.can_act
+        you_can_act: mayAct(key),
+        your_limits: mayAct(key) ? limits : null,
+        how: mayAct(key)
           ? 'Change things with act. A budget is in dollars a day and lives on the ad set, or on the campaign when the ad sets show none.'
           : 'This key can only propose. Use propose for anything you would change.',
       },
@@ -176,7 +216,7 @@ export async function handsActions({ supabase, action, body, bot, key, client, a
   }
 
   // act
-  if (!key.can_act) return { status: 403, body: { error: NOT_ON, you_can_act: false } }
+  if (!mayAct(key)) return { status: 403, body: { error: NOT_ON, you_can_act: false } }
   const list = Array.isArray(body.changes) ? body.changes.slice(0, MAX_CHANGES) : []
   if (!list.length) return { status: 400, body: { error: 'changes is needed: a list of { do, level, id, daily_budget, why }.' } }
 

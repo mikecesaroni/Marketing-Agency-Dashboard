@@ -29,7 +29,7 @@
 
 import { AD_KINDS, adKindName, metaAdName } from '../../../src/lib/adNaming.js'
 import { textOptionsForPublish } from '../../../src/lib/textOptions.js'
-import { handsLimits } from './handsActions.js'
+import { handsLimits, mayAct } from './handsActions.js'
 
 /** How many ads one publish call may carry. Each takes Meta several seconds. */
 export const MAX_PUBLISH = 4
@@ -240,8 +240,8 @@ export async function publishActions({ supabase, action, body, bot, key, client,
         waiting: ready.map(readyForBot),
         ...(heldBack.length ? { waiting_for_a_person: heldBack.map((r) => ({ creative: r.creative, name: r.name, made_by: r.held_for_a_person, dropped: r.dropped, sizes: Object.keys(r.ad.images) })), waiting_for_a_person_note: HELD } : {}),
         ad_sets: adSetsForBot(sets.data?.adsets),
-        you_can_act: Boolean(key.can_act),
-        how: key.can_act
+        you_can_act: mayAct(key),
+        how: mayAct(key)
           ? 'Publish a waiting creative into a running ad set with publish. It keeps the words shown unless you send your own. It is created paused; send turn_on: true to switch it on. Publishing never adds a budget.'
           : 'This key can only propose. Propose a note naming the creative and the ad set it should go into.',
       },
@@ -274,7 +274,7 @@ export async function publishActions({ supabase, action, body, bot, key, client,
   }
 
   // publish
-  if (!key.can_act) return { status: 403, body: { error: NOT_ON, you_can_act: false } }
+  if (!mayAct(key)) return { status: 403, body: { error: NOT_ON, you_can_act: false } }
   const limits = handsLimits(key)
   const adsetId = clean(body.adset_id)
   const list = Array.isArray(body.ads) ? body.ads.slice(0, MAX_PUBLISH) : []

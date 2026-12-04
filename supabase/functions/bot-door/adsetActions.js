@@ -37,7 +37,7 @@
 // Plain JavaScript with what it needs handed in, bundled into model.js
 // (`npm run bot-model`) and run in Node by scripts/check-bot-door.mjs.
 
-import { accountForBot, handsLimits, handsPowers, MIN_BUDGET } from './handsActions.js'
+import { accountForBot, handsLimits, handsPowers, mayAct, MIN_BUDGET } from './handsActions.js'
 
 /** How many ads one new ad set may start with. */
 export const MAX_TRIAL_ADS = 6
@@ -105,7 +105,7 @@ export function judgeTrial(raw, account, limits, powers, madeThisWeek = 0) {
  * functions and answers { ok, data, error }; post(text) tells the channel.
  */
 export async function adsetActions({ supabase, body, bot, key, client, ask, post, now = new Date() }) {
-  if (!key.can_act) return { status: 403, body: { error: NOT_ON, you_can_act: false } }
+  if (!mayAct(key)) return { status: 403, body: { error: NOT_ON, you_can_act: false } }
   const powers = handsPowers(key)
   if (!powers.adsets) return { status: 403, body: { error: NOT_TICKED, you_may: { start_trial_ad_sets: false } } }
   const limits = handsLimits(key)

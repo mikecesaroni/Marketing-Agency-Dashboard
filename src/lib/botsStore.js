@@ -71,6 +71,18 @@ export async function setBotLeadForms(id, on) {
   return data
 }
 
+/**
+ * Turns Full access on or off (supabase/bot-full-access.sql). On means every
+ * you_may permission, including ones added later, and the key may act on its
+ * own. Only an admin; the database checks. Kept apart from the other tick
+ * calls so a page that has not run that file can still save them.
+ */
+export async function setBotFullAccess(id, on) {
+  const { data, error } = await supabase.rpc('bot_full_access_set', { p_id: id, p_on: Boolean(on) })
+  if (error) throw error
+  return data
+}
+
 /** What Bots did on their own, newest first. */
 export async function listBotActions() {
   const { data, error } = await supabase

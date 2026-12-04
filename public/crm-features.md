@@ -258,6 +258,8 @@ A bot calls one web address with its key. It never signs in to Meta, Google or S
 - Start a trial ad set, a copy of one the client already runs (`trial_adset`).
 - Create a new instant form (`make_lead_form`).
 
+**Full access** is one tick that turns all of the above on for a key, including any permission added later. The limits below still hold, a paused client is still left alone, and a bot-made static still waits for a person. The guide's `full_access` and `you_may` say what a key has.
+
 **The usual limits on a key that acts** (an admin sets them per key):
 
 - Budgets up to $100 a day, raised 20% at most in one change, the same budget once every 3 days. Lowering and pausing are never limited.
