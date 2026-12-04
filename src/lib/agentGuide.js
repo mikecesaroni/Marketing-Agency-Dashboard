@@ -811,8 +811,8 @@ export const GOTCHAS = [
     body: 'Meta refuses a video creative that carries no thumbnail — subcode 1443226, "Your ad needs a video thumbnail" — so a video is not publishable until Meta has produced its frames, even if transcoding says ready. It normally has eleven of them within a minute; where a video sits on "No cover frame yet", the Re-check button re-reads them. Verified by validating the identical creative twice against a live ad account, with and without the thumbnail.',
   },
   {
-    title: 'There is no login',
-    body: 'No sign-in, no accounts, no roles. Nothing on screen is protected by permission, so nothing prevents a wrong edit. The one exception is the client onboarding form, which is reached with a private token in its link.',
+    title: 'A sign-in does not stop a wrong edit',
+    body: 'Everyone signed in can change almost everything: an admin all of it, a VA all but Payments, Team and billing. There is no undo and no approval step on most screens, so check before saving.',
   },
   {
     title: 'The monthly fee and package follow Stripe',
