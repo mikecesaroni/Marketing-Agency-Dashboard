@@ -17,8 +17,9 @@
 //     something derivable from the file id. One service account can see every
 //     client's Drive folder, so a bare file id must never be enough.
 //   * The grant names both the client and the file, and the file's parents are
-//     checked against THAT client's folders. A grant for one client cannot be
-//     pointed at another client's video.
+//     walked up to THAT client's linked folders. A grant for one client cannot
+//     be pointed at another client's file. The same link streams an image or a
+//     PDF for the Bot door; a Google Doc is refused. The Google token stays here.
 //   * Grants expire, and every fetch is counted, so an unused grant is
 //     distinguishable from a download Meta attempted and failed.
 //   * Read-only Drive scope, and nothing here can list a folder or name a file
@@ -137,28 +138,6 @@ Deno.serve(async (req) => {
 
     const token = await accessToken()
 
-    // The linked folders plus the folders inside them, two levels down, the
-    // same way drive-assets lists them. A video that lives in "Job videos"
-    // inside the shared folder lists in the CRM and registers with Meta, so
-    // it has to stream from here too, or Meta's download 404s with nothing on
-    // screen to explain why.
-    let frontier = [...folderIds]
-    for (let level = 0; level < 2 && frontier.length > 0 && folderIds.length < 60; level++) {
-      const q =
-        `(${frontier.map((id) => `'${id.replace(/'/g, "\\'")}' in parents`).join(' or ')}) and ` +
-        `trashed = false and mimeType = 'application/vnd.google-apps.folder'`
-      const found = await fetch(
-        `${DRIVE}/files?q=${encodeURIComponent(q)}&fields=files(id,name)&pageSize=100&supportsAllDrives=true&includeItemsFromAllDrives=true`,
-        { headers: { Authorization: `Bearer ${token}` } }
-      ).then((r) => r.json())
-      frontier = []
-      for (const f of found?.files || []) {
-        if (!f?.id || folderIds.includes(f.id) || String(f.name || '').startsWith('__MACOSX')) continue
-        folderIds.push(f.id)
-        frontier.push(f.id)
-      }
-    }
-
     const meta = await fetch(
       `${DRIVE}/files/${encodeURIComponent(grant.drive_file_id)}` +
         `?fields=id,name,mimeType,size,parents&supportsAllDrives=true`,
@@ -166,11 +145,40 @@ Deno.serve(async (req) => {
     ).then((r) => r.json())
 
     // The grant is for a file in one of THIS client's folders. Without this a
-    // grant could be minted for one client and aimed at another client's video.
-    if (!(meta?.parents || []).some((p: string) => folderIds.includes(p))) {
-      return fail('Not found.', 404)
+    // grant could be minted for one client and aimed at another client's file.
+    // Footage often sits a few folders down, so the check walks parents until
+    // it reaches a folder linked to this client (same walk as
+    // supabase/functions/_shared/driveTree.js; this file is deployed on its
+    // own, so the walk is copied here). TREE_DEPTH stays 12 in both.
+    const TREE_DEPTH = 12
+    const rootSet = new Set(folderIds)
+    let frontier = [...((meta?.parents || []) as string[])]
+    const seen = new Set<string>()
+    let inside = false
+    for (let depth = 0; depth < TREE_DEPTH && frontier.length && !inside; depth++) {
+      const next: string[] = []
+      for (const id of frontier) {
+        if (!id || seen.has(id)) continue
+        seen.add(id)
+        if (rootSet.has(id)) {
+          inside = true
+          break
+        }
+        const up = await fetch(
+          `${DRIVE}/files/${encodeURIComponent(id)}?fields=id,parents,trashed&supportsAllDrives=true`,
+          { headers: { Authorization: `Bearer ${token}` } }
+        ).then((r) => r.json())
+        if (!up?.id || up.trashed) continue
+        for (const p of up.parents || []) next.push(String(p))
+      }
+      frontier = next
     }
-    if (!String(meta.mimeType || '').startsWith('video/')) return fail('Not a video.', 400)
+    if (!meta?.id || !inside) return fail('Not found.', 404)
+    // A video is what Meta downloads. The Bot door uses the same link for an
+    // image or a PDF. A Google Doc, Sheet, Slide, shortcut or folder has no
+    // bytes to stream, and alt=media on one is not a download.
+    const mime = String(meta.mimeType || '')
+    if (!mime || mime.startsWith('application/vnd.google-apps.')) return fail('Not a file.', 400)
 
     // Recorded before streaming, so a download that dies halfway still leaves
     // evidence that it was attempted.

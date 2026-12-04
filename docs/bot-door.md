@@ -181,6 +181,9 @@ and a JSON body.
 | `lead_forms` with `client_id` | **Any open key.** The instant forms on that client's Facebook Page: id, name, status, locale, questions, privacy policy link, intro, thank-you page, created time. Read only. |
 | `intake` with `client_id` | **Any open key.** What that client answered on the onboarding form (`onboarding_intake`), including the checkup. Read only. Their revenue figures and the team's call notes are held back, and the GoHighLevel account step is not in this answer. |
 | `make_lead_form` with `client_id`, `why` | **A new instant form.** A full spec, or `copy_from` another client's form with `edits`. `dry_run: true` checks it and creates nothing, even when the tick is off. A real create needs the **Make lead forms** tick. It cannot change or archive a form that is already there. A paused client is refused. |
+| `drive_files` with `client_id` | **Any open key.** One folder of the client's linked Google Drive: files and subfolders, with name, type, size, dates, file id and a Drive link. `folder_id` opens a subfolder, `page_token` turns the page, `type` is `video` or `image` (folders stay listed). Read only. A paused client is refused. |
+| `drive_file` with `client_id`, `file_id` | **Any open key.** A short-lived download link for one file from `drive_files`, and only if that file sits inside this client's folder. The link is not a Google login. A paused client is refused. |
+| `brand` with `client_id` | **Any open key.** The logo the Ad Studio remembers, and the two brand colours from the onboarding form. Read only. A paused client is refused. |
 
 Anything else is refused. So is a call with no key, a wrong key or a key
 that has been shut.
@@ -357,6 +360,42 @@ The tick is stored in the key's existing limits (`act_limits.full_access`),
 saved by `bot_full_access_set` in `supabase/bot-full-access.sql`. Who turned
 it on or off is kept the same way as the other ticks (`can_act_by`,
 `can_act_at`).
+
+## A client's Drive folder, read only
+
+The Video Editor bot needs the footage that already sits in the client's
+Google Drive folder. The folder is linked on the client
+(`clients.drive_folder_id`, and any extras in `extra_drive_folder_ids`).
+The Studio already reads it through `drive-assets`, with the service
+account in the `GOOGLE_SERVICE_ACCOUNT_JSON` secret, scoped to
+`drive.readonly`. The door had no action for it, so `{"action":"drive"}`
+was an unknown action and `clients` carried no folder.
+
+Three calls, any open key, no extra tick (they only read, the way `ads`
+does):
+
+- `drive_files` lists **one folder**. Leave `folder_id` off and it opens
+  the linked folder. Pass a folder's id to open that subfolder, after the
+  CRM has checked the subfolder sits inside this client's folders. `type`
+  `video` or `image` keeps those files; folders stay in the list so the
+  next one can be opened. `page_token` is the `next_page_token` from the
+  page before. A page is 100 files.
+- `drive_file` checks the file sits inside this client's folder (a linked
+  folder, or a folder inside one, up to 12 levels) and returns a download
+  link that works for about two hours. The link is a grant on `drive-video`,
+  the same stream Meta uses for a Drive video. It is not a Google login,
+  and the Google token never leaves `drive-assets` and `drive-video`. A
+  file in another client's folder is refused. A folder, a shortcut or a
+  Google Doc is refused: there is nothing to download.
+- `brand` returns the logo the Ad Studio remembers (`clients.logo_path`,
+  either a `drive:<file id>` or a file in the `client-files` bucket) and
+  the two colours on the onboarding form (`brand_color_primary` and
+  `brand_color_secondary`). A colour that is a hex is also given as a hex.
+  Words ("navy blue") are given as words. There is no separate logo
+  library: other logos, if any, are files in the Drive folder.
+
+A paused client is refused on all three. Nothing in these calls creates,
+renames, moves, shares or deletes a file.
 
 ## A static a Bot made
 

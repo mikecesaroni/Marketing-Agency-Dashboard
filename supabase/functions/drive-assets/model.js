@@ -131,6 +131,68 @@ function createCallerGuard({ env, fetch: call = fetch, cron = false }) {
 		}
 	};
 }
+/** A Drive file or folder id. Anything else is refused before it reaches a query. */
+const DRIVE_ID = /^[A-Za-z0-9_-]{16,80}$/;
+const FOLDER = "application/vnd.google-apps.folder";
+/**
+* True when one of `parents` is a linked folder, or a parent of one, within
+* TREE_DEPTH steps. `lookup(id)` returns that folder's own parent ids, or
+* null when the folder is missing or trashed (that branch stops).
+*/
+async function insideTree(parents, roots, lookup) {
+	const rootSet = new Set(roots);
+	let frontier = [...parents || []];
+	const seen = /* @__PURE__ */ new Set();
+	for (let depth = 0; depth < 12 && frontier.length; depth++) {
+		const next = [];
+		for (const id of frontier) {
+			if (!id || seen.has(id)) continue;
+			seen.add(id);
+			if (rootSet.has(id)) return true;
+			const up = await lookup(id);
+			if (!up) continue;
+			for (const p of up) next.push(p);
+		}
+		frontier = next;
+	}
+	return false;
+}
+/** A link that opens the file or folder in Drive. It carries no login. */
+function driveViewLink(id, folder) {
+	return folder ? `https://drive.google.com/drive/folders/${id}` : `https://drive.google.com/file/d/${id}/view`;
+}
+/**
+* The Drive query for one folder's children. Folders are always included, so
+* a video or image filter does not hide the way into the next folder.
+* `folderId` is an id already checked by DRIVE_ID; the quote is still escaped.
+*/
+function browseQuery(folderId, type) {
+	let q = `'${String(folderId).replace(/'/g, "\\'")}' in parents and trashed = false`;
+	if (type === "video") q += ` and (mimeType = '${FOLDER}' or mimeType contains 'video/')`;
+	else if (type === "image") q += ` and (mimeType = '${FOLDER}' or mimeType contains 'image/')`;
+	return q;
+}
+/** A Google Doc, Sheet, Slide, shortcut or folder has no bytes to download. */
+function isDownloadable(mime) {
+	const m = String(mime || "");
+	return Boolean(m) && !m.startsWith("application/vnd.google-apps.");
+}
+/** One row of a browse, with nothing Drive uses to authenticate. */
+function shapeEntry(file) {
+	const mime = String(file.mimeType || "");
+	const folder = mime === FOLDER;
+	const shortcut = mime === "application/vnd.google-apps.shortcut";
+	return {
+		id: String(file.id),
+		name: String(file.name || ""),
+		mime_type: mime,
+		size: folder ? null : Number(file.size) || null,
+		created_time: file.createdTime || null,
+		modified_time: file.modifiedTime || null,
+		kind: folder ? "folder" : shortcut ? "shortcut" : "file",
+		link: driveViewLink(file.id, folder)
+	};
+}
 //#endregion
 //#region supabase/functions/drive-assets/index.ts
 const DRIVE = "https://www.googleapis.com/drive/v3";
@@ -150,6 +212,10 @@ const CORS = {
 	"Access-Control-Allow-Origin": "*",
 	"Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type"
 };
+const DOWNLOAD_MS = 7200 * 1e3;
+function publicError(err) {
+	return String(err instanceof Error ? err.message : err).replace(/ya29\.[A-Za-z0-9_-]+/g, "[redacted]").replace(/-----BEGIN[\s\S]*?-----END[^\n-]*-----/g, "[redacted]").slice(0, 300);
+}
 function json(body, status = 200) {
 	return new Response(JSON.stringify(body), {
 		status,
@@ -367,9 +433,103 @@ Deno.serve(async (req) => {
 				...CORS
 			} });
 		}
+		const parentsOf = async (id) => {
+			if (!DRIVE_ID.test(id)) return null;
+			try {
+				const up = await driveJson(`files/${encodeURIComponent(id)}`, {
+					fields: "id,parents,trashed",
+					supportsAllDrives: "true"
+				}, token);
+				if (!up?.id || up.trashed) return null;
+				return Array.isArray(up.parents) ? up.parents.map(String) : [];
+			} catch {
+				return null;
+			}
+		};
+		if (action === "browse") {
+			const asked = String(body.folder_id || "").trim();
+			const folderIdToOpen = asked || folderId;
+			if (!DRIVE_ID.test(folderIdToOpen)) return json({ error: "folder_id has to be a folder id from an earlier browse." }, 400);
+			const type = String(body.type || "").trim().toLowerCase();
+			if (type && type !== "video" && type !== "image") return json({ error: "type is video or image, or leave it off to list every file." }, 400);
+			const page = String(body.page_token || "").trim();
+			if (page.length > 2e3) return json({ error: "page_token is not one this list returned." }, 400);
+			if (asked && !folderIds.includes(asked)) {
+				const own = await driveJson(`files/${encodeURIComponent(asked)}`, {
+					fields: "id,name,mimeType,trashed,parents",
+					supportsAllDrives: "true"
+				}, token);
+				if (own?.trashed || own?.mimeType !== "application/vnd.google-apps.folder") return json({ error: "That is not a folder. Open a folder id from browse, or leave folder_id off for the linked folder." }, 400);
+				if (!await insideTree(own.parents || [], folderIds, parentsOf)) return json({ error: `That folder is not inside a Drive folder linked to ${client.name}.` }, 400);
+			}
+			const params = {
+				q: browseQuery(folderIdToOpen, type),
+				fields: "nextPageToken, files(id,name,mimeType,size,createdTime,modifiedTime)",
+				orderBy: "folder,name",
+				pageSize: "100",
+				supportsAllDrives: "true",
+				includeItemsFromAllDrives: "true"
+			};
+			if (page) params.pageToken = page;
+			const found = await driveJson("files", params, token);
+			const files = (found.files || []).filter((f) => f?.id && DRIVE_ID.test(String(f.id)) && !String(f.name || "").startsWith("__MACOSX") && !String(f.name || "").startsWith("._")).map((f) => shapeEntry(f));
+			const linked = [];
+			for (const id of folderIds) {
+				if (!DRIVE_ID.test(id)) continue;
+				linked.push({
+					id,
+					link: driveViewLink(id, true)
+				});
+			}
+			return json({
+				folder: {
+					id: folderIdToOpen,
+					link: driveViewLink(folderIdToOpen, true)
+				},
+				linked_folders: linked,
+				files,
+				next_page_token: found.nextPageToken || null,
+				note: "Read only. One folder. Pass a folder's id as folder_id to open it, and next_page_token as page_token for the next page. Nothing in Drive was changed."
+			});
+		}
+		if (action === "download") {
+			const fileId = String(body.file_id || "").trim();
+			if (!DRIVE_ID.test(fileId)) return json({ error: "file_id is required." }, 400);
+			const meta = await driveJson(`files/${encodeURIComponent(fileId)}`, {
+				fields: "id,name,mimeType,size,createdTime,modifiedTime,parents,trashed",
+				supportsAllDrives: "true"
+			}, token);
+			if (!meta?.id || meta.trashed) return json({ error: "That file was not found in Drive." }, 400);
+			if (!await insideTree(meta.parents || [], folderIds, parentsOf)) return json({ error: `That file is not in a Drive folder linked to ${client.name}.` }, 400);
+			if (!isDownloadable(meta.mimeType)) return json({ error: `"${meta.name || fileId}" is a folder or a Google Doc, not a file that can be downloaded. Open a folder with browse, or pick the video or image itself.` }, 400);
+			const expiresAt = new Date(Date.now() + DOWNLOAD_MS).toISOString();
+			const granted = await fetch(`${supabaseUrl}/rest/v1/drive_video_grants`, {
+				method: "POST",
+				headers: {
+					apikey: serviceKey,
+					Authorization: `Bearer ${serviceKey}`,
+					"Content-Type": "application/json",
+					Prefer: "return=representation"
+				},
+				body: JSON.stringify({
+					client_id: clientId,
+					drive_file_id: fileId,
+					expires_at: expiresAt
+				})
+			});
+			const rows = await granted.json().catch(() => null);
+			const grant = Array.isArray(rows) ? rows[0] : null;
+			if (!granted.ok || !/^[0-9a-f-]{36}$/i.test(String(grant?.token || ""))) return json({ error: "Could not create a download link for that file." }, 500);
+			return json({
+				file: shapeEntry(meta),
+				download_url: `${supabaseUrl}/functions/v1/drive-video?t=${grant.token}`,
+				expires_at: grant.expires_at || expiresAt,
+				note: "Open this address to download the file. It works for about two hours and then stops. It is not a Google login. Do not share it."
+			});
+		}
 		return json({ error: `Unknown action "${action}".` }, 400);
 	} catch (err) {
-		return json({ error: String(err instanceof Error ? err.message : err) }, 500);
+		return json({ error: publicError(err) }, 500);
 	}
 });
 //#endregion

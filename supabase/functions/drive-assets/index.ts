@@ -27,6 +27,9 @@
 //   whoami {}                            -> the service account's email
 //   list {client_id}                     -> images in that client's folder
 //   file {client_id, file_id, thumb?}    -> the bytes, as image/*
+//   browse {client_id, folder_id?, page_token?, type?}
+//                                        -> one folder's files and subfolders
+//   download {client_id, file_id}        -> a short-lived download link
 //        ... with base64: true            -> {data_url} instead of raw bytes, for
 //                                           callers that cannot take a binary body
 //
@@ -35,6 +38,7 @@
 // means the direct parent only, and clients keep their photos in subfolders.
 
 import { createCallerGuard } from '../_shared/callerGuard.js'
+import { DRIVE_ID, browseQuery, driveViewLink, insideTree, isDownloadable, shapeEntry } from '../_shared/driveTree.js'
 
 const DRIVE = 'https://www.googleapis.com/drive/v3'
 const TOKEN_URL = 'https://oauth2.googleapis.com/token'
@@ -65,6 +69,17 @@ const THUMB_PX = 400
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+}
+
+// How long a download link handed to a Bot keeps working. Long enough to
+// pull a large clip, short enough that a leaked link goes dead.
+const DOWNLOAD_MS = 2 * 60 * 60 * 1000
+
+function publicError(err: unknown): string {
+  return String(err instanceof Error ? err.message : err)
+    .replace(/ya29\.[A-Za-z0-9_-]+/g, '[redacted]')
+    .replace(/-----BEGIN[\s\S]*?-----END[^\n-]*-----/g, '[redacted]')
+    .slice(0, 300)
 }
 
 function json(body: unknown, status = 200) {
@@ -519,8 +534,141 @@ Deno.serve(async (req) => {
       })
     }
 
+    // -----------------------------------------------------------------------
+    // BROWSE — one folder, for the Bot door. Files and the folders inside it.
+    // -----------------------------------------------------------------------
+    // The Studio's `list` flattens two levels into one grid of pictures. A Bot
+    // editing video has to open the folder the footage is in, which may be
+    // deeper than that, so this lists a single folder and lets the caller
+    // open the next one. Read only: the query never writes.
+    const parentsOf = async (id: string): Promise<string[] | null> => {
+      if (!DRIVE_ID.test(id)) return null
+      try {
+        const up = await driveJson(
+          `files/${encodeURIComponent(id)}`,
+          { fields: 'id,parents,trashed', supportsAllDrives: 'true' },
+          token
+        )
+        if (!up?.id || up.trashed) return null
+        return Array.isArray(up.parents) ? up.parents.map(String) : []
+      } catch {
+        return null
+      }
+    }
+
+    if (action === 'browse') {
+      const asked = String(body.folder_id || '').trim()
+      const folderIdToOpen = asked || folderId
+      if (!DRIVE_ID.test(folderIdToOpen)) return json({ error: 'folder_id has to be a folder id from an earlier browse.' }, 400)
+      const type = String(body.type || '').trim().toLowerCase()
+      if (type && type !== 'video' && type !== 'image') {
+        return json({ error: 'type is video or image, or leave it off to list every file.' }, 400)
+      }
+      const page = String(body.page_token || '').trim()
+      if (page.length > 2000) return json({ error: 'page_token is not one this list returned.' }, 400)
+
+      // A linked folder is allowed on its own. Anything else has to sit inside
+      // one: a folder id from another client, which this same service account
+      // can see, is refused here.
+      if (asked && !folderIds.includes(asked)) {
+        const own = await driveJson(
+          `files/${encodeURIComponent(asked)}`,
+          { fields: 'id,name,mimeType,trashed,parents', supportsAllDrives: 'true' },
+          token
+        )
+        if (own?.trashed || own?.mimeType !== 'application/vnd.google-apps.folder') {
+          return json({ error: 'That is not a folder. Open a folder id from browse, or leave folder_id off for the linked folder.' }, 400)
+        }
+        if (!(await insideTree(own.parents || [], folderIds, parentsOf))) {
+          return json({ error: `That folder is not inside a Drive folder linked to ${client.name}.` }, 400)
+        }
+      }
+
+      const params: Record<string, string> = {
+        q: browseQuery(folderIdToOpen, type),
+        fields: 'nextPageToken, files(id,name,mimeType,size,createdTime,modifiedTime)',
+        orderBy: 'folder,name',
+        pageSize: '100',
+        supportsAllDrives: 'true',
+        includeItemsFromAllDrives: 'true',
+      }
+      if (page) params.pageToken = page
+      const found = await driveJson('files', params, token)
+      const files = (found.files || [])
+        .filter((f: any) => f?.id && DRIVE_ID.test(String(f.id)) && !String(f.name || '').startsWith('__MACOSX') && !String(f.name || '').startsWith('._'))
+        .map((f: any) => shapeEntry(f))
+
+      const linked = []
+      for (const id of folderIds) {
+        if (!DRIVE_ID.test(id)) continue
+        linked.push({ id, link: driveViewLink(id, true) })
+      }
+      return json({
+        folder: { id: folderIdToOpen, link: driveViewLink(folderIdToOpen, true) },
+        linked_folders: linked,
+        files,
+        next_page_token: found.nextPageToken || null,
+        note: 'Read only. One folder. Pass a folder\'s id as folder_id to open it, and next_page_token as page_token for the next page. Nothing in Drive was changed.',
+      })
+    }
+
+    // -----------------------------------------------------------------------
+    // DOWNLOAD — a short-lived link, for the Bot door. Not the Google token.
+    // -----------------------------------------------------------------------
+    // The bytes of a video are too big to come back through this function
+    // (a clip in a client's folder can be hundreds of megabytes). drive-video
+    // already streams a file to whoever holds a grant, and it checks the file
+    // is in that client's folders again before the first byte. The grant is
+    // an id we made up. It is not a Google login, and this answer never
+    // includes one.
+    if (action === 'download') {
+      const fileId = String(body.file_id || '').trim()
+      if (!DRIVE_ID.test(fileId)) return json({ error: 'file_id is required.' }, 400)
+      const meta = await driveJson(
+        `files/${encodeURIComponent(fileId)}`,
+        { fields: 'id,name,mimeType,size,createdTime,modifiedTime,parents,trashed', supportsAllDrives: 'true' },
+        token
+      )
+      if (!meta?.id || meta.trashed) return json({ error: 'That file was not found in Drive.' }, 400)
+      // The tree check comes first, so a file in some other client's folder
+      // gets the same refusal whether it is a video or a Google Doc. The name
+      // is only repeated once the file is known to be theirs.
+      if (!(await insideTree(meta.parents || [], folderIds, parentsOf))) {
+        return json({ error: `That file is not in a Drive folder linked to ${client.name}.` }, 400)
+      }
+      if (!isDownloadable(meta.mimeType)) {
+        return json(
+          { error: `"${meta.name || fileId}" is a folder or a Google Doc, not a file that can be downloaded. Open a folder with browse, or pick the video or image itself.` },
+          400
+        )
+      }
+
+      const expiresAt = new Date(Date.now() + DOWNLOAD_MS).toISOString()
+      const granted = await fetch(`${supabaseUrl}/rest/v1/drive_video_grants`, {
+        method: 'POST',
+        headers: {
+          apikey: serviceKey,
+          Authorization: `Bearer ${serviceKey}`,
+          'Content-Type': 'application/json',
+          Prefer: 'return=representation',
+        },
+        body: JSON.stringify({ client_id: clientId, drive_file_id: fileId, expires_at: expiresAt }),
+      })
+      const rows = await granted.json().catch(() => null)
+      const grant = Array.isArray(rows) ? rows[0] : null
+      if (!granted.ok || !/^[0-9a-f-]{36}$/i.test(String(grant?.token || ''))) {
+        return json({ error: 'Could not create a download link for that file.' }, 500)
+      }
+      return json({
+        file: shapeEntry(meta),
+        download_url: `${supabaseUrl}/functions/v1/drive-video?t=${grant.token}`,
+        expires_at: grant.expires_at || expiresAt,
+        note: 'Open this address to download the file. It works for about two hours and then stops. It is not a Google login. Do not share it.',
+      })
+    }
+
     return json({ error: `Unknown action "${action}".` }, 400)
   } catch (err) {
-    return json({ error: String(err instanceof Error ? err.message : err) }, 500)
+    return json({ error: publicError(err) }, 500)
   }
 })
