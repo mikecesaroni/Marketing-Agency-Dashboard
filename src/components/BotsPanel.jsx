@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Badge, Button, Card } from './ui'
-import { PROPOSAL_KINDS, PROPOSAL_STATUS, botJobText, doorUrl, keyNameProblem, keyStatus, proposalCounts, sortProposals } from '../lib/bots'
-import { approveProposal, createBotKey, declineProposal, listBotKeys, listBotRuns, listProposals, revokeBotKey } from '../lib/botsStore'
+import { PROPOSAL_KINDS, PROPOSAL_STATUS, botJobText, botRoadmapJobText, doorUrl, keyNameProblem, keyStatus, proposalCounts, sortProposals } from '../lib/bots'
+import { approveProposal, createBotKey, declineProposal, listBotKeys, listBotRuns, listProposals, revokeBotKey, setBotWake } from '../lib/botsStore'
 import { copyText } from '../lib/intakeSummary'
 
 /**
@@ -27,6 +27,8 @@ export default function BotsPanel({ by = '' }) {
   const [busy, setBusy] = useState('')
   const [copied, setCopied] = useState('')
   const [showAll, setShowAll] = useState(false)
+  // The wake address being typed for one key: { id, url, secret }, or null.
+  const [wake, setWake] = useState(null)
 
   const load = useCallback(async () => {
     try {
@@ -47,9 +49,24 @@ export default function BotsPanel({ by = '' }) {
 
   const url = doorUrl(import.meta.env.VITE_SUPABASE_URL)
   const job = useMemo(() => botJobText({ url }), [url])
+  const roadmapJob = useMemo(() => botRoadmapJobText({ url }), [url])
   const sorted = useMemo(() => sortProposals(proposals), [proposals])
   const counts = useMemo(() => proposalCounts(proposals), [proposals])
   const shown = showAll ? sorted : sorted.filter((p) => p.status === 'waiting')
+
+  const saveWake = async () => {
+    setBusy(`wake-${wake.id}`)
+    setError('')
+    try {
+      await setBotWake(wake.id, wake.url.trim(), wake.secret.trim())
+      setWake(null)
+      await load()
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy('')
+    }
+  }
 
   const copy = async (key, text) => {
     if (await copyText(text)) {
@@ -204,16 +221,42 @@ export default function BotsPanel({ by = '' }) {
                     <p className="text-xs text-slate-500">
                       Made {when(k.created_at)}
                       {k.last_used_at ? ` · last used ${when(k.last_used_at)}` : ''}
+                      {!k.revoked_at && k.wake_url ? ' · woken when a roadmap is ready' : ''}
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
                     <Badge tone={st.tone}>{st.label}</Badge>
+                    {!k.revoked_at && (
+                      <Button size="sm" variant="ghost" onClick={() => setWake(wake?.id === k.id ? null : { id: k.id, url: k.wake_url || '', secret: '' })} data-bot-wake-open>
+                        {k.wake_url ? 'Wake address' : 'Add a wake address'}
+                      </Button>
+                    )}
                     {!k.revoked_at && (
                       <Button size="sm" variant="outline" disabled={busy === k.id} onClick={() => shut(k)}>
                         Shut
                       </Button>
                     )}
                   </div>
+                  {wake?.id === k.id && (
+                    <div className="w-full rounded-lg bg-slate-50 p-3" data-bot-wake>
+                      <p className="text-xs text-slate-600">
+                        When a client&rsquo;s 90-day roadmap is ready, the CRM calls this address so the Bot starts its roadmap job at once and does not wait for its schedule. In the Bot, make the routine startable by a web call and paste the address and key it gives you. The call says which client and nothing else. Leave the address empty to stop.
+                      </p>
+                      <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                        <input value={wake.url} onChange={(e) => setWake({ ...wake, url: e.target.value })} placeholder="https://… the routine's web address" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" data-bot-wake-url />
+                        <input value={wake.secret} onChange={(e) => setWake({ ...wake, secret: e.target.value })} placeholder={k.wake_url ? 'Its key (type it again to keep it)' : 'Its key, if it has one'} type="password" autoComplete="off" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" data-bot-wake-key />
+                      </div>
+                      <p className="mt-1 text-xs text-slate-500">The key is kept where nobody can read it back, so saving with the key box empty sends the call with no key.</p>
+                      <div className="mt-2 flex gap-2">
+                        <Button size="sm" disabled={busy === `wake-${k.id}`} onClick={saveWake} data-bot-wake-save>
+                          {busy === `wake-${k.id}` ? 'Saving…' : 'Save'}
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => setWake(null)}>
+                          Cancel
+                        </Button>
+                      </div>
+                    </div>
+                  )}
                 </li>
               )
             })}
@@ -239,6 +282,7 @@ export default function BotsPanel({ by = '' }) {
           <li>Give the Bot its job: copy the text below into a new skill, and run it once while you watch.</li>
           <li>Put it on a schedule (a routine), for example every morning at 7:30.</li>
           <li>Each morning, say yes or no to what it proposed, here.</li>
+          <li>For roadmaps: give it the second job below too. It reads each new 90-day roadmap and hands the steps out to the team as tasks. To have it start the moment a roadmap is ready, add a wake address on its key above.</li>
         </ol>
         <p className="mt-3 text-xs font-medium text-slate-600">The door</p>
         <p className="break-all rounded bg-slate-50 px-2 py-1.5 font-mono text-xs text-slate-800" data-bot-door-url>
@@ -252,6 +296,15 @@ export default function BotsPanel({ by = '' }) {
         </div>
         <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap rounded bg-slate-50 p-3 text-xs leading-relaxed text-slate-800" data-bot-job>
           {job}
+        </pre>
+        <div className="mt-3 flex items-center justify-between gap-2">
+          <p className="text-xs font-medium text-slate-600">The roadmap job: read each new 90-day roadmap and hand out its steps</p>
+          <Button size="sm" variant="outline" onClick={() => copy('roadmap-job', roadmapJob)} data-bot-roadmap-job-copy>
+            {copied === 'roadmap-job' ? '✓ Copied' : 'Copy the job'}
+          </Button>
+        </div>
+        <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap rounded bg-slate-50 p-3 text-xs leading-relaxed text-slate-800" data-bot-roadmap-job>
+          {roadmapJob}
         </pre>
       </details>
 

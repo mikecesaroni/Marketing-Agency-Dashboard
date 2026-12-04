@@ -2,10 +2,10 @@ import { useEffect, useMemo, useState } from 'react'
 import { Badge, Button, Card } from './ui'
 import { copyText } from '../lib/intakeSummary'
 import { CHECKUP, CHECKUP_GROUPS, cleanCheckup, formatCheckup, toggleAnswer } from '../lib/marketingCheckup'
-import { LEVELS, ROADMAP_NEEDS, buildRoadmap } from '../lib/roadmap'
+import { LEVELS, ROADMAP_NEEDS, buildRoadmap, dayLabel } from '../lib/roadmap'
 import { emailAddress, emailStatus } from '../lib/roadmapEmail'
 import { downloadRoadmapPdf } from '../lib/roadmapPdfDownload'
-import { emailRoadmap, lastRoadmapEmail, saveCheckup } from '../lib/roadmapStore'
+import { emailRoadmap, lastRoadmapEmail, roadmapHandOut, saveCheckup } from '../lib/roadmapStore'
 
 /**
  * THE 90-DAY ROADMAP on a client's page.
@@ -71,13 +71,22 @@ export default function RoadmapPanel({ client, intake, onIntake }) {
   const [sending, setSending] = useState(false)
   const to = emailAddress(intake?.contact_email)
 
+  // Who has each step, once a Bot has handed them out as tasks: { step id: { to, due, done } }.
+  const [handed, setHanded] = useState({})
+
   const loadEmailed = () =>
     lastRoadmapEmail(client.id)
       .then(setEmailed)
       .catch(() => setEmailed(null))
   useEffect(() => {
     setEmailed(undefined)
-    if (client?.id) loadEmailed()
+    setHanded({})
+    if (client?.id) {
+      loadEmailed()
+      roadmapHandOut(client.id)
+        .then(setHanded)
+        .catch(() => {})
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client?.id])
 
@@ -288,6 +297,13 @@ export default function RoadmapPanel({ client, intake, onIntake }) {
                           {s.addon && (
                             <span className="ml-1.5 rounded border border-amber-400 px-1 text-[10px] font-semibold uppercase tracking-wide text-amber-700" data-roadmap-addon>
                               Add-on
+                            </span>
+                          )}
+                          {handed[s.id] && (
+                            <span className={`mt-0.5 block text-xs ${handed[s.id].done ? 'text-green-700' : 'text-slate-500'}`} data-roadmap-handed={s.id}>
+                              {handed[s.id].done ? 'Done by ' : 'With '}
+                              {handed[s.id].to.join(', ') || 'nobody yet'}
+                              {!handed[s.id].done && handed[s.id].due ? ` · due ${dayLabel(handed[s.id].due)}` : ''}
                             </span>
                           )}
                         </li>

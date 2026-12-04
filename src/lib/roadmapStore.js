@@ -33,6 +33,17 @@ export async function saveCheckup(client, { checkup, reviewsCount, reviewsRating
 }
 
 /**
+ * Who has each step of this client's roadmap: the tasks made from it (by a
+ * Bot through the door, supabase/functions/bot-door/roadmapActions.js), as
+ * { step id: { to, due, done } }.
+ */
+export async function roadmapHandOut(clientId) {
+  const { data, error } = await supabase.from('tasks').select('roadmap_step, assignees, due_date, status').eq('client_id', clientId).not('roadmap_step', 'is', null)
+  if (error) throw error
+  return Object.fromEntries((data || []).map((t) => [t.roadmap_step, { to: t.assignees || [], due: t.due_date || '', done: t.status === 'done' }]))
+}
+
+/**
  * The newest attempt to email this client their roadmap, or null when there
  * has been none. Written by the roadmap-email function; the team only reads.
  */

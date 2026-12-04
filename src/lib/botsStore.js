@@ -10,7 +10,7 @@ import { supabase } from './supabaseClient'
 import { readFunctionError } from './functionError'
 
 export async function listBotKeys() {
-  const { data, error } = await supabase.from('bot_keys').select('id, name, hint, created_at, last_used_at, revoked_at').order('created_at', { ascending: false })
+  const { data, error } = await supabase.from('bot_keys').select('id, name, hint, created_at, last_used_at, revoked_at, wake_url').order('created_at', { ascending: false })
   if (error) throw error
   return data || []
 }
@@ -24,6 +24,16 @@ export async function createBotKey(name) {
 
 export async function revokeBotKey(id) {
   const { error } = await supabase.rpc('bot_key_revoke', { p_id: id })
+  if (error) throw error
+}
+
+/**
+ * Sets, replaces or clears where a Bot is woken when a roadmap is ready
+ * (supabase/bot-roadmap.sql). The key that goes with the address is kept in
+ * the vault and cannot be read back; an empty address clears both.
+ */
+export async function setBotWake(id, url, secret) {
+  const { error } = await supabase.rpc('bot_wake_set', { p_id: id, p_url: url || '', p_secret: secret || '' })
   if (error) throw error
 }
 
