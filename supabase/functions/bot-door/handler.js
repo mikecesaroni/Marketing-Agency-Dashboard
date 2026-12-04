@@ -63,7 +63,7 @@ import { adsetActions } from './adsetActions.js'
 import { dropActions } from './dropActions.js'
 import { googleAds } from './googleActions.js'
 import { googleHands } from './googleHands.js'
-import { handsActions, handsLimits, handsPowers } from './handsActions.js'
+import { handsActions, handsLimits, handsPowers, youMay } from './handsActions.js'
 import { leadFormActions } from './leadFormActions.js'
 import { publishActions } from './publishActions.js'
 import { roadmapActions, roadmapFlags } from './roadmapActions.js'
@@ -93,7 +93,7 @@ const GUIDE = {
   what: 'The Bot door of The Working Class Marketing CRM. You read what the CRM knows, propose changes, hand out the steps of a client’s 90-day roadmap to the team, and report what you did. Every change to an ad account is made by the CRM, through this door, and nowhere else.',
   rules: [
     'Never sign in to Meta, Google Ads or any ad account. Every change is made by the CRM, through this door.',
-    'you_can_act says what your key may do. false: you propose, and a person decides. true: an admin has let you make changes yourself with act and publish, inside your_limits. Say why on every change. What is over a limit, propose instead.',
+    'you_can_act says what your key may do. false: you propose, and a person decides. true: an admin has let you make changes yourself with act and publish, inside your_limits. full_access true means every you_may is true, including ones added later, and you_can_act is true. Say why on every change. What is over a limit, propose instead.',
     'Use the verdict the CRM gives for each ad. Do not recompute it. kill: pause it (act when you can, else propose pausing it). scale: say so in a note, or raise its ad set’s budget inside your limits. watch and learning: leave alone unless you have a specific reason.',
     `The agency standard is at least ${LEADS_A_WEEK} leads a week per client. Call out any client under it.`,
     'One proposal per ad. Say why in plain words with the numbers you were given. No guesses.',
@@ -194,8 +194,9 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
       if (action === 'guide') {
         const powers = handsPowers(holder)
         // What a new ad set is held to only shows on a key that may start one.
-        const limits = holder.can_act ? { ...handsLimits(holder), ...(powers.adsets ? { max_adset_budget: Math.min(powers.max_adset_budget, handsLimits(holder).max_budget), max_adsets_week: powers.max_adsets_week } : {}) } : null
-        return json({ bot, you_can_act: Boolean(holder.can_act), your_limits: limits, you_may: { change_google_ads: powers.google, start_trial_ad_sets: powers.adsets, make_lead_forms: powers.lead_forms }, ...GUIDE })
+        const acting = powers.acting
+        const limits = acting ? { ...handsLimits(holder), ...(powers.adsets ? { max_adset_budget: Math.min(powers.max_adset_budget, handsLimits(holder).max_budget), max_adsets_week: powers.max_adsets_week } : {}) } : null
+        return json({ bot, you_can_act: acting, full_access: powers.full_access, your_limits: limits, you_may: youMay(holder), ...GUIDE })
       }
 
       if (action === 'clients') {

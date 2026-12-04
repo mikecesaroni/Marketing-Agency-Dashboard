@@ -33,7 +33,7 @@
 // Plain JavaScript with what it needs handed in, bundled into model.js
 // (`npm run bot-model`) and run in Node by scripts/check-bot-door.mjs.
 
-import { handsLimits, handsPowers } from './handsActions.js'
+import { handsLimits, handsPowers, mayAct } from './handsActions.js'
 
 /** The address lead-forms posts a new form to. Kept in step with GRAPH there. */
 export const GRAPH = 'https://graph.facebook.com/v21.0'
@@ -378,7 +378,7 @@ export async function leadFormActions({ supabase, action, body, bot, key, client
   const limits = handsLimits(key)
   const dryRun = body.dry_run === true
   let used = null
-  if (key.can_act) used = await changesUsed(supabase, bot, now)
+  if (mayAct(key)) used = await changesUsed(supabase, bot, now)
   const left = used === null ? null : Math.max(0, limits.max_per_day - used)
 
   if (dryRun) {

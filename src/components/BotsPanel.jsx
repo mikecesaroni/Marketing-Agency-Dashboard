@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Badge, Button, Card } from './ui'
 import { ACTION_STATUS, PROPOSAL_KINDS, PROPOSAL_STATUS, botJobText, botLaunchJobText, botRoadmapJobText, doorUrl, handsLine, handsOf, handsProblem, keyNameProblem, keyStatus, powersProblem, proposalCounts, sortProposals, undoOf } from '../lib/bots'
-import { approveProposal, createBotKey, declineProposal, listBotActions, listBotKeys, listBotRuns, listProposals, revokeBotKey, setBotHands, setBotLeadForms, setBotPowers, setBotWake, undoBotAction } from '../lib/botsStore'
+import { approveProposal, createBotKey, declineProposal, listBotActions, listBotKeys, listBotRuns, listProposals, revokeBotKey, setBotFullAccess, setBotHands, setBotLeadForms, setBotPowers, setBotWake, undoBotAction } from '../lib/botsStore'
 import { grokStatus } from '../lib/roadmapStore'
 import { copyText } from '../lib/intakeSummary'
 
@@ -111,21 +111,25 @@ export default function BotsPanel({ by = '' }) {
     }
   }
 
-  // The two extras on a key whose hands are on: Google Ads, and trial ad sets.
+  // The extras on a key whose hands are on, and Full access, which turns every one on.
   const savePowers = async () => {
-    const powers = { google: Boolean(hands.google), adsets: Boolean(hands.adsets), lead_forms: Boolean(hands.lead_forms), max_adset_budget: Number(hands.max_adset_budget), max_adsets_week: Number(hands.max_adsets_week) }
+    const powers = { google: Boolean(hands.google), adsets: Boolean(hands.adsets), lead_forms: Boolean(hands.lead_forms), full_access: Boolean(hands.full_access), max_adset_budget: Number(hands.max_adset_budget), max_adsets_week: Number(hands.max_adsets_week) }
     const problem = powersProblem(powers)
     if (problem) return setError(problem)
     const k = (keys || []).find((x) => x.id === hands.id)
     const was = handsOf(k).powers
-    const adding = [powers.google && !was.google ? 'change Google Ads (pause and turn on campaigns and ad groups, move budgets, block search terms)' : '', powers.adsets && !was.adsets ? `start trial ad sets on Meta, up to $${powers.max_adset_budget} a day each` : '', powers.lead_forms && !was.lead_forms ? 'make new instant forms on a client’s Facebook Page' : ''].filter(Boolean)
+    if (powers.full_access && !was.full_access && !window.confirm(`Give ${k?.name || 'this Bot'} full access? It may act on its own, and every permission is on, including ones added later. The limits above still apply. You can take this off here.`)) return
+    const adding = [!powers.full_access && powers.google && !was.google ? 'change Google Ads (pause and turn on campaigns and ad groups, move budgets, block search terms)' : '', !powers.full_access && powers.adsets && !was.adsets ? `start trial ad sets on Meta, up to $${powers.max_adset_budget} a day each` : '', !powers.full_access && powers.lead_forms && !was.lead_forms ? 'make new instant forms on a client’s Facebook Page' : ''].filter(Boolean)
     // Asked once, when something is added. Taking one away, or changing a number, is not asked.
     if (adding.length && !window.confirm(`Let ${k?.name || 'this Bot'} also ${adding.join(', and ')} on its own?`)) return
     setBusy(`powers-${hands.id}`)
     setError('')
     try {
+      // Full access on first, so the key may act before the other ticks are saved.
+      if (powers.full_access && !was.full_access) await setBotFullAccess(hands.id, true)
       await setBotPowers(hands.id, powers)
       await setBotLeadForms(hands.id, powers.lead_forms)
+      if (!powers.full_access && was.full_access) await setBotFullAccess(hands.id, false)
       setHands(null)
       await load()
     } catch (err) {
@@ -353,7 +357,7 @@ export default function BotsPanel({ by = '' }) {
                   <div className="flex items-center gap-2">
                     <Badge tone={st.tone}>{st.label}</Badge>
                     {!k.revoked_at && (
-                      <Button size="sm" variant="ghost" onClick={() => setHands(hands?.id === k.id ? null : { id: k.id, on: handsOf(k).on, ...handsOf(k).limits, ...handsOf(k).powers })} data-bot-hands-open>
+                      <Button size="sm" variant="ghost" onClick={() => setHands(hands?.id === k.id ? null : { id: k.id, on: handsOf(k).on, ...handsOf(k).limits, google: k.act_limits?.google === true, adsets: k.act_limits?.adsets === true, lead_forms: k.act_limits?.lead_forms === true, full_access: k.act_limits?.full_access === true, max_adset_budget: handsOf(k).powers.max_adset_budget, max_adsets_week: handsOf(k).powers.max_adsets_week })} data-bot-hands-open>
                         {handsOf(k).on ? 'Its limits' : 'Let it act on its own'}
                       </Button>
                     )}
@@ -404,19 +408,25 @@ export default function BotsPanel({ by = '' }) {
                         <div className="mt-3 border-t border-amber-200 pt-3" data-bot-powers>
                           <p className="text-xs font-semibold text-slate-800">It may also, on its own:</p>
                           <label className="mt-2 flex items-start gap-2 text-xs text-slate-700">
-                            <input type="checkbox" checked={Boolean(hands.google)} onChange={(e) => setHands({ ...hands, google: e.target.checked })} className="mt-0.5" data-bot-power-google />
+                            <input type="checkbox" checked={Boolean(hands.full_access)} onChange={(e) => setHands({ ...hands, full_access: e.target.checked })} className="mt-0.5" data-bot-power-full-access />
+                            <span>
+                              <span className="font-medium">Full access.</span> Every permission is on, including ones added later, and this key may act on its own. The limits above still hold. A paused client is still refused, and a static it hands in still waits for a person. Back to proposing only clears this along with the ticks below.
+                            </span>
+                          </label>
+                          <label className="mt-2 flex items-start gap-2 text-xs text-slate-700">
+                            <input type="checkbox" checked={Boolean(hands.full_access || hands.google)} disabled={Boolean(hands.full_access)} onChange={(e) => setHands({ ...hands, google: e.target.checked })} className="mt-0.5" data-bot-power-google />
                             <span>
                               <span className="font-medium">Change Google Ads.</span> Pause and turn on campaigns and ad groups, take a budget down any time, put one up inside the limits above, and block search terms. It can only block a search term the CRM itself lists for that client.
                             </span>
                           </label>
                           <label className="mt-2 flex items-start gap-2 text-xs text-slate-700">
-                            <input type="checkbox" checked={Boolean(hands.adsets)} onChange={(e) => setHands({ ...hands, adsets: e.target.checked })} className="mt-0.5" data-bot-power-adsets />
+                            <input type="checkbox" checked={Boolean(hands.full_access || hands.adsets)} disabled={Boolean(hands.full_access)} onChange={(e) => setHands({ ...hands, adsets: e.target.checked })} className="mt-0.5" data-bot-power-adsets />
                             <span>
                               <span className="font-medium">Start trial ad sets on Meta.</span> A copy of an ad set the client already runs (same audience, form and placements), paused, with copies of ads from that campaign in it. No new campaign and no new audience.
                             </span>
                           </label>
                           <label className="mt-2 flex items-start gap-2 text-xs text-slate-700">
-                            <input type="checkbox" checked={Boolean(hands.lead_forms)} onChange={(e) => setHands({ ...hands, lead_forms: e.target.checked })} className="mt-0.5" data-bot-power-lead-forms />
+                            <input type="checkbox" checked={Boolean(hands.full_access || hands.lead_forms)} disabled={Boolean(hands.full_access)} onChange={(e) => setHands({ ...hands, lead_forms: e.target.checked })} className="mt-0.5" data-bot-power-lead-forms />
                             <span>
                               <span className="font-medium">Make lead forms on Meta.</span> A new instant form on the client’s Facebook Page, from a full spec or a copy of another client’s form. It cannot change or delete a form that is already there. Putting one back archives the new form. Meta does not delete it.
                             </span>

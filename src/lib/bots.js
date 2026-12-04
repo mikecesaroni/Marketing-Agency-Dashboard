@@ -15,7 +15,11 @@
 //
 // This module is the words: the instructions to hand a Bot, and how a key,
 // a proposal and a run are said on the page. The reads and writes are in
-// botsStore.js. Plain JavaScript, so scripts/check-bot-door.mjs runs it.
+// botsStore.js. What a key may do is resolved in handsActions.js, the same
+// place the door uses, so the page and the door cannot disagree. Plain
+// JavaScript, so scripts/check-bot-door.mjs runs it.
+
+import { handsLimits, handsPowers } from '../../supabase/functions/bot-door/handsActions.js'
 
 /** The door's address for a Supabase project. */
 export function doorUrl(supabaseUrl) {
@@ -158,27 +162,23 @@ export const POWERS_USUAL = { max_adset_budget: 30, max_adsets_week: 2 }
 
 /**
  * Whether a key acts on its own, and inside what. A shut key never does.
- * powers are the extras an admin ticks on top: changing Google Ads, starting
- * trial ad sets on Meta, and making lead forms. None of them counts unless
- * the hands are on.
+ * powers are the effective extras: each tick, and full access, which turns
+ * every you_may switch on and counts as acting. The numbers stay limits.
+ * Resolved by handsPowers, the door's one place for this.
  */
 export function handsOf(key) {
-  const l = key?.act_limits || {}
-  const n = (v, usual) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : usual)
-  const on = Boolean(key?.can_act) && !key?.revoked_at
-  return {
-    on,
-    limits: { max_budget: n(l.max_budget, HANDS_USUAL.max_budget), max_raise_pct: n(l.max_raise_pct, HANDS_USUAL.max_raise_pct), max_per_day: n(l.max_per_day, HANDS_USUAL.max_per_day) },
-    powers: { google: on && l.google === true, adsets: on && l.adsets === true, lead_forms: on && l.lead_forms === true, max_adset_budget: n(l.max_adset_budget, POWERS_USUAL.max_adset_budget), max_adsets_week: n(l.max_adsets_week, POWERS_USUAL.max_adsets_week) },
-  }
+  const powers = handsPowers(key)
+  return { on: powers.acting, limits: handsLimits(key), powers }
 }
 
 /** A key's hands in a line, for under its name. */
 export function handsLine(key) {
   const h = handsOf(key)
   if (!h.on) return 'Proposes only'
+  const limits = `budgets up to ${usd(h.limits.max_budget)} a day, up ${h.limits.max_raise_pct}% at a time, ${h.limits.max_per_day} changes a day`
+  if (h.powers.full_access) return `Acts on its own, with full access: ${limits}. Every permission is on, including ones added later`
   const extras = [h.powers.google ? 'Google Ads too' : '', h.powers.adsets ? `trial ad sets up to ${usd(h.powers.max_adset_budget)} a day, ${h.powers.max_adsets_week} a client a week` : '', h.powers.lead_forms ? 'lead forms' : ''].filter(Boolean)
-  return `Acts on its own: budgets up to ${usd(h.limits.max_budget)} a day, up ${h.limits.max_raise_pct}% at a time, ${h.limits.max_per_day} changes a day${extras.length ? `. ${extras.join(', ')}` : ''}`
+  return `Acts on its own: ${limits}${extras.length ? `. ${extras.join(', ')}` : ''}`
 }
 
 /** What is wrong with the two extras' numbers, or '' (the same lines the database holds them to). */

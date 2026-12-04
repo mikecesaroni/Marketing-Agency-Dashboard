@@ -321,6 +321,43 @@ archive or edit a form the Bot did not just create.
 The questions should match what is being set up in the client's GoHighLevel,
 one for one. `key` on a custom question is the name that mapping uses.
 
+### Full access
+
+"lets get full access to the crm. i dont wanna have to keep checking new
+stuff. just give it full access." (2026-12-04)
+
+On the Team page, under a key's limits, next to the other ticks, is
+**Full access**. It is off until an admin turns it on, and it asks first.
+
+With it on, every `you_may` permission is on for that key, including ones
+added later. The door decides that in one place (`handsPowers` in
+`handsActions.js`), from the list of switches, so a new switch does not
+need its own full-access case. Today's switches are changing Google Ads,
+starting trial ad sets, and making lead forms.
+
+It also means the key may act on its own (`you_can_act` is true). Those
+switches only work with acting on. The guide for that key says
+`full_access: true` and shows the effective `you_may` values, all true.
+
+What it does not do:
+
+- The limits stay: the budget ceiling, how far one change may raise a
+  budget, the once-every-3-days rule, changes a day, and the caps on trial
+  ad sets and lead forms.
+- A paused client is still refused.
+- A static the Bot hands in still waits for a person before any Bot can
+  publish it. Publishing rules are unchanged.
+- Every change is still written down, and the Team page can still put it
+  back.
+- The key is still checked the same way: the shape, the hash, and a shut
+  key is still refused. Full access does not skip any of that.
+
+**Back to proposing only** clears Full access along with the other ticks.
+The tick is stored in the key's existing limits (`act_limits.full_access`),
+saved by `bot_full_access_set` in `supabase/bot-full-access.sql`. Who turned
+it on or off is kept the same way as the other ticks (`can_act_by`,
+`can_act_at`).
+
 ## A static a Bot made
 
 From the Bot that publishes: "I don't see a way to put a static on the drop
@@ -398,6 +435,7 @@ it in Google Ads.
 | Google, in the `ads` answer | `supabase/functions/bot-door/googleActions.js`, on the rules in `src/lib/googleSearchRules.js` |
 | Google Ads changes | `supabase/functions/google-manage` (the CRM's function: status, budget, negatives; `scripts/check-google-manage.mjs`), `supabase/functions/bot-door/googleHands.js` (what a Bot may do with it) |
 | Acting on its own: the switch, the limits, the record | `supabase/bot-hands.sql`; `supabase/functions/bot-door/handsActions.js` (`account`, `act`) and `publishActions.js` (`ready`, `write_copy`, `publish`) |
+| Full access: every permission, including later ones | `supabase/bot-full-access.sql`; resolved in `handsPowers` (`handsActions.js`) |
 | The roadmap and handing out | `supabase/functions/bot-door/roadmapActions.js`; `supabase/bot-roadmap.sql` |
 | The words: the job text, how a proposal is said | `src/lib/bots.js` |
 | The reads and writes, approving a pause | `src/lib/botsStore.js` |

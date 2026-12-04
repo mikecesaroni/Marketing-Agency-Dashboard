@@ -40,7 +40,7 @@
 // (`npm run bot-model`) and run in Node by scripts/check-bot-door.mjs.
 
 import { googleBlockList } from './googleActions.js'
-import { MIN_BUDGET, RAISE_EVERY_DAYS, handsLimits, handsPowers } from './handsActions.js'
+import { MIN_BUDGET, RAISE_EVERY_DAYS, handsLimits, handsPowers, mayAct } from './handsActions.js'
 
 /** How many changes one call may carry. Negatives come in handfuls. */
 export const MAX_GOOGLE_CHANGES = 20
@@ -181,7 +181,7 @@ export async function googleHands({ supabase, action, body, bot, key, client, as
   }
 
   // google_act
-  if (!key.can_act) return { status: 403, body: { error: NOT_ON, you_can_act: false } }
+  if (!mayAct(key)) return { status: 403, body: { error: NOT_ON, you_can_act: false } }
   if (!powers.google) return { status: 403, body: { error: NO_GOOGLE, you_can_change_google: false } }
   const list = Array.isArray(body.changes) ? body.changes.slice(0, MAX_GOOGLE_CHANGES) : []
   if (!list.length) return { status: 400, body: { error: 'changes is needed: a list of { do, level, id, daily_budget, keyword, why }.' } }
