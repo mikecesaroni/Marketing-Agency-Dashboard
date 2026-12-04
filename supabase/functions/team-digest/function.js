@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { accountConnectedSlack, adsPublishedSlack, alertKeys, alertsSlack, briefHtml, briefSlack, briefSubject, briefText, buildBrief, buildWeeklyStatus, clientAddedSlack, diffAlerts, driveLinkedSlack, fetchStatusRows, fetchWeeklyRows, formSubmittedSlack, liveClientIds, onboardingTasksSlack, payPerLeadFromRows, statusFromRows, taskAssignedSlack, taskDoneSlack, weeklyText } from "https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@2367c9703e6fdc93b6eab294b4d4017d6208717c/supabase/functions/team-digest/model.js";
+import { accountConnectedSlack, adsPublishedSlack, alertKeys, alertsSlack, briefHtml, briefSlack, briefSubject, briefText, buildBrief, buildWeeklyStatus, clientAddedSlack, diffAlerts, driveLinkedSlack, fetchStatusRows, fetchWeeklyRows, formSubmittedSlack, liveClientIds, onboardingTasksSlack, payPerLeadFromRows, statusFromRows, taskAssignedSlack, taskDoneSlack, weeklyText } from "https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@ed1dd4e3802cccb5c1d962ed863d0be0ebe37976/supabase/functions/team-digest/model.js";
 //#region supabase/functions/_shared/callerGuard.js
 const same = (a, b) => {
 	if (a.length !== b.length) return false;
