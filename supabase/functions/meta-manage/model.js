@@ -1,0 +1,472 @@
+//#region supabase/functions/meta-manage/index.ts
+const GRAPH = `https://graph.facebook.com/v21.0`;
+const CORS = {
+	"Access-Control-Allow-Origin": "*",
+	"Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type"
+};
+const LEVELS = /* @__PURE__ */ new Set([
+	"campaign",
+	"adset",
+	"ad"
+]);
+const EDITABLE = {
+	campaign: /* @__PURE__ */ new Set([
+		"status",
+		"name",
+		"daily_budget",
+		"lifetime_budget",
+		"spend_cap"
+	]),
+	adset: /* @__PURE__ */ new Set([
+		"status",
+		"name",
+		"daily_budget",
+		"lifetime_budget",
+		"bid_amount",
+		"start_time",
+		"end_time",
+		"targeting"
+	]),
+	ad: /* @__PURE__ */ new Set(["status", "name"])
+};
+const STATUSES = /* @__PURE__ */ new Set(["ACTIVE", "PAUSED"]);
+const WC_PREFIX = "WC_";
+function wcName(name) {
+	const clean = String(name ?? "").trim();
+	if (!clean || clean.toUpperCase().startsWith(WC_PREFIX)) return clean;
+	return `${WC_PREFIX}${clean}`;
+}
+function json(body, status = 200) {
+	return new Response(JSON.stringify(body), {
+		status,
+		headers: {
+			"Content-Type": "application/json",
+			...CORS
+		}
+	});
+}
+var GraphError = class extends Error {
+	detail;
+	constructor(message, detail) {
+		super(message);
+		this.detail = detail;
+	}
+};
+function graphError(step, body, status) {
+	const err = body?.error || {};
+	const parts = [err.error_user_title, err.error_user_msg || err.message].filter(Boolean);
+	return new GraphError(`${step}: ${parts.length ? parts.join(" - ") : `Meta returned ${status} on ${step}`}`, {
+		step,
+		status,
+		code: err.code,
+		subcode: err.error_subcode,
+		trace: err.fbtrace_id
+	});
+}
+async function graphGet(path, params, token) {
+	const url = new URL(`${GRAPH}/${path}`);
+	for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
+	url.searchParams.set("access_token", token);
+	const res = await fetch(url);
+	const body = await res.json();
+	if (!res.ok) throw graphError(path, body, res.status);
+	return body;
+}
+async function graphPost(path, params, token, step) {
+	const form = new URLSearchParams();
+	for (const [k, v] of Object.entries(params)) {
+		if (v === void 0 || v === null || v === "") continue;
+		form.set(k, typeof v === "object" ? JSON.stringify(v) : String(v));
+	}
+	form.set("access_token", token);
+	const res = await fetch(`${GRAPH}/${path}`, {
+		method: "POST",
+		headers: { "Content-Type": "application/x-www-form-urlencoded" },
+		body: form
+	});
+	const body = await res.json();
+	if (!res.ok) throw graphError(step, body, res.status);
+	return body;
+}
+const actId = (raw) => raw.startsWith("act_") ? raw : `act_${raw}`;
+function budgetCents(value, field) {
+	const n = Math.round(Number(value));
+	if (!Number.isFinite(n) || n < 100) throw new Error(`${field} must be at least 100 (that is $1.00 — budgets are in cents).`);
+	return n;
+}
+/**
+* Pulls a radius into the band Meta accepts.
+*
+* Not a defensive cap. Meta rejects the whole ad set -- "The geographical
+* radius you selected isn't within the specified bounds" -- for anything under
+* ten miles, verified by sweeping a validate-only ad set from 1 to 51 miles
+* against a real city key: 1-9 fail, 10-50 pass, 51 fails. The UI holds the
+* same floor, but a radius can also arrive from the chat or from a saved ad set
+* built before the floor existed, so it is enforced here too, where every
+* request goes through.
+*/
+const MIN_RADIUS_MILES = 10;
+const MAX_RADIUS_MILES = 50;
+const DEFAULT_RADIUS_MILES = 25;
+function clampRadius(miles) {
+	const n = Number(miles);
+	if (!Number.isFinite(n) || n <= 0) return DEFAULT_RADIUS_MILES;
+	return Math.min(Math.max(Math.round(n), MIN_RADIUS_MILES), MAX_RADIUS_MILES);
+}
+Deno.serve(async (req) => {
+	if (req.method === "OPTIONS") return json({}, 200);
+	const token = Deno.env.get("META_ACCESS_TOKEN");
+	if (!token) return json({ error: "META_ACCESS_TOKEN is not set on this project. Add it under Project Settings > Edge Functions > Secrets." }, 500);
+	const supabaseUrl = Deno.env.get("SUPABASE_URL");
+	const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+	let body;
+	try {
+		body = await req.json();
+	} catch {
+		return json({ error: "Expected a JSON body." }, 400);
+	}
+	const action = body.action;
+	const clientId = body.client_id;
+	if (!clientId) return json({ error: "client_id is required." }, 400);
+	try {
+		const client = (await (await fetch(`${supabaseUrl}/rest/v1/clients?select=id,name,meta_ad_account_id,meta_page_id,meta_pixel_id&id=eq.${encodeURIComponent(clientId)}`, { headers: {
+			apikey: serviceKey,
+			Authorization: `Bearer ${serviceKey}`
+		} })).json())?.[0];
+		if (!client) return json({ error: "That client was not found." }, 400);
+		if (!client.meta_ad_account_id) return json({ error: `${client.name} has no Meta ad account connected.` }, 400);
+		const account = actId(client.meta_ad_account_id);
+		if (action === "ad_preview") {
+			const adId = String(body.ad_id || "").trim();
+			if (!adId) return json({ error: "ad_id is required." }, 400);
+			const ad = await graphGet(encodeURIComponent(adId), { fields: "id,name,account_id,effective_status,creative{id,name,thumbnail_url,image_url,body,title}" }, token);
+			if (actId(String(ad?.account_id || "")) !== account) return json({ error: `That ad does not belong to ${client.name}'s ad account.` }, 400);
+			const FORMATS = [
+				{
+					key: "feed",
+					format: "MOBILE_FEED_STANDARD"
+				},
+				{
+					key: "story",
+					format: "INSTAGRAM_STORY"
+				},
+				{
+					key: "desktop",
+					format: "DESKTOP_FEED_STANDARD"
+				}
+			];
+			const previews = [];
+			for (const f of FORMATS) try {
+				const body = ((await graphGet(`${encodeURIComponent(adId)}/previews`, { ad_format: f.format }, token))?.data || [])[0]?.body;
+				if (body) previews.push({
+					key: f.key,
+					format: f.format,
+					iframe: body
+				});
+			} catch {}
+			return json({
+				ad_id: ad.id,
+				name: ad.name,
+				status: ad.effective_status,
+				creative_id: ad.creative?.id || null,
+				image_url: ad.creative?.image_url || null,
+				thumbnail_url: ad.creative?.thumbnail_url || null,
+				body: ad.creative?.body || null,
+				title: ad.creative?.title || null,
+				previews
+			});
+		}
+		if (action === "ad_copy") {
+			const adId = String(body.ad_id || "").trim();
+			const raw = body.raw === true;
+			const fields = `id,name,adset_id,account_id,effective_status,creative{id,name,body,title,object_story_spec,asset_feed_spec${raw ? "" : "{bodies,titles,descriptions,call_to_action_types}"}}`;
+			const own = (adId ? [await graphGet(encodeURIComponent(adId), { fields }, token)] : (await graphGet(`${account}/ads`, {
+				fields,
+				limit: "100"
+			}, token))?.data || []).filter((ad) => actId(String(ad?.account_id || client.meta_ad_account_id)) === account);
+			if (adId && !own.length) return json({ error: `That ad does not belong to ${client.name}'s ad account.` }, 400);
+			const texts = (arr) => Array.isArray(arr) ? arr.map((x) => String(x?.text ?? "").trim()).filter(Boolean) : [];
+			const one = (...vals) => {
+				const v = vals.map((x) => String(x ?? "").trim()).find(Boolean);
+				return v ? [v] : [];
+			};
+			const ads = own.map((ad) => {
+				const c = ad.creative || {};
+				const feed = c.asset_feed_spec || {};
+				const story = c.object_story_spec || {};
+				const link = story.link_data || {};
+				const video = story.video_data || {};
+				const bodies = texts(feed.bodies);
+				const titles = texts(feed.titles);
+				const descs = texts(feed.descriptions);
+				return {
+					ad_id: ad.id,
+					name: ad.name,
+					adset_id: ad.adset_id || null,
+					status: ad.effective_status || null,
+					creative_id: c.id || null,
+					primary_texts: bodies.length ? bodies : one(link.message, video.message, c.body),
+					headlines: titles.length ? titles : one(link.name, video.title, c.title),
+					descriptions: descs.length ? descs : one(link.description, video.link_description),
+					call_to_action_types: Array.isArray(feed.call_to_action_types) ? feed.call_to_action_types : [],
+					text_options: bodies.length > 1 || titles.length > 1 || descs.length > 1,
+					...raw ? { spec: {
+						object_story_spec: story,
+						asset_feed_spec: feed
+					} } : {}
+				};
+			});
+			return json({
+				client: client.name,
+				ad_account: client.meta_ad_account_id,
+				ads
+			});
+		}
+		if (action === "overview") {
+			const [campaigns, adsets, ads] = await Promise.all([
+				graphGet(`${account}/campaigns`, {
+					fields: "id,name,objective,status,effective_status,daily_budget,lifetime_budget,created_time",
+					limit: "100"
+				}, token),
+				graphGet(`${account}/adsets`, {
+					fields: "id,name,campaign_id,status,effective_status,daily_budget,lifetime_budget,optimization_goal,billing_event,start_time,end_time",
+					limit: "200"
+				}, token),
+				graphGet(`${account}/ads`, {
+					fields: "id,name,adset_id,campaign_id,status,effective_status",
+					limit: "300"
+				}, token)
+			]);
+			return json({
+				client: client.name,
+				ad_account: client.meta_ad_account_id,
+				campaigns: campaigns.data || [],
+				adsets: adsets.data || [],
+				ads: ads.data || []
+			});
+		}
+		if (action === "targeting") {
+			const found = await graphGet(`${account}/adsets`, {
+				fields: "id,name,campaign_id,status,effective_status,daily_budget,targeting",
+				limit: "200"
+			}, token);
+			const place = (x) => ({
+				name: String(x?.name || x?.key || ""),
+				region: String(x?.region || ""),
+				radius: x?.radius != null ? Number(x.radius) : void 0,
+				unit: x?.distance_unit || void 0
+			});
+			const adsets = (found.data || []).map((a) => {
+				const t = a.targeting || {};
+				const g = t.geo_locations || {};
+				const x = t.excluded_geo_locations || {};
+				return {
+					id: a.id,
+					name: a.name,
+					campaign_id: a.campaign_id,
+					status: a.effective_status || a.status,
+					live: String(a.effective_status || a.status || "").toUpperCase() === "ACTIVE",
+					daily_budget: a.daily_budget ? Number(a.daily_budget) / 100 : null,
+					age: [t.age_min, t.age_max].filter((v) => v != null).join(" to ") || null,
+					geo: {
+						zips: (g.zips || []).map((z) => String(z.key || "").replace(/^US:/, "")),
+						cities: (g.cities || []).map(place),
+						points: (g.custom_locations || []).map((p) => ({
+							name: String(p.name || p.address_string || ""),
+							lat: p.latitude,
+							lng: p.longitude,
+							radius: p.radius,
+							unit: p.distance_unit
+						})),
+						regions: (g.regions || []).map((r) => String(r.name || r.key || "")),
+						countries: g.countries || [],
+						places: (g.places || []).map(place)
+					},
+					excluded: {
+						zips: (x.zips || []).map((z) => String(z.key || "").replace(/^US:/, "")),
+						cities: (x.cities || []).map(place),
+						regions: (x.regions || []).map((r) => String(r.name || r.key || ""))
+					}
+				};
+			});
+			return json({
+				client: client.name,
+				ad_account: client.meta_ad_account_id,
+				adsets
+			});
+		}
+		if (action === "insights") {
+			const level = String(body.level || "campaign");
+			if (!LEVELS.has(level)) return json({ error: `Unknown level "${level}".` }, 400);
+			const objectId = body.object_id ? String(body.object_id) : "";
+			return json({ insights: (await graphGet(objectId ? `${encodeURIComponent(objectId)}/insights` : `${account}/insights`, {
+				fields: "campaign_name,adset_name,ad_name,spend,impressions,clicks,actions,ctr,cpc",
+				level,
+				date_preset: String(body.date_preset || "last_7d"),
+				limit: "200"
+			}, token)).data || [] });
+		}
+		if (action === "update") {
+			const level = String(body.level || "");
+			const objectId = String(body.object_id || "").trim();
+			if (!LEVELS.has(level)) return json({ error: `Unknown level "${level}".` }, 400);
+			if (!objectId) return json({ error: "object_id is required." }, 400);
+			const allowed = EDITABLE[level];
+			const fields = {};
+			if (body.status !== void 0) {
+				const status = String(body.status).toUpperCase();
+				if (!STATUSES.has(status)) return json({ error: "status must be ACTIVE or PAUSED." }, 400);
+				fields.status = status;
+			}
+			if (body.name !== void 0) fields.name = String(body.name);
+			if (body.daily_budget_cents !== void 0) fields.daily_budget = budgetCents(body.daily_budget_cents, "daily_budget_cents");
+			if (body.lifetime_budget_cents !== void 0) fields.lifetime_budget = budgetCents(body.lifetime_budget_cents, "lifetime_budget_cents");
+			if (body.bid_amount_cents !== void 0) fields.bid_amount = budgetCents(body.bid_amount_cents, "bid_amount_cents");
+			if (body.start_time !== void 0) fields.start_time = String(body.start_time);
+			if (body.end_time !== void 0) fields.end_time = String(body.end_time);
+			if (body.drop_location_types === true) {
+				if (level !== "adset") return json({ error: "drop_location_types only applies to an ad set." }, 400);
+				const current = await graphGet(encodeURIComponent(objectId), { fields: "targeting,account_id" }, token);
+				if (actId(String(current?.account_id || "")) !== account) return json({ error: `That ad set does not belong to ${client.name}'s ad account.` }, 400);
+				const targeting = { ...current?.targeting || {} };
+				if (targeting.geo_locations && typeof targeting.geo_locations === "object") {
+					const geo = { ...targeting.geo_locations };
+					if (!("location_types" in geo)) return json({
+						ok: true,
+						level,
+						object_id: objectId,
+						changed: {},
+						note: "No location_types on this ad set; nothing to remove."
+					});
+					delete geo.location_types;
+					targeting.geo_locations = geo;
+				}
+				fields.targeting = targeting;
+			}
+			for (const key of Object.keys(fields)) if (!allowed.has(key)) return json({ error: `${key} cannot be changed on a ${level}.` }, 400);
+			if (Object.keys(fields).length === 0) return json({ error: "Nothing to change — no editable field was given." }, 400);
+			await graphPost(encodeURIComponent(objectId), fields, token, `update ${level}`);
+			if (fields.status && level === "ad") await fetch(`${supabaseUrl}/rest/v1/ad_daily?client_id=eq.${encodeURIComponent(clientId)}&ad_id=eq.${encodeURIComponent(objectId)}`, {
+				method: "PATCH",
+				headers: {
+					apikey: serviceKey,
+					Authorization: `Bearer ${serviceKey}`,
+					"Content-Type": "application/json",
+					Prefer: "return=minimal"
+				},
+				body: JSON.stringify({ effective_status: fields.status })
+			}).catch(() => {});
+			return json({
+				ok: true,
+				level,
+				object_id: objectId,
+				changed: fields
+			});
+		}
+		if (action === "create_campaign") {
+			const name = wcName(String(body.name || ""));
+			if (!name) return json({ error: "name is required." }, 400);
+			const status = String(body.status || "PAUSED").toUpperCase();
+			if (!STATUSES.has(status)) return json({ error: "status must be ACTIVE or PAUSED." }, 400);
+			return json({
+				ok: true,
+				campaign_id: (await graphPost(`${account}/campaigns`, {
+					name,
+					objective: String(body.objective || "OUTCOME_LEADS"),
+					status,
+					special_ad_categories: body.special_ad_categories || [],
+					...body.daily_budget_cents !== void 0 ? { daily_budget: budgetCents(body.daily_budget_cents, "daily_budget_cents") } : { is_adset_budget_sharing_enabled: false }
+				}, token, "create campaign")).id,
+				name,
+				status
+			});
+		}
+		if (action === "create_adset") {
+			const name = wcName(String(body.name || ""));
+			const campaignId = String(body.campaign_id || "").trim();
+			if (!name) return json({ error: "name is required." }, 400);
+			if (!campaignId) return json({ error: "campaign_id is required." }, 400);
+			const status = String(body.status || "PAUSED").toUpperCase();
+			if (!STATUSES.has(status)) return json({ error: "status must be ACTIVE or PAUSED." }, 400);
+			const geo = {};
+			for (const loc of body.locations || []) if (loc?.type === "city") (geo.cities ||= []).push({
+				key: String(loc.key),
+				radius: clampRadius(loc.radius),
+				distance_unit: "mile"
+			});
+			else if (loc?.type === "region") (geo.regions ||= []).push({ key: String(loc.key) });
+			else if (loc?.type === "zip") (geo.zips ||= []).push({ key: String(loc.key) });
+			if (Object.keys(geo).length === 0) return json({ error: "At least one location is required. Use meta-publish search_locations for keys." }, 400);
+			const goal = String(body.optimization_goal || "LEAD_GENERATION").toUpperCase();
+			const needsForm = goal === "LEAD_GENERATION";
+			const needsPixel = goal === "OFFSITE_CONVERSIONS";
+			const promotedPage = String(body.promoted_page_id || client.meta_page_id || "");
+			const promotedPixel = String(body.promoted_pixel_id || client.meta_pixel_id || "");
+			if (needsForm && !promotedPage) return json({ error: `An ad set optimising for LEAD_GENERATION has to name the Page hosting the form, and ${client.name} has no Facebook Page set in the CRM. Set the Page on the client first, or pass promoted_page_id.` }, 400);
+			if (needsPixel && !promotedPixel) return json({ error: `An ad set optimising for OFFSITE_CONVERSIONS has to name the pixel that reports the lead, and ${client.name} has no pixel set in the CRM. Set the pixel on the client first, or pass promoted_pixel_id.` }, 400);
+			const promotedObject = needsForm ? { page_id: promotedPage } : needsPixel ? {
+				pixel_id: promotedPixel,
+				custom_event_type: "LEAD"
+			} : void 0;
+			const destinationType = needsForm ? "ON_AD" : needsPixel ? "WEBSITE" : void 0;
+			return json({
+				ok: true,
+				adset_id: (await graphPost(`${account}/adsets`, {
+					name,
+					campaign_id: campaignId,
+					daily_budget: budgetCents(body.daily_budget_cents, "daily_budget_cents"),
+					billing_event: String(body.billing_event || "IMPRESSIONS"),
+					optimization_goal: goal,
+					bid_strategy: "LOWEST_COST_WITHOUT_CAP",
+					targeting: {
+						geo_locations: geo,
+						age_min: Number(body.age_min) || 25,
+						age_max: Number(body.age_max) || 65,
+						targeting_automation: { advantage_audience: 0 }
+					},
+					...promotedObject ? { promoted_object: promotedObject } : {},
+					...destinationType ? { destination_type: destinationType } : {},
+					...body.start_time ? { start_time: String(body.start_time) } : {},
+					status
+				}, token, "create ad set")).id,
+				name,
+				status,
+				optimization_goal: goal,
+				promoted_object: promotedObject ?? null,
+				destination_type: destinationType ?? null
+			});
+		}
+		if (action === "duplicate_ad") {
+			const adId = String(body.ad_id || "").trim();
+			const adsetId = String(body.adset_id || "").trim();
+			if (!adId) return json({ error: "ad_id is required." }, 400);
+			if (!adsetId) return json({ error: "adset_id is required." }, 400);
+			const source = await graphGet(encodeURIComponent(adId), { fields: "id,name,creative{id}" }, token);
+			const creativeId = source?.creative?.id;
+			if (!creativeId) return json({ error: `Could not read the creative on ad ${adId}.` }, 502);
+			const status = String(body.status || "PAUSED").toUpperCase();
+			if (!STATUSES.has(status)) return json({ error: "status must be ACTIVE or PAUSED." }, 400);
+			const name = wcName(String(body.name || `${source.name} (copy)`));
+			return json({
+				ok: true,
+				ad_id: (await graphPost(`${account}/ads`, {
+					name,
+					adset_id: adsetId,
+					creative: { creative_id: creativeId },
+					status
+				}, token, "duplicate ad")).id,
+				name,
+				from_ad_id: adId,
+				status
+			});
+		}
+		return json({ error: `Unknown action "${action}".` }, 400);
+	} catch (err) {
+		if (err instanceof GraphError) return json({
+			error: err.message,
+			detail: err.detail
+		}, 502);
+		return json({ error: String(err instanceof Error ? err.message : err) }, 500);
+	}
+});
+//#endregion

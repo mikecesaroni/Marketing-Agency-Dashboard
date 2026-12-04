@@ -1,0 +1,1282 @@
+//#region supabase/functions/meta-publish/index.ts
+const GRAPH = `https://graph.facebook.com/v21.0`;
+const MIN_DAILY_BUDGET_CENTS = 100;
+const MAX_BATCH_ADS = 8;
+const MAX_TEXT_OPTIONS = 5;
+const listOf = (v) => {
+	const out = [];
+	for (const x of Array.isArray(v) ? v : []) {
+		const s = String(x ?? "").trim();
+		if (s && !out.includes(s)) out.push(s);
+		if (out.length >= MAX_TEXT_OPTIONS) break;
+	}
+	return out;
+};
+const IG_IDENTITY_SUBCODE = 1772103;
+const OBJECTIVES = {
+	TRAFFIC: {
+		campaign_objective: "OUTCOME_TRAFFIC",
+		optimization_goal: "LANDING_PAGE_VIEWS",
+		billing_event: "IMPRESSIONS",
+		needs_pixel: false,
+		needs_form: false,
+		label: "Traffic"
+	},
+	LEADS_WEBSITE: {
+		campaign_objective: "OUTCOME_LEADS",
+		optimization_goal: "OFFSITE_CONVERSIONS",
+		billing_event: "IMPRESSIONS",
+		destination_type: "WEBSITE",
+		needs_pixel: true,
+		needs_form: false,
+		label: "Leads (website)"
+	},
+	LEADS_FORM: {
+		campaign_objective: "OUTCOME_LEADS",
+		optimization_goal: "LEAD_GENERATION",
+		billing_event: "IMPRESSIONS",
+		destination_type: "ON_AD",
+		needs_pixel: false,
+		needs_form: true,
+		label: "Leads (instant form)"
+	}
+};
+const OBJECTIVE_ALIASES = {
+	OUTCOME_TRAFFIC: "TRAFFIC",
+	OUTCOME_LEADS: "LEADS_WEBSITE"
+};
+/**
+* Reads an existing ad set back into one of the three objectives above.
+*
+* When an ad is published into an ad set that already exists, the objective is
+* not the caller's to choose — it was fixed when the campaign was created, and
+* the ad set's optimisation goal is what actually decides the shape of the
+* creative. An instant-form ad set needs a creative whose button carries a
+* lead_gen_form_id; a traffic ad set needs one that carries a link. Sending
+* the wrong one is a rejected creative, so this reads the truth off the ad set
+* rather than trusting what the form was left set to.
+*
+* LEAD_GENERATION is the goal on an instant-form ad set; ON_AD is the
+* destination that says the form opens inside Facebook. Either one alone is
+* enough to know a form is required.
+*/
+function adsetObjective(adset) {
+	const goal = String(adset?.optimization_goal || "").toUpperCase();
+	const destination = String(adset?.destination_type || "").toUpperCase();
+	if (goal === "LEAD_GENERATION" || destination === "ON_AD") return "LEADS_FORM";
+	if (goal === "OFFSITE_CONVERSIONS") return "LEADS_WEBSITE";
+	return "TRAFFIC";
+}
+const STANDARD_QUESTIONS = /* @__PURE__ */ new Set([
+	"FULL_NAME",
+	"FIRST_NAME",
+	"LAST_NAME",
+	"EMAIL",
+	"PHONE",
+	"STREET_ADDRESS",
+	"CITY",
+	"STATE",
+	"ZIP",
+	"POST_CODE",
+	"COUNTRY",
+	"COMPANY_NAME",
+	"JOB_TITLE"
+]);
+const CTA_TYPES = /* @__PURE__ */ new Set([
+	"BOOK_TRAVEL",
+	"BOOK_NOW",
+	"CALL_NOW",
+	"CONTACT_US",
+	"DOWNLOAD",
+	"GET_OFFER",
+	"GET_QUOTE",
+	"LEARN_MORE",
+	"MESSAGE_PAGE",
+	"NO_BUTTON",
+	"SHOP_NOW",
+	"SIGN_UP",
+	"SUBSCRIBE"
+]);
+function json(body, status = 200) {
+	return new Response(JSON.stringify(body), {
+		status,
+		headers: {
+			"Content-Type": "application/json",
+			"Access-Control-Allow-Origin": "*",
+			"Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type"
+		}
+	});
+}
+var GraphError = class extends Error {
+	detail;
+	constructor(message, detail) {
+		super(message);
+		this.detail = detail;
+	}
+};
+function graphError(step, body, status) {
+	const err = body?.error || {};
+	const parts = [err.error_user_title, err.error_user_msg || err.message].filter(Boolean);
+	return new GraphError(`${step}: ${parts.length ? parts.join(" — ") : `Meta returned ${status} on ${step}`}`, {
+		step,
+		status,
+		code: err.code,
+		subcode: err.error_subcode,
+		type: err.type,
+		trace: err.fbtrace_id
+	});
+}
+async function graphGet(path, params, token) {
+	const url = new URL(`${GRAPH}/${path}`);
+	for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
+	url.searchParams.set("access_token", token);
+	const res = await fetch(url);
+	const body = await res.json();
+	if (!res.ok) throw graphError(path, body, res.status);
+	return body;
+}
+async function graphPost(path, params, token, step, method = "POST") {
+	const form = new URLSearchParams();
+	for (const [k, v] of Object.entries(params)) {
+		if (v === void 0 || v === null || v === "") continue;
+		form.set(k, typeof v === "object" ? JSON.stringify(v) : String(v));
+	}
+	form.set("access_token", token);
+	const res = await fetch(`${GRAPH}/${path}`, {
+		method,
+		headers: { "Content-Type": "application/x-www-form-urlencoded" },
+		body: form
+	});
+	const body = await res.json();
+	if (!res.ok) throw graphError(step, body, res.status);
+	return body;
+}
+/**
+* Gets the composited PNG into the ad account and returns its image hash.
+*
+* The bytes are re-uploaded rather than handed over as a URL. Meta can fetch a
+* picture URL itself, but then the ad's image is a live dependency on the
+* Supabase bucket staying public forever; an image_hash is a copy that lives in
+* the ad account and cannot break later.
+*/
+async function uploadImage(accountId, imageUrl, token, filename = "ad.png") {
+	const res = await fetch(imageUrl);
+	if (!res.ok) throw new GraphError(`Could not read the ad image from storage (${res.status}). The file may have been deleted from the bucket.`, {
+		step: "fetch image",
+		status: res.status,
+		url: imageUrl
+	});
+	const blob = await res.blob();
+	const form = new FormData();
+	form.append("source", blob, filename);
+	form.append("access_token", token);
+	const upload = await fetch(`${GRAPH}/${accountId}/adimages`, {
+		method: "POST",
+		body: form
+	});
+	const body = await upload.json();
+	if (!upload.ok) throw graphError("upload image", body, upload.status);
+	const first = Object.values(body?.images || {})[0];
+	if (!first?.hash) throw new GraphError("Meta accepted the image but returned no hash.", {
+		step: "upload image",
+		body
+	});
+	return first.hash;
+}
+/**
+* The public URL of a file in the client-files bucket.
+*
+* Built rather than passed in from the browser, so the only thing the caller
+* names is a storage path. Each segment is encoded because uploaded filenames
+* arrive with spaces and parentheses in them straight off a phone.
+*/
+function bucketUrl(supabaseUrl, storagePath) {
+	return `${supabaseUrl}/storage/v1/object/public/client-files/${String(storagePath).split("/").map((seg) => encodeURIComponent(seg)).join("/")}`;
+}
+/**
+* Hands Meta a video by URL and lets it fetch the bytes itself.
+*
+* The opposite choice from uploadImage, and deliberately. An image is a few
+* hundred kilobytes, so re-uploading the bytes to get a permanent image_hash
+* is cheap. A video is tens of megabytes: streaming it through this function
+* would mean holding it in memory and would blow the function's wall clock on
+* anything phone-sized. file_url makes it Meta's download, and it only has to
+* work once -- Meta keeps its own copy against the video id afterwards, so the
+* ad does not stay a live dependency on the bucket.
+*/
+async function uploadVideo(accountId, fileUrl, name, token) {
+	const body = await graphPost(`${accountId}/advideos`, {
+		file_url: fileUrl,
+		name
+	}, token, "upload video");
+	if (!body?.id) throw new GraphError("Meta accepted the video but returned no id.", {
+		step: "upload video",
+		body
+	});
+	return String(body.id);
+}
+/**
+* Where Meta has got to with transcoding, and a thumbnail once there is one.
+*
+* Both matter before an ad can be built: a creative referencing a video that
+* is still processing is refused, and so is one with no thumbnail. Thumbnails
+* do not exist until processing has produced frames, which is why this reads
+* them in the same call as the status rather than at upload time.
+*/
+async function videoState(videoId, token) {
+	const info = await graphGet(videoId, { fields: "status" }, token);
+	const state = String(info?.status?.video_status || "processing");
+	let thumbUrl = "";
+	if (state === "ready") {
+		const list = (await graphGet(videoId, { fields: "thumbnails{uri,is_preferred}" }, token))?.thumbnails?.data || [];
+		thumbUrl = String(list.find((t) => t.is_preferred)?.uri || list[0]?.uri || "");
+	}
+	return {
+		status: state,
+		thumb_url: thumbUrl,
+		error: state === "error" ? String(info?.status?.processing_progress ?? "Meta could not process this video.") : ""
+	};
+}
+function actId(raw) {
+	return raw.startsWith("act_") ? raw : `act_${raw}`;
+}
+/**
+* Trades the System User token for a Page token.
+*
+* Lead forms are a Page resource, not an ad account one, and Page endpoints
+* will not take a user-level token.
+*
+* This asks /me/accounts rather than the Page directly, and the difference is
+* the whole feature. Reading access_token off /{page-id} needs
+* pages_read_engagement; this System User token does not have it, so that call
+* fails, the catch below hands back the original token, and Meta then rejects
+* the form call with "(#190) This method must be called with a Page Access
+* Token" — an error about the wrong thing entirely, at a later step, which is
+* exactly how it went unnoticed. /me/accounts needs only pages_show_list, which
+* the token does have, and returns the same access_token for every Page the
+* system user has a role on.
+*
+* The direct read stays as a second attempt: on a setup that does carry
+* pages_read_engagement it works, and on one where the Page is reachable but
+* not enumerable it is the only thing that does.
+*/
+async function pageToken(pageId, token) {
+	try {
+		const match = ((await graphGet("me/accounts", {
+			fields: "id,access_token",
+			limit: "100"
+		}, token))?.data || []).find((p) => String(p.id) === String(pageId));
+		if (match?.access_token) return match.access_token;
+	} catch {}
+	try {
+		return (await graphGet(pageId, { fields: "access_token" }, token))?.access_token || token;
+	} catch {
+		return token;
+	}
+}
+/**
+* Turns the CRM's question list into the shape Meta's form builder expects.
+*
+* Standard types are prefilled from the viewer's profile, which is the entire
+* reason an instant form converts — most people submit without typing. A
+* custom question is a real question and costs completions, so the UI keeps
+* them to a minimum.
+*/
+function buildQuestions(questions) {
+	const built = [];
+	for (const q of questions || []) {
+		const type = String(q?.type || "").toUpperCase();
+		if (STANDARD_QUESTIONS.has(type)) built.push({ type });
+		else if (type === "CUSTOM" && q?.label) built.push({
+			type: "CUSTOM",
+			label: String(q.label),
+			key: String(q.key || q.label).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 60)
+		});
+	}
+	return built;
+}
+/**
+* The Instagram account this ad account can advertise as, if there is one.
+*
+* Only the per-placement creative needs it, and a client who has never linked
+* an Instagram account is a normal state rather than an error -- that publish
+* falls back to the single default image. So this never throws: an empty
+* string means "no identity", and the caller decides what that costs.
+*/
+async function instagramId(account, token) {
+	try {
+		const found = await graphGet(`${account}/instagram_accounts`, { fields: "id" }, token);
+		return String((found?.data || [])[0]?.id || "");
+	} catch {
+		return "";
+	}
+}
+/**
+* Pulls a radius into the band Meta accepts.
+*
+* Not a defensive cap. Meta rejects the whole ad set -- "The geographical
+* radius you selected isn't within the specified bounds" -- for anything under
+* ten miles, verified by sweeping a validate-only ad set from 1 to 51 miles
+* against a real city key: 1-9 fail, 10-50 pass, 51 fails. The UI holds the
+* same floor, but a radius can also arrive from the chat or from a saved ad set
+* built before the floor existed, so it is enforced here too, where every
+* request goes through.
+*/
+const MIN_RADIUS_MILES = 10;
+const MAX_RADIUS_MILES = 50;
+const DEFAULT_RADIUS_MILES = 25;
+function clampRadius(miles) {
+	const n = Number(miles);
+	if (!Number.isFinite(n) || n <= 0) return DEFAULT_RADIUS_MILES;
+	return Math.min(Math.max(Math.round(n), MIN_RADIUS_MILES), MAX_RADIUS_MILES);
+}
+/**
+* Builds the targeting spec.
+*
+* Locations arrive as the rows Meta's own geo search returned, so the keys are
+* already the ones the API expects — the shape below is only about sorting them
+* into the right bucket, since cities take a radius and regions and postcodes
+* do not.
+*/
+function buildTargeting(locations, ageMin, ageMax) {
+	const geo = {};
+	for (const loc of locations || []) if (loc?.type === "city") (geo.cities ||= []).push({
+		key: String(loc.key),
+		radius: clampRadius(loc.radius),
+		distance_unit: "mile"
+	});
+	else if (loc?.type === "region") (geo.regions ||= []).push({ key: String(loc.key) });
+	else if (loc?.type === "zip") (geo.zips ||= []).push({ key: String(loc.key) });
+	else if (loc?.type === "country") (geo.countries ||= []).push(String(loc.country_code || loc.key));
+	return {
+		geo_locations: geo,
+		age_min: ageMin ?? 25,
+		age_max: ageMax ?? 65,
+		targeting_automation: { advantage_audience: 0 }
+	};
+}
+/**
+* Which placements each artboard is actually shaped for.
+*
+* The Studio renders every ad at three aspect ratios, and until now publishing
+* threw two of them away: one publish sent one image, so covering feed and
+* Stories meant two separate ads, which means two sets of results to read and
+* a budget split across them. Meta's answer is placement asset customization —
+* one ad holding all three images, each mapped to the placements it fits.
+*
+* `feed` is deliberately absent: it is the default rule, so it catches every
+* placement the two entries below do not claim. That matters because the rules
+* have to cover everything the ad set can deliver to, and new placements keep
+* appearing — a default rule cannot go stale, an exhaustive list can.
+*/
+const PLACEMENTS = {
+	story: {
+		publisher_platforms: ["facebook", "instagram"],
+		facebook_positions: ["story", "facebook_reels"],
+		instagram_positions: ["story", "reels"]
+	},
+	square: {
+		publisher_platforms: ["facebook", "instagram"],
+		facebook_positions: [
+			"right_hand_column",
+			"marketplace",
+			"search"
+		],
+		instagram_positions: ["explore", "explore_home"]
+	}
+};
+const DEFAULT_SIZE_ORDER = [
+	"feed",
+	"square",
+	"story"
+];
+/**
+* Opting out of Meta's automatic image and text tweaks.
+*
+* The whole point of the Studio is a deliberately composited frame with the
+* copy placed inside the safe area; letting Meta crop it or rewrite the
+* headline undoes that.
+*
+* This used to be one `standard_enhancements` flag. Meta deprecated it, and the
+* deprecation is a hard rejection rather than a warning — every creative sent
+* with it comes back "Creative should not include standard enhancements",
+* which means publishing was failing outright until this changed. The
+* replacement is per-feature, so each tweak we do not want is named.
+*/
+const NO_ENHANCEMENTS = { creative_features_spec: {
+	image_touchups: { enroll_status: "OPT_OUT" },
+	text_generation: { enroll_status: "OPT_OUT" },
+	image_brightness_and_contrast: { enroll_status: "OPT_OUT" }
+} };
+/**
+* The text lists an input carries, or null when it is one of each (the plain
+* shapes below). The single field leads each list so the first option is
+* always the one the CRM shows in its own previews.
+*/
+function textLists(input) {
+	const bodies = listOf([input.primaryText, ...input.primaryTexts || []]);
+	const titles = listOf([input.headline, ...input.headlines || []]);
+	const descs = listOf([input.description, ...input.descriptions || []]);
+	if (bodies.length <= 1 && titles.length <= 1 && descs.length <= 1) return null;
+	return {
+		bodies,
+		titles,
+		descs
+	};
+}
+/**
+* MULTIPLE TEXT OPTIONS.
+*
+* Don Air's hand-built ads (read off the account 2026-11-10) carry three
+* primary texts, three headlines and three descriptions, and Meta shows each
+* viewer one of each in the combination it expects to work. The shape, read
+* off one of those creatives rather than guessed: the PLAIN creative (the
+* Page, the Instagram identity, and video_data or link_data holding the
+* media and the call to action, with NO message, title or description in
+* it) plus an asset_feed_spec that carries only the three lists and
+* optimization_type DEGREES_OF_FREEDOM, Meta's name for "mix these". The
+* first shape tried put the media, the link and the button in the feed spec
+* the way the placement rules do, and Meta refused it with "The link field
+* is required" (subcode 2061015) for a link ad and a form ad alike.
+*
+* This shape is for a video, and for an image ad with ONE size. An image ad
+* with two or three sizes and text options goes through the placement shape
+* below instead, which carries the lists too: one creative CAN hold both, and
+* the proof is Horizon HVAC's own hand-built ads (read off the account
+* 2026-11-12, "allocate the correct sizes to the correct places on fb and
+* ig"): optimization_type PLACEMENT, one rule per placement group with an
+* image_label, body_label and title_label, and six bodies and three titles
+* every one of which carries the labels of every rule. Until then an image
+* ad with text options went out as its 4:5 alone.
+*/
+function textOptionsParams(input, texts, hashes) {
+	const { spec, leadFormId, linkUrl, ctaType } = input;
+	const as = (list) => list.length ? list.map((text) => ({ text })) : void 0;
+	const feed = {
+		bodies: as(texts.bodies),
+		titles: as(texts.titles),
+		descriptions: as(texts.descs),
+		optimization_type: "DEGREES_OF_FREEDOM"
+	};
+	const callToAction = {
+		type: ctaType,
+		value: spec.needs_form ? { lead_gen_form_id: leadFormId } : { link: linkUrl }
+	};
+	const story = {
+		page_id: input.pageId,
+		...input.instagramUserId ? { instagram_user_id: input.instagramUserId } : {}
+	};
+	if (input.video) return {
+		name: input.name,
+		object_story_spec: {
+			...story,
+			video_data: {
+				video_id: input.video.id,
+				image_url: input.video.thumbUrl || void 0,
+				call_to_action: callToAction
+			}
+		},
+		asset_feed_spec: feed,
+		degrees_of_freedom_spec: NO_ENHANCEMENTS
+	};
+	const defaultSize = DEFAULT_SIZE_ORDER.find((k) => hashes[k]) || Object.keys(hashes)[0];
+	return {
+		name: input.name,
+		object_story_spec: {
+			...story,
+			link_data: {
+				link: linkUrl,
+				image_hash: hashes[defaultSize],
+				call_to_action: callToAction
+			}
+		},
+		asset_feed_spec: feed,
+		degrees_of_freedom_spec: NO_ENHANCEMENTS
+	};
+}
+/**
+* Builds the POST body for one ad creative.
+*
+* Two shapes come out of here, and which one depends only on how many sizes
+* were saved (a third, the text options, is above):
+*
+*   * One image — the plain object_story_spec creative. Unchanged from before
+*     this function existed, and the fallback whenever there is nothing to
+*     customise between placements.
+*   * Two or three — asset_feed_spec with one customisation rule per size, so
+*     a single ad serves the right crop to each placement. With text options
+*     the lists ride in the same spec, every body labelled `body`, every
+*     title `title`, every description `desc`, so each rule's one label picks
+*     the whole list and Meta mixes them on every placement (the shape read
+*     off Horizon HVAC's hand-built ads, see textOptionsParams).
+*
+* The copy is the same in both, and in the multi-image shape it is declared
+* once and referenced by label from every rule rather than repeated per rule.
+*/
+function creativeParams(input) {
+	const { hashes, spec, leadFormId, linkUrl, primaryText, headline, description, ctaType } = input;
+	const sizeKeys = Object.keys(hashes);
+	const texts = textLists(input);
+	if (texts && (input.video || sizeKeys.length <= 1)) return textOptionsParams(input, texts, hashes);
+	if (input.video) return {
+		name: input.name,
+		object_story_spec: {
+			page_id: input.pageId,
+			...input.instagramUserId ? { instagram_user_id: input.instagramUserId } : {},
+			video_data: {
+				video_id: input.video.id,
+				message: primaryText,
+				title: headline || void 0,
+				link_description: description || void 0,
+				image_url: input.video.thumbUrl || void 0,
+				call_to_action: {
+					type: ctaType,
+					value: spec.needs_form ? { lead_gen_form_id: leadFormId } : { link: linkUrl }
+				}
+			}
+		},
+		degrees_of_freedom_spec: NO_ENHANCEMENTS
+	};
+	if (sizeKeys.length <= 1) return {
+		name: input.name,
+		object_story_spec: {
+			page_id: input.pageId,
+			link_data: {
+				link: linkUrl,
+				message: primaryText,
+				name: headline || void 0,
+				description: description || void 0,
+				image_hash: hashes[sizeKeys[0]],
+				call_to_action: {
+					type: ctaType,
+					value: spec.needs_form ? { lead_gen_form_id: leadFormId } : { link: linkUrl }
+				}
+			}
+		},
+		degrees_of_freedom_spec: NO_ENHANCEMENTS
+	};
+	const defaultSize = DEFAULT_SIZE_ORDER.find((k) => hashes[k]);
+	const images = sizeKeys.map((key) => ({
+		hash: hashes[key],
+		adlabels: [{ name: `img_${key}` }]
+	}));
+	const bodies = texts ? texts.bodies : [primaryText];
+	const titles = texts ? texts.titles : headline ? [headline] : [];
+	const descs = texts ? texts.descs.slice(0, 1) : description ? [description] : [];
+	const labelled = (list, name) => list.map((text) => ({
+		text,
+		adlabels: [{ name }]
+	}));
+	const rules = [];
+	for (const key of sizeKeys) {
+		if (key === defaultSize) continue;
+		if (!PLACEMENTS[key]) continue;
+		rules.push({
+			customization_spec: PLACEMENTS[key],
+			image_label: { name: `img_${key}` },
+			body_label: { name: "body" },
+			title_label: titles.length ? { name: "title" } : void 0,
+			description_label: descs.length ? { name: "desc" } : void 0,
+			link_url_label: { name: "link" }
+		});
+	}
+	rules.push({
+		customization_spec: {},
+		is_default: true,
+		image_label: { name: `img_${defaultSize}` },
+		body_label: { name: "body" },
+		title_label: titles.length ? { name: "title" } : void 0,
+		description_label: descs.length ? { name: "desc" } : void 0,
+		link_url_label: { name: "link" }
+	});
+	return {
+		name: input.name,
+		object_story_spec: {
+			page_id: input.pageId,
+			...input.instagramUserId ? { instagram_user_id: input.instagramUserId } : {}
+		},
+		asset_feed_spec: {
+			ad_formats: ["SINGLE_IMAGE"],
+			optimization_type: "PLACEMENT",
+			images,
+			bodies: labelled(bodies, "body"),
+			titles: titles.length ? labelled(titles, "title") : void 0,
+			descriptions: descs.length ? labelled(descs, "desc") : void 0,
+			link_urls: [{
+				website_url: linkUrl,
+				adlabels: [{ name: "link" }]
+			}],
+			call_to_action_types: [ctaType],
+			call_to_actions: spec.needs_form ? [{
+				type: ctaType,
+				value: { lead_gen_form_id: leadFormId }
+			}] : void 0,
+			asset_customization_rules: rules
+		},
+		degrees_of_freedom_spec: NO_ENHANCEMENTS
+	};
+}
+/**
+* Images -> creative -> ad, for one ad.
+*
+* Pulled out of the publish action because the batch path needs exactly the
+* same three steps, once per creative, into the same ad set. Everything it
+* touches is passed in: it creates nothing that outlives the ad set it is
+* given, and it never decides which ad set that is.
+*/
+async function buildAd(input) {
+	let hashes = {};
+	if (!input.video) {
+		const entries = Object.entries(input.images || {}).filter(([, url]) => Boolean(url));
+		if (entries.length === 0) throw new GraphError("No ad image was given to publish.", { step: "upload image" });
+		const uploaded = await Promise.all(entries.map(async ([key, url]) => [key, await uploadImage(input.account, url, input.token)]));
+		hashes = Object.fromEntries(uploaded);
+		if (input.into) input.into.image_hash = uploaded[0][1];
+	} else {
+		if (!input.video.thumbUrl) throw new GraphError("That video has no cover frame yet, and Meta will not take a video ad without one. Re-check the video in the publish panel — Meta usually has thumbnails within a minute of finishing the upload.", {
+			step: "video thumbnail",
+			video_id: input.video.id
+		});
+		if (input.into) input.into.video_id = input.video.id;
+	}
+	const texts = textLists(input);
+	const params = creativeParams({
+		name: `${input.adName || input.client.name} — creative`,
+		pageId: input.client.meta_page_id,
+		linkUrl: input.linkUrl,
+		primaryText: input.primaryText,
+		headline: input.headline,
+		description: input.description,
+		primaryTexts: input.primaryTexts,
+		headlines: input.headlines,
+		descriptions: input.descriptions,
+		ctaType: input.ctaType,
+		spec: input.spec,
+		leadFormId: input.leadFormId,
+		instagramUserId: input.instagramUserId,
+		hashes,
+		video: input.video
+	});
+	if (input.dryRun) {
+		await graphPost(`${input.account}/adcreatives`, {
+			...params,
+			execution_options: ["validate_only"]
+		}, input.token, "validate creative");
+		return {
+			creative_id: "",
+			ad_id: "",
+			image_hashes: hashes,
+			sizes: Object.keys(hashes),
+			video_id: input.video?.id || "",
+			validated: params
+		};
+	}
+	let creative = await graphPost(`${input.account}/adcreatives`, params, input.token, "create creative");
+	if (input.into) input.into.creative_id = creative.id;
+	const adParams = (creativeId) => ({
+		name: input.adName || `${input.client.name} — ${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}`,
+		adset_id: input.adsetId,
+		creative: { creative_id: creativeId },
+		status: "PAUSED"
+	});
+	let ad;
+	let fellBack = false;
+	try {
+		ad = await graphPost(`${input.account}/ads`, adParams(creative.id), input.token, "create ad");
+	} catch (err) {
+		if (!(err instanceof GraphError && Number(err.detail?.subcode) === IG_IDENTITY_SUBCODE) || Object.keys(hashes).length <= 1 && !texts) throw err;
+		const only = DEFAULT_SIZE_ORDER.find((k) => hashes[k]) || Object.keys(hashes)[0];
+		const fallback = creativeParams({
+			name: `${input.adName || input.client.name} — creative`,
+			pageId: input.client.meta_page_id,
+			linkUrl: input.linkUrl,
+			primaryText: input.primaryText,
+			headline: input.headline,
+			description: input.description,
+			ctaType: input.ctaType,
+			spec: input.spec,
+			leadFormId: input.leadFormId,
+			instagramUserId: input.instagramUserId,
+			hashes: input.video ? {} : { [only]: hashes[only] },
+			video: input.video
+		});
+		const plain = await graphPost(`${input.account}/adcreatives`, fallback, input.token, "create creative");
+		ad = await graphPost(`${input.account}/ads`, adParams(plain.id), input.token, "create ad");
+		await graphPost(String(creative.id), {}, input.token, "discard creative", "DELETE").catch(() => {});
+		creative = plain;
+		fellBack = true;
+		if (input.into) input.into.creative_id = plain.id;
+	}
+	if (input.into) input.into.ad_id = ad.id;
+	return {
+		creative_id: creative.id,
+		ad_id: ad.id,
+		image_hashes: hashes,
+		sizes: (fellBack ? [DEFAULT_SIZE_ORDER.find((k) => hashes[k])] : Object.keys(hashes)).filter(Boolean),
+		per_placement: Object.keys(hashes).length > 1 && !fellBack,
+		needs_instagram: fellBack,
+		text_options: Boolean(texts) && !fellBack,
+		validated: void 0
+	};
+}
+Deno.serve(async (req) => {
+	if (req.method === "OPTIONS") return json({}, 200);
+	const token = Deno.env.get("META_ACCESS_TOKEN");
+	if (!token) return json({ error: "META_ACCESS_TOKEN is not set on this project. Add it under Project Settings > Edge Functions > Secrets. See docs/meta-connection.md." }, 500);
+	const supabaseUrl = Deno.env.get("SUPABASE_URL");
+	const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+	const dbHeaders = {
+		apikey: serviceKey,
+		Authorization: `Bearer ${serviceKey}`,
+		"Content-Type": "application/json"
+	};
+	let body;
+	try {
+		body = await req.json();
+	} catch {
+		return json({ error: "Expected a JSON body." }, 400);
+	}
+	const action = body.action || "publish";
+	const created = {};
+	try {
+		if (action === "search_locations") {
+			const query = String(body.query || "").trim();
+			if (query.length < 2) return json({ locations: [] });
+			return json({ locations: ((await graphGet("search", {
+				type: "adgeolocation",
+				location_types: JSON.stringify([
+					"city",
+					"region",
+					"zip"
+				]),
+				q: query,
+				limit: "25"
+			}, token)).data || []).map((row) => ({
+				key: row.key,
+				type: row.type,
+				name: row.name,
+				region: row.region || "",
+				country_code: row.country_code || "",
+				country_name: row.country_name || "",
+				label: [
+					row.name,
+					row.region,
+					row.country_name
+				].filter(Boolean).join(", ")
+			})) });
+		}
+		const clientId = body.client_id;
+		if (!clientId) return json({ error: "client_id is required." }, 400);
+		const client = (await (await fetch(`${supabaseUrl}/rest/v1/clients?select=id,name,meta_ad_account_id,meta_page_id,meta_pixel_id,website_url,privacy_policy_url&id=eq.${encodeURIComponent(clientId)}`, { headers: dbHeaders })).json())?.[0];
+		if (!client) return json({ error: "That client was not found." }, 404);
+		if (!client.meta_ad_account_id) return json({ error: `${client.name} has no Meta ad account connected. Set one on the client page first.` }, 400);
+		const account = actId(client.meta_ad_account_id);
+		if (action === "register_video" || action === "video_status") {
+			const storagePath = String(body.storage_path || "").trim();
+			const existing = (await (await fetch(`${supabaseUrl}/rest/v1/ad_videos?select=*&meta_account_id=eq.${encodeURIComponent(account)}` + (body.meta_video_id ? `&meta_video_id=eq.${encodeURIComponent(String(body.meta_video_id))}` : `&storage_path=eq.${encodeURIComponent(storagePath)}`), { headers: dbHeaders })).json())?.[0];
+			if (action === "video_status" && !existing) return json({ error: "That video has not been sent to Meta yet." }, 404);
+			let videoId = existing?.meta_video_id || "";
+			if (!videoId) {
+				if (!storagePath) return json({ error: "storage_path is required." }, 400);
+				const fileUrl = bucketUrl(supabaseUrl, storagePath);
+				const fileName = String(body.file_name || storagePath.split("/").pop() || "video");
+				videoId = await uploadVideo(account, fileUrl, `${client.name} — ${fileName}`, token);
+				await fetch(`${supabaseUrl}/rest/v1/ad_videos?on_conflict=storage_path,meta_account_id`, {
+					method: "POST",
+					headers: {
+						...dbHeaders,
+						Prefer: "resolution=merge-duplicates,return=minimal"
+					},
+					body: JSON.stringify({
+						client_id: client.id,
+						storage_path: storagePath,
+						file_name: fileName,
+						meta_account_id: account,
+						meta_video_id: videoId,
+						status: "processing",
+						error: null
+					})
+				});
+			}
+			const state = await videoState(videoId, token);
+			await fetch(`${supabaseUrl}/rest/v1/ad_videos?meta_video_id=eq.${encodeURIComponent(videoId)}&meta_account_id=eq.${encodeURIComponent(account)}`, {
+				method: "PATCH",
+				headers: {
+					...dbHeaders,
+					Prefer: "return=minimal"
+				},
+				body: JSON.stringify({
+					status: state.status,
+					thumb_url: state.thumb_url || null,
+					error: state.error || null,
+					updated_at: (/* @__PURE__ */ new Date()).toISOString()
+				})
+			});
+			return json({
+				meta_video_id: videoId,
+				meta_account_id: account,
+				storage_path: storagePath || existing?.storage_path || "",
+				...state
+			});
+		}
+		if (action === "list_campaigns") return json({ campaigns: ((await graphGet(`${account}/campaigns`, {
+			fields: "id,name,objective,status,effective_status,daily_budget,lifetime_budget",
+			limit: "50"
+		}, token)).data || []).map((c) => ({
+			...c,
+			campaign_budget: Boolean(c.daily_budget || c.lifetime_budget)
+		})) });
+		if (action === "list_adsets") {
+			const campaignId = String(body.campaign_id || "").trim();
+			return json({ adsets: ((await graphGet(campaignId ? `${campaignId}/adsets` : `${account}/adsets`, {
+				fields: "id,name,status,effective_status,account_id,campaign_id,daily_budget,lifetime_budget,optimization_goal,destination_type",
+				limit: "100"
+			}, token)).data || []).filter((a) => actId(String(a.account_id || "")) === account).map((a) => ({
+				...a,
+				objective: adsetObjective(a),
+				live: String(a.effective_status || a.status || "").toUpperCase() === "ACTIVE"
+			})) });
+		}
+		if (action === "discover_assets") {
+			const pages = /* @__PURE__ */ new Map();
+			try {
+				const creatives = await graphGet(`${account}/adcreatives`, {
+					fields: "object_story_spec{page_id}",
+					limit: "100"
+				}, token);
+				for (const c of creatives.data || []) {
+					const id = c?.object_story_spec?.page_id;
+					if (!id) continue;
+					const seen = pages.get(id);
+					pages.set(id, {
+						id,
+						name: "",
+						ads_using: (seen?.ads_using || 0) + 1
+					});
+				}
+			} catch {}
+			try {
+				const owned = await graphGet("me/accounts", {
+					fields: "id,name",
+					limit: "100"
+				}, token);
+				for (const p of owned.data || []) if (!pages.has(p.id)) pages.set(p.id, {
+					id: p.id,
+					name: p.name || "",
+					ads_using: 0
+				});
+			} catch {}
+			for (const page of pages.values()) {
+				if (page.name) continue;
+				try {
+					page.name = (await graphGet(page.id, { fields: "name" }, token))?.name || "";
+				} catch {}
+			}
+			let pixels = [];
+			try {
+				pixels = ((await graphGet(`${account}/adspixels`, {
+					fields: "id,name",
+					limit: "25"
+				}, token)).data || []).map((x) => ({
+					id: x.id,
+					name: x.name || ""
+				}));
+			} catch {}
+			const ranked = [...pages.values()].sort((a, b) => b.ads_using - a.ads_using);
+			return json({
+				pages: ranked,
+				pixels,
+				suggested_page_id: ranked[0]?.id || null,
+				suggested_pixel_id: pixels.length === 1 ? pixels[0].id : null
+			});
+		}
+		if (action === "list_lead_forms" || action === "create_lead_form") {
+			if (!client.meta_page_id) return json({ error: `${client.name} has no Facebook Page ID set. Instant forms live on the Page, so there is nowhere to put one yet.` }, 400);
+			const pToken = await pageToken(client.meta_page_id, token);
+			if (action === "list_lead_forms") return json({ forms: (await graphGet(`${client.meta_page_id}/leadgen_forms`, {
+				fields: "id,name,status,leads_count,created_time",
+				limit: "50"
+			}, pToken)).data || [] });
+			const questions = buildQuestions(body.questions);
+			if (questions.length === 0) return json({ error: "A form needs at least one question." }, 400);
+			const privacyUrl = body.privacy_policy_url || client.privacy_policy_url;
+			if (!privacyUrl) return json({ error: `Meta requires a privacy policy URL on every instant form. Add one for ${client.name} on their Meta card, or type one on the form.` }, 400);
+			return json({
+				ok: true,
+				form_id: (await graphPost(`${client.meta_page_id}/leadgen_forms`, {
+					name: body.form_name || `${client.name} — enquiries`,
+					questions,
+					privacy_policy: {
+						url: privacyUrl,
+						link_text: "Privacy Policy"
+					},
+					follow_up_action_url: body.follow_up_url || client.website_url || privacyUrl,
+					locale: "EN_US",
+					block_display_for_non_targeted_viewer: false,
+					...body.thank_you_message ? { thank_you_page: (() => {
+						const site = String(body.follow_up_url || client.website_url || "").trim();
+						return {
+							title: "Thanks — we got it",
+							body: body.thank_you_message,
+							...site ? {
+								button_type: "VIEW_WEBSITE",
+								button_text: "Visit our website",
+								website_url: site
+							} : { button_type: "NONE" }
+						};
+					})() } : {}
+				}, pToken, "create instant form")).id,
+				name: body.form_name || null
+			});
+		}
+		if (action === "send_to_library") {
+			const stamp = String(body.stamp || "").trim();
+			const images = body.images && typeof body.images === "object" ? body.images : {};
+			const entries = Object.entries(images).filter(([, p]) => typeof p === "string" && p);
+			if (!stamp || entries.length === 0) return json({ error: "stamp and at least one image path are required." }, 400);
+			let status = null;
+			try {
+				status = (await graphGet(account, { fields: "account_status" }, token))?.account_status ?? null;
+			} catch {
+				status = null;
+			}
+			if (status !== null && Number(status) !== 1) return json({
+				error: `Meta reports ${client.name}'s ad account as not active (status ${status}). Nothing can be sent to it until it is active again.`,
+				code: "account_not_active"
+			}, 409);
+			const when = new Date(Number(stamp) || Date.now());
+			const day = when.toISOString().slice(0, 10);
+			const season = String(body.season || "").replace(/[^a-z]/gi, "").slice(0, 12);
+			const slug = String(body.hook || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32).replace(/-+$/g, "");
+			const hhmm = `${String(when.getUTCHours()).padStart(2, "0")}${String(when.getUTCMinutes()).padStart(2, "0")}`;
+			const stem = [
+				season,
+				day,
+				slug || hhmm
+			].filter(Boolean).join("-");
+			const hashes = {};
+			for (const [key, path] of entries) {
+				hashes[key] = await uploadImage(account, bucketUrl(supabaseUrl, String(path)), token, `${stem}-${key}.png`);
+				await new Promise((r) => setTimeout(r, 1200));
+			}
+			const sentAt = (/* @__PURE__ */ new Date()).toISOString();
+			await fetch(`${supabaseUrl}/rest/v1/saved_ads?client_id=eq.${encodeURIComponent(clientId)}&stamp=eq.${encodeURIComponent(stamp)}`, {
+				method: "PATCH",
+				headers: {
+					...dbHeaders,
+					Prefer: "return=minimal"
+				},
+				body: JSON.stringify({
+					meta_image_hashes: hashes,
+					meta_library_at: sentAt
+				})
+			}).catch(() => {});
+			return json({
+				ok: true,
+				hashes,
+				sent_at: sentAt,
+				ads_manager_url: `https://adsmanager.facebook.com/adsmanager/manage/campaigns?act=${account.replace("act_", "")}`,
+				note: "The images are in the ad account now. In Ads Manager, open the left menu, All tools, Media library, and they are there under today's date. No ad was made."
+			});
+		}
+		if (action === "pause_ad") {
+			const adId = String(body.ad_id || "").trim();
+			if (!adId) return json({ error: "ad_id is required." }, 400);
+			await graphPost(adId, { status: "PAUSED" }, token, "pause ad");
+			await fetch(`${supabaseUrl}/rest/v1/ad_daily?client_id=eq.${encodeURIComponent(clientId)}&ad_id=eq.${encodeURIComponent(adId)}`, {
+				method: "PATCH",
+				headers: {
+					...dbHeaders,
+					Prefer: "return=minimal"
+				},
+				body: JSON.stringify({ effective_status: "PAUSED" })
+			}).catch(() => {});
+			return json({
+				ok: true,
+				ad_id: adId,
+				status: "PAUSED"
+			});
+		}
+		if (action !== "publish" && action !== "publish_batch") return json({ error: `Unknown action "${action}".` }, 400);
+		const batch = action === "publish_batch";
+		const { image_url: imageUrl, images, objective = "OUTCOME_TRAFFIC", campaign_id: existingCampaignId, campaign_name: campaignName, adset_id: targetAdsetId, adset_name: adsetName, ad_name: adName, daily_budget_cents: dailyBudgetCents, locations = [], age_min: ageMin, age_max: ageMax, primary_text: primaryText, headline, description, cta = "LEARN_MORE", link_url: linkUrlIn, lead_form_id: leadFormId, lead_form_name: leadFormName, special_ad_categories: specialAdCategories = [], start_time: startTime, stamp, size_key: sizeKey, published_by: publishedBy } = body;
+		const adInputs = batch ? Array.isArray(body.ads) ? body.ads : [] : [{
+			stamp,
+			size_key: sizeKey,
+			images,
+			image_url: imageUrl,
+			primary_text: primaryText,
+			headline,
+			description,
+			primary_texts: body.primary_texts,
+			headlines: body.headlines,
+			descriptions: body.descriptions,
+			cta,
+			ad_name: adName,
+			link_url: linkUrlIn,
+			lead_form_id: leadFormId,
+			lead_form_name: leadFormName,
+			video_id: body.video_id,
+			video_thumb_url: body.video_thumb_url
+		}];
+		if (adInputs.length === 0) return json({ error: "No ads to publish — pick at least one saved creative." }, 400);
+		if (adInputs.length > MAX_BATCH_ADS) return json({ error: `That is ${adInputs.length} ads in one go; ${MAX_BATCH_ADS} is the most one publish will do. Send the rest as a second batch into the same ad set.` }, 400);
+		const reuseAdsetId = String(targetAdsetId || "").trim();
+		let existingAdset = null;
+		if (reuseAdsetId) {
+			existingAdset = await graphGet(reuseAdsetId, { fields: "id,name,status,effective_status,account_id,campaign_id,daily_budget,lifetime_budget,optimization_goal,destination_type" }, token);
+			if (actId(String(existingAdset?.account_id || "")) !== account) return json({ error: `That ad set does not belong to ${client.name}'s ad account. Pick one from the list rather than pasting an ID.` }, 400);
+		}
+		let campaignHoldsBudget = false;
+		let campaignBudgetCents = null;
+		const campaignIdIn = String(existingCampaignId || "").trim();
+		if (!existingAdset && campaignIdIn) {
+			const c = await graphGet(campaignIdIn, { fields: "id,account_id,daily_budget,lifetime_budget" }, token);
+			if (actId(String(c?.account_id || "")) !== account) return json({ error: `That campaign does not belong to ${client.name}'s ad account. Pick one from the list rather than pasting an ID.` }, 400);
+			campaignHoldsBudget = Boolean(Number(c?.daily_budget) || Number(c?.lifetime_budget));
+			campaignBudgetCents = Number(c?.daily_budget) || null;
+		}
+		const objectiveKey = existingAdset ? adsetObjective(existingAdset) : OBJECTIVE_ALIASES[objective] || objective;
+		const spec = OBJECTIVES[objectiveKey];
+		if (!spec) return json({ error: `Unsupported objective "${objective}".` }, 400);
+		if (!client.meta_page_id) return json({ error: `${client.name} has no Facebook Page ID set. An ad creative is a Page post, so Meta will not accept one without it. Add it on the client's Meta card.` }, 400);
+		const ads = adInputs.map((a) => ({
+			stamp: a.stamp ?? stamp,
+			size_key: a.size_key ?? sizeKey,
+			images: a.images && typeof a.images === "object" && Object.keys(a.images).length > 0 ? a.images : a.image_url ? { [String(a.size_key || sizeKey || "feed")]: a.image_url } : {},
+			primary_text: a.primary_text ?? primaryText ?? listOf(a.primary_texts)[0],
+			headline: a.headline ?? headline ?? listOf(a.headlines)[0],
+			description: a.description ?? description ?? listOf(a.descriptions)[0],
+			primary_texts: listOf(a.primary_texts),
+			headlines: listOf(a.headlines),
+			descriptions: listOf(a.descriptions),
+			cta: String(a.cta || cta).toUpperCase(),
+			ad_name: a.ad_name ?? adName,
+			lead_form_id: a.lead_form_id ?? leadFormId,
+			lead_form_name: a.lead_form_name ?? leadFormName,
+			link_url: a.link_url || linkUrlIn || client.website_url,
+			video_id: a.video_id ?? body.video_id,
+			video_thumb_url: a.video_thumb_url ?? body.video_thumb_url
+		}));
+		for (const [i, a] of ads.entries()) {
+			const which = batch ? `Ad ${i + 1}${a.ad_name ? ` ("${a.ad_name}")` : ""}` : "This ad";
+			if (!a.video_id && Object.keys(a.images).length === 0) return json({ error: `${which} has no image or video to publish.` }, 400);
+			if (!a.primary_text) return json({ error: `${which} has no primary text — that is the copy above the image.` }, 400);
+			if (!CTA_TYPES.has(a.cta)) return json({ error: `"${a.cta}" is not a call-to-action Meta accepts.` }, 400);
+			if (!a.link_url) return json({ error: spec.needs_form ? `${which} has no website URL. A lead ad still needs one on the creative even though the form opens inside Facebook -- Meta rejects an ad that links to a Page instead. Set ${client.name}'s website on their Meta card, or type one on the publish form.` : `${which} has no landing page URL. Set one on ${client.name}'s Meta card, or type one on the publish form.` }, 400);
+			if (spec.needs_form && !a.lead_form_id) return json({ error: `${which} needs an instant form — pick or create one before publishing.` }, 400);
+		}
+		if (!existingAdset && !body.dry_run) {
+			if (spec.needs_pixel && !client.meta_pixel_id) return json({ error: `Optimising for leads needs a pixel: Meta has to be told which conversion event to chase. Add ${client.name}'s pixel ID, or publish this as a Traffic campaign instead.` }, 400);
+			if (!campaignHoldsBudget && Math.round(Number(dailyBudgetCents) || 0) < MIN_DAILY_BUDGET_CENTS) return json({ error: `Daily budget must be at least $${(MIN_DAILY_BUDGET_CENTS / 100).toFixed(2)}.` }, 400);
+			if (!Array.isArray(locations) || locations.length === 0) return json({ error: "Pick at least one location to target." }, 400);
+		}
+		const budget = Math.round(Number(dailyBudgetCents) || 0);
+		const wantsPlacements = ads.some((a) => Object.keys(a.images).length > 1);
+		const wantsTexts = ads.some((a) => a.primary_texts.length > 1 || a.headlines.length > 1 || a.descriptions.length > 1);
+		const igUserId = wantsPlacements || wantsTexts ? await instagramId(account, token) : "";
+		if (body.dry_run) {
+			const checks = [];
+			for (const [i, a] of ads.entries()) try {
+				const built = await buildAd({
+					account,
+					token,
+					client,
+					spec,
+					linkUrl: a.link_url,
+					leadFormId: a.lead_form_id,
+					ctaType: a.cta,
+					adsetId: "",
+					images: a.images,
+					video: a.video_id ? {
+						id: a.video_id,
+						thumbUrl: a.video_thumb_url
+					} : void 0,
+					primaryText: a.primary_text,
+					headline: a.headline,
+					description: a.description,
+					primaryTexts: a.primary_texts,
+					headlines: a.headlines,
+					descriptions: a.descriptions,
+					adName: a.ad_name,
+					instagramUserId: igUserId,
+					dryRun: true
+				});
+				checks.push({
+					ok: true,
+					ad: i + 1,
+					sizes: built.sizes,
+					sent: built.validated
+				});
+			} catch (err) {
+				checks.push({
+					ok: false,
+					ad: i + 1,
+					error: err instanceof Error ? err.message : String(err),
+					detail: err instanceof GraphError ? err.detail : void 0
+				});
+			}
+			return json({
+				ok: checks.every((c) => c.ok),
+				dry_run: true,
+				objective: objectiveKey,
+				checks
+			});
+		}
+		let campaignId = existingAdset ? String(existingAdset.campaign_id) : existingCampaignId;
+		if (campaignId) {} else {
+			const campaign = await graphPost(`${account}/campaigns`, {
+				name: campaignName || `${client.name} — ${spec.label}`,
+				objective: spec.campaign_objective,
+				status: "PAUSED",
+				special_ad_categories: specialAdCategories,
+				daily_budget: budget,
+				bid_strategy: "LOWEST_COST_WITHOUT_CAP"
+			}, token, "create campaign");
+			campaignId = campaign.id;
+			created.campaign_id = campaign.id;
+			campaignHoldsBudget = true;
+			campaignBudgetCents = budget;
+		}
+		let adsetId;
+		if (existingAdset) adsetId = String(existingAdset.id);
+		else {
+			const adset = await graphPost(`${account}/adsets`, {
+				name: adsetName || `${client.name} — ${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}`,
+				campaign_id: campaignId,
+				...campaignHoldsBudget ? {} : {
+					daily_budget: budget,
+					bid_strategy: "LOWEST_COST_WITHOUT_CAP"
+				},
+				billing_event: spec.billing_event,
+				optimization_goal: spec.optimization_goal,
+				targeting: buildTargeting(locations, ageMin, ageMax),
+				promoted_object: spec.needs_pixel ? {
+					pixel_id: client.meta_pixel_id,
+					custom_event_type: "LEAD"
+				} : spec.needs_form ? { page_id: client.meta_page_id } : void 0,
+				destination_type: spec.destination_type,
+				start_time: startTime || void 0,
+				status: "PAUSED"
+			}, token, "create ad set");
+			adsetId = adset.id;
+			created.adset_id = adset.id;
+		}
+		const record = async (a, built) => {
+			try {
+				return (await fetch(`${supabaseUrl}/rest/v1/published_ads`, {
+					method: "POST",
+					headers: {
+						...dbHeaders,
+						Prefer: "return=minimal"
+					},
+					body: JSON.stringify({
+						client_id: clientId,
+						stamp: a.stamp ? String(a.stamp) : null,
+						size_key: built.sizes.join(",") || null,
+						ad_account_id: client.meta_ad_account_id,
+						campaign_id: campaignId,
+						campaign_name: campaignName || null,
+						adset_id: adsetId,
+						adset_name: existingAdset ? existingAdset.name || null : adsetName || null,
+						creative_id: built.creative_id,
+						ad_id: built.ad_id,
+						ad_name: a.ad_name || null,
+						objective: objectiveKey,
+						daily_budget_cents: existingAdset ? Number(existingAdset.daily_budget) || null : campaignHoldsBudget ? campaignBudgetCents : budget,
+						locations: existingAdset ? null : locations,
+						lead_form_id: a.lead_form_id || null,
+						lead_form_name: a.lead_form_name || null,
+						video_id: a.video_id || null,
+						status: "PAUSED",
+						published_by: publishedBy || null
+					})
+				})).ok;
+			} catch {
+				return false;
+			}
+		};
+		const results = [];
+		for (const [i, a] of ads.entries()) {
+			const progress = batch ? {} : created;
+			try {
+				const built = await buildAd({
+					account,
+					token,
+					client,
+					spec,
+					linkUrl: a.link_url,
+					leadFormId: a.lead_form_id,
+					ctaType: a.cta,
+					adsetId,
+					images: a.images,
+					video: a.video_id ? {
+						id: a.video_id,
+						thumbUrl: a.video_thumb_url
+					} : void 0,
+					primaryText: a.primary_text,
+					headline: a.headline,
+					description: a.description,
+					primaryTexts: a.primary_texts,
+					headlines: a.headlines,
+					descriptions: a.descriptions,
+					adName: a.ad_name,
+					instagramUserId: igUserId,
+					into: progress
+				});
+				results.push({
+					ok: true,
+					stamp: a.stamp ?? null,
+					ad_name: a.ad_name ?? null,
+					creative_id: built.creative_id,
+					ad_id: built.ad_id,
+					sizes: built.sizes,
+					per_placement: built.per_placement,
+					needs_instagram: built.needs_instagram,
+					text_options: built.text_options,
+					recorded: await record(a, built)
+				});
+			} catch (err) {
+				if (!batch) throw err;
+				results.push({
+					ok: false,
+					stamp: a.stamp ?? null,
+					ad_name: a.ad_name ?? `Ad ${i + 1}`,
+					error: err instanceof Error ? err.message : String(err),
+					detail: err instanceof GraphError ? err.detail : void 0,
+					created: Object.keys(progress).length > 0 ? progress : void 0
+				});
+			}
+		}
+		const succeeded = results.filter((r) => r.ok);
+		return json({
+			ok: succeeded.length > 0,
+			status: "PAUSED",
+			recorded: succeeded.every((r) => r.recorded !== false),
+			needs_instagram: succeeded.some((r) => r.needs_instagram),
+			...created,
+			campaign_id: campaignId,
+			adset_id: adsetId,
+			...batch ? {
+				results,
+				published: succeeded.length,
+				failed: results.length - succeeded.length
+			} : {},
+			reused_adset: Boolean(existingAdset),
+			adset_live: String(existingAdset?.effective_status || existingAdset?.status || "").toUpperCase() === "ACTIVE",
+			ads_manager_url: `https://adsmanager.facebook.com/adsmanager/manage/ads?act=${client.meta_ad_account_id}&selected_adset_ids=${adsetId}`
+		});
+	} catch (err) {
+		const partial = Object.keys(created).length > 0 ? { created } : {};
+		if (err instanceof GraphError) return json({
+			error: err.message,
+			detail: err.detail,
+			...partial
+		}, 502);
+		return json({
+			error: String(err instanceof Error ? err.message : err),
+			...partial
+		}, 500);
+	}
+});
+//#endregion
