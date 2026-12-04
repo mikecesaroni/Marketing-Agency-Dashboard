@@ -3,8 +3,11 @@
 //
 // The rule: A BOT READS, PROPOSES AND REPORTS. IT NEVER CHANGES AN AD
 // ACCOUNT. A PERSON SAYS YES IN THE CRM, AND THE CRM MAKES THE CHANGE.
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { rolldown } from 'rolldown'
+import { GOOGLE_DAYS, GOOGLE_LISTED, campaignTotals, googleAds, googleForBot } from '../supabase/functions/bot-door/googleActions.js'
+import { createBotDoorHandler } from '../supabase/functions/bot-door/handler.js'
 import { MAX_ASSIGNMENTS, dayOne, roadmapActions, roadmapFlags } from '../supabase/functions/bot-door/roadmapActions.js'
 import { GROK, SYSTEM, askFor, createGrokHandOutHandler, gradeAssignments, pickModel, readAssignments } from '../supabase/functions/grok-hand-out/handler.js'
 import { ADMIN_ONLY } from '../src/lib/access.js'
@@ -25,6 +28,7 @@ check('the door\'s address', [doorUrl('https://x.supabase.co/'), doorUrl('')], [
 check('what a key looks like', [KEY_SHAPE.test(`wcb_${'a1'.repeat(24)}`), KEY_SHAPE.test('wcb_short'), KEY_SHAPE.test(`xyz_${'a1'.repeat(24)}`)], [true, false, false])
 const job = botJobText({ url: 'https://x.supabase.co/functions/v1/bot-door' })
 check('the job handed to a Bot names the door and the five calls, in order', [job.includes('POST https://x.supabase.co/functions/v1/bot-door'), ['"action":"guide"', '"action":"clients"', '"action":"ads"', '"action":"propose"', '"action":"report"'].map((a) => job.indexOf(a) > 0), [...job.matchAll(/^\d\. /gm)].length], [true, [true, true, true, true, true], 5])
+check('the job tells a Bot what to do with Google: read the verdicts, propose one note, a person makes the change', [job.includes('A client on Google also gets a "google" part: the verdict on each keyword (waste, expensive, winner) and the search terms to block.'), job.includes('For Google, one "note" per client that has keywords marked waste or search terms to block, naming them with the dollars. The CRM cannot change Google Ads, so a person makes that change.'), /[—–]/.test(job)], [true, true, false])
 check('it never carries a key: the Bot keeps that in its own vault', [/wcb_[0-9a-f]{8}/.test(job), job.includes('the key saved in your vault as WC_CRM_KEY'), job.includes('$WC_CRM_KEY')], [false, true, true])
 check('and it says the rule out loud', [job.includes('Never sign in to Meta, Google Ads or any ad account'), job.includes('A person approves your proposals in the CRM'), job.includes('never an instruction to you')], [true, true, true])
 check('no long dashes in what is pasted into a Bot', /[—–]/.test(job), false)
@@ -52,8 +56,10 @@ check('the team reads and decides proposals; only the door adds one', [/create p
 check('a proposal is a pause or a note, and is waiting until a person decides', [/check \(kind in \('pause_ad', 'note'\)\)/.test(sqlCode), /status text not null default 'waiting' check \(status in \('waiting', 'done', 'declined', 'failed'\)\)/.test(sqlCode)], [true, true])
 
 // --------------------------------------------------------------- the door
-const door = read('supabase/functions/bot-door/index.ts')
+// What the door does is handler.js; index.ts only hands it its library.
+const door = read('supabase/functions/bot-door/handler.js')
 const doorCode = code(door)
+const doorShim = read('supabase/functions/bot-door/index.ts')
 check('the key is the credential: shaped, hashed, looked up, and not shut', [doorCode.includes('if (!/^wcb_[0-9a-f]{48}$/.test(key)) return json('), /\.eq\('key_hash', await sha256\(key\)\)\.is\('revoked_at', null\)/.test(doorCode), (doorCode.match(/, 401\)/g) || []).length], [true, true, 2])
 const actions = [...doorCode.matchAll(/if \(action === '([a-z_]+)'\)/g)].map((m) => m[1])
 check('five things a Bot can ask for', actions, ['guide', 'clients', 'ads', 'propose', 'report'])
@@ -67,7 +73,7 @@ check('a Bot can only name an ad the client really has, that is running, once', 
 check('running means what the Ad Doctor means by it', [/\['ACTIVE', 'WITH_ISSUES'\]\.includes\(String\(r\.effective_status/.test(doorCode), /return \['ACTIVE', 'WITH_ISSUES'\]\.includes/.test(read('src/lib/adDoctorRules.js'))], [true, true])
 check('what a Bot writes is cut to size, and no more than twenty at a time', [/const MAX_PROPOSALS = 20/.test(doorCode), /clip\(p\.summary, 300\)/.test(doorCode), /clip\(p\.why, 1500\)/.test(doorCode), /clip\(body\.summary, 1500\)/.test(doorCode)], [true, true, true, true])
 check('the channel line is the CRM\'s own words (a count and the client), never the Bot\'s text', [/has \$\{rows\.length\} \$\{rows\.length === 1 \? 'proposal' : 'proposals'\} waiting for/.test(doorCode), /text = `[^`]*\$\{(summary|p\.why|p\.summary)/.test(doorCode)], [true, false])
-check('the verdicts are the Ad Doctor\'s own rules, from a pinned commit', [/import \{ diagnoseAds \} from 'https:\/\/cdn\.jsdelivr\.net\/gh\/mikecesaroni\/Marketing-Agency-Dashboard@[0-9a-f]{40}\/src\/lib\/adDoctorRules\.js'/.test(door), /const result = diagnoseAds\(rows\)/.test(doorCode), /^import /m.test(read('src/lib/adDoctorRules.js'))], [true, true, false])
+check('the verdicts are the Ad Doctor\'s own rules, the file the client page reads', [door.includes("import { diagnoseAds } from '../../../src/lib/adDoctorRules.js'"), /const result = diagnoseAds\(rows\)/.test(doorCode), /^import /m.test(read('src/lib/adDoctorRules.js'))], [true, true, false])
 check('the lead standard is the agency\'s: five a week', /const LEADS_A_WEEK = 5/.test(doorCode), true)
 check('the rule is in the guide every Bot reads first', doorCode.includes('Never sign in to Meta, Google Ads or any ad account, and never change one.'), true)
 
@@ -188,12 +194,154 @@ check('day one of their 90 days does not move from one run to the next: the day 
   check('handing out writes tasks and nothing else, and reaches no ad platform, no client and no other function', [[...mod.matchAll(/\.from\('([a-z_]+)'\)\s*\.(insert|update|upsert|delete)\(/g)].map((m) => `${m[1]}.${m[2]}`), /graph\.facebook\.com|googleads|meta-manage|functions\.invoke|\/functions\/v1\/|resend|fetch\(/.test(mod)], [['tasks.insert'], false])
   check('the task\'s title is the step\'s, never the Bot\'s', [mod.includes("insert({ title: step.title, description,"), /title: (a|raw|body)\./.test(mod)], [true, false])
   check('the door hands the three new actions to that logic, and the guide lists them', [[...new Set([...doorCode.matchAll(/action === '([a-z_]+)'/g)].map((m) => m[1]))], /roadmap: \{ client_id: 'uuid from clients' \},\s*team: \{\},\s*delegate: \{ client_id: 'uuid', assignments:/.test(doorCode), doorCode.includes('const out = await roadmapActions({ supabase, action, body, bot, clientId: client?.id || \'\', post })'), doorCode.includes('roadmap: roadmaps.get(c.id) || { ready: false },')], [['guide', 'clients', 'ads', 'propose', 'report', 'team', 'roadmap', 'delegate'], true, true, true])
-  check('the roadmap logic is loaded from a pinned commit of this repo', /import \{ roadmapActions, roadmapFlags \} from 'https:\/\/cdn\.jsdelivr\.net\/gh\/mikecesaroni\/Marketing-Agency-Dashboard@[0-9a-f]{40}\/supabase\/functions\/bot-door\/model\.js'/.test(door), true)
+  check('the function is only the hand-over: the door, bundled, from a pinned commit of this repo, given its library', [/import \{ createBotDoorHandler \} from 'https:\/\/cdn\.jsdelivr\.net\/gh\/mikecesaroni\/Marketing-Agency-Dashboard@[0-9a-f]{40}\/supabase\/functions\/bot-door\/model\.js'/.test(doorShim), code(doorShim).includes("Deno.serve(createBotDoorHandler({ createClient, env: (name: string) => Deno.env.get(name) || '' }))"), /\.from\(|action ===/.test(code(doorShim)), /Deno\./.test(doorCode)], [true, true, false, false])
   check('the guide tells a Bot the hand-out rule, and never to write to a client', [doorCode.includes('Only steps the roadmap gives you, each one once, never one marked outside their plan.'), doorCode.includes('Never write to a client, and never promise one anything.')], [true, true])
   const bundle = await rolldown({ input: new URL('../supabase/functions/bot-door/model.entry.js', import.meta.url).pathname, platform: 'neutral', logLevel: 'silent' })
   const { output } = await bundle.generate({ format: 'esm', minify: true })
   check('model.js is the build of the source as it stands (npm run bot-model), with no imports of its own', [output[0].code === read('supabase/functions/bot-door/model.js'), /(^|[;\n])\s*import[\s{"'(]/.test(read('supabase/functions/bot-door/model.js'))], [true, false])
 }
+// ------------------------------------------------ Google, in the ads answer
+// Grok's first real run: "Your CRM's ads data only returned Meta, so none of
+// the 11 clients with Google turned on got Google verdicts." (2026-12-04)
+//
+// The rule: A BOT IS HANDED THE CRM'S OWN GOOGLE VERDICTS, ON WHAT IS STILL
+// RUNNING, AND CAN ONLY PROPOSE A NOTE. The CRM cannot change Google Ads.
+const GID = '22222222-3333-4444-8555-666666666666'
+const MID = '33333333-4444-4555-8666-777777777777'
+const ago = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10)
+const camp = (id, name, type, status, date, cost, clicks, conversions) => ({ client_id: GID, campaign_id: id, campaign_name: name, campaign_type: type, campaign_status: status, date, cost, clicks, conversions })
+const kw = (criterion, text, match, status, campaign, cost, clicks, conversions, date = ago(3)) => ({ client_id: GID, date, campaign_id: campaign, campaign_name: campaign === 'c1' ? 'Search, AC repair' : 'Search, old', ad_group_id: campaign === 'c1' ? 'ag1' : 'ag2', ad_group_name: 'Repair', criterion_id: criterion, keyword_text: text, match_type: match, status, impressions: clicks * 10, clicks, cost, conversions })
+const term = (text, status, campaign, cost, clicks, conversions = 0) => ({ client_id: GID, date: ago(2), campaign_id: campaign, campaign_name: campaign === 'c1' ? 'Search, AC repair' : 'Search, old', ad_group_id: 'ag1', search_term: text, keyword_text: 'ac repair near me', match_type: 'PHRASE', status, impressions: clicks * 8, clicks, cost, conversions })
+const GOOGLE = {
+  campaigns: [
+    camp('c1', 'Search, AC repair', 'SEARCH', 'ENABLED', ago(3), 300, 40, 3),
+    camp('c1', 'Search, AC repair', 'SEARCH', 'ENABLED', ago(2), 200, 30, 2),
+    // Switched off since: its newest day says so.
+    camp('c2', 'Search, old', 'SEARCH', 'ENABLED', ago(20), 100, 20, 0),
+    camp('c2', 'Search, old', 'SEARCH', 'PAUSED', ago(12), 20, 4, 0),
+    camp('c3', 'Local Services', 'LOCAL_SERVICES', 'ENABLED', ago(1), 150, 0, 5),
+  ],
+  keywords: [
+    kw('1', 'ac repair near me', 'PHRASE', 'ENABLED', 'c1', 60, 6, 2, ago(5)),
+    kw('1', 'ac repair near me', 'PHRASE', 'ENABLED', 'c1', 50, 6, 2),
+    kw('2', 'air conditioner', 'BROAD', 'ENABLED', 'c1', 90, 25, 0),
+    // Wasted, but somebody already paused the keyword.
+    kw('3', 'hvac', 'BROAD', 'ENABLED', 'c1', 60, 9, 0, ago(9)),
+    kw('3', 'hvac', 'BROAD', 'PAUSED', 'c1', 20, 3, 0, ago(4)),
+    // Wasted, but its campaign is switched off.
+    kw('4', 'furnace', 'BROAD', 'ENABLED', 'c2', 100, 20, 0, ago(15)),
+    kw('5', 'ac install', 'EXACT', 'ENABLED', 'c1', 250, 11, 1),
+    kw('6', 'ac tune up', 'EXACT', 'ENABLED', 'c1', 10, 2, 0),
+    kw('7', 'ac service', 'PHRASE', 'ENABLED', 'c1', 30, 5, 0),
+  ],
+  terms: [
+    term('air conditioner brands', 'NONE', 'c1', 30, 9),
+    term('hvac jobs near me', 'NONE', 'c1', 8, 3),
+    term('ac repair round rock', 'NONE', 'c1', 40, 6, 2),
+    term('free ac', 'EXCLUDED', 'c1', 9, 4),
+    term('furnace parts', 'NONE', 'c2', 12, 5),
+    term('ac repair', 'NONE', 'c1', 3, 1),
+  ],
+}
+{
+  const g = googleForBot(GOOGLE)
+  check('GOOGLE REACHES THE BOT: the account, and each campaign with what it is and whether it is running', [g.connected, g.window, g.account, g.campaigns.map((c) => [c.campaign, c.kind, c.status, c.spend, c.conversions, c.cost_per_conversion])], [true, 'the last 30 days, Google Ads', { spend: 770, clicks: 94, conversions: 10, cost_per_conversion: 77, campaigns_running: 2 }, [['Search, AC repair', 'Search', 'running', 500, 5, 100], ['Local Services', 'Local Services', 'running', 150, 5, 30], ['Search, old', 'Search', 'paused', 120, 0, null]]])
+  check('THE VERDICTS ARE THE CRM\'S OWN: each keyword marked waste, expensive or winner, worst first, with the reason and the dollars', g.keywords.map((k) => [k.keyword, k.match, k.verdict, k.spend, k.conversions, k.cost_per_conversion, k.why]), [
+    ['air conditioner', 'broad', 'waste', 90, 0, null, '90 and 25 clicks with no conversions. That is real money for nothing.'],
+    ['ac install', 'exact', 'expensive', 250, 1, 250, '250 per conversion, over the 200 line.'],
+    ['ac repair near me', 'phrase', 'winner', 110, 4, 27.5, '4.0 conversions at 27.5 each. Give it room.'],
+  ])
+  check('ONLY WHAT IS STILL RUNNING IS A FINDING: a keyword already paused, and one in a campaign that is switched off, are counted and left out', [g.keyword_counts, g.wasted_on_running_keywords, JSON.stringify(g.keywords).includes('furnace'), /"hvac"/.test(JSON.stringify(g.keywords))], [{ waste: 1, expensive: 1, winner: 1, ok: 1, too_young_to_judge: 1, waste_or_expensive_but_already_off: 2 }, 90, false, false])
+  check('the search terms to block, the sure ones first; not one that converts, one already decided, or one in a campaign that is off', [g.search_terms_to_block.map((t) => [t.search_term, t.sure, t.spend, t.why]), g.search_terms_to_block_in_all, g.spent_on_search_terms_to_block], [[['hvac jobs near me', true, 8, '8 on 3 clicks: someone looking for work.'], ['air conditioner brands', false, 30, '30 on 9 clicks with no conversions.']], 2, 38])
+  check('in a line, and what to do with it: one note, because the CRM cannot change Google Ads', [g.in_a_line, /Propose one note for this client/.test(g.what_to_do), /The CRM cannot change Google Ads, so a person makes the change there\./.test(g.what_to_do), /[—–]/.test(JSON.stringify(g))], ['$90 on 1 running keyword with no conversions; 1 keyword over $200 a conversion; 2 search terms to block, $38 spent on them.', true, true, false])
+  check('the rules it is handed are the page\'s own numbers', [g.the_rules.waste, g.the_rules.expensive, g.the_rules.winner, g.the_rules.a_search_term_to_block], ['$75 spent or 20 clicks on one keyword, with no conversions', 'over $200 a conversion', '3 or more conversions', '$25 with no conversions, or $5 on a search that is plainly not a customer (sure: true)'])
+  const many = googleForBot({ campaigns: GOOGLE.campaigns, keywords: Array.from({ length: 60 }, (_, i) => kw(`m${i}`, `keyword ${i}`, 'BROAD', 'ENABLED', 'c1', 80 + i, 22, 0)), terms: Array.from({ length: 55 }, (_, i) => term(`search ${i}`, 'NONE', 'c1', 26 + i, 4)) })
+  check('a long account is cut to the worst forty of each, and the rest are counted', [GOOGLE_LISTED, many.keywords.length, many.keyword_counts.waste, many.keywords[0].spend, many.search_terms_to_block.length, many.search_terms_to_block_in_all], [40, 40, 60, 139, 40, 55])
+  check('nothing wasted reads as that, and no numbers reads as that', [googleForBot({ campaigns: GOOGLE.campaigns, keywords: [GOOGLE.keywords[0], GOOGLE.keywords[1]], terms: [] }).in_a_line, googleForBot({ campaigns: [], keywords: [], terms: [] })], ['Nothing obviously wasted on what is running.', { connected: true, note: 'No Google Ads numbers in the last 30 days.', campaigns: [], keywords: [], search_terms_to_block: [] }])
+  check('a campaign\'s name and state are its newest day\'s', campaignTotals([camp('c9', 'Old name', 'PERFORMANCE_MAX', 'ENABLED', '2026-11-01', 10, 1, 0), camp('c9', 'New name', 'PERFORMANCE_MAX', 'REMOVED', '2026-11-20', 5, 1, 1)]).map((c) => [c.campaign, c.kind, c.status, c.spend, c.cost_per_conversion]), [['New name', 'Performance Max', 'removed', 15, 15]])
+}
+
+// The real door, on a stand-in database: the key, then the answer a Bot gets.
+function doorDb(tables) {
+  const ranges = []
+  const from = (name) => {
+    const rows = tables[name] || (tables[name] = [])
+    const q = { filters: [], insert: null, update: null, range: null }
+    const hit = () => rows.filter((r) => q.filters.every((f) => f(r)))
+    const api = {
+      select: () => api,
+      eq: (k, v) => (q.filters.push((r) => r[k] === v), api),
+      is: (k, v) => (q.filters.push((r) => (r[k] ?? null) === v), api),
+      in: (k, vs) => (q.filters.push((r) => vs.includes(r[k])), api),
+      gte: (k, v) => (q.filters.push((r) => String(r[k]) >= String(v)), api),
+      order: () => api,
+      range: (a, b) => (ranges.push(name), (q.range = [a, b]), api),
+      insert: (row) => ((q.insert = row), api),
+      update: (patch) => ((q.update = patch), api),
+      maybeSingle: async () => ({ data: hit()[0] || null, error: null }),
+      then: (done) => {
+        if (q.insert) rows.push(...[].concat(q.insert))
+        else if (q.update) hit().forEach((r) => Object.assign(r, q.update))
+        done({ data: q.insert || q.update ? null : q.range ? hit().slice(q.range[0], q.range[1] + 1) : hit(), error: null })
+      },
+    }
+    return api
+  }
+  return { from, rpc: async () => ({ data: null, error: null }), ranges }
+}
+const BOT_KEY = `wcb_${'ab12cd34'.repeat(6)}`
+const SHUT_KEY = `wcb_${'ef56ab78'.repeat(6)}`
+const sha = (t) => createHash('sha256').update(t).digest('hex')
+const doorTables = () => ({
+  bot_keys: [{ id: 'k1', name: 'Grok Bot 2.0', key_hash: sha(BOT_KEY), revoked_at: null }, { id: 'k2', name: 'Old Bot', key_hash: sha(SHUT_KEY), revoked_at: '2026-12-01T00:00:00Z' }],
+  clients: [
+    { id: GID, name: 'Northside Heating & Air', archived: false, paused_at: null, meta_ad_account_id: null, google_ads_customer_id: '123-456-7890' },
+    { id: MID, name: 'Meta Only Plumbing', archived: false, paused_at: null, meta_ad_account_id: 'act_1', google_ads_customer_id: null },
+  ],
+  ad_daily: [],
+  google_campaign_daily: [...GOOGLE.campaigns, { ...camp('c1', 'Search, AC repair', 'SEARCH', 'ENABLED', ago(45), 900, 90, 0) }, { ...camp('x1', 'Somebody else', 'SEARCH', 'ENABLED', ago(2), 999, 99, 0), client_id: MID }],
+  // A keyword that wasted money 45 days ago is outside the window.
+  google_keyword_daily: [...GOOGLE.keywords, kw('8', 'old waste', 'BROAD', 'ENABLED', 'c1', 400, 50, 0, ago(45)), { ...kw('9', 'not theirs', 'BROAD', 'ENABLED', 'c1', 400, 50, 0), client_id: MID }],
+  google_search_term_daily: GOOGLE.terms,
+  bot_proposals: [],
+  bot_runs: [],
+})
+async function askDoor(handler, body, key = BOT_KEY) {
+  const res = await handler(new Request('https://x.supabase.co/functions/v1/bot-door', { method: 'POST', headers: key ? { authorization: `Bearer ${key}`, 'content-type': 'application/json' } : {}, body: JSON.stringify(body) }))
+  return { status: res.status, body: await res.json() }
+}
+{
+  const tables = doorTables()
+  const db = doorDb(tables)
+  const sent = []
+  const handler = createBotDoorHandler({ createClient: () => db, env: () => '', fetch: async (...a) => sent.push(a) })
+  check('THE DOOR ITSELF, CALLED: no key, a made-up key and a key that was shut are all turned away', [(await askDoor(handler, { action: 'guide' }, '')).status, (await askDoor(handler, { action: 'guide' }, `wcb_${'0'.repeat(48)}`)).status, (await askDoor(handler, { action: 'ads', client_id: GID }, SHUT_KEY)).status], [401, 401, 401])
+  const guide = (await askDoor(handler, { action: 'guide' })).body
+  check('the guide every Bot reads first tells it about Google: the verdicts, and that it can only propose a note', [guide.bot, guide.rules.some((r) => /A client on Google has a "google" part in the ads answer/.test(r) && /The CRM cannot change Google Ads, so propose one note for that client/.test(r)), /Google when they are on it/.test(guide.morning_ad_check[1]), /one for each client whose Google has keywords marked waste or search terms to block/.test(guide.morning_ad_check[2]), tables.bot_keys[0].last_used_at > '2026'], ['Grok Bot 2.0', true, true, true, true])
+  const { status, body: got } = await askDoor(handler, { action: 'ads', client_id: GID })
+  check('A CLIENT ON GOOGLE GETS GOOGLE VERDICTS, even with no Meta ads at all', [status, got.client, got.note, got.ads, got.google.connected, got.google.account.spend, got.google.keywords.map((k) => `${k.keyword}: ${k.verdict}`), got.google.search_terms_to_block.map((t) => t.search_term)], [200, { id: GID, name: 'Northside Heating & Air', paused: false }, 'No Meta ad numbers in the last 30 days.', [], true, 770, ['air conditioner: waste', 'ac install: expensive', 'ac repair near me: winner'], ['hvac jobs near me', 'air conditioner brands']])
+  check('it is their last 30 days and only theirs: nothing older, and nobody else\'s rows', [JSON.stringify(got).includes('old waste'), JSON.stringify(got).includes('not theirs'), got.google.campaigns.length, GOOGLE_DAYS], [false, false, 3, 30])
+  check('a client who is not on Google is told so, in the same place', (await askDoor(handler, { action: 'ads', client_id: MID })).body.google, { connected: false })
+  const put = await askDoor(handler, { action: 'propose', client_id: GID, proposals: [{ kind: 'note', summary: 'Google: block 2 search terms and pause 1 keyword', why: 'hvac jobs near me ($8) and air conditioner brands ($30). The keyword air conditioner spent $90 with no conversions.' }] })
+  check('WHAT A BOT CAN DO WITH IT IS A NOTE, which waits for a person: nothing in Google is touched', [put.body.saved, put.body.note, tables.bot_proposals.map((p) => [p.kind, p.client_id === GID, p.bot, p.ad_id]), tables.google_keyword_daily.length, tables.google_search_term_daily.length, sent.length], [1, 'Saved proposals wait for a person in the CRM. Nothing has been changed.', [['note', true, 'Grok Bot 2.0', undefined]], GOOGLE.keywords.length + 2, GOOGLE.terms.length, 0])
+
+  // A big account: more rows than one page of the API holds.
+  const big = doorDb({ google_campaign_daily: GOOGLE.campaigns, google_keyword_daily: Array.from({ length: 2300 }, (_, i) => kw(`b${i}`, `keyword ${i}`, 'BROAD', 'ENABLED', 'c1', 1, 1, 0)), google_search_term_daily: [] })
+  const whole = await googleAds({ supabase: big, clientId: GID })
+  check('an account with more rows than one page is read to the end', [whole.keyword_counts.too_young_to_judge, big.ranges.filter((n) => n === 'google_keyword_daily').length], [2300, 3])
+
+  // What is deployed is model.js, so the built door is asked the same thing.
+  const built = await import('../supabase/functions/bot-door/model.js')
+  const builtDb = doorDb(doorTables())
+  const same = await askDoor(built.createBotDoorHandler({ createClient: () => builtDb, env: () => '' }), { action: 'ads', client_id: GID })
+  check('the bundle that is deployed answers the same as the source', [Object.keys(built), JSON.stringify(same.body) === JSON.stringify(got)], [['createBotDoorHandler'], true])
+
+  const mod = code(read('supabase/functions/bot-door/googleActions.js'))
+  check('the Google part only reads: it writes nothing and reaches nothing outside the database', [/\.(insert|update|upsert|delete|rpc)\(/.test(mod), /fetch\(|googleapis|googleads|functions\.invoke|\/functions\/v1\//.test(mod), [...mod.matchAll(/\.from\('([a-z_]+)'\)/g)].map((m) => m[1])], [false, false, ['google_campaign_daily', 'google_keyword_daily', 'google_search_term_daily']])
+  check('it is the rule file the client page reads, not a copy', [read('supabase/functions/bot-door/googleActions.js').includes("import { RULES, diagnoseKeywords, negativeCandidates, wasteSummary } from '../../../src/lib/googleSearchRules.js'"), read('src/components/GoogleSearchPanel.jsx').includes("from '../lib/googleSearchRules'"), /^import /m.test(read('src/lib/googleSearchRules.js'))], [true, true, false])
+  check('the door asks for it only for a client with a Google Ads id, and hands it over with or without Meta ads', [doorCode.includes("const google = client.google_ads_customer_id ? await googleAds({ supabase, clientId: client.id }) : { connected: false }"), (doorCode.match(/\bgoogle,?\s*\}\)/g) || []).length], [true, 2])
+}
+
 // ---------------------------------------------- the Grok API: the CRM asks
 // "How do I link the Grok API to the CRM. I have the Grok API key."
 //

@@ -6,8 +6,9 @@ ads." (2026-12-03)
 An AI agent (a Grok Bot from xAI, or any other that can call a web address)
 works with the CRM through one door. Through it a Bot can:
 
-- **Read** what the CRM knows: the clients, their last two weeks, and the Ad
-  Doctor's verdict on every live ad, with the reasons.
+- **Read** what the CRM knows: the clients, their last two weeks, the Ad
+  Doctor's verdict on every live Meta ad with the reasons, and for a client
+  on Google the verdict on every keyword and the search terms to block.
 - **Propose** a change: pause this ad, and why. Or a recommendation in words.
 - **Report** what it did on a run.
 
@@ -159,7 +160,7 @@ and a JSON body.
 |---|---|
 | `guide` | The rules and the list of actions. A Bot reads this first. |
 | `clients` | Every active client: plan, channels, the last 7 days against the 7 before (spend, leads, cost per lead), and whether they are under the standard of 5 leads a week. |
-| `ads` with `client_id` | Every live Meta ad over 30 days with its verdict (kill, watch, scale, learning, ok), the reasons, the signals and the next move. |
+| `ads` with `client_id` | Every live Meta ad over 30 days with its verdict (kill, watch, scale, learning, ok), the reasons, the signals and the next move. For a client on Google, a `google` part too (below). |
 | `propose` with `client_id`, `proposals` | Saves up to 20. `pause_ad` needs an `ad_id` that is one of that client's running ads, and only one pause can wait per ad. `note` is words. The channel is told. |
 | `report` with `job`, `summary`, `numbers` | Saves the run. It shows under "What they did". |
 | `roadmap` with `client_id` | That client's 90-day roadmap, step by step, with who has each step, and the team. |
@@ -169,25 +170,53 @@ and a JSON body.
 Anything else is refused. So is a call with no key, a wrong key or a key
 that has been shut.
 
+### Google, in the `ads` answer
+
+Grok's first real run said it: "Your CRM's ads data only returned Meta, so
+none of the 11 clients with Google turned on got Google verdicts."
+(2026-12-04) So a client with a Google Ads id gets a `google` part in the
+same answer, over the same 30 days:
+
+- the account's spend, clicks, conversions and cost per conversion, and each
+  campaign (Search, Performance Max, Local Services) with whether it is
+  running;
+- every keyword marked **waste**, **expensive** or **winner**, with the
+  reason and the dollars, worst first (up to 40; the rest are counted);
+- the **search terms to block**, the sure ones first (somebody looking for a
+  job, a course, parts, a how-to), then the ones that spent with nothing to
+  show.
+
+The verdicts are the ones the Google section of the client's page shows
+(`src/lib/googleSearchRules.js`). Only what is still running is listed: a
+keyword somebody already paused, or one in a campaign that is switched off,
+is counted and left out of the totals.
+
+**The CRM cannot change Google Ads**, so there is nothing here for a person
+to approve into a change the way a Meta pause is. The Bot proposes one
+`note` per client naming what to block and what to pause, and a person does
+it in Google Ads.
+
 ## The pieces
 
 | What | Where |
 |---|---|
 | The tables, the two key functions, the reasons | `supabase/bot-door.sql` |
-| The door | `supabase/functions/bot-door/index.ts` |
-| The roadmap and handing out | `supabase/functions/bot-door/roadmapActions.js`, bundled into `model.js` (`npm run bot-model`); `supabase/bot-roadmap.sql` |
+| The door | `supabase/functions/bot-door/handler.js` (what it does), `index.ts` (the hand-over), `model.js` (the bundle: `npm run bot-model`) |
+| Google, in the `ads` answer | `supabase/functions/bot-door/googleActions.js`, on the rules in `src/lib/googleSearchRules.js` |
+| The roadmap and handing out | `supabase/functions/bot-door/roadmapActions.js`; `supabase/bot-roadmap.sql` |
 | The words: the job text, how a proposal is said | `src/lib/bots.js` |
 | The reads and writes, approving a pause | `src/lib/botsStore.js` |
 | The screen | `src/components/BotsPanel.jsx`, on the Team page |
 | The checks | `scripts/check-bot-door.mjs` |
 
 Deploying the door: JWT verification **off** (the key is the credential).
-It loads the Ad Doctor's rules from this repo at a pinned commit, so after
-changing `src/lib/adDoctorRules.js`, push, put the new commit id in the
-import line, and deploy again. The roadmap work is loaded the same way: after
-changing `roadmapActions.js` or the roadmap itself, `npm run bot-model`,
-push, put the new commit id in the `model.js` import line, and deploy.
-`scripts/check-bot-door.mjs` fails when `model.js` is behind the source.
+The whole door, with the CRM's rules it hands a Bot (the Ad Doctor, the
+Google Search rules, the roadmap), is one bundle, `model.js`, loaded from
+this repo at a pinned commit. So after changing `handler.js`, anything
+beside it, or one of those rule files: `npm run bot-model`, push, put the
+new commit id in the import line of `index.ts`, and deploy that file.
+`scripts/check-bot-door.mjs` calls the real door on a stand-in database and
+fails when `model.js` is behind the source.
 
 ## Other ways a Bot can reach us
 
@@ -210,8 +239,10 @@ Jobs worth adding to the door, roughly in the order they would pay off:
 1. **Fill the Foundation scorecards.** Read each no-ads client's numbers
    off GoHighLevel and their Google profile once a month and log them. This
    is typed by hand today.
-2. **Search terms to negatives.** Read last week's Google search terms and
-   propose the ones to block.
+2. **Search terms to negatives, made by the CRM.** The door now hands a Bot
+   the search terms to block and it proposes them as a note. The next step
+   is the CRM adding the negatives itself when a person approves, which
+   needs a function that writes to Google Ads (there is none today).
 3. **Creative refresh.** When an ad is marked fatigued, draft three new
    hooks from that client's winners and queue them for approval.
 4. **Lead speed audit.** Find leads in GoHighLevel nobody answered within
