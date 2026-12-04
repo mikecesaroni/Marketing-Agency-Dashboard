@@ -36,6 +36,25 @@ export function emailAddress(value) {
   return /^[^\s@<>(),;:"]+@[^\s@<>(),;:"]+\.[a-z]{2,}$/.test(v) && v.length <= 200 ? v : ''
 }
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/**
+ * Where a client's roadmap email stands, for the card on their page, from
+ * the newest row of roadmap_emails (null when it has never been tried).
+ * Returns { tone, text }.
+ */
+export function emailStatus(row) {
+  if (!row) return { tone: 'dim', text: 'Not emailed to them yet. It goes by itself when their form comes in.' }
+  if (row.status === 'sending') return { tone: 'dim', text: 'Being emailed to them now.' }
+  if (row.status === 'sent') {
+    const at = new Date(row.updated_at || row.created_at)
+    const day = Number.isNaN(at.getTime()) ? '' : ` on ${MONTHS[at.getMonth()]} ${at.getDate()}`
+    const how = row.auto ? ', when their form came in' : row.sent_by ? `, by ${row.sent_by}` : ''
+    return { tone: 'ok', text: `Emailed to ${row.to_email || 'them'}${day}${how}.` }
+  }
+  return { tone: 'bad', text: `Not emailed to them: ${row.detail || 'no reason was given.'}` }
+}
+
 const list = (items) => (items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`)
 
 /**

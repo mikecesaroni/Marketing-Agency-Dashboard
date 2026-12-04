@@ -5,11 +5,12 @@
 // ORDER THAT STOPS MONEY LEAKING FIRST. Nothing unanswered is guessed, no
 // step promises work outside their plan without saying so, and every number
 // it quotes names its source.
+import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { Circle, Document, Font, Image, Page, Path, Svg, Text, View, renderToBuffer } from '@react-pdf/renderer'
 import { rolldown } from 'rolldown'
-import { emailAddress, firstName, roadmapEmail } from '../src/lib/roadmapEmail.js'
+import { emailAddress, emailStatus, firstName, roadmapEmail } from '../src/lib/roadmapEmail.js'
 import { STUCK_AFTER_MS, createRoadmapEmailHandler } from '../supabase/functions/roadmap-email/handler.js'
 import { CHECKUP, CHECKUP_GROUPS, CHECKUP_KEYS, answerLabel, checkupProgress, cleanCheckup, formatCheckup, toggleAnswer } from '../src/lib/marketingCheckup.js'
 import { ADDONS_PER_PHASE, AREAS, EVIDENCE, LEAD_STANDARD, LEVELS, PHASES, PHASE_SIZE, PLAN_COVERS, ROADMAP_NEEDS, buildRoadmap, leadMath, levelOf, planCovers, reviewTarget } from '../src/lib/roadmap.js'
@@ -261,6 +262,39 @@ check('no email on the form, an archived client: skipped, with the reason', [awa
   check('model.js is the build of the source as it stands (npm run roadmap-model)', output[0].code === read('supabase/functions/roadmap-email/model.js'), true)
   const model = read('supabase/functions/roadmap-email/model.js')
   check('and it has no imports of its own, so it loads from one address', /(^|[;\n])\s*import[\s{"'(]/.test(model), false)
+}
+
+// The hand-over, the database side, and the card.
+{
+  const index = read('supabase/functions/roadmap-email/index.ts')
+  const handler = read('supabase/functions/roadmap-email/handler.js')
+  const pins = [...index.matchAll(/cdn\.jsdelivr\.net\/gh\/mikecesaroni\/Marketing-Agency-Dashboard@([0-9a-f]{40})\/(supabase\/functions\/roadmap-email\/model\.js|public)'/g)].map((m) => m[1])
+  check('the function loads its code, its fonts and the mark from one pinned commit of this repo', [pins.length, new Set(pins).size, /@COMMIT/.test(index)], [2, 1, false])
+  check('index.ts is only the hand-over: the libraries, and the handler', [[...index.matchAll(/^import .* from '([^']+)'/gm)].map((m) => m[1].replace(/@[0-9a-f]{40}.*/, '@pinned')), /Deno\.serve\(\s*createRoadmapEmailHandler\(\{/.test(index)], [['npm:@supabase/supabase-js@2', 'npm:react@19.2.7', 'npm:@react-pdf/renderer@4.9.2', 'https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@pinned'], true])
+  // Not a failure, because a change is always two pushes (the bundle, then
+  // the pin): but say so when the deployed function is behind the repo.
+  try {
+    const pinned = execFileSync('git', ['show', `${pins[0]}:supabase/functions/roadmap-email/model.js`], { cwd: at('.'), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 4e6 })
+    if (pinned !== read('supabase/functions/roadmap-email/model.js')) console.log('NOTE  index.ts pins an older model.js than the one in the repo: push, put the new commit id in index.ts, and deploy roadmap-email')
+  } catch {
+    // No git here, or the commit is not fetched: nothing to compare.
+  }
+  check('NOTHING A CALLER SENDS IS ATTACHED: the function reads who to send to and nothing else from the request', [[...new Set([...handler.matchAll(/\bbody\.([a-z_]+)/g)].map((m) => m[1]))].sort(), handler.includes('attachments: [{ filename: roadmapFileName(roadmap.name), content: base64 }]'), handler.includes('to: [to]') && handler.includes('const to = emailAddress(intake?.contact_email)')], [['action', 'client_id', 'token'], true, true])
+  const sql = read('supabase/roadmap-email.sql')
+  const sqlCode = sql.replace(/^\s*--.*$/gm, '')
+  check('every attempt is logged in a table only the function writes and the team reads', [/create table if not exists public\.roadmap_emails \(/.test(sqlCode), /alter table public\.roadmap_emails enable row level security/.test(sqlCode), /create policy roadmap_emails_read on public\.roadmap_emails for select to authenticated using \(true\)/.test(sqlCode), /on public\.roadmap_emails for (insert|update|all)/.test(sqlCode)], [true, true, true, false])
+  check('one automatic send per client, held by the database', /create unique index if not exists roadmap_emails_one_auto on public\.roadmap_emails \(client_id\) where auto/.test(sqlCode), true)
+  check('the form being sent in is what asks for the email: the token and nothing else, to this project\'s own function', [/after update of intake_submitted_at on public\.onboarding_links/.test(sqlCode), /new\.intake_submitted_at is distinct from old\.intake_submitted_at/.test(sqlCode), /url := base \|\| '\/roadmap-email'/.test(sqlCode), /body := jsonb_build_object\('token', new\.token::text\)/.test(sqlCode)], [true, true, true, true])
+  check('IT CAN NEVER FAIL A FORM: both triggers swallow any error', (sqlCode.match(/exception when others then\s+null;/g) || []).length >= 2, true)
+  check('the team\'s channel hears it went, or that it could not and why', [sqlCode.includes(":world_map: *Roadmap sent*"), sqlCode.includes(":warning: *Roadmap not sent*"), /after insert or update of status on public\.roadmap_emails/.test(sqlCode)], [true, true, true])
+  check('the project\'s address is in settings, not in the repo', [/select nullif\(rtrim\(btrim\(value\), '\/'\), ''\) from public\.app_settings where key = 'functions_url'/.test(sqlCode), [sql, index, handler].some((t) => /https:\/\/[a-z0-9]{16,}\.supabase\.co/.test(t))], [true, false])
+}
+check('where the email stands, said on the card', [emailStatus(null).text, emailStatus({ status: 'sent', auto: true, to_email: 'o@n.example', updated_at: '2026-12-04T15:00:00Z' }).text, emailStatus({ status: 'sent', auto: false, sent_by: 'ethan@agency.example', to_email: 'o@n.example', updated_at: '2026-12-04T15:00:00Z' }).text, emailStatus({ status: 'skipped', detail: 'There is no email address on their form.' }), emailStatus({ status: 'sending' }).tone], ['Not emailed to them yet. It goes by itself when their form comes in.', 'Emailed to o@n.example on Dec 4, when their form came in.', 'Emailed to o@n.example on Dec 4, by ethan@agency.example.', { tone: 'bad', text: 'Not emailed to them: There is no email address on their form.' }, 'dim'])
+{
+  const panel = read('src/components/RoadmapPanel.jsx')
+  const store = read('src/lib/roadmapStore.js')
+  check('the card says whether they were emailed, and can send it again, asking first', [panel.includes('data-roadmap-emailed'), panel.includes('data-roadmap-email'), /window\.confirm\(`Email the roadmap to \$\{to\} now\?/.test(panel), /disabled=\{sending \|\| !to\}/.test(panel)], [true, true, true, true])
+  check('a send from the card names the client and nothing else: the function builds what goes out', /supabase\.functions\.invoke\('roadmap-email', \{ body: \{ client_id: clientId \} \}\)/.test(store), true)
 }
 
 console.log(failures === 0 ? '\nAll roadmap checks pass' : `\n${failures} FAILED`)

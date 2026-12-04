@@ -81,7 +81,7 @@ What is on it:
   - Up front: the owner, their area, phone (tap to call), email (tap to write) and website, each with a copy button; from the onboarding form, with the GHL setup form as the fallback. Under them, five numbers from the rest of the CRM: leads and ad spend over 30 days across Meta and Google, days since the last new ad (flagged at 10+), open and overdue tasks, and (admin only) the monthly fee with the next payment or anything overdue.
   - "Client forms" — whether the onboarding form and the GHL setup form have come back, and the links to send them.
   - Tasks: this client's rows from the Tasks tab, the same list, with who, when, repeats and "from chat". The quick-add line takes the Tasks tab shorthand ("@Kyle fri", "every week", "!urgent"); ticking one marks it done there too. "Pull from chat" sweeps the client chat for to-dos into the Tasks tab.
-  - 90-day roadmap: twelve parts of their marketing scored from their checkup answers, three phases of steps (Catch every lead, Get found, Scale what works), and "Download PDF" for the designed roadmap to send them. "Fill in the checkup" answers for a client who has not (8 of the 16 key answers are needed). A step outside their plan is marked Add-on. "Openings" (team only) says where a new offer fits.
+  - 90-day roadmap: twelve parts of their marketing scored from the checkup, three phases (Catch every lead, Get found, Scale what works), and "Download PDF". "Fill in the checkup" answers for a client who has not (it needs 8 of 16 key answers). The client is emailed the PDF once, by itself, when their form comes in; "Email to client" sends it again. A step outside their plan is marked Add-on. "Openings" (team only): where a new offer fits.
   - Scorecard (a client on The Foundation only): pick a month, type the numbers we track for them (blank is not shown), add a note the client reads, Save; it is on their link at once.
   - Weekly KPI History (the weekly numbers logged by hand, which is where LSA comes from).
   - The Meta ad account connection: which ad account, Page and pixel this client advertises with.
@@ -479,7 +479,7 @@ NOT part of the CRM. This is the form a client fills in, opened with a private t
 
 What is on it:
   - One form in nine steps: Your business, Where you work (home base and a mile radius, which is exactly where the ads run), What you sell, Why you, then the marketing checkup (You on Google, Your website and ads, When a lead comes in, Where you are headed), then Your account (the GoHighLevel and text registration details). The checkup asks what they already have, answered by tapping: Google profile, reviews, Local Services Ads, SEO, website, Meta ads, missed calls, reply speed, inbox, follow-up, past customers, print. Their 90-day roadmap is built from it.
-  - Each Continue saves that step; required questions are marked and block Continue; the last step sends everything in. A ?form=intake or ?form=ghl query on an older link shows one half only.
+  - Each Continue saves that step; required questions block Continue; the last step sends it in. A ?form=intake or ?form=ghl query on an older link shows one half only.
   - The questions are src/lib/clientForm.js and src/lib/marketingCheckup.js.
   - Current monthly revenue is asked on the first step, required, US dollars a month; only the team sees it. The first answer is kept as the baseline (onboarding_intake.revenue_at_start, supabase/client-revenue.sql), so a later edit does not move where the client started; the client page shows "Revenue when we started: $X/mo (given <date>)".
 

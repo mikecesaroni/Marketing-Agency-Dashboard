@@ -18,7 +18,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { createElement } from 'npm:react@19.2.7'
 import { Circle, Document, Font, Image, Page, Path, Svg, Text, View, renderToBuffer } from 'npm:@react-pdf/renderer@4.9.2'
-import { createRoadmapEmailHandler } from 'https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@COMMIT/supabase/functions/roadmap-email/model.js'
+import { createRoadmapEmailHandler } from 'https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@a2a0f94cf786ac9aa6fd1b174ca30913234f4e09/supabase/functions/roadmap-email/model.js'
 
 Deno.serve(
   createRoadmapEmailHandler({
@@ -27,6 +27,6 @@ Deno.serve(
     pdf: { Circle, Document, Font, Image, Page, Path, Svg, Text, View },
     renderToBuffer,
     env: (name: string) => Deno.env.get(name) || '',
-    assets: 'https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@COMMIT/public',
+    assets: 'https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@a2a0f94cf786ac9aa6fd1b174ca30913234f4e09/public',
   })
 )

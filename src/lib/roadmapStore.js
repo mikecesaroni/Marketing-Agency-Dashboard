@@ -7,6 +7,7 @@
 // writes them (onboarding_intake.checkup), so the two never disagree.
 
 import { supabase } from './supabaseClient'
+import { readFunctionError } from './functionError'
 import { cleanCheckup } from './marketingCheckup.js'
 
 const text = (v) => {
@@ -29,4 +30,27 @@ export async function saveCheckup(client, { checkup, reviewsCount, reviewsRating
   const { data, error } = await write.select().single()
   if (error) throw error
   return data
+}
+
+/**
+ * The newest attempt to email this client their roadmap, or null when there
+ * has been none. Written by the roadmap-email function; the team only reads.
+ */
+export async function lastRoadmapEmail(clientId) {
+  const { data, error } = await supabase.from('roadmap_emails').select('auto, status, detail, to_email, sent_by, created_at, updated_at').eq('client_id', clientId).order('updated_at', { ascending: false }).limit(1).maybeSingle()
+  if (error) throw error
+  return data || null
+}
+
+/**
+ * Emails the client their roadmap now. The function builds it from the
+ * saved answers and draws the PDF itself, so what goes out is what is
+ * saved, not what is on this screen. Returns what the function said:
+ * { sent, to } or { sent: false, reason }.
+ */
+export async function emailRoadmap(clientId) {
+  const { data, error } = await supabase.functions.invoke('roadmap-email', { body: { client_id: clientId } })
+  if (error) throw new Error((await readFunctionError(error)).detail || error.message)
+  if (data?.error) throw new Error(String(data.error))
+  return data || {}
 }

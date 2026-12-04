@@ -3,8 +3,9 @@ import { Badge, Button, Card } from './ui'
 import { copyText } from '../lib/intakeSummary'
 import { CHECKUP, CHECKUP_GROUPS, cleanCheckup, formatCheckup, toggleAnswer } from '../lib/marketingCheckup'
 import { LEVELS, ROADMAP_NEEDS, buildRoadmap } from '../lib/roadmap'
+import { emailAddress, emailStatus } from '../lib/roadmapEmail'
 import { downloadRoadmapPdf } from '../lib/roadmapPdfDownload'
-import { saveCheckup } from '../lib/roadmapStore'
+import { emailRoadmap, lastRoadmapEmail, saveCheckup } from '../lib/roadmapStore'
 
 /**
  * THE 90-DAY ROADMAP on a client's page.
@@ -15,6 +16,11 @@ import { saveCheckup } from '../lib/roadmapStore'
  * parts of their marketing, the three phases of what we do about it, and
  * hands over the whole thing as a designed PDF to send them
  * (src/lib/roadmap.js decides, src/lib/roadmapPdf.js draws).
+ *
+ * THE CLIENT IS EMAILED IT BY ITSELF the moment their form comes in
+ * ("make it so it automatically emails it to the client after it's made");
+ * the card says whether that happened, and "Email to client" sends it again,
+ * for a client answered for here or one whose answers have changed.
  *
  * Nothing here is saved but the answers. A client who has not filled in the
  * form, or whose answers a call has corrected, can be answered for here:
@@ -60,6 +66,20 @@ export default function RoadmapPanel({ client, intake, onIntake }) {
   const [saving, setSaving] = useState(false)
   const [making, setMaking] = useState(false)
   const [note, setNote] = useState({ tone: '', text: '' })
+  // The newest attempt to email it to them: undefined while loading, null when none.
+  const [emailed, setEmailed] = useState(undefined)
+  const [sending, setSending] = useState(false)
+  const to = emailAddress(intake?.contact_email)
+
+  const loadEmailed = () =>
+    lastRoadmapEmail(client.id)
+      .then(setEmailed)
+      .catch(() => setEmailed(null))
+  useEffect(() => {
+    setEmailed(undefined)
+    if (client?.id) loadEmailed()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [client?.id])
 
   // The editor opens on what is saved.
   const open = () => {
@@ -96,6 +116,21 @@ export default function RoadmapPanel({ client, intake, onIntake }) {
   const copyAnswers = async () => {
     const ok = await copyText(formatCheckup(intake?.checkup))
     setNote(ok ? { tone: 'ok', text: 'Their checkup answers are copied.' } : { tone: 'bad', text: 'That did not copy.' })
+  }
+
+  const email = async () => {
+    if (!window.confirm(`Email the roadmap to ${to} now? It is built from the answers as they are saved.`)) return
+    setSending(true)
+    setNote({ tone: '', text: '' })
+    try {
+      const said = await emailRoadmap(client.id)
+      setNote(said.sent ? { tone: 'ok', text: `Emailed to ${said.to}.` } : { tone: 'bad', text: `Not emailed: ${said.reason || 'no reason was given.'}` })
+    } catch (err) {
+      setNote({ tone: 'bad', text: `Not emailed: ${err.message || 'unknown reason'}` })
+    } finally {
+      setSending(false)
+      loadEmailed()
+    }
   }
 
   const download = async () => {
@@ -140,12 +175,23 @@ export default function RoadmapPanel({ client, intake, onIntake }) {
             </Button>
           )}
           {roadmap.ready && !editing && (
+            <Button variant="outline" onClick={email} disabled={sending || !to} title={to ? `Sends it to ${to}` : 'There is no email address on their form'} data-roadmap-email>
+              {sending ? 'Emailing…' : 'Email to client'}
+            </Button>
+          )}
+          {roadmap.ready && !editing && (
             <Button variant="dark" onClick={download} disabled={making} data-roadmap-download>
               {making ? 'Making the PDF…' : 'Download PDF'}
             </Button>
           )}
         </div>
       </div>
+
+      {emailed !== undefined && (roadmap.ready || emailed) && (
+        <p className={`mt-2 text-xs ${emailStatus(emailed).tone === 'ok' ? 'text-green-700' : emailStatus(emailed).tone === 'bad' ? 'text-red-700' : 'text-slate-500'}`} data-roadmap-emailed={emailed?.status || 'never'}>
+          {emailStatus(emailed).text}
+        </p>
+      )}
 
       {note.text && (
         <p className={`mt-3 rounded-lg px-3 py-2 text-sm ${note.tone === 'bad' ? 'border border-red-200 bg-red-50 text-red-700' : 'border border-green-200 bg-green-50 text-green-800'}`} data-roadmap-note>

@@ -34,6 +34,47 @@ onboarding form about what the client already has in place
 A roadmap is never saved. It is rebuilt from the answers every time, so it
 cannot go stale: change an answer and the plan changes.
 
+## It emails itself to the client
+
+"Make it so it automatically emails it to the client after it's made."
+(2026-12-04)
+
+The moment a client sends in their onboarding form, they are emailed their
+roadmap: a short note (what is attached, the three phases in order, what is
+costing them most) with the PDF attached. It goes to the email on their
+form, from the same sender as the weekly reports, and replies and the copy
+go where the weekly reports' do.
+
+- **Once.** The form sent in again does not email them again. If the form
+  came in short of answers, it goes when it is sent in again complete.
+- **The card says what happened**: "Emailed to ... on Dec 4, when their form
+  came in", or why it was not (no email on the form, not enough answers,
+  mail not set up, what the mail service said).
+- **Email to client** on the card sends it again, any time: for a client
+  you answered for on the card, or after their answers changed. It asks
+  first, and what goes out is built from the answers as saved.
+- **The team's channel is told**: "Roadmap sent", or "Roadmap not sent" with
+  the reason, so it can be sent from their page.
+
+How it works: a trigger on the form being sent in calls the `roadmap-email`
+function with the form's own token. The function builds the roadmap from
+the answers in the database and draws the PDF itself. Nothing a browser
+sends is ever attached, so nobody holding a form link can have the agency
+email a document of their own making. Every attempt is written to
+`roadmap_emails`. A trigger can never fail a form: anything that goes wrong
+in it is swallowed and the answers are saved as usual.
+
+**Changing what is emailed.** The function runs the app's own files (the
+roadmap, the drawing, the email wording, and its own logic in
+`handler.js`), bundled into `model.js` and loaded from this repo at a
+pinned commit. After changing any of them: `npm run roadmap-model`, commit
+and push, put the new commit id in the two addresses in
+`supabase/functions/roadmap-email/index.ts`, and deploy that file (JWT
+verification off). `scripts/check-roadmap.mjs` fails when `model.js` is
+behind the source, and says so when the pin is behind `model.js`. Until it
+is redeployed, the email keeps sending the older roadmap while Download PDF
+on the card already makes the new one.
+
 ## How it decides
 
 1. **Twelve areas are scored 0 to 100** from the answers: phone and lead
@@ -115,8 +156,10 @@ heavy, so it loads on that click and stays out of every other page.
 | Where the form asks them | `src/lib/clientForm.js`, `src/pages/ClientOnboardingPage.jsx` |
 | The column the answers are kept in | `supabase/onboarding-checkup.sql` |
 | Scoring, the steps, the order, the plans, the evidence | `src/lib/roadmap.js` |
-| The PDF | `src/lib/roadmapPdf.js`, `src/lib/roadmapPdfDownload.js`, `public/fonts/` |
+| The PDF | `src/lib/roadmapPdfCore.js` (the drawing), `src/lib/roadmapPdf.js`, `src/lib/roadmapPdfDownload.js`, `public/fonts/` |
 | The card on the client page | `src/components/RoadmapPanel.jsx`, `src/lib/roadmapStore.js` |
+| The email: wording, the function, its bundle | `src/lib/roadmapEmail.js`, `supabase/functions/roadmap-email/` (`handler.js`, `index.ts`, `model.js`) |
+| The send log and the two triggers | `supabase/roadmap-email.sql` |
 | The checks (a real PDF is rendered) | `scripts/check-roadmap.mjs`, `scripts/check-client-form.mjs` |
 
 A new step is a block in `stepsFor` in `roadmap.js`. A new question is a line
