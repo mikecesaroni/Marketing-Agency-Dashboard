@@ -11,8 +11,12 @@ works with the CRM through one door. Through it a Bot can:
 - **Propose** a change: pause this ad, and why. Or a recommendation in words.
 - **Report** what it did on a run.
 
-It cannot change anything. A proposal waits on the Team page. A person says
-yes, and the CRM makes the change the way it always has.
+- **Hand out** the steps of a client's 90-day roadmap to the team, as tasks.
+
+It cannot change an ad account, and it cannot write to a client. A proposal
+waits on the Team page. A person says yes, and the CRM makes the change the
+way it always has. A handed-out step is a task on the Tasks tab, for the
+person the Bot picked.
 
 ## Why it is built this way
 
@@ -58,6 +62,53 @@ Every morning after that:
 Run it on our own businesses first. Give it a week of proposals before
 trusting any of them without reading the reason.
 
+## The 90-day roadmap: sent to the Bot, and handed out
+
+"Make sure when the Grok bot is linked we get the 90 day report sent to it
+and Grok will start delegating." (2026-12-04)
+
+A client sends in their form, the roadmap is made and emailed to them
+(`docs/roadmap.md`), and the Bot takes it from there:
+
+1. **The roadmap reaches the Bot.** The `clients` list carries a `roadmap`
+   line for every client: ready or not, and how many steps are still to hand
+   out. `roadmap` gives the whole thing for one client: where they stand,
+   the three dated phases, and every step with what we do, what the client
+   does and how anybody can tell it is done, plus the team.
+2. **The Bot hands the steps out** with `delegate`: for each step, who and
+   by when.
+3. **Each one is a task on the Tasks tab** for that person, due that day,
+   tagged `roadmap`, with the step written out. The channel hears "Grok Bot
+   handed out 6 roadmap steps for (client): Ken 4, Kyle 2." The roadmap card
+   on the client's page shows who has each step.
+
+**What the Bot decides, and what it does not.** It picks who gets a step and
+the day it is due, and may add one line. Everything else is the CRM's: the
+task's title and text come from the roadmap; the step has to be one that
+client's roadmap really has, inside their plan, and not handed out already;
+the person has to be on the team. So a Bot fooled by something it read can
+hand a real step to the wrong teammate, and that is the worst of it. It
+cannot invent work. A step is handed out once (the database holds that), so
+running the job twice makes nothing twice.
+
+**Setting it up** (Team, Bots, Connect a Bot):
+
+1. Give the Bot the second job there, "The roadmap job", as its own skill,
+   on a schedule (every morning is fine). That alone is enough: each run it
+   picks up any roadmap with steps still to hand out.
+2. To have it start the moment a roadmap is ready, not at its next run: in
+   the Bot, make that routine startable by a web call. On the Bot's key
+   here, **Add a wake address**, and paste the address and key the Bot gives
+   you. The CRM calls it when a roadmap has been emailed. The call says which
+   client and nothing about them; the Bot reads the roadmap through the door
+   with its own key. The key is kept in the vault and cannot be read back.
+3. **Say what each person does.** The Bot matches a step to a person by the
+   line under their name on the Tasks tab (their title). Somebody with no
+   title gives it nothing to go on.
+
+Steps outside a client's plan are never handed out. A client with too few
+checkup answers has no roadmap, and the door says so.
+
 ## What the door answers
 
 `POST <project>/functions/v1/bot-door` with `Authorization: Bearer <key>`
@@ -70,6 +121,9 @@ and a JSON body.
 | `ads` with `client_id` | Every live Meta ad over 30 days with its verdict (kill, watch, scale, learning, ok), the reasons, the signals and the next move. |
 | `propose` with `client_id`, `proposals` | Saves up to 20. `pause_ad` needs an `ad_id` that is one of that client's running ads, and only one pause can wait per ad. `note` is words. The channel is told. |
 | `report` with `job`, `summary`, `numbers` | Saves the run. It shows under "What they did". |
+| `roadmap` with `client_id` | That client's 90-day roadmap, step by step, with who has each step, and the team. |
+| `team` | Who a step can be given to, and what each person does. |
+| `delegate` with `client_id`, `assignments` | Hands out up to 30 steps: `step` (an id from `roadmap`), `to` (a name from the team), `due`, and an optional one-line `note`. Each becomes a task. Says what was refused and why. |
 
 Anything else is refused. So is a call with no key, a wrong key or a key
 that has been shut.
@@ -80,6 +134,7 @@ that has been shut.
 |---|---|
 | The tables, the two key functions, the reasons | `supabase/bot-door.sql` |
 | The door | `supabase/functions/bot-door/index.ts` |
+| The roadmap and handing out | `supabase/functions/bot-door/roadmapActions.js`, bundled into `model.js` (`npm run bot-model`); `supabase/bot-roadmap.sql` |
 | The words: the job text, how a proposal is said | `src/lib/bots.js` |
 | The reads and writes, approving a pause | `src/lib/botsStore.js` |
 | The screen | `src/components/BotsPanel.jsx`, on the Team page |
@@ -88,7 +143,10 @@ that has been shut.
 Deploying the door: JWT verification **off** (the key is the credential).
 It loads the Ad Doctor's rules from this repo at a pinned commit, so after
 changing `src/lib/adDoctorRules.js`, push, put the new commit id in the
-import line, and deploy again.
+import line, and deploy again. The roadmap work is loaded the same way: after
+changing `roadmapActions.js` or the roadmap itself, `npm run bot-model`,
+push, put the new commit id in the `model.js` import line, and deploy.
+`scripts/check-bot-door.mjs` fails when `model.js` is behind the source.
 
 ## Other ways a Bot can reach us
 
@@ -96,8 +154,9 @@ import line, and deploy again.
   channel, where the CRM already posts alerts, new clients, payments and
   forms, and can post back.
 - **A webhook that wakes it.** A Grok Bot routine can be started by a call
-  to an address it gives you, with a key. The CRM could call that the moment
-  an ad account goes quiet or a client pays. Not built yet.
+  to an address it gives you, with a key. Built for roadmaps (above): the
+  CRM calls it when one is ready. It could call the same way the moment an
+  ad account goes quiet or a client pays. Those are not built.
 - **Its own browser.** It can sign in to the CRM with a login of its own.
   That works today with nothing built, and `/llms.txt` describes every
   page for it, but it is slow and it gives the Bot everything that login
@@ -136,3 +195,9 @@ Bot-side steps above come from search results about it, not from the pages
 themselves. The door was tested against the live database with a throwaway
 key, and not with a real Grok Bot. If the Bot's terminal cannot reach the
 door, the next thing to try is adding the door as a custom connector.
+
+The wake call is a plain web call: a POST with `Authorization: Bearer (the
+key)` and a small JSON body (`event`, `client_id`, `client`, `text`). That is
+how a web-started routine is described in what could be read about Grok
+Bots; whether a real one accepts exactly that has not been tried. If it
+does not, the scheduled job still picks every roadmap up at its next run.

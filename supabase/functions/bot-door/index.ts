@@ -35,7 +35,7 @@
 
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { diagnoseAds } from 'https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@7de3958ecdab4058444806940af76ae6c558e872/src/lib/adDoctorRules.js'
-import { roadmapActions, roadmapFlags } from 'https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@COMMIT/supabase/functions/bot-door/model.js'
+import { roadmapActions, roadmapFlags } from 'https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@e15274b690849f84d58eea24cc6cec1964f45d4d/supabase/functions/bot-door/model.js'
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
