@@ -1,12 +1,15 @@
 // Netlify Edge Function: the link preview for client pages.
 //
 // Runs in front of /dashboard/<token>, /report/<token>, /scripts/<token>,
-// /videos/<token> and /pay/<token>, lets the normal
-// response through (the app's one HTML file), and rewrites its head so a
-// message app shows "KPI Dashboard for <business>" with a card image
-// instead of the CRM's title. See preview.js for the words and the
-// rewrite; this file is only the plumbing. Anything that is not an HTML
-// page, and any error, passes through untouched (onError: bypass).
+// /videos/<token>, /pay/<token>, /join/<token> and /revenue/<token>. Edge
+// functions run before redirects, then context.next() returns whatever the
+// rewrite served. For these paths that file is client.html (public/_redirects),
+// not the CRM's index.html. This rewrites that shell's head so a message app
+// shows "KPI Dashboard for <business>" with a card image instead of the
+// shell's own title. See preview.js for the words and the rewrite; this
+// file is only the plumbing. Anything that is not an HTML page, and any
+// error, passes through untouched (onError: bypass). The rewrite does not
+// add a manifest, so the home screen icon still opens the page itself.
 //
 // Needs the site's VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY, which the
 // build already has. The lookup is one read-only call that returns a name.

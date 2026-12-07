@@ -63,6 +63,7 @@ export default function LoginPage() {
 
         <form onSubmit={submit} className="bg-white rounded-xl shadow-lg p-7 space-y-4" data-sign-in>
           <h1 className="text-lg font-semibold text-slate-900">Sign in</h1>
+          <p className="text-xs text-slate-500">Clients don't sign in here. Open the link you were sent.</p>
           <div>
             <label className="block text-xs font-medium text-slate-600 mb-1" htmlFor="login-email">
               Email

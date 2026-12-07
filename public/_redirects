@@ -3,4 +3,21 @@
 # before the SPA catch-all below, which matches everything.
 /privacy   /privacy.html   200
 
+# Client links are served from client.html, the shell with no web app
+# manifest. A home screen icon opens a manifest's start page, and the CRM's
+# is the sign-in page, so a client who saved their dashboard to their phone
+# got "Sign in". Netlify reads this file before netlify.toml and the first
+# match wins, so these rewrites have to sit above the /* catch-all or the
+# catch-all hands the path index.html (which links the manifest). The same
+# paths are listed in netlify.toml and in PUBLIC_PREFIXES (src/lib/publicSite.js).
+/dashboard/*     /client.html   200
+/report/*        /client.html   200
+/approve/*       /client.html   200
+/onboarding/*    /client.html   200
+/scripts/*       /client.html   200
+/videos/*        /client.html   200
+/pay/*           /client.html   200
+/join/*          /client.html   200
+/revenue/*       /client.html   200
+
 /*   /index.html   200
