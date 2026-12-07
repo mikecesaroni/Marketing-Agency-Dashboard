@@ -214,7 +214,7 @@ export default function OnboardingIntakeForm({ client, onSuccess, onClose }) {
             <input type="text" name="owner_name" placeholder="e.g. John Doe, Jane Smith" value={formData.owner_name} onChange={handleChange} className="w-full px-2 py-1 border rounded text-sm" />
           </div>
           <div>
-            <label className="text-xs font-medium text-slate-600 block mb-1">Phone</label>
+            <label className="text-xs font-medium text-slate-600 block mb-1">Owner personal cell</label>
             <input type="text" name="contact_phone" placeholder="(555) 123-4567" value={formData.contact_phone} onChange={handleChange} className="w-full px-2 py-1 border rounded text-sm" />
           </div>
           <div>

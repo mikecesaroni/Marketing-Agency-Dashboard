@@ -65,12 +65,12 @@ export const FORM_STEPS = [
     fields: [
       { key: 'business_name', table: 'intake', label: 'Business name', type: 'text', required: true, placeholder: 'As customers know it', half: true },
       { key: 'owner_name', table: 'intake', label: 'Owner name', type: 'text', required: true, placeholder: 'Who we will be talking to', half: true },
-      { key: 'contact_phone', table: 'intake', label: 'Best phone for you', type: 'tel', required: true, placeholder: '(555) 123-4567', half: true },
+      { key: 'contact_phone', table: 'intake', label: 'Owner personal cell', type: 'tel', required: true, placeholder: '(555) 123-4567', help: 'Your personal cell. We never put this number on ads. The number we advertise is confirmed on the onboarding call, against your website.', half: true },
       { key: 'contact_email', table: 'intake', label: 'Best email for you', type: 'email', required: true, placeholder: 'you@company.com', half: true },
       { key: 'industry_trade', table: 'intake', label: 'Trade', type: 'text', required: true, placeholder: 'HVAC, plumbing, roofing, electrical…', half: true },
       { key: 'years_in_business', table: 'intake', label: 'Years in business', type: 'text', placeholder: 'e.g. 12', half: true },
       { key: 'website', table: 'intake', label: 'Website', type: 'text', placeholder: 'www.company.com', help: 'Leave blank if you do not have one. Ads can run without it.', half: true },
-      { key: 'phone_for_ads', table: 'intake', label: 'Phone number to show on ads', type: 'tel', placeholder: 'If different from the one above', help: 'The number customers call from the ad. Often the main office line.', half: true },
+      { key: 'phone_for_ads', table: 'intake', label: 'Phone number to show on ads', type: 'tel', placeholder: 'The number on your website, if it is not the cell above', help: 'The number customers call from the ad. We check it against your website on the onboarding call. Leave it blank if it is the same as the cell above.', half: true },
       // 2026-11-18: "we want to know what revenue they were at when we started
       // so we can look back and see how much it has grown with our help". The
       // first answer is kept as the baseline (onboarding_intake.revenue_at_start,

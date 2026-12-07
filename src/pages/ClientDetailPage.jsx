@@ -26,6 +26,7 @@ import ClientFilesSection from '../components/ClientFilesSection'
 import PaymentTracker from '../components/PaymentTracker'
 import ClientFormsPanel from '../components/ClientFormsPanel'
 import OnboardingCallPanel from '../components/OnboardingCallPanel'
+import CallSheetPanel from '../components/CallSheetPanel'
 import NextUpBar from '../components/NextUpBar'
 import ClientSnapshot from '../components/ClientSnapshot'
 import ClientTasksPanel from '../components/ClientTasksPanel'
@@ -79,6 +80,7 @@ export default function ClientDetailPage() {
     { id: 'snapshot', label: 'Snapshot' },
     { id: 'forms', label: 'Forms' },
     { id: 'scripts', label: 'Scripts' },
+    { id: 'call-sheet', label: 'Call sheet' },
     { id: 'onboarding-call', label: 'Call' },
     { id: 'roadmap', label: 'Roadmap' },
     { id: 'tasks', label: 'Tasks' },
@@ -635,6 +637,18 @@ export default function ClientDetailPage() {
         {/* The client's own video script page, on their dashboard token. */}
         <div id="scripts" className="mt-6 scroll-mt-28 md:scroll-mt-32">
           <ScriptStudioCard client={client} />
+        </div>
+
+        {/* THE CALL SHEET. Every master question, filled live on the call.
+            The checklist under it is still how the access steps get ticked. */}
+        <div id="call-sheet" className="scroll-mt-28 md:scroll-mt-32">
+          <CallSheetPanel
+            client={client}
+            intake={intake}
+            onIntake={setIntake}
+            onClient={(patch) => setClient((current) => (current ? { ...current, ...patch } : current))}
+            onReady={(ready) => setClient((current) => (current ? { ...current, ready_for_ads: ready } : current))}
+          />
         </div>
 
         {/* THE LIVE ONBOARDING CALL. The forms above are what the client sends

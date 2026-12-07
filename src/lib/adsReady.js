@@ -93,6 +93,9 @@ function metaState(client) {
 export function adsReady({ clients = [], deliverables = [] } = {}) {
   const ready = []
   const blocked = []
+  // Held out of "ready" by the launch gate. The key is only present once
+  // supabase/call-sheet.sql has been run; until then the queue is unchanged.
+  const held = []
 
   for (const client of clients) {
     if (client.archived) continue
@@ -133,10 +136,16 @@ export function adsReady({ clients = [], deliverables = [] } = {}) {
         : `waiting on their ${meta.missing.join(' and ')}`,
     }
 
-    if (meta.connected) ready.push(row)
+    if (meta.connected && Object.prototype.hasOwnProperty.call(client, 'ready_for_ads') && client.ready_for_ads !== true) {
+      row.note = row.note.includes('nothing in the way')
+        ? row.note.replace('nothing in the way', 'launch gate not passed')
+        : `${row.note} · launch gate not passed`
+      row.held = true
+      held.push(row)
+    } else if (meta.connected) ready.push(row)
     else blocked.push(row)
   }
 
   const byName = (a, b) => a.name.localeCompare(b.name)
-  return { ready: ready.sort(byName), blocked: blocked.sort(byName) }
+  return { ready: ready.sort(byName), blocked: blocked.sort(byName), held: held.sort(byName) }
 }

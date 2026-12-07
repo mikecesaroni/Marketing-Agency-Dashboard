@@ -10,7 +10,7 @@ export const INTAKE_SECTIONS = [
       ['date_filled', 'Date'],
       ['business_name', 'Business Name'],
       ['owner_name', 'Owner(s) Name'],
-      ['contact_phone', 'Phone'],
+      ['contact_phone', 'Owner personal cell'],
       ['contact_email', 'Email'],
       ['website', 'Website'],
       ['industry_trade', 'Industry / Trade'],
