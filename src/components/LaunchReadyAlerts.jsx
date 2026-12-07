@@ -18,19 +18,28 @@ import { Card } from './ui'
  *
  * Renders nothing when the list is empty.
  */
-export default function LaunchReadyAlerts({ ready = [], blocked = [] }) {
+export default function LaunchReadyAlerts({ ready = [], blocked = [], held = [] }) {
   // Only the blocked rows whose ad account IS connected belong under a
-  // "Meta connected" heading.
+  // "Meta connected" heading. Held rows passed that test and then failed
+  // the launch gate, so they are not ready to build ads yet.
   const pageOnly = blocked.filter((c) => c.meta?.missing?.length === 1 && c.meta.missing[0] === 'Facebook Page')
-  const rows = [...ready.map((c) => ({ ...c, kind: 'ready' })), ...pageOnly.map((c) => ({ ...c, kind: 'page' }))]
+  const rows = [
+    ...ready.map((c) => ({ ...c, kind: 'ready' })),
+    ...held.map((c) => ({ ...c, kind: 'held' })),
+    ...pageOnly.map((c) => ({ ...c, kind: 'page' })),
+  ]
   if (rows.length === 0) return null
 
-  const n = rows.length
+  const readyCount = rows.filter((c) => c.kind === 'ready').length
   return (
     <Card tone="info" padding="lg" className="mb-6 md:mb-8">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <p className="text-sm font-semibold text-slate-900">
-          {n === 1 ? 'A client is ready to launch ads' : `${n} clients are ready to launch ads`}
+          {readyCount === 0
+            ? 'Clients connected, not ready to launch yet'
+            : readyCount === 1
+              ? 'A client is ready to launch ads'
+              : `${readyCount} clients are ready to launch ads`}
         </p>
         <p className="text-xs text-slate-600">Meta connected, ads off, and GoHighLevel live or not part of the plan</p>
       </div>
@@ -45,12 +54,19 @@ export default function LaunchReadyAlerts({ ready = [], blocked = [] }) {
                   {c.name}
                 </Link>
                 <span className={`text-xs font-medium ${c.kind === 'ready' ? 'text-blue-700' : 'text-amber-700'}`}>
-                  {c.kind === 'ready' ? 'Build and publish' : 'Ask for the Facebook Page ID'}
+                  {c.kind === 'ready' ? 'Build and publish' : c.kind === 'held' ? 'Launch gate' : 'Ask for the Facebook Page ID'}
                 </span>
               </div>
               <p className="mt-0.5 text-xs text-slate-600">
-                {c.kind === 'ready' ? c.note : `Ad account connected · ${c.onPlan ? 'GHL live' : 'no GHL build'} · Page ID missing, and an ad is a Page post`}
+                {c.kind === 'page'
+                  ? `Ad account connected · ${c.onPlan ? 'GHL live' : 'no GHL build'} · Page ID missing, and an ad is a Page post`
+                  : c.note}
               </p>
+              {c.kind === 'held' && (
+                <Link to={`/client/${c.id}#call-sheet`} className="mt-1 inline-block text-xs text-amber-800 hover:underline">
+                  See what is missing
+                </Link>
+              )}
             </div>
           </div>
         ))}

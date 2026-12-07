@@ -173,8 +173,18 @@ check('and which items are open, by name', half.openLabels.join(',') === 'SMS fo
 check('the four keys are the four', GHL_BACKEND_KEYS.join(',') === 'ghl-a2p,ghl-template,ghl-meta-form,ghl-sms')
 
 // --- empties ----------------------------------------------------------------
-check('no clients is two empty queues', adsReady().ready.length === 0 && adsReady().blocked.length === 0)
-check('no arguments does not throw', JSON.stringify(adsReady()) === '{"ready":[],"blocked":[]}')
+check('no clients is three empty queues', adsReady().ready.length === 0 && adsReady().blocked.length === 0 && adsReady().held.length === 0)
+check('no arguments does not throw', JSON.stringify(adsReady()) === '{"ready":[],"blocked":[],"held":[]}')
+
+// The launch gate is a column. Until that column exists on the row, the
+// queue is the one it always was. Once it exists, unmarked clients are held
+// out of "ready" even when the backend and Meta are done.
+const gated = run([client({ ready_for_ads: false })], backend('c1'))
+check('an unmarked launch gate is not ready', gated.ready.length === 0 && gated.held.length === 1 && gated.blocked.length === 0)
+check('and the row says the gate has not passed', gated.held[0].note === 'GHL built · launch gate not passed', gated.held[0].note)
+const marked = run([client({ ready_for_ads: true })], backend('c1'))
+check('marked ready for ads stays in the ready queue', marked.ready.length === 1 && marked.held.length === 0)
+check('a row with no ready_for_ads key is not held (column not deployed yet)', run([client()], backend('c1')).held.length === 0)
 
 if (failures > 0) {
   console.error(`\nads-ready checks FAILED (${failures})`)

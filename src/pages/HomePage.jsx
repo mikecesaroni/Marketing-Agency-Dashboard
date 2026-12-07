@@ -309,7 +309,7 @@ export default function HomePage() {
       {/* A client with Meta connected, ads off, and GoHighLevel live or not
           on their plan has nothing in the way but us. Renders nothing when
           there is nobody like that. */}
-      <LaunchReadyAlerts ready={forAds.ready} blocked={forAds.blocked} />
+      <LaunchReadyAlerts ready={forAds.ready} blocked={forAds.blocked} held={forAds.held} />
 
       {/* Every client's next move, ours and theirs, from the same pipeline
           the client page and the Deliverables board show. */}
