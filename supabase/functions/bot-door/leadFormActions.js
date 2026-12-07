@@ -304,21 +304,11 @@ async function changesUsed(supabase, bot, now) {
 }
 
 /**
- * lead_forms, intake, and make_lead_form.
+ * lead_forms and make_lead_form. intake lives in intakeActions.js.
  * ask(fn, body) calls one of the CRM's functions. post(text) tells the channel.
  */
 export async function leadFormActions({ supabase, action, body, bot, key, client, ask, post, now = new Date() }) {
   const who = { id: client.id, name: client.name, paused: Boolean(client.paused_at) }
-
-  if (action === 'intake') {
-    const { data, error } = await supabase.from('onboarding_intake').select('*').eq('client_id', client.id).maybeSingle()
-    if (error) throw new Error(error.message)
-    if (!data) return { status: 200, body: { client: who, filled_in: false, answers: null, checkup: null, note: `${client.name} has no intake form on file. The answers live on the client page once the form is sent in.` } }
-    const checkup = data.checkup && typeof data.checkup === 'object' ? data.checkup : {}
-    const answers = answersOf(data)
-    delete answers.checkup
-    return { status: 200, body: { client: who, filled_in: true, answers, checkup, note: 'What they answered on the onboarding form. Their revenue figures and the team’s call notes are held back, and the GoHighLevel account step (legal name, EIN, privacy page) is not in here. Read that with ghl_setup.' } }
-  }
 
   if (action === 'lead_forms') {
     if (!client.meta_page_id) return { status: 400, body: { error: `${client.name} has no Facebook Page ID set. Instant forms live on the Page, so there is nowhere to read one yet.` } }

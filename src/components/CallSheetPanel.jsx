@@ -7,6 +7,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../lib/supabaseClient'
+import { GHL_SETUP_SECTIONS } from '../lib/ghlSetupFields'
 import { addLandingPage } from '../lib/landingPagesStore'
 import { whoAmI } from '../lib/completeStep'
 import { Button, Card, Input, Select, Textarea } from './ui'
@@ -21,9 +22,11 @@ import {
   blankState,
   buildSheetRow,
   confirmQuestion,
+  containsSecret,
   contactRows,
   contactsFromRows,
   launchGateMissing,
+  einLast4,
   questionView,
   sheetFromRow,
   sheetProgress,
@@ -59,6 +62,9 @@ const INTAKE_KEYS = [
 const GHL_KEYS = [
   ...new Set(QUESTIONS.flatMap((question) => (question.parts || []).filter((part) => part.home === 'ghl').map((part) => part.key))),
 ]
+// The EIN is shown as the last 4 digits and is not written back, so a save
+// cannot replace the full number with those four digits.
+const GHL_WRITE_KEYS = GHL_KEYS.filter((key) => key !== 'ein')
 
 function missingTable(error) {
   const message = String(error?.message || error || '')
@@ -220,7 +226,7 @@ export default function CallSheetPanel({ client, intake, onIntake, onReady, onCl
           }
         }
 
-        const ghlPatch = changedPatch(snapshot.ghl, savedRef.current.ghl, GHL_KEYS)
+        const ghlPatch = changedPatch(snapshot.ghl, savedRef.current.ghl, GHL_WRITE_KEYS)
         if (Object.keys(ghlPatch).length) {
           const existing = await supabase.from('ghl_setup').select('id').eq('client_id', client.id).maybeSingle()
           if (existing.error) throw existing.error
@@ -514,6 +520,7 @@ export default function CallSheetPanel({ client, intake, onIntake, onReady, onCl
                       onOffers={editOffers}
                     />
                   ))}
+                  {section.n === 2 && <GhlOnFile ghl={state.ghl} />}
                 </div>
               </details>
             )
@@ -605,6 +612,9 @@ function PartField({ question, part, view, onEdit, wide }) {
         Verified against the website
       </label>
     )
+  } else if (part.home === 'ghl' && part.key === 'ein') {
+    const last = einLast4(view.value)
+    control = <p className="text-sm text-slate-800" data-ein-last4>{last ? `····${last}` : 'Not on the GoHighLevel form yet'}</p>
   } else if (part.type === 'long') {
     control = <Textarea {...common} rows={2} value={view.value ?? ''} onChange={(event) => onEdit(question, part, event.target.value)} />
   } else if (part.type === 'date') {
@@ -665,6 +675,39 @@ function OfferEditor({ offers, onChange }) {
       >
         + Add an offer
       </button>
+    </div>
+  )
+}
+
+const GHL_ALREADY_A_QUESTION = new Set(GHL_KEYS)
+const GHL_EXTRA_LABELS = Object.fromEntries(GHL_SETUP_SECTIONS.flatMap((section) => section.fields.map(([key, label]) => [key, label])))
+GHL_EXTRA_LABELS.sample_sms_message = 'Sample text message'
+
+function GhlOnFile({ ghl }) {
+  const rows = Object.entries(GHL_EXTRA_LABELS)
+    .filter(([key]) => !GHL_ALREADY_A_QUESTION.has(key) && key !== 'ein')
+    .map(([key, label]) => {
+      const value = ghl?.[key]
+      if (value == null || text(value) === '' || containsSecret(value)) return null
+      return { key, label, value: text(value) }
+    })
+    .filter(Boolean)
+  return (
+    <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3" data-ghl-on-file>
+      <p className="text-xs font-semibold text-slate-800">Also on the GoHighLevel setup form</p>
+      <p className="mt-0.5 text-[11px] text-slate-500">Read only. Change these on the GoHighLevel setup form.</p>
+      {rows.length === 0 ? (
+        <p className="mt-2 text-xs text-slate-500">Nothing else on file yet.</p>
+      ) : (
+        <dl className="mt-2 space-y-1.5">
+          {rows.map((row) => (
+            <div key={row.key}>
+              <dt className="text-[11px] font-medium text-slate-500">{row.label}</dt>
+              <dd className="whitespace-pre-wrap text-sm text-slate-800">{row.value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
     </div>
   )
 }

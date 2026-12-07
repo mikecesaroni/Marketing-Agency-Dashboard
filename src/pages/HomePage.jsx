@@ -6,6 +6,7 @@ import AdDeliveryAlerts from '../components/AdDeliveryAlerts'
 import AdDoctorAlerts from '../components/AdDoctorAlerts'
 import LaunchReadyAlerts from '../components/LaunchReadyAlerts'
 import OverdueAccessList from '../components/OverdueAccessList'
+import IntakeProposalCount from '../components/IntakeProposalCount'
 import NextUpDigest from '../components/NextUpDigest'
 import QuickCopyPanel from '../components/QuickCopyPanel'
 import HomeTiles from '../components/HomeTiles'
@@ -313,6 +314,8 @@ export default function HomePage() {
       <LaunchReadyAlerts ready={forAds.ready} blocked={forAds.blocked} held={forAds.held} />
 
       <OverdueAccessList />
+
+      <IntakeProposalCount />
 
       {/* Every client's next move, ours and theirs, from the same pipeline
           the client page and the Deliverables board show. */}
