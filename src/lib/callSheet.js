@@ -118,7 +118,7 @@ export const QUESTIONS = [
 
   q(18, 2, 'Legal business name, exactly as on the EIN letter', { fresh: true, parts: [ghl('legal_business_name', 'Legal name', 'text')] }),
   q(19, 2, 'DBA / brand name customers see', { parts: [intake('business_name', 'Brand name', 'text')] }),
-  q(20, 2, 'EIN', { fresh: true, help: 'Team only. Do not paste this into chat, Slack or a doc.', parts: [ghl('ein', 'EIN', 'text')] }),
+  q(20, 2, 'EIN', { fresh: true, help: 'Shown as the last 4 digits. The full number stays on the GoHighLevel setup form. Do not paste it into chat, Slack or a doc.', parts: [ghl('ein', 'EIN', 'text')] }),
   q(21, 2, 'Business type', {
     fresh: true,
     parts: [ghl('business_entity_type', 'Type', 'choice', { options: ['Sole Proprietorship', 'Partnership', 'Limited Liability Company (LLC)', 'Corporation', 'Non-Profit', 'Other'] })],
@@ -883,3 +883,289 @@ export function contactRows(clientId, contacts) {
 }
 
 export const CONTACT_ROLES = ['owner', 'day_to_day', 'approver', 'billing', 'dispatcher', 'web_person', 'meta_2fa', 'google_2fa', 'backup_2fa']
+
+const TWO_FA_ROLES = new Set(['meta_2fa', 'google_2fa', 'backup_2fa'])
+const SECRET_KEYS = new Set(['password', 'secret', 'code', 'pin', 'passcode'])
+
+/** Last 4 digits of an EIN. The full number stays on the GoHighLevel form. */
+export function einLast4(value) {
+  const digits = String(value ?? '').replace(/\D/g, '')
+  return digits ? digits.slice(-4) : ''
+}
+
+function maskEinText(value) {
+  if (typeof value !== 'string') return value
+  return value.replace(/\b\d{2}-\d{7}\b/g, (match) => einLast4(match))
+}
+
+/** Intake and GoHighLevel columns the call sheet writes. The EIN is not one of them. */
+export function sheetWriteKeys() {
+  const intake = []
+  const ghl = []
+  for (const question of QUESTIONS) {
+    for (const part of question.parts || []) {
+      if (part.home === 'intake') intake.push(part.key)
+      if (part.mirror?.[0] === 'intake') intake.push(part.mirror[1])
+      if (part.home === 'ghl' && part.key !== 'ein') ghl.push(part.key)
+    }
+  }
+  return { intake: [...new Set(intake)], ghl: [...new Set(ghl)] }
+}
+
+/**
+ * The call sheet as a Bot is handed it.
+ * Gate columns, answers keyed by master question number, contacts and offers.
+ * The full EIN is never included. A 2FA contact is a name and a role: no
+ * existing you_may switch grants the phone that receives the code, so it
+ * stays off. A password, PIN or code is left out.
+ */
+export function callSheetForBot(ctx) {
+  const sheet = ctx?.sheet || blankSheet()
+  const gate = {}
+  for (const key of Object.keys(blankSheet())) {
+    if (key === 'answers') continue
+    let value = sheet[key]
+    if (typeof value === 'string') {
+      const clean = maskEinText(text(value))
+      value = !clean || containsSecret(clean) ? null : clean
+    } else if (value === undefined) value = null
+    gate[key] = value
+  }
+
+  const answers = {}
+  for (const question of QUESTIONS) {
+    if (question.type === 'note' || question.type === 'checkup') continue
+    const view = questionView(question, ctx || {})
+    if (!view.filled) continue
+    const value = botAnswerValue(question, view, ctx || {})
+    if (value == null || value === '') continue
+    if (typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0) continue
+    if (containsSecret(value)) continue
+    answers[String(question.n)] = { question: question.prompt, value, confirmed: view.confirmed === true }
+  }
+
+  const contacts = []
+  for (const role of CONTACT_ROLES) {
+    const row = ctx?.contacts?.[role]
+    if (!row || !text(row.name)) continue
+    const item = { role, name: text(row.name) }
+    if (!TWO_FA_ROLES.has(role)) {
+      for (const key of ['title', 'cell', 'email', 'best_method', 'best_time', 'turnaround_hours']) {
+        const raw = row[key]
+        if (raw == null || text(raw) === '' || containsSecret(raw)) continue
+        item[key] = typeof raw === 'string' ? maskEinText(text(raw)) : raw
+      }
+    }
+    contacts.push(item)
+  }
+
+  const offers = (ctx?.offers || [])
+    .filter((row) => text(row.name) && !containsSecret(row.name))
+    .map((row) => ({
+      name: text(row.name),
+      kind: row.kind || 'special',
+      terms: secretOrText(row.terms),
+      ok_to_advertise: row.ok_to_advertise === true,
+      starts_on: text(row.starts_on) || null,
+      ends_on: text(row.ends_on) || null,
+      price: secretOrText(row.price),
+      includes: secretOrText(row.includes),
+    }))
+
+  return { gate, answers, contacts, offers }
+}
+
+function secretOrText(value) {
+  const clean = maskEinText(text(value))
+  if (!clean || containsSecret(clean)) return null
+  return clean
+}
+
+function botAnswerValue(question, view, ctx) {
+  if (question.n === 20) {
+    const last = einLast4(ctx.ghl?.ein)
+    return last || null
+  }
+  if (question.type === 'offers') {
+    const names = (ctx.offers || []).map((row) => text(row.name)).filter((name) => name && !containsSecret(name))
+    return names.length ? names : null
+  }
+  if (question.type === 'landing') {
+    const urls = (ctx.landingPages || []).map((page) => text(page.url)).filter(Boolean)
+    return urls.length ? urls : null
+  }
+  const role = question.parts?.[0]?.role
+  const twoFa = TWO_FA_ROLES.has(role)
+  const parts = view.parts || []
+  const kept = []
+  for (const item of parts) {
+    if (!item.present) continue
+    if (twoFa && item.part.key !== 'name') continue
+    if (item.part.key === 'ein') continue
+    let value = item.value
+    if (typeof value === 'string') value = maskEinText(text(value))
+    if (value == null || value === '' || containsSecret(value)) continue
+    kept.push([item.part.key, value])
+  }
+  if (!kept.length) return null
+  if (kept.length === 1 && (question.parts || []).length === 1) return kept[0][1]
+  return Object.fromEntries(kept)
+}
+
+export const EIN_PROPOSAL_REASON = 'The EIN is not filed from here. A person types it on the GoHighLevel setup form.'
+export const NOTE_PROPOSAL_REASON = 'Question 112 is the owner cell. File it as question 2.'
+export const CHECKUP_PROPOSAL_REASON = 'The checkup is filled on the roadmap, not from a draft.'
+
+function clipProposal(value, n) {
+  return String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, n)
+}
+
+function flatProposalValue(value) {
+  if (typeof value === 'string') {
+    const clean = value.trim().slice(0, 2000)
+    return clean ? { value: clean } : { bad: true }
+  }
+  if (typeof value === 'number') return Number.isFinite(value) ? { value } : { bad: true }
+  if (typeof value === 'boolean') return { value }
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const out = {}
+    for (const key of Object.keys(value).slice(0, 20)) {
+      if (!/^[a-z][a-z0-9_]{0,40}$/.test(key)) return { bad: true }
+      if (SECRET_KEYS.has(key)) return { secret: true }
+      const item = value[key]
+      if (item == null || item === '') continue
+      if (typeof item === 'string') out[key] = item.trim().slice(0, 2000)
+      else if (typeof item === 'number' && Number.isFinite(item)) out[key] = item
+      else if (typeof item === 'boolean') out[key] = item
+      else return { bad: true }
+    }
+    return Object.keys(out).length ? { value: out } : { bad: true }
+  }
+  return { bad: true }
+}
+
+function locateProposal(item) {
+  const field = clipProposal(item.field, 80)
+  const rawN = item.question_number
+  if (rawN != null && String(rawN).trim() !== '') {
+    const n = Number(rawN)
+    if (!Number.isInteger(n) || n < 1 || n > 162) return { reason: 'question_number has to be a master question from 1 to 162.' }
+    const question = QUESTION_BY_NUMBER.get(n)
+    if (!question) return { reason: `Question ${n} is not on the call sheet.` }
+    return { question, field: field || null }
+  }
+  if (!field) return { reason: 'Each answer needs a question_number or a field.' }
+  if (field === 'ein' || field.endsWith('.ein')) return { reason: EIN_PROPOSAL_REASON, code: 'ein' }
+  if (field === 'offer') return { question: QUESTION_BY_NUMBER.get(56), field, via: 'offer' }
+  if (field === 'landing' || field === 'landing_page') return { question: QUESTION_BY_NUMBER.get(162), field, via: 'landing' }
+  if (field.includes('.')) {
+    const [role, key] = field.split('.')
+    if (!CONTACT_ROLES.includes(role) || !key) return { reason: `${field} is not a blank on the call sheet.` }
+    for (const question of QUESTIONS) {
+      const part = (question.parts || []).find((item) => item.home === 'contact' && item.role === role && item.key === key)
+      if (part) return { question, part, field }
+    }
+    return { reason: `${field} is not a blank on the call sheet.` }
+  }
+  for (const question of QUESTIONS) {
+    const part = (question.parts || []).find((item) => item.key === field)
+    if (part) return { question, part, field }
+  }
+  return { reason: `${field} is not a blank on the call sheet.` }
+}
+
+function offerFromProposal(value) {
+  if (typeof value === 'string') {
+    return { kind: 'special', name: value, terms: '', starts_on: '', ends_on: '', ok_to_advertise: false, price: '', includes: '' }
+  }
+  if (!value || typeof value !== 'object') return null
+  const name = text(value.name)
+  if (!name) return null
+  const kind = ['special', 'discount', 'membership'].includes(value.kind) ? value.kind : 'special'
+  return {
+    kind,
+    name,
+    terms: text(value.terms),
+    starts_on: text(value.starts_on).slice(0, 10),
+    ends_on: text(value.ends_on).slice(0, 10),
+    ok_to_advertise: value.ok_to_advertise === true,
+    price: text(value.price),
+    includes: text(value.includes),
+  }
+}
+
+/**
+ * One draft a Bot wants filed. Returns the row to store, or { refused, code }.
+ * Does not write anything. A secret is refused without being repeated.
+ */
+export function judgeIntakeAnswer(item) {
+  const located = locateProposal(item || {})
+  if (located.reason) return { refused: located.reason, code: located.code || 'shape' }
+  const question = located.question
+  if (question.n === 20 || located.part?.key === 'ein') return { refused: EIN_PROPOSAL_REASON, code: 'ein' }
+  if (question.type === 'note') return { refused: NOTE_PROPOSAL_REASON, code: 'shape' }
+  if (question.type === 'checkup') return { refused: CHECKUP_PROPOSAL_REASON, code: 'shape' }
+  const flat = flatProposalValue(item.value)
+  if (flat.secret || containsSecret(item.value) || containsSecret(item.source) || containsSecret(item.note)) {
+    return { refused: SECRET_MESSAGE, code: 'secret' }
+  }
+  if (flat.bad) return { refused: 'A value is needed, as text, a yes or no, or one field per blank.', code: 'shape' }
+  const source = clipProposal(item.source, 500)
+  const note = clipProposal(item.note, 500)
+  if (question.type === 'offers' || located.via === 'offer') {
+    const offer = offerFromProposal(flat.value)
+    if (!offer) return { refused: 'An offer needs a name.', code: 'shape' }
+    if (containsSecret(offer)) return { refused: SECRET_MESSAGE, code: 'secret' }
+    return { question_number: 56, field: located.field || 'offer', value: offer, source, note, kind: 'offer', offer }
+  }
+  if (question.type === 'landing' || located.via === 'landing') {
+    const url = typeof flat.value === 'string' ? flat.value : ''
+    if (!/^https?:\/\/\S+$/i.test(url)) return { refused: 'A landing page needs a full https address.', code: 'shape' }
+    return { question_number: 162, field: located.field || 'landing', value: url, source, note, kind: 'landing' }
+  }
+  const parts = question.parts || []
+  if (!parts.length) return { refused: 'That question is not filled from a draft.', code: 'shape' }
+  let edits = []
+  if (located.part) {
+    const value = typeof flat.value === 'object' ? flat.value[located.part.key] : flat.value
+    if (value == null || value === '') return { refused: 'A value is needed.', code: 'shape' }
+    edits = [{ question, part: located.part, value }]
+  } else if (parts.length === 1) {
+    const value = typeof flat.value === 'object' ? flat.value[parts[0].key] : flat.value
+    if (value == null || value === '') return { refused: 'A value is needed.', code: 'shape' }
+    edits = [{ question, part: parts[0], value }]
+  } else if (typeof flat.value === 'object') {
+    for (const part of parts) {
+      if (!(part.key in flat.value)) continue
+      if (part.key === 'ein') return { refused: EIN_PROPOSAL_REASON, code: 'ein' }
+      edits.push({ question, part, value: flat.value[part.key] })
+    }
+    if (!edits.length) return { refused: 'This question has more than one blank. Send an object with one value per blank.', code: 'shape' }
+  } else {
+    return { refused: 'This question has more than one blank. Send an object with one value per blank.', code: 'shape' }
+  }
+  for (const edit of edits) {
+    if (containsSecret(edit.value)) return { refused: SECRET_MESSAGE, code: 'secret' }
+  }
+  const value = parts.length > 1 ? Object.fromEntries(edits.map((edit) => [edit.part.key, edit.value])) : edits[0].value
+  return { question_number: question.n, field: located.field, value, source, note, kind: 'parts', edits }
+}
+
+/** Copy an accepted draft into the call sheet as confirmed. Throws code secret or shape. */
+export function applyProposal(state, item, opts = {}) {
+  const judged = judgeIntakeAnswer(item)
+  if (judged.refused) {
+    const error = new Error(judged.refused)
+    error.code = judged.code || 'shape'
+    throw error
+  }
+  if (judged.kind === 'landing') return { state, landingUrl: judged.value }
+  if (judged.kind === 'offer') {
+    const next = cloneState(state)
+    next.offers = [...next.offers, { ...blankOffer(), ...judged.offer }]
+    return { state: next }
+  }
+  let next = state
+  for (const edit of judged.edits) next = applyPartEdit(next, edit.question, edit.part, edit.value, opts)
+  return { state: next }
+}

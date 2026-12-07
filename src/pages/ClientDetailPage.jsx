@@ -27,6 +27,7 @@ import PaymentTracker from '../components/PaymentTracker'
 import ClientFormsPanel from '../components/ClientFormsPanel'
 import OnboardingCallPanel from '../components/OnboardingCallPanel'
 import CallSheetPanel from '../components/CallSheetPanel'
+import IntakeProposalQueue from '../components/IntakeProposalQueue'
 import AccessTrackerPanel from '../components/AccessTrackerPanel'
 import NextUpBar from '../components/NextUpBar'
 import ClientSnapshot from '../components/ClientSnapshot'
@@ -111,6 +112,7 @@ export default function ClientDetailPage() {
   // the chat adds tasks behind its back.
   const [accessRows, setAccessRows] = useState(null)
   const [sheetAnswers, setSheetAnswers] = useState({})
+  const [sheetVersion, setSheetVersion] = useState(0)
   const [tasks, setTasks] = useState([])
   const [tasksKey, setTasksKey] = useState(0)
   const [weeklyKPIs, setWeeklyKPIs] = useState([])
@@ -648,7 +650,9 @@ export default function ClientDetailPage() {
         {/* THE CALL SHEET. Every master question, filled live on the call.
             The checklist under it is still how the access steps get ticked. */}
         <div id="call-sheet" className="scroll-mt-28 md:scroll-mt-32">
+          <IntakeProposalQueue client={client} onChanged={() => setSheetVersion((n) => n + 1)} />
           <CallSheetPanel
+            key={sheetVersion}
             client={client}
             intake={intake}
             accessRows={accessRows}

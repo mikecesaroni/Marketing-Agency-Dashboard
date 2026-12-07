@@ -78,6 +78,7 @@ export const YOU_MAY = [
   ['start_trial_ad_sets', 'adsets'],
   ['make_lead_forms', 'lead_forms'],
   ['upload_media', 'upload_media'],
+  ['propose_intake', 'propose_intake'],
   ['read_full_ein', 'read_full_ein'],
 ]
 const NOT_IN_FULL_ACCESS = new Set(['read_full_ein'])
