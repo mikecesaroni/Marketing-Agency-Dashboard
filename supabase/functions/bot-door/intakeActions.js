@@ -12,6 +12,7 @@
 import { accessOverdue } from '../../../src/lib/accessTracker.js'
 import { callSheetForBot, contactsFromRows, containsSecret, einLast4, judgeIntakeAnswer, sheetFromRow, text } from '../../../src/lib/callSheet.js'
 import { handsLimits, handsPowers, spendsAChange } from './handsActions.js'
+import { stageForClient } from './onboardingBoardActions.js'
 import { answersOf } from './leadFormActions.js'
 
 const clip = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n)
@@ -19,6 +20,11 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 const MAX_ANSWERS = 20
 const NOT_TICKED = 'This key may not file intake drafts. An admin ticks "File intake drafts" for it on the Team page, under its limits.'
 const HELD_BACK = 'What they answered on the onboarding form. Their revenue figures and the team’s call notes are held back, and the GoHighLevel account step (legal name, EIN, privacy page) is not in here. Read that with ghl_setup. The call sheet, contacts and offers are included. Question 20 is the last 4 digits of the EIN. A 2FA contact is a name and a role. uploads counts files by kind when any were sent. access_call is how they asked to book, when they did.'
+
+async function withStage(supabase, clientId, now, body) {
+  const stage = await stageForClient(supabase, clientId, now)
+  return stage ? { ...body, onboarding_stage: stage } : body
+}
 
 async function changesUsed(supabase, bot, now) {
   const dayAgo = new Date(now.getTime() - 86400000).toISOString()
@@ -182,14 +188,14 @@ export async function intakeActions({ supabase, action, body, bot, key, client, 
   if (!signup.data) {
     return {
       status: 200,
-      body: {
+      body: await withStage(supabase, client.id, now, {
         client: who,
         filled_in: false,
         answers: null,
         checkup: null,
         ...sheet,
         note: `${client.name} has no intake form on file. The answers live on the client page once the form is sent in. The call sheet, contacts and offers are included.`,
-      },
+      }),
     }
   }
   const checkup = signup.data.checkup && typeof signup.data.checkup === 'object' ? signup.data.checkup : {}
@@ -209,7 +215,7 @@ export async function intakeActions({ supabase, action, body, bot, key, client, 
     : null
   return {
     status: 200,
-    body: {
+    body: await withStage(supabase, client.id, now, {
       client: who,
       filled_in: true,
       answers,
@@ -218,6 +224,6 @@ export async function intakeActions({ supabase, action, body, bot, key, client, 
       ...(Object.keys(uploads).length ? { uploads } : {}),
       ...(accessCall ? { access_call: accessCall } : {}),
       note: HELD_BACK,
-    },
+    }),
   }
 }

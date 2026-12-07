@@ -7,6 +7,7 @@
 import {
   IconCheckCircle,
   IconClients,
+  IconClipboard,
   IconCompass,
   IconContent,
   IconDashboard,
@@ -25,6 +26,7 @@ export const NAV_GROUPS = [
     items: [
       { to: '/', label: 'Dashboard', short: 'Home', Icon: IconDashboard, end: true },
       { to: '/clients', label: 'Clients', short: 'Clients', Icon: IconClients },
+      { to: '/onboarding-board', label: 'Onboarding', short: 'Onboard', Icon: IconClipboard, mobile: false },
       { to: '/content', label: 'Content', short: 'Content', Icon: IconContent },
       // Off the phone bar (mobile: false): the home screen's tiles reach
       // everything, so the bar keeps the four a thumb goes to all day.

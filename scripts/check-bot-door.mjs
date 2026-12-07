@@ -73,7 +73,7 @@ const doorCode = code(door)
 const doorShim = read('supabase/functions/bot-door/index.ts')
 check('the key is the credential: shaped, hashed, looked up, and not shut', [doorCode.includes('if (!/^wcb_[0-9a-f]{48}$/.test(key)) return json('), /\.eq\('key_hash', await sha256\(key\)\)\.is\('revoked_at', null\)/.test(doorCode), (doorCode.match(/, 401\)/g) || []).length], [true, true, 2])
 const actions = [...doorCode.matchAll(/if \(action === '([a-z_]+)'\)/g)].map((m) => m[1])
-check('what a Bot can ask the door itself for (the rest is handed to the files beside it)', actions, ['guide', 'clients', 'ads', 'propose', 'report', 'drop_static'])
+check('what a Bot can ask the door itself for (the rest is handed to the files beside it)', actions, ['guide', 'clients', 'ads', 'propose', 'report', 'drop_static', 'onboarding_board'])
 check('and the guide it is handed lists the same five', (doorCode.match(/actions: \{\s*guide: \{\},\s*clients: \{\},\s*ads: \{[^}]*\},\s*propose: \{[\s\S]*?\},\s*report: \{/) || []).length, 1)
 // IT NEVER TALKS TO AN AD PLATFORM AND NEVER HOLDS ITS KEY. A change goes to
 // the CRM's own functions (a Bot's hands, further down), and the door itself
@@ -217,7 +217,7 @@ check('day one of their 90 days does not move from one run to the next: the day 
   const mod = code(read('supabase/functions/bot-door/roadmapActions.js'))
   check('handing out writes tasks and nothing else, and reaches no ad platform, no client and no other function', [[...mod.matchAll(/\.from\('([a-z_]+)'\)\s*\.(insert|update|upsert|delete)\(/g)].map((m) => `${m[1]}.${m[2]}`), /graph\.facebook\.com|googleads|meta-manage|functions\.invoke|\/functions\/v1\/|resend|fetch\(/.test(mod)], [['tasks.insert'], false])
   check('the task\'s title is the step\'s, never the Bot\'s', [mod.includes("insert({ title: step.title, description,"), /title: (a|raw|body)\./.test(mod)], [true, false])
-  check('the door hands the three new actions to that logic, and the guide lists them', [[...new Set([...doorCode.matchAll(/action === '([a-z_]+)'/g)].map((m) => m[1]))], /roadmap: \{ client_id: 'uuid from clients' \},\s*team: \{\},\s*delegate: \{ client_id: 'uuid', assignments:/.test(doorCode), doorCode.includes('const out = await roadmapActions({ supabase, action, body, bot, clientId: client?.id || \'\', post })'), doorCode.includes('roadmap: roadmaps.get(c.id) || { ready: false },')], [['guide', 'clients', 'ads', 'propose', 'report', 'team', 'roadmap', 'delegate', 'drop_static', 'intake', 'launch_gate', 'propose_intake', 'ghl_setup', 'landing_pages', 'link_drive_folder', 'account', 'act', 'google_account', 'google_act', 'trial_adset'], true, true, true])
+  check('the door hands the three new actions to that logic, and the guide lists them', [[...new Set([...doorCode.matchAll(/action === '([a-z_]+)'/g)].map((m) => m[1]))], /roadmap: \{ client_id: 'uuid from clients' \},\s*team: \{\},\s*delegate: \{ client_id: 'uuid', assignments:/.test(doorCode), doorCode.includes('const out = await roadmapActions({ supabase, action, body, bot, clientId: client?.id || \'\', post })'), doorCode.includes('roadmap: roadmaps.get(c.id) || { ready: false },')], [['guide', 'clients', 'ads', 'propose', 'report', 'team', 'roadmap', 'delegate', 'drop_static', 'onboarding_board', 'intake', 'launch_gate', 'propose_intake', 'ghl_setup', 'landing_pages', 'link_drive_folder', 'account', 'act', 'google_account', 'google_act', 'trial_adset'], true, true, true])
   check('the function is only the hand-over: the door, bundled, from a pinned commit of this repo, given its library', [/import \{ createBotDoorHandler \} from 'https:\/\/cdn\.jsdelivr\.net\/gh\/mikecesaroni\/Marketing-Agency-Dashboard@[0-9a-f]{40}\/supabase\/functions\/bot-door\/model\.js'/.test(doorShim), code(doorShim).includes("Deno.serve(createBotDoorHandler({ createClient, env: (name: string) => Deno.env.get(name) || '' }))"), /\.from\(|action ===/.test(code(doorShim)), /Deno\./.test(doorCode)], [true, true, false, false])
   check('the guide tells a Bot the hand-out rule, and never to write to a client', [doorCode.includes('Only steps the roadmap gives you, each one once, never one marked outside their plan.'), doorCode.includes('Never write to a client, and never promise one anything.')], [true, true])
   const bundle = await rolldown({ input: new URL('../supabase/functions/bot-door/model.entry.js', import.meta.url).pathname, platform: 'neutral', logLevel: 'silent' })
@@ -612,7 +612,7 @@ function handDoor(opts = {}, crmOpts = {}) {
   // ---- hands on
   const on = handDoor({}, { refuse: new Set(['a3']) })
   const g2 = (await on.ask({ action: 'guide' })).body
-  check('hands on, the guide says so, with the limits and the rule', [g2.you_can_act, g2.full_access, g2.your_limits, g2.rules.some((r) => /you_can_act says what your key may do/.test(r) && /full_access true means every you_may is true/.test(r) && /What is over a limit, propose instead\./.test(r)), Object.keys(g2.actions).slice(-12), g2.launch_what_is_waiting.length, g2.you_may], [true, false, LIMITS, true, ['lead_forms', 'intake', 'make_lead_form', 'drive_files', 'drive_file', 'link_drive_folder', 'brand', 'upload_media', 'media_uploads', 'ghl_setup', 'launch_gate', 'propose_intake'], 4, { change_google_ads: false, start_trial_ad_sets: false, make_lead_forms: false, upload_media: false, propose_intake: false, link_drive: false, read_full_ein: false }])
+  check('hands on, the guide says so, with the limits and the rule', [g2.you_can_act, g2.full_access, g2.your_limits, g2.rules.some((r) => /you_can_act says what your key may do/.test(r) && /full_access true means every you_may is true/.test(r) && /What is over a limit, propose instead\./.test(r)), Object.keys(g2.actions).slice(-12), g2.launch_what_is_waiting.length, g2.you_may], [true, false, LIMITS, true, ['intake', 'make_lead_form', 'drive_files', 'drive_file', 'link_drive_folder', 'brand', 'upload_media', 'media_uploads', 'ghl_setup', 'launch_gate', 'propose_intake', 'onboarding_board'], 4, { change_google_ads: false, start_trial_ad_sets: false, make_lead_forms: false, upload_media: false, propose_intake: false, link_drive: false, read_full_ein: false }])
   const did = await on.ask({
     action: 'act',
     client_id: GID,
@@ -1490,8 +1490,9 @@ const SOURCE_FORM = {
   const lengths = [plain, hands, every, adsets, media, form, publishTopic, ghlTopic].map((b) => JSON.stringify(b).length)
   const intakeTopic = (await g.ask({ action: 'guide', topic: 'intake' })).body
   const driveTopic = (await g.ask({ action: 'guide', topic: 'drive' })).body
-  lengths.push(JSON.stringify(intakeTopic).length, JSON.stringify(driveTopic).length)
-  check('the guide a Bot reads first, and the media, lead-form, publish, GoHighLevel, intake and drive pages, each stay under 10,000 characters', [lengths.map((n) => n < 10000), plain.actions.upload_media, plain.you_may.upload_media, media.caps.files_per_call, /8 MB/.test(media.caps.image), /400 MB/.test(media.caps.video), Boolean(form.make_lead_form.questions), publishTopic.topic, /link/.test(JSON.stringify(publishTopic.publish)) && /landing page/.test(publishTopic.rules.join(' ')), plain.actions.landing_pages, /landing page/.test(plain.rules.join('\n')) && /topic "publish"/.test(plain.rules.join('\n')), ghlTopic.topic, Boolean(ghlTopic.returns.ein_last4), intakeTopic.topic, /propose_intake/.test(intakeTopic.rules.join(' ')), driveTopic.topic, /link_drive_folder/.test(driveTopic.rules.join(' ')), badTopic.status, badTopic.body.error], [[true, true, true, true, true, true, true, true, true, true], { topic: 'media' }, false, 6, true, true, true, 'publish', true, { client_id: 'uuid from clients' }, true, 'ghl_setup', true, 'intake', true, 'drive', true, 400, 'topic is "publish", "media", "lead_form", "ghl_setup", "intake" or "drive", or leave it off for the whole guide.'])
+  const onboardingTopic = (await g.ask({ action: 'guide', topic: 'onboarding' })).body
+  lengths.push(JSON.stringify(intakeTopic).length, JSON.stringify(driveTopic).length, JSON.stringify(onboardingTopic).length)
+  check('the guide a Bot reads first, and the media, lead-form, publish, GoHighLevel, intake, drive and onboarding pages, each stay under 10,000 characters', [lengths.map((n) => n < 10000), plain.actions.upload_media, plain.you_may.upload_media, media.caps.files_per_call, /8 MB/.test(media.caps.image), /400 MB/.test(media.caps.video), Boolean(form.make_lead_form.questions), publishTopic.topic, /link/.test(JSON.stringify(publishTopic.publish)) && /landing page/.test(publishTopic.rules.join(' ')), plain.actions.landing_pages, /landing page/.test(plain.rules.join('\n')) && /topic "publish"/.test(plain.rules.join('\n')), ghlTopic.topic, Boolean(ghlTopic.returns.ein_last4), intakeTopic.topic, /propose_intake/.test(intakeTopic.rules.join(' ')), driveTopic.topic, /link_drive_folder/.test(driveTopic.rules.join(' ')), onboardingTopic.topic, /onboarding_board/.test(onboardingTopic.rules.join(' ')), badTopic.status, badTopic.body.error], [[true, true, true, true, true, true, true, true, true, true, true], { topic: 'media' }, false, 6, true, true, true, 'publish', true, { client_id: 'uuid from clients' }, true, 'ghl_setup', true, 'intake', true, 'drive', true, 'onboarding', true, 400, 'topic is "publish", "media", "lead_form", "ghl_setup", "intake", "drive" or "onboarding", or leave it off for the whole guide.'])
   if (lengths.some((n) => n >= 10000)) console.log('        guide lengths', lengths)
 
   const src = code(read('supabase/functions/bot-door/mediaActions.js'))
@@ -1722,6 +1723,36 @@ check('reading the full EIN does not spend one of the day’s changes', [spendsA
   const full = handDoor({ can_act: false, limits: { ...LIMITS, full_access: true } })
   const via = await full.ask({ action: 'link_drive_folder', client_id: GID, url })
   check('FULL ACCESS links a Drive folder without the tick being stored', [via.status, via.body.linked, full.tables.bot_keys[0].act_limits.link_drive, full.tables.clients[0].drive_folder_id], [200, true, undefined, 'folderRoot00000001'])
+}
+
+{
+  const board = handDoor()
+  const OID = '44444444-5555-4666-8777-888888888888'
+  const EIN = '12-3456789'
+  board.tables.clients.push({
+    id: OID,
+    name: 'Oak Street Plumbing',
+    archived: false,
+    paused_at: '2026-12-01T00:00:00Z',
+    meta_ads_active: false,
+    lsa_active: false,
+    ready_for_ads: false,
+    drive_folder_id: null,
+    tier: 1,
+    foundation: false,
+    monthly_fee: 1500,
+    created_at: '2026-12-01T15:00:00Z',
+  })
+  board.tables.onboarding_links = [{ client_id: OID, token: 'secrettokenshouldnotleak', revoked: false, intake_started_at: '2026-12-04T15:00:00Z', intake_submitted_at: '2026-12-05T15:00:00Z' }]
+  board.tables.ghl_setup = [{ client_id: OID, ein: EIN, legal_name: 'Oak Street LLC' }]
+  const listed = await board.ask({ action: 'onboarding_board' })
+  const text = JSON.stringify(listed.body)
+  const oak = (listed.body.clients || []).find((row) => row.client_id === OID)
+  check('ONBOARDING BOARD, ANY OPEN KEY, READ ONLY: the stage, and no form link, phone or EIN', [listed.status, oak && oak.stage, oak && oak.paused, text.includes('secrettokenshouldnotleak'), text.includes(EIN), text.includes('ein'), (board.tables.client_onboarding_events || []).length, listed.body.note], [200, 'form_done', true, false, false, false, 0, 'Read only. Client updates stay off until a person turns them on, and this does not send a message either way. No form link, phone or EIN is in this answer.'])
+  const one = await board.ask({ action: 'onboarding_board', client_id: OID })
+  const missing = await board.ask({ action: 'onboarding_board', client_id: '55555555-6666-4777-8888-999999999999' })
+  const bad = await board.ask({ action: 'onboarding_board', client_id: 'not-an-id' })
+  check('one client, a missing client, and a bad id', [one.status, one.body.count, one.body.clients[0].client_id, missing.status, bad.status], [200, 1, OID, 404, 400])
 }
 
 console.log(failures === 0 ? '\nAll Bot door checks pass' : `\n${failures} FAILED`)

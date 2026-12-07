@@ -30,6 +30,7 @@ import CallSheetPanel from '../components/CallSheetPanel'
 import IntakeProposalQueue from '../components/IntakeProposalQueue'
 import AccessTrackerPanel from '../components/AccessTrackerPanel'
 import NextUpBar from '../components/NextUpBar'
+import OnboardingStageCard from '../components/OnboardingStageCard'
 import ClientSnapshot from '../components/ClientSnapshot'
 import ClientTasksPanel from '../components/ClientTasksPanel'
 import SetupMessageModal from '../components/SetupMessageModal'
@@ -615,6 +616,8 @@ export default function ClientDetailPage() {
             }
           }}
         />
+
+        <OnboardingStageCard clientId={client.id} />
 
         {/* HOW TO REACH THEM, AND HOW THEY ARE DOING. Phone, email and
             website up front, then five numbers from the rest of the CRM.
