@@ -18,7 +18,7 @@ const clip = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n)
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 const MAX_ANSWERS = 20
 const NOT_TICKED = 'This key may not file intake drafts. An admin ticks "File intake drafts" for it on the Team page, under its limits.'
-const HELD_BACK = 'What they answered on the onboarding form. Their revenue figures and the team’s call notes are held back, and the GoHighLevel account step (legal name, EIN, privacy page) is not in here. Read that with ghl_setup. The call sheet, contacts and offers are included. Question 20 is the last 4 digits of the EIN. A 2FA contact is a name and a role.'
+const HELD_BACK = 'What they answered on the onboarding form. Their revenue figures and the team’s call notes are held back, and the GoHighLevel account step (legal name, EIN, privacy page) is not in here. Read that with ghl_setup. The call sheet, contacts and offers are included. Question 20 is the last 4 digits of the EIN. A 2FA contact is a name and a role. uploads counts files by kind when any were sent. access_call is how they asked to book, when they did.'
 
 async function changesUsed(supabase, bot, now) {
   const dayAgo = new Date(now.getTime() - 86400000).toISOString()
@@ -195,5 +195,29 @@ export async function intakeActions({ supabase, action, body, bot, key, client, 
   const checkup = signup.data.checkup && typeof signup.data.checkup === 'object' ? signup.data.checkup : {}
   const answers = scrubSignup(answersOf(signup.data))
   delete answers.checkup
-  return { status: 200, body: { client: who, filled_in: true, answers, checkup, ...sheet, note: HELD_BACK } }
+  const [uploadsRes, linkRes] = await Promise.all([
+    supabase.from('intake_uploads').select('kind').eq('client_id', client.id),
+    supabase.from('onboarding_links').select('access_call_at, access_call_source, access_call_booking_id').eq('client_id', client.id).maybeSingle(),
+  ])
+  if (uploadsRes.error) throw new Error(uploadsRes.error.message)
+  if (linkRes.error) throw new Error(linkRes.error.message)
+  const uploads = {}
+  for (const row of uploadsRes.data || []) uploads[row.kind] = (uploads[row.kind] || 0) + 1
+  const link = linkRes.data
+  const accessCall = link && (link.access_call_at || link.access_call_source || link.access_call_booking_id)
+    ? { at: link.access_call_at || null, source: link.access_call_source || null, booking_id: link.access_call_booking_id || null }
+    : null
+  return {
+    status: 200,
+    body: {
+      client: who,
+      filled_in: true,
+      answers,
+      checkup,
+      ...sheet,
+      ...(Object.keys(uploads).length ? { uploads } : {}),
+      ...(accessCall ? { access_call: accessCall } : {}),
+      note: HELD_BACK,
+    },
+  }
 }

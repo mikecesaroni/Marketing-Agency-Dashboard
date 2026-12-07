@@ -24,7 +24,7 @@ check(
     '',
     'Two quick things and we can get your ads moving.',
     '',
-    '1) Fill out your onboarding form (about three minutes, before our call):',
+    '1) Fill out your onboarding form (about 15 minutes, before our call):',
     URL,
     'It saves as you go, so you can stop and come back to it.',
     '',

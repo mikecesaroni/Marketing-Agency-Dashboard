@@ -54,6 +54,7 @@ export const GHL_SETUP_SECTIONS = [
       ['privacy_policy_url', 'Privacy policy page', 'text', 'https://yourcompany.com/privacy'],
       ['terms_url', 'Terms and conditions page', 'text', 'https://yourcompany.com/terms'],
       ['authorized_rep_name', 'Authorised representative', 'text', 'Usually the owner'],
+      ['authorized_rep_title', 'Their title', 'text', 'Owner, president, office manager'],
       ['authorized_rep_email', 'Their email', 'email', ''],
       ['authorized_rep_phone', 'Their phone', 'text', ''],
       [

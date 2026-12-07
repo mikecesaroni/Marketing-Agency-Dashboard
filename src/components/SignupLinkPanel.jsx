@@ -8,6 +8,7 @@ import { joinPath, setupChoices, signupMessage, signupOffer, signupStatus, signu
 import { cancelSignup, createSignup, finishSignups, listSignups, signupLinks } from '../lib/clientSignupStore'
 import { SLACK_WHY } from '../lib/slackInvite'
 import { loadSlackInvite, saveSlackInvite } from '../lib/slackInviteStore'
+import { loadBookingLink, saveBookingLink } from '../lib/bookingLinkStore'
 
 /**
  * SIGNUP LINKS. Pick the plan, get one link to send a new client: they pay
@@ -41,6 +42,10 @@ export default function SignupLinkPanel({ onClientMade }) {
   const [slackDraft, setSlackDraft] = useState('')
   const [slackNote, setSlackNote] = useState({ tone: '', text: '' })
   const [slackSaving, setSlackSaving] = useState(false)
+  const [booking, setBooking] = useState('')
+  const [bookingDraft, setBookingDraft] = useState('')
+  const [bookingNote, setBookingNote] = useState({ tone: '', text: '' })
+  const [bookingSaving, setBookingSaving] = useState(false)
 
   const load = async () => {
     try {
@@ -63,6 +68,12 @@ export default function SignupLinkPanel({ onClientMade }) {
       .then((link) => {
         setSlack(link)
         setSlackDraft(link)
+      })
+      .catch(() => {})
+    loadBookingLink()
+      .then((link) => {
+        setBooking(link)
+        setBookingDraft(link)
       })
       .catch(() => {})
     load()
@@ -110,6 +121,21 @@ export default function SignupLinkPanel({ onClientMade }) {
       setSlackNote({ tone: 'bad', text: err.message })
     } finally {
       setSlackSaving(false)
+    }
+  }
+
+  const saveBooking = async () => {
+    setBookingSaving(true)
+    setBookingNote({ tone: '', text: '' })
+    try {
+      const link = await saveBookingLink(bookingDraft)
+      setBooking(link)
+      setBookingDraft(link)
+      setBookingNote({ tone: 'ok', text: link ? 'Saved. The last page of the form shows it.' : 'Cleared. The form only offers a callback.' })
+    } catch (err) {
+      setBookingNote({ tone: 'bad', text: err.message })
+    } finally {
+      setBookingSaving(false)
     }
   }
 
@@ -269,6 +295,32 @@ export default function SignupLinkPanel({ onClientMade }) {
           <p className={`mt-2 text-xs ${slackNote.tone === 'bad' ? 'text-red-700' : 'text-green-700'}`} data-signup-slack-note>
             {slackNote.text}
           </p>
+        )}
+      </div>
+
+      <div className="rounded-xl border border-slate-200 p-3 sm:p-4" data-signup-booking>
+        <label htmlFor="signup-booking-link" className="block text-sm font-medium text-slate-700">
+          Access-call booking link
+        </label>
+        <p className="mt-0.5 text-xs text-slate-500">
+          An https calendar link, such as a GoHighLevel booking page. Shown on the last page of the form. Leave it blank and the form only says to call them. {booking ? '' : 'None is saved.'}
+        </p>
+        <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+          <input
+            id="signup-booking-link"
+            type="url"
+            value={bookingDraft}
+            onChange={(e) => setBookingDraft(e.target.value)}
+            className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400"
+            placeholder="https://..."
+            data-signup-booking-input
+          />
+          <Button variant="outline" onClick={saveBooking} disabled={bookingSaving || bookingDraft.trim() === booking} data-signup-booking-save>
+            {bookingSaving ? 'Saving…' : 'Save'}
+          </Button>
+        </div>
+        {bookingNote.text && (
+          <p className={`mt-2 text-xs ${bookingNote.tone === 'bad' ? 'text-red-700' : 'text-green-700'}`}>{bookingNote.text}</p>
         )}
       </div>
 

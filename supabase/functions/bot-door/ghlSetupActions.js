@@ -112,7 +112,7 @@ export function setupForBot(row, { submitted = false, submitted_at = null, fullE
     authorized_contact: {
       first_name: null,
       last_name: null,
-      title: null,
+      title: text(row?.authorized_rep_title) || null,
       name: text(row?.authorized_rep_name),
       email: text(row?.authorized_rep_email),
       phone: text(row?.authorized_rep_phone),
@@ -126,7 +126,7 @@ export function setupForBot(row, { submitted = false, submitted_at = null, fullE
   return out
 }
 
-const COLUMNS = 'completed_at, legal_business_name, dba_name, business_entity_type, ein, business_address, business_city, business_state, business_postal_code, business_country, website_url, privacy_policy_url, terms_url, authorized_rep_name, authorized_rep_email, authorized_rep_phone, sample_sms_message, sms_opt_in_method'
+const COLUMNS = 'completed_at, legal_business_name, dba_name, business_entity_type, ein, business_address, business_city, business_state, business_postal_code, business_country, website_url, privacy_policy_url, terms_url, authorized_rep_name, authorized_rep_title, authorized_rep_email, authorized_rep_phone, sample_sms_message, sms_opt_in_method'
 
 /**
  * ghl_setup { client_id, a2p_prep? }
