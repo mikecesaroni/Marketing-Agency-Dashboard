@@ -58,6 +58,7 @@
 //   launch_gate { client_id }     ready for ads, the CRM's missing list, and the access tracker. Read only.
 //   propose_intake { client_id, answers }   drafts for a person to accept. Needs you_may.propose_intake.
 //                                Never writes the call sheet. Fields: topic "intake".
+//   onboarding_board { client_id?, include_launched? }   who is still being onboarded. Read only.
 //   ghl_setup  { client_id, a2p_prep? }   their GoHighLevel setup form. Read only.
 //                                The EIN is the last 4 digits unless a2p_prep
 //                                is true and you_may.read_full_ein is true.
@@ -82,6 +83,7 @@ import { googleHands } from './googleHands.js'
 import { ghlSetupActions, ghlSetupFlag } from './ghlSetupActions.js'
 import { handsActions, handsLimits, handsPowers, youMay } from './handsActions.js'
 import { intakeActions } from './intakeActions.js'
+import { onboardingBoardActions, stageForClient } from './onboardingBoardActions.js'
 import { landingPagesAction, pagesByClient, readLandingPages } from './landingPages.js'
 import { leadFormActions } from './leadFormActions.js'
 import { publishActions } from './publishActions.js'
@@ -240,6 +242,24 @@ const INTAKE_GUIDE = {
   },
 }
 
+// The Onboarding board. Ask with {"action":"guide","topic":"onboarding"}.
+// The default guide only names the call, so it stays under 10,000 characters.
+const ONBOARDING_GUIDE = {
+  what: 'Who is still being brought on. onboarding_board is read only. The same stage the Onboarding page shows.',
+  rules: [
+    'onboarding_board lists who is still being brought on. Any open key. A paused client stays on the list. An archived client does not. Launched clients are left off unless include_launched is true.',
+    'Stage is one of: Link sent, Paid, Form in progress, Form done, Building, Call booked, GHL ready for the call, Access call done, Access verified, Ready for ads, Launched, On hold.',
+    'Call booked is a badge beside Building or GHL ready for the call when the call is on the calendar and the build is the main stage. The automatic stage does not move backwards. On hold is only set by a person.',
+    'percent is the 16 key checkup answers plus the required intake answers. blocking is the one thing in the way. overdue follows the stage SLA, or an access row open more than 48 hours.',
+    'The answer has no form link, no signup link, no phone and no EIN. Client updates (U1–U8) stay off until a person turns them on in the CRM. This action never sends a message either way.',
+    'roadmap and intake may include onboarding_stage for that one client: key, name, owner, percent, blocking, overdue, days_in_stage, next_up.',
+  ],
+  onboarding_board: {
+    client_id: 'optional. Off lists the board. On returns that one client.',
+    include_launched: 'true to include clients who are already live. Off by default.',
+  },
+}
+
 const DRIVE_GUIDE = {
   what: 'Link a Google Drive folder the service account can already see. Reading a folder is drive_files and drive_file, which do not need this.',
   rules: [
@@ -312,6 +332,7 @@ const GUIDE = {
     ghl_setup: { topic: 'ghl_setup', client_id: 'uuid from clients', a2p_prep: 'true, with you_may.read_full_ein, for the full EIN. Otherwise the last 4 digits' },
     launch_gate: { client_id: 'uuid from clients' },
     propose_intake: { topic: 'intake' },
+    onboarding_board: { topic: 'onboarding' },
   },
   launch_what_is_waiting: ['clients', 'for each client on Meta that is not paused: ready', 'for anything waiting: publish it into the running ad set it fits (write_copy first if it has no words, or you want better ones)', 'report'],
   roadmap_hand_out: ['clients', 'for each client whose roadmap.to_hand_out is more than 0: roadmap', 'delegate, one call per client: each open step to the person whose line of work fits it, due inside its phase', 'report'],
@@ -366,9 +387,9 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
         const acting = powers.acting
         const limits = acting ? { ...handsLimits(holder), ...(powers.adsets ? { max_adset_budget: Math.min(powers.max_adset_budget, handsLimits(holder).max_budget), max_adsets_week: powers.max_adsets_week } : {}) } : null
         const topic = clip(body.topic, 20)
-        const topicGuide = topic === 'media' ? MEDIA_GUIDE : topic === 'lead_form' ? LEAD_FORM_GUIDE : topic === 'publish' ? PUBLISH_GUIDE : topic === 'ghl_setup' ? GHL_SETUP_GUIDE : topic === 'intake' ? INTAKE_GUIDE : topic === 'drive' ? DRIVE_GUIDE : null
+        const topicGuide = topic === 'media' ? MEDIA_GUIDE : topic === 'lead_form' ? LEAD_FORM_GUIDE : topic === 'publish' ? PUBLISH_GUIDE : topic === 'ghl_setup' ? GHL_SETUP_GUIDE : topic === 'intake' ? INTAKE_GUIDE : topic === 'drive' ? DRIVE_GUIDE : topic === 'onboarding' ? ONBOARDING_GUIDE : null
         if (topicGuide) return json({ bot, topic, you_can_act: acting, full_access: powers.full_access, your_limits: limits, you_may: youMay(holder), ...topicGuide })
-        if (topic) return json({ error: 'topic is "publish", "media", "lead_form", "ghl_setup", "intake" or "drive", or leave it off for the whole guide.' }, 400)
+        if (topic) return json({ error: 'topic is "publish", "media", "lead_form", "ghl_setup", "intake", "drive" or "onboarding", or leave it off for the whole guide.' }, 400)
         return json({ bot, you_can_act: acting, full_access: powers.full_access, your_limits: limits, you_may: youMay(holder), ...GUIDE })
       }
 
@@ -559,6 +580,10 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
           if (typeof hook === 'string' && hook) await call(hook, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) })
         }
         const out = await roadmapActions({ supabase, action, body, bot, clientId: client?.id || '', post })
+        if (out.status === 200 && client?.id && out.body && out.body.roadmap) {
+          const stage = await stageForClient(supabase, client.id)
+          if (stage) out.body.onboarding_stage = stage
+        }
         return json({ bot, ...out.body }, out.status)
       }
 
@@ -568,6 +593,12 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
         const client = await clientFor()
         if (!client) return json({ error: 'client_id is needed: the id of an active client, from the clients action.' }, 400)
         const out = await dropActions({ supabase, body, bot, client, call })
+        return json({ bot, ...out.body }, out.status)
+      }
+
+      // The Onboarding board. Any open key. Read only: no tokens, no send.
+      if (action === 'onboarding_board') {
+        const out = await onboardingBoardActions({ supabase, body })
         return json({ bot, ...out.body }, out.status)
       }
 

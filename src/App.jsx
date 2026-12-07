@@ -27,6 +27,7 @@ import { applyHomeScreen, homeScreenLabel } from './lib/homeScreen'
 // (vite:preloadError, in src/main.jsx).
 const HomePage = lazy(() => import('./pages/HomePage'))
 const ClientsPage = lazy(() => import('./pages/ClientsPage'))
+const OnboardingBoardPage = lazy(() => import('./pages/OnboardingBoardPage'))
 const ClientDetailPage = lazy(() => import('./pages/ClientDetailPage'))
 const ClientStatusPage = lazy(() => import('./pages/ClientStatusPage'))
 const WeeklyStatusPage = lazy(() => import('./pages/WeeklyStatusPage'))
@@ -176,6 +177,7 @@ export default function App() {
         <Route path="/" element={<HomePage />} />
         <Route path="/dashboard" element={<HomePage />} />
         <Route path="/clients" element={<ClientsPage />} />
+        <Route path="/onboarding-board" element={<OnboardingBoardPage />} />
         <Route path="/content" element={<ContentPage />} />
         <Route path="/content/drive/:clientId" element={<DrivePhotosPage />} />
         <Route path="/publish/:clientId" element={<PublishPage />} />
