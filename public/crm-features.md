@@ -261,6 +261,7 @@ A bot calls one web address with its key. It never signs in to Meta, Google or S
 - Start a trial ad set, a copy of one the client already runs (`trial_adset`).
 - Create a new instant form (`make_lead_form`).
 - Put pictures, or a video by link, into a client's Meta ad library with no ad made (`upload_media`). A file that lands cannot be taken back out from the CRM.
+- Link a Google Drive folder the service account can already see (`link_drive_folder`). It will not replace a folder already linked unless it is asked to.
 
 **Full access** is one tick that turns all of the above on for a key, including any permission added later. The limits below still hold, a paused client is still left alone, and a bot-made static still waits for a person. The guide's `full_access` and `you_may` say what a key has.
 

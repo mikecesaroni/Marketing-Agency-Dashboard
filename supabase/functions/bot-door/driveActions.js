@@ -5,6 +5,10 @@
 // Drive folder is linked on the client, and the Studio already reads it
 // through drive-assets. The door had no action for it.
 //
+// Folders the CRM creates (drive-folders) use this same service account, so
+// a file in one of those folders is readable here. This file still only
+// reads. The write scope stays in drive-folders.
+//
 // THREE CALLS, all behind the same key as everything else. None of them
 // needs the hands turned on (they only read, the way ads and lead_forms do):
 //

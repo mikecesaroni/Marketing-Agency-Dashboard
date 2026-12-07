@@ -43,8 +43,8 @@ import { DRIVE_ID, browseQuery, driveViewLink, insideTree, isDownloadable, shape
 const DRIVE = 'https://www.googleapis.com/drive/v3'
 const TOKEN_URL = 'https://oauth2.googleapis.com/token'
 
-// Read-only on purpose. This integration never needs to write to a client's
-// Drive, and a token that cannot write cannot damage their files.
+// Read-only on purpose. Creating a folder is drive-folders, which signs its
+// own token. A token here that cannot write cannot damage their files.
 const SCOPE = 'https://www.googleapis.com/auth/drive.readonly'
 
 // What a browser can actually decode in an <img>. HEIC/HEIF is the one that

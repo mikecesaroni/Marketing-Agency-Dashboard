@@ -217,7 +217,7 @@ check('day one of their 90 days does not move from one run to the next: the day 
   const mod = code(read('supabase/functions/bot-door/roadmapActions.js'))
   check('handing out writes tasks and nothing else, and reaches no ad platform, no client and no other function', [[...mod.matchAll(/\.from\('([a-z_]+)'\)\s*\.(insert|update|upsert|delete)\(/g)].map((m) => `${m[1]}.${m[2]}`), /graph\.facebook\.com|googleads|meta-manage|functions\.invoke|\/functions\/v1\/|resend|fetch\(/.test(mod)], [['tasks.insert'], false])
   check('the task\'s title is the step\'s, never the Bot\'s', [mod.includes("insert({ title: step.title, description,"), /title: (a|raw|body)\./.test(mod)], [true, false])
-  check('the door hands the three new actions to that logic, and the guide lists them', [[...new Set([...doorCode.matchAll(/action === '([a-z_]+)'/g)].map((m) => m[1]))], /roadmap: \{ client_id: 'uuid from clients' \},\s*team: \{\},\s*delegate: \{ client_id: 'uuid', assignments:/.test(doorCode), doorCode.includes('const out = await roadmapActions({ supabase, action, body, bot, clientId: client?.id || \'\', post })'), doorCode.includes('roadmap: roadmaps.get(c.id) || { ready: false },')], [['guide', 'clients', 'ads', 'propose', 'report', 'team', 'roadmap', 'delegate', 'drop_static', 'intake', 'launch_gate', 'propose_intake', 'ghl_setup', 'landing_pages', 'account', 'act', 'google_account', 'google_act', 'trial_adset'], true, true, true])
+  check('the door hands the three new actions to that logic, and the guide lists them', [[...new Set([...doorCode.matchAll(/action === '([a-z_]+)'/g)].map((m) => m[1]))], /roadmap: \{ client_id: 'uuid from clients' \},\s*team: \{\},\s*delegate: \{ client_id: 'uuid', assignments:/.test(doorCode), doorCode.includes('const out = await roadmapActions({ supabase, action, body, bot, clientId: client?.id || \'\', post })'), doorCode.includes('roadmap: roadmaps.get(c.id) || { ready: false },')], [['guide', 'clients', 'ads', 'propose', 'report', 'team', 'roadmap', 'delegate', 'drop_static', 'intake', 'launch_gate', 'propose_intake', 'ghl_setup', 'landing_pages', 'link_drive_folder', 'account', 'act', 'google_account', 'google_act', 'trial_adset'], true, true, true])
   check('the function is only the hand-over: the door, bundled, from a pinned commit of this repo, given its library', [/import \{ createBotDoorHandler \} from 'https:\/\/cdn\.jsdelivr\.net\/gh\/mikecesaroni\/Marketing-Agency-Dashboard@[0-9a-f]{40}\/supabase\/functions\/bot-door\/model\.js'/.test(doorShim), code(doorShim).includes("Deno.serve(createBotDoorHandler({ createClient, env: (name: string) => Deno.env.get(name) || '' }))"), /\.from\(|action ===/.test(code(doorShim)), /Deno\./.test(doorCode)], [true, true, false, false])
   check('the guide tells a Bot the hand-out rule, and never to write to a client', [doorCode.includes('Only steps the roadmap gives you, each one once, never one marked outside their plan.'), doorCode.includes('Never write to a client, and never promise one anything.')], [true, true])
   const bundle = await rolldown({ input: new URL('../supabase/functions/bot-door/model.entry.js', import.meta.url).pathname, platform: 'neutral', logLevel: 'silent' })
@@ -383,7 +383,7 @@ async function askDoor(handler, body, key = BOT_KEY) {
   tables.bot_keys[1].act_limits = { full_access: true }
   check('FULL ACCESS DOES NOT OPEN A SHUT KEY', (await askDoor(handler, { action: 'guide' }, SHUT_KEY)).status, 401)
   const guide = (await askDoor(handler, { action: 'guide' })).body
-  check('the guide every Bot reads first tells it about Google: the verdicts, to act only if this key may, and otherwise a note', [guide.bot, guide.rules.some((r) => /A client on Google has a "google" part in the ads answer: a flag on any running campaign that is spending with nothing to show/.test(r) && /If you_may\.change_google_ads is true, act on it with google_act/.test(r) && /Otherwise propose one note for that client/.test(r)), /Google when they are on it/.test(guide.morning_ad_check[1]), /otherwise one note for each client whose Google has a flagged campaign, keywords marked waste or search terms to block/.test(guide.morning_ad_check[3]), guide.full_access, guide.you_may, JSON.stringify(guide).length < 10000, tables.bot_keys[0].last_used_at > '2026'], ['Grok Bot 2.0', true, true, true, false, { change_google_ads: false, start_trial_ad_sets: false, make_lead_forms: false, upload_media: false, propose_intake: false, read_full_ein: false }, true, true])
+  check('the guide every Bot reads first tells it about Google: the verdicts, to act only if this key may, and otherwise a note', [guide.bot, guide.rules.some((r) => /A client on Google has a "google" part in the ads answer: a flag on any running campaign that is spending with nothing to show/.test(r) && /If you_may\.change_google_ads is true, act on it with google_act/.test(r) && /Otherwise propose one note for that client/.test(r)), /Google when they are on it/.test(guide.morning_ad_check[1]), /otherwise one note for each client whose Google has a flagged campaign, keywords marked waste or search terms to block/.test(guide.morning_ad_check[3]), guide.full_access, guide.you_may, JSON.stringify(guide).length < 10000, tables.bot_keys[0].last_used_at > '2026'], ['Grok Bot 2.0', true, true, true, false, { change_google_ads: false, start_trial_ad_sets: false, make_lead_forms: false, upload_media: false, propose_intake: false, link_drive: false, read_full_ein: false }, true, true])
   const { status, body: got } = await askDoor(handler, { action: 'ads', client_id: GID })
   check('A CLIENT ON GOOGLE GETS GOOGLE VERDICTS, even with no Meta ads at all', [status, got.client, got.note, got.ads, got.google.connected, got.google.account.spend, got.google.keywords.map((k) => `${k.keyword}: ${k.verdict}`), got.google.search_terms_to_block.map((t) => t.search_term)], [200, { id: GID, name: 'Northside Heating & Air', paused: false }, 'No Meta ad numbers in the last 30 days.', [], true, 770, ['air conditioner: waste', 'ac install: expensive', 'ac repair near me: winner'], ['hvac jobs near me', 'air conditioner brands']])
   check('it is their last 30 days and only theirs: nothing older, and nobody else\'s rows', [JSON.stringify(got).includes('old waste'), JSON.stringify(got).includes('not theirs'), got.google.campaigns.length, GOOGLE_DAYS], [false, false, 3, 30])
@@ -519,6 +519,15 @@ function crm({ refuse = new Set(), meta = META, pictures = {}, formsByClient = {
         note: 'Open this address to download the file. It works for a short time and then stops. It is not a Google login.',
       })
     }
+    if (fn === 'drive-folders' && body.action === 'inspect') {
+      if (refuse.has('unseen')) return answer({ error: 'That folder was not found.' }, 400)
+      return answer({ ok: true, folder_id: body.folder_id, name: 'Northside - Media', mime_type: 'application/vnd.google-apps.folder' })
+    }
+    if (fn === 'drive-folders' && body.action === 'share') {
+      if (refuse.has('share')) return answer({ ok: true, sharing: 'edit', sharing_error: 'Drive refused anyone-with-the-link.' })
+      return answer({ ok: true, sharing: 'edit', sharing_error: null })
+    }
+    if (fn === 'team-digest') return answer({ ok: true, posted: true })
     return answer({ error: `no stand-in for ${fn}` }, 400)
   }
   return { fetch, calls }
@@ -603,7 +612,7 @@ function handDoor(opts = {}, crmOpts = {}) {
   // ---- hands on
   const on = handDoor({}, { refuse: new Set(['a3']) })
   const g2 = (await on.ask({ action: 'guide' })).body
-  check('hands on, the guide says so, with the limits and the rule', [g2.you_can_act, g2.full_access, g2.your_limits, g2.rules.some((r) => /you_can_act says what your key may do/.test(r) && /full_access true means every you_may is true/.test(r) && /What is over a limit, propose instead\./.test(r)), Object.keys(g2.actions).slice(-12), g2.launch_what_is_waiting.length, g2.you_may], [true, false, LIMITS, true, ['publish', 'lead_forms', 'intake', 'make_lead_form', 'drive_files', 'drive_file', 'brand', 'upload_media', 'media_uploads', 'ghl_setup', 'launch_gate', 'propose_intake'], 4, { change_google_ads: false, start_trial_ad_sets: false, make_lead_forms: false, upload_media: false, propose_intake: false, read_full_ein: false }])
+  check('hands on, the guide says so, with the limits and the rule', [g2.you_can_act, g2.full_access, g2.your_limits, g2.rules.some((r) => /you_can_act says what your key may do/.test(r) && /full_access true means every you_may is true/.test(r) && /What is over a limit, propose instead\./.test(r)), Object.keys(g2.actions).slice(-12), g2.launch_what_is_waiting.length, g2.you_may], [true, false, LIMITS, true, ['lead_forms', 'intake', 'make_lead_form', 'drive_files', 'drive_file', 'link_drive_folder', 'brand', 'upload_media', 'media_uploads', 'ghl_setup', 'launch_gate', 'propose_intake'], 4, { change_google_ads: false, start_trial_ad_sets: false, make_lead_forms: false, upload_media: false, propose_intake: false, link_drive: false, read_full_ein: false }])
   const did = await on.ask({
     action: 'act',
     client_id: GID,
@@ -678,7 +687,7 @@ function handDoor(opts = {}, crmOpts = {}) {
   // ---- ticked
   const d = trial()
   const guide = (await d.ask({ action: 'guide' })).body
-  check('ticked, the guide says so, with what a new ad set is held to, and when to use one', [guide.you_may, guide.your_limits, guide.rules.some((r) => /If you_may\.start_trial_ad_sets is true you can start a trial ad set with trial_adset/.test(r) && /You cannot make a campaign or an audience/.test(r)), Object.keys(guide.actions.trial_adset)], [{ change_google_ads: false, start_trial_ad_sets: true, make_lead_forms: false, upload_media: false, propose_intake: false, read_full_ein: false }, { ...LIMITS, max_adset_budget: 30, max_adsets_week: 2 }, true, ['client_id', 'adset_id', 'ad_ids', 'daily_budget', 'name', 'turn_on', 'why', 'dry_run']])
+  check('ticked, the guide says so, with what a new ad set is held to, and when to use one', [guide.you_may, guide.your_limits, guide.rules.some((r) => /If you_may\.start_trial_ad_sets is true you can start a trial ad set with trial_adset/.test(r) && /You cannot make a campaign or an audience/.test(r)), Object.keys(guide.actions.trial_adset)], [{ change_google_ads: false, start_trial_ad_sets: true, make_lead_forms: false, upload_media: false, propose_intake: false, link_drive: false, read_full_ein: false }, { ...LIMITS, max_adset_budget: 30, max_adsets_week: 2 }, true, ['client_id', 'adset_id', 'ad_ids', 'daily_budget', 'name', 'turn_on', 'why', 'dry_run']])
   const did = await d.ask(want)
   check('TICKED, GROK STARTS A TRIAL AD SET: the copy is handed to the CRM\'s own function, as the CRM, for this client, paused', [did.status, copies(d).map((c) => c.body), copies(d).map((c) => `${c.url} ${c.auth}`), did.body.done, did.body.ad_set, did.body.ads.map((a) => [a.id, a.copy_of]), did.body.changes_left_today, did.body.new_ad_sets_left_this_week], [200, [{ action: 'duplicate_adset', client_id: GID, adset_id: 's1', ad_ids: ['a2', 'a3'], daily_budget_cents: 2500, status: 'PAUSED' }], ['https://x.supabase.co/functions/v1/meta-manage Bearer the-service-key'], true, { id: 'new-s', name: 'WC_Homeowners - Trial', status: 'paused', daily_budget: 25, budget: 'its own daily budget', copy_of: { id: 's1', name: 'Homeowners' } }, [['na1', 'a2'], ['na2', 'a3']], 39, 1])
   check('it is written down, with what it was copied from, and the channel is told in the CRM\'s own words', [d.tables.bot_actions.map((a) => [a.kind, a.level, a.object_id, a.object_name, a.before, a.after, a.summary, a.why, a.status, a.result]), d.calls.filter((c) => c.fn === 'channel').map((c) => c.body.text), /92%/.test(JSON.stringify(d.calls.filter((c) => c.fn === 'channel')))], [[['new_adset', 'adset', 'new-s', 'WC_Homeowners - Trial', { copied_from: 's1', copied_from_name: 'Homeowners' }, { status: 'paused', daily_budget: 25, budget_on: 'adset', ads: ['na1', 'na2'] }, 'Started the trial ad set "WC_Homeowners - Trial", a copy of "Homeowners", at $25 a day with 2 ads (paused)', 'One ad takes 92% of the spend; these two never got a test.', 'done', null]], [':robot_face: *Grok Bot 2.0* started a trial ad set for *Northside Heating  Air* on its own: at $25 a day, 2 ads, paused. · <https://marketing-agency-dashboard.netlify.app/team|Open Bots>'], false])
@@ -865,7 +874,7 @@ function handDoor(opts = {}, crmOpts = {}) {
   check('A MADE-UP NEGATIVE IS REFUSED: the word the business sells, a term on the wrong campaign, a broad match', [j({ do: 'add_negative', id: '111', keyword: 'ac repair' }).refused, j({ do: 'add_negative', id: '222', keyword: 'hvac jobs near me' }).refused, j({ do: 'add_negative', id: '111', keyword: 'hvac jobs near me', match: 'broad' }).refused, j({ do: 'add_negative', id: '111' }).refused], ['That is not a search term the CRM lists to block for this client. Use one from search_terms_to_block in the ads action, exactly as written.', 'That search term did not show in this campaign. Block it on the campaign the ads action gives for it.', 'match has to be exact or phrase.', 'keyword is needed: the search term to block, exactly as the ads action lists it.'])
   check('only this client\'s own Google account, and only these four things', [j({ do: 'pause', level: 'campaign', id: '999' }).refused, j({ do: 'pause', level: 'ad_group', id: '111' }).refused, j({ do: 'remove', level: 'campaign', id: '111' }).refused, j({ do: 'pause', level: 'keyword', id: '111' }).refused], ['id is not a campaign in this client’s Google Ads account. Use an id from the google_account action.', 'id is not an ad group in this client’s Google Ads account. Use an id from the google_account action.', 'do has to be pause, turn_on, set_budget or add_negative.', 'level has to be campaign or ad_group.'])
   check('what a run of Google changes did, in a few words', googleChangesInWords([{ kind: 'pause' }, { kind: 'add_negative' }, { kind: 'add_negative' }, { kind: 'set_budget', before: { daily_budget: 50 }, after: { daily_budget: 20 } }]), 'paused 1, lowered 1 budget, blocked 2 search terms')
-  check('IT IS ITS OWN SWITCH: a key with its hands on may not change Google Ads until an admin ticks that too, and a key with its hands off never may', [handsPowers({ can_act: true, act_limits: {} }), handsPowers({ can_act: true, act_limits: { google: true, adsets: true, lead_forms: true, max_adset_budget: 45, max_adsets_week: 3 } }), handsPowers({ can_act: false, act_limits: { google: true, adsets: true, lead_forms: true } }).google, handsPowers({ can_act: false, act_limits: { lead_forms: true } }).lead_forms, POWERS_USUAL], [{ google: false, adsets: false, lead_forms: false, upload_media: false, propose_intake: false, read_full_ein: false, full_access: false, acting: true, max_adset_budget: 30, max_adsets_week: 2 }, { google: true, adsets: true, lead_forms: true, upload_media: false, propose_intake: false, read_full_ein: false, full_access: false, acting: true, max_adset_budget: 45, max_adsets_week: 3 }, false, false, { max_adset_budget: 30, max_adsets_week: 2 }])
+  check('IT IS ITS OWN SWITCH: a key with its hands on may not change Google Ads until an admin ticks that too, and a key with its hands off never may', [handsPowers({ can_act: true, act_limits: {} }), handsPowers({ can_act: true, act_limits: { google: true, adsets: true, lead_forms: true, max_adset_budget: 45, max_adsets_week: 3 } }), handsPowers({ can_act: false, act_limits: { google: true, adsets: true, lead_forms: true } }).google, handsPowers({ can_act: false, act_limits: { lead_forms: true } }).lead_forms, POWERS_USUAL], [{ google: false, adsets: false, lead_forms: false, upload_media: false, propose_intake: false, link_drive: false, read_full_ein: false, full_access: false, acting: true, max_adset_budget: 30, max_adsets_week: 2 }, { google: true, adsets: true, lead_forms: true, upload_media: false, propose_intake: false, link_drive: false, read_full_ein: false, full_access: false, acting: true, max_adset_budget: 45, max_adsets_week: 3 }, false, false, { max_adset_budget: 30, max_adsets_week: 2 }])
   YOU_MAY.push(['read_the_drive', 'drive'])
   let futureOn
   let futureOff
@@ -877,7 +886,7 @@ function handDoor(opts = {}, crmOpts = {}) {
   } finally {
     YOU_MAY.pop()
   }
-  check('A FUTURE SWITCH IS COVERED BY FULL ACCESS IN THE ONE LIST, and a tick still works on its own', [futureOn.drive, futureOn.google, futureOn.read_full_ein, futureOn.acting, futureOn.full_access, futureOn.max_adset_budget, futureOn.max_adsets_week, shutSwitch, futureOff.drive, YOU_MAY.map((x) => x[0])], [true, true, false, true, true, 30, 2, false, true, ['change_google_ads', 'start_trial_ad_sets', 'make_lead_forms', 'upload_media', 'propose_intake', 'read_full_ein']])
+  check('A FUTURE SWITCH IS COVERED BY FULL ACCESS IN THE ONE LIST, and a tick still works on its own', [futureOn.drive, futureOn.google, futureOn.read_full_ein, futureOn.acting, futureOn.full_access, futureOn.max_adset_budget, futureOn.max_adsets_week, shutSwitch, futureOff.drive, YOU_MAY.map((x) => x[0])], [true, true, false, true, true, 30, 2, false, true, ['change_google_ads', 'start_trial_ad_sets', 'make_lead_forms', 'upload_media', 'propose_intake', 'link_drive', 'read_full_ein']])
 }
 {
   const withGoogle = (o = {}) => {
@@ -895,14 +904,14 @@ function handDoor(opts = {}, crmOpts = {}) {
 
   const g = withGoogle({ door: { limits: { ...LIMITS, google: true } }, crm: { refuse: new Set(['444']) } })
   const guide = (await g.ask({ action: 'guide' })).body
-  check('ticked, the guide says so', [guide.full_access, guide.you_may, guide.your_limits], [false, { change_google_ads: true, start_trial_ad_sets: false, make_lead_forms: false, upload_media: false, propose_intake: false, read_full_ein: false }, LIMITS])
+  check('ticked, the guide says so', [guide.full_access, guide.you_may, guide.your_limits], [false, { change_google_ads: true, start_trial_ad_sets: false, make_lead_forms: false, upload_media: false, propose_intake: false, link_drive: false, read_full_ein: false }, LIMITS])
 
   // Full access, with none of the ticks stored and the acting column still off.
   const full = withGoogle({ door: { can_act: false, limits: { ...LIMITS, full_access: true } } })
   const fullGuide = (await full.ask({ action: 'guide' })).body
   const fullDry = await full.ask({ action: 'google_act', client_id: GID, dry_run: true, changes: [{ do: 'pause', level: 'campaign', id: '111', why: 'flagged, spending with nothing to show' }] })
   const over = await full.ask({ action: 'google_act', client_id: GID, changes: [{ do: 'set_budget', id: '111', daily_budget: 120, why: 'too far' }] })
-  check('FULL ACCESS: the guide says so, every you_may is on except the full EIN, and the key may act', [fullGuide.full_access, fullGuide.you_can_act, fullGuide.you_may, fullGuide.your_limits.max_budget, fullGuide.your_limits.max_raise_pct, fullGuide.your_limits.max_per_day, fullGuide.your_limits.max_adset_budget, fullGuide.your_limits.max_adsets_week, JSON.stringify(fullGuide).length < 10000], [true, true, { change_google_ads: true, start_trial_ad_sets: true, make_lead_forms: true, upload_media: true, propose_intake: true, read_full_ein: false }, 100, 20, 40, 30, 2, true])
+  check('FULL ACCESS: the guide says so, every you_may is on except the full EIN, and the key may act', [fullGuide.full_access, fullGuide.you_can_act, fullGuide.you_may, fullGuide.your_limits.max_budget, fullGuide.your_limits.max_raise_pct, fullGuide.your_limits.max_per_day, fullGuide.your_limits.max_adset_budget, fullGuide.your_limits.max_adsets_week, JSON.stringify(fullGuide).length < 10000], [true, true, { change_google_ads: true, start_trial_ad_sets: true, make_lead_forms: true, upload_media: true, propose_intake: true, link_drive: true, read_full_ein: false }, 100, 20, 40, 30, 2, true])
   check('a dry run that the missing Google tick used to refuse is allowed, and nothing is written', [fullDry.status, fullDry.body.dry_run, fullDry.body.would_do.map((d) => d.summary), full.tables.bot_actions.length, full.calls.filter((c) => c.fn === 'google-manage' && c.body.action === 'set_status').map((c) => c.body.validate_only)], [200, true, ['Paused the Google campaign "Search, AC repair"'], 0, [true]])
   check('a change over the budget ceiling is still refused, and nothing is sent', [over.body.done, over.body.refused.map((r) => r.reason), full.calls.filter((c) => c.body.action === 'set_budget').length, full.tables.bot_actions.length], [0, ['$120 a day is over your limit of $100. Propose it instead.'], 0, 0])
   const did = await g.ask({
@@ -1480,8 +1489,9 @@ const SOURCE_FORM = {
   const ghlTopic = (await g.ask({ action: 'guide', topic: 'ghl_setup' })).body
   const lengths = [plain, hands, every, adsets, media, form, publishTopic, ghlTopic].map((b) => JSON.stringify(b).length)
   const intakeTopic = (await g.ask({ action: 'guide', topic: 'intake' })).body
-  lengths.push(JSON.stringify(intakeTopic).length)
-  check('the guide a Bot reads first, and the media, lead-form, publish, GoHighLevel and intake pages, each stay under 10,000 characters', [lengths.map((n) => n < 10000), plain.actions.upload_media, plain.you_may.upload_media, media.caps.files_per_call, /8 MB/.test(media.caps.image), /400 MB/.test(media.caps.video), Boolean(form.make_lead_form.questions), publishTopic.topic, /link/.test(JSON.stringify(publishTopic.publish)) && /landing page/.test(publishTopic.rules.join(' ')), plain.actions.landing_pages, /landing page/.test(plain.rules.join('\n')) && /topic "publish"/.test(plain.rules.join('\n')), ghlTopic.topic, Boolean(ghlTopic.returns.ein_last4), intakeTopic.topic, /propose_intake/.test(intakeTopic.rules.join(' ')), badTopic.status, badTopic.body.error], [[true, true, true, true, true, true, true, true, true], { topic: 'media' }, false, 6, true, true, true, 'publish', true, { client_id: 'uuid from clients' }, true, 'ghl_setup', true, 'intake', true, 400, 'topic is "publish", "media", "lead_form", "ghl_setup" or "intake", or leave it off for the whole guide.'])
+  const driveTopic = (await g.ask({ action: 'guide', topic: 'drive' })).body
+  lengths.push(JSON.stringify(intakeTopic).length, JSON.stringify(driveTopic).length)
+  check('the guide a Bot reads first, and the media, lead-form, publish, GoHighLevel, intake and drive pages, each stay under 10,000 characters', [lengths.map((n) => n < 10000), plain.actions.upload_media, plain.you_may.upload_media, media.caps.files_per_call, /8 MB/.test(media.caps.image), /400 MB/.test(media.caps.video), Boolean(form.make_lead_form.questions), publishTopic.topic, /link/.test(JSON.stringify(publishTopic.publish)) && /landing page/.test(publishTopic.rules.join(' ')), plain.actions.landing_pages, /landing page/.test(plain.rules.join('\n')) && /topic "publish"/.test(plain.rules.join('\n')), ghlTopic.topic, Boolean(ghlTopic.returns.ein_last4), intakeTopic.topic, /propose_intake/.test(intakeTopic.rules.join(' ')), driveTopic.topic, /link_drive_folder/.test(driveTopic.rules.join(' ')), badTopic.status, badTopic.body.error], [[true, true, true, true, true, true, true, true, true, true], { topic: 'media' }, false, 6, true, true, true, 'publish', true, { client_id: 'uuid from clients' }, true, 'ghl_setup', true, 'intake', true, 'drive', true, 400, 'topic is "publish", "media", "lead_form", "ghl_setup", "intake" or "drive", or leave it off for the whole guide.'])
   if (lengths.some((n) => n >= 10000)) console.log('        guide lengths', lengths)
 
   const src = code(read('supabase/functions/bot-door/mediaActions.js'))
@@ -1665,6 +1675,53 @@ check('reading the full EIN does not spend one of the day’s changes', [spendsA
 
   const src = code(read('supabase/functions/bot-door/intakeActions.js'))
   check('the intake door writes drafts and the activity log, never the call sheet', [[...new Set([...src.matchAll(/\.from\('([a-z_]+)'\)\s*\.(insert|update|upsert|delete)\(/g)].map((m) => `${m[1]}.${m[2]}`))].sort(), /client_call_sheet/.test(src) && /\.upsert\(/.test(src), /graph\.facebook|googleapis|META_ACCESS_TOKEN/.test(src)], [['bot_actions.insert', 'intake_proposals.insert'], false, false])
+}
+
+{
+  const url = 'https://drive.google.com/drive/folders/folderRoot00000001'
+  const other = 'https://drive.google.com/drive/folders/folderOther00000001'
+  const off = handDoor({ can_act: true })
+  const refused = await off.ask({ action: 'link_drive_folder', client_id: GID, url })
+  check('NOT TICKED, A KEY CANNOT LINK A DRIVE FOLDER', [refused.status, /Link a Drive folder/.test(refused.body.error), off.calls.length, off.tables.bot_actions.length], [403, true, 0, 0])
+
+  const shut = handDoor({ can_act: false, limits: { ...LIMITS, link_drive: true } })
+  const triedOff = await shut.ask({ action: 'link_drive_folder', client_id: GID, url })
+  check('hands off cannot link a Drive folder', [triedOff.status, /only propose/.test(triedOff.body.error), shut.tables.bot_actions.length], [403, true, 0])
+
+  const d = handDoor({ can_act: true, limits: { ...LIMITS, link_drive: true } })
+  const bare = await d.ask({ action: 'link_drive_folder', client_id: GID, url: 'folderRoot00000001' })
+  check('a bare Drive id is refused and nothing is written', [bare.status, /bare id/.test(bare.body.error), d.tables.bot_actions.length, d.tables.clients[0].drive_folder_id || null], [400, true, 0, null])
+
+  const unseen = handDoor({ can_act: true, limits: { ...LIMITS, link_drive: true } }, { refuse: new Set(['unseen']) })
+  const missed = await unseen.ask({ action: 'link_drive_folder', client_id: GID, url })
+  check('a folder the service account cannot see is refused with nothing written', [missed.status, unseen.tables.bot_actions.length, unseen.tables.clients[0].drive_folder_id || null], [400, 0, null])
+
+  const did = await d.ask({ action: 'link_drive_folder', client_id: GID, url, why: 'They sent the link.' })
+  const row = d.tables.bot_actions[0]
+  const putBack = undoOf(row)
+  check('TICKED, THE FOLDER IS LINKED through the CRM, shared, and the channel is told once', [did.status, did.body.folder_id, did.body.changes_left_today, d.tables.clients[0].drive_folder_id, d.tables.clients[0].drive_linked_by, d.calls.filter((c) => c.fn === 'drive-folders').map((c) => c.body.action), d.calls.filter((c) => c.fn === 'team-digest').map((c) => c.body.action), row && row.kind, row && row.platform, row && row.status, row && row.before, putBack && putBack.fn, putBack && putBack.label], [200, 'folderRoot00000001', 39, 'folderRoot00000001', 'Grok Bot 2.0', ['inspect', 'share'], ['drive_linked'], 'link_drive', 'drive', 'done', { drive_folder_id: null }, 'drive-folders', 'Unlink the Drive folder'])
+
+  const again = await d.ask({ action: 'link_drive_folder', client_id: GID, url })
+  check('the same folder again does not write a second row or tell the channel again', [again.status, again.body.already, d.tables.bot_actions.length, d.calls.filter((c) => c.fn === 'team-digest').length], [200, true, 1, 1])
+
+  const clash = await d.ask({ action: 'link_drive_folder', client_id: GID, url: other })
+  check('a different folder is refused unless replace is true', [clash.status, /replace: true/.test(clash.body.error), d.tables.clients[0].drive_folder_id, d.tables.bot_actions.length], [400, true, 'folderRoot00000001', 1])
+
+  const replaced = await d.ask({ action: 'link_drive_folder', client_id: GID, url: other, replace: true })
+  check('replace true overwrites and remembers the previous folder', [replaced.status, replaced.body.replaced, d.tables.clients[0].drive_folder_id, d.tables.bot_actions.at(-1).before, undoOf(d.tables.bot_actions.at(-1)).label], [200, true, 'folderOther00000001', { drive_folder_id: 'folderRoot00000001' }, 'Put the old Drive folder back'])
+
+  const shared = handDoor({ can_act: true, limits: { ...LIMITS, link_drive: true } }, { refuse: new Set(['share']) })
+  const warned = await shared.ask({ action: 'link_drive_folder', client_id: GID, url })
+  check('a sharing refusal still saves the link', [warned.status, warned.body.sharing_error, shared.tables.clients[0].drive_folder_id, shared.tables.bot_actions[0].status], [200, 'Drive refused anyone-with-the-link.', 'folderRoot00000001', 'done'])
+
+  const paused = handDoor({ can_act: true, limits: { ...LIMITS, link_drive: true } })
+  paused.tables.clients[0].paused_at = '2026-12-01'
+  const left = await paused.ask({ action: 'link_drive_folder', client_id: GID, url })
+  check('a paused client is left alone', [left.status, /paused/.test(left.body.error), paused.tables.bot_actions.length], [400, true, 0])
+
+  const full = handDoor({ can_act: false, limits: { ...LIMITS, full_access: true } })
+  const via = await full.ask({ action: 'link_drive_folder', client_id: GID, url })
+  check('FULL ACCESS links a Drive folder without the tick being stored', [via.status, via.body.linked, full.tables.bot_keys[0].act_limits.link_drive, full.tables.clients[0].drive_folder_id], [200, true, undefined, 'folderRoot00000001'])
 }
 
 console.log(failures === 0 ? '\nAll Bot door checks pass' : `\n${failures} FAILED`)

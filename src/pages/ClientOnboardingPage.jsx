@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import { supabase } from '../lib/supabaseClient'
 import { announceForm } from '../lib/teamBriefClient'
+import { firstName } from '../lib/roadmapEmail'
+import DriveThankYou from '../components/DriveThankYou'
 import { SLACK_WHY, slackInvite } from '../lib/slackInvite'
 import { Button, Input, Select, Textarea } from '../components/ui'
 import {
@@ -351,6 +353,7 @@ export default function ClientOnboardingPage() {
               ? 'We have what we need to set up your account. If anything is missing we will come back to you directly.'
               : 'We have what we need before the call. We will go through the rest with you then.'}
           </p>
+          {only !== 'ghl' && <DriveThankYou token={token} firstName={firstName(answers.owner_name)} business={clientName} />}
           {slack && (
             <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4" data-form-slack>
               <p className="text-sm font-semibold text-slate-900">One last thing: join our Slack</p>
@@ -402,6 +405,11 @@ export default function ClientOnboardingPage() {
         {submittedBefore && (
           <div className="mb-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-900">
             You have already sent this in. Change anything you like and submit again; we see the update.
+          </div>
+        )}
+        {submittedBefore && only !== 'ghl' && (
+          <div className="mb-3">
+            <DriveThankYou token={token} firstName={firstName(answers.owner_name)} business={clientName} />
           </div>
         )}
         {notice && <div className="mb-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-900">{notice}</div>}

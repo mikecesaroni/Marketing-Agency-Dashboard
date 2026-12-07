@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Badge, Button, Card } from './ui'
 import { ACTION_STATUS, PROPOSAL_KINDS, PROPOSAL_STATUS, botJobText, botLaunchJobText, botRoadmapJobText, doorUrl, handsLine, handsOf, handsProblem, keyNameProblem, keyStatus, powersProblem, proposalCounts, sortProposals, undoOf } from '../lib/bots'
-import { approveProposal, createBotKey, declineProposal, listBotActions, listBotKeys, listBotRuns, listProposals, revokeBotKey, setBotFullAccess, setBotHands, setBotLeadForms, setBotPowers, setBotProposeIntake, setBotReadFullEin, setBotUploadMedia, setBotWake, undoBotAction } from '../lib/botsStore'
+import { approveProposal, createBotKey, declineProposal, listBotActions, listBotKeys, listBotRuns, listProposals, revokeBotKey, setBotFullAccess, setBotHands, setBotLeadForms, setBotLinkDrive, setBotPowers, setBotProposeIntake, setBotReadFullEin, setBotUploadMedia, setBotWake, undoBotAction } from '../lib/botsStore'
 import { grokStatus } from '../lib/roadmapStore'
 import { copyText } from '../lib/intakeSummary'
 
@@ -113,13 +113,13 @@ export default function BotsPanel({ by = '' }) {
 
   // The extras on a key whose hands are on, and Full access, which turns every one on.
   const savePowers = async () => {
-    const powers = { google: Boolean(hands.google), adsets: Boolean(hands.adsets), lead_forms: Boolean(hands.lead_forms), upload_media: Boolean(hands.upload_media), propose_intake: Boolean(hands.propose_intake), read_full_ein: Boolean(hands.read_full_ein), full_access: Boolean(hands.full_access), max_adset_budget: Number(hands.max_adset_budget), max_adsets_week: Number(hands.max_adsets_week) }
+    const powers = { google: Boolean(hands.google), adsets: Boolean(hands.adsets), lead_forms: Boolean(hands.lead_forms), upload_media: Boolean(hands.upload_media), propose_intake: Boolean(hands.propose_intake), link_drive: Boolean(hands.link_drive), read_full_ein: Boolean(hands.read_full_ein), full_access: Boolean(hands.full_access), max_adset_budget: Number(hands.max_adset_budget), max_adsets_week: Number(hands.max_adsets_week) }
     const problem = powersProblem(powers)
     if (problem) return setError(problem)
     const k = (keys || []).find((x) => x.id === hands.id)
     const was = handsOf(k).powers
     if (powers.full_access && !was.full_access && !window.confirm(`Give ${k?.name || 'this Bot'} full access? It may act on its own, and every permission is on, including ones added later, except the full EIN, which stays off until it is ticked here. The limits above still apply. You can take this off here.`)) return
-    const adding = [!powers.full_access && powers.google && !was.google ? 'change Google Ads (pause and turn on campaigns and ad groups, move budgets, block search terms)' : '', !powers.full_access && powers.adsets && !was.adsets ? `start trial ad sets on Meta, up to $${powers.max_adset_budget} a day each` : '', !powers.full_access && powers.lead_forms && !was.lead_forms ? 'make new instant forms on a client’s Facebook Page' : '', !powers.full_access && powers.upload_media && !was.upload_media ? 'upload images and video into a client’s Meta media library, with no ad made' : '', !powers.full_access && powers.propose_intake && !was.propose_intake ? 'file intake drafts for a person to accept' : '', powers.read_full_ein && !was.read_full_ein ? 'see the full EIN on a GoHighLevel setup form for A2P prep' : ''].filter(Boolean)
+    const adding = [!powers.full_access && powers.google && !was.google ? 'change Google Ads (pause and turn on campaigns and ad groups, move budgets, block search terms)' : '', !powers.full_access && powers.adsets && !was.adsets ? `start trial ad sets on Meta, up to $${powers.max_adset_budget} a day each` : '', !powers.full_access && powers.lead_forms && !was.lead_forms ? 'make new instant forms on a client’s Facebook Page' : '', !powers.full_access && powers.upload_media && !was.upload_media ? 'upload images and video into a client’s Meta media library, with no ad made' : '', !powers.full_access && powers.propose_intake && !was.propose_intake ? 'file intake drafts for a person to accept' : '', !powers.full_access && powers.link_drive && !was.link_drive ? 'link a Google Drive folder onto a client' : '', powers.read_full_ein && !was.read_full_ein ? 'see the full EIN on a GoHighLevel setup form for A2P prep' : ''].filter(Boolean)
     // Asked once, when something is added. Taking one away, or changing a number, is not asked.
     if (adding.length && !window.confirm(`Let ${k?.name || 'this Bot'} also ${adding.join(', and ')} on its own?`)) return
     setBusy(`powers-${hands.id}`)
@@ -131,6 +131,7 @@ export default function BotsPanel({ by = '' }) {
       await setBotLeadForms(hands.id, powers.lead_forms)
       await setBotUploadMedia(hands.id, powers.upload_media)
       await setBotProposeIntake(hands.id, powers.propose_intake)
+      await setBotLinkDrive(hands.id, powers.link_drive)
       await setBotReadFullEin(hands.id, powers.read_full_ein)
       if (!powers.full_access && was.full_access) await setBotFullAccess(hands.id, false)
       setHands(null)
@@ -360,7 +361,7 @@ export default function BotsPanel({ by = '' }) {
                   <div className="flex items-center gap-2">
                     <Badge tone={st.tone}>{st.label}</Badge>
                     {!k.revoked_at && (
-                      <Button size="sm" variant="ghost" onClick={() => setHands(hands?.id === k.id ? null : { id: k.id, on: handsOf(k).on, ...handsOf(k).limits, google: k.act_limits?.google === true, adsets: k.act_limits?.adsets === true, lead_forms: k.act_limits?.lead_forms === true, upload_media: k.act_limits?.upload_media === true, propose_intake: k.act_limits?.propose_intake === true, read_full_ein: k.act_limits?.read_full_ein === true, full_access: k.act_limits?.full_access === true, max_adset_budget: handsOf(k).powers.max_adset_budget, max_adsets_week: handsOf(k).powers.max_adsets_week })} data-bot-hands-open>
+                      <Button size="sm" variant="ghost" onClick={() => setHands(hands?.id === k.id ? null : { id: k.id, on: handsOf(k).on, ...handsOf(k).limits, google: k.act_limits?.google === true, adsets: k.act_limits?.adsets === true, lead_forms: k.act_limits?.lead_forms === true, upload_media: k.act_limits?.upload_media === true, propose_intake: k.act_limits?.propose_intake === true, link_drive: k.act_limits?.link_drive === true, read_full_ein: k.act_limits?.read_full_ein === true, full_access: k.act_limits?.full_access === true, max_adset_budget: handsOf(k).powers.max_adset_budget, max_adsets_week: handsOf(k).powers.max_adsets_week })} data-bot-hands-open>
                         {handsOf(k).on ? 'Its limits' : 'Let it act on its own'}
                       </Button>
                     )}
@@ -444,6 +445,12 @@ export default function BotsPanel({ by = '' }) {
                             <input type="checkbox" checked={Boolean(hands.full_access || hands.propose_intake)} disabled={Boolean(hands.full_access)} onChange={(e) => setHands({ ...hands, propose_intake: e.target.checked })} className="mt-0.5" data-bot-power-propose-intake />
                             <span>
                               <span className="font-medium">File intake drafts.</span> Answers land in a queue on the client page. A person accepts or rejects each one. Accept copies it onto the call sheet. Nothing is written there until then. Full access turns this on.
+                            </span>
+                          </label>
+                          <label className="mt-2 flex items-start gap-2 text-xs text-slate-700">
+                            <input type="checkbox" checked={Boolean(hands.full_access || hands.link_drive)} disabled={Boolean(hands.full_access)} onChange={(e) => setHands({ ...hands, link_drive: e.target.checked })} className="mt-0.5" data-bot-power-link-drive />
+                            <span>
+                              <span className="font-medium">Link a Drive folder.</span> Saves a Google Drive folder link onto a client. It will not replace a folder already linked unless the Bot asks to. Full access turns this on.
                             </span>
                           </label>
                           <label className="mt-2 flex items-start gap-2 text-xs text-slate-700">

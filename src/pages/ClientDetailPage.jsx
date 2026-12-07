@@ -786,6 +786,9 @@ export default function ClientDetailPage() {
             clientId={clientId}
             clientName={client.name}
             driveFolderId={client.drive_folder_id}
+            ownerName={intake?.owner_name || ''}
+            driveShareError={client.drive_share_error || ''}
+            onDriveShared={loadClientData}
           />
         </div>
 
