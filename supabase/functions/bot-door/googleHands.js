@@ -40,7 +40,7 @@
 // (`npm run bot-model`) and run in Node by scripts/check-bot-door.mjs.
 
 import { googleBlockList } from './googleActions.js'
-import { MIN_BUDGET, RAISE_EVERY_DAYS, handsLimits, handsPowers, mayAct } from './handsActions.js'
+import { MIN_BUDGET, RAISE_EVERY_DAYS, handsLimits, handsPowers, mayAct, spendsAChange } from './handsActions.js'
 
 /** How many changes one call may carry. Negatives come in handfuls. */
 export const MAX_GOOGLE_CHANGES = 20
@@ -197,7 +197,7 @@ export async function googleHands({ supabase, action, body, bot, key, client, as
   if (mine.error) throw new Error(mine.error.message)
   if (raises.error) throw new Error(raises.error.message)
   // The count of changes a day is one count, Meta and Google together.
-  let used = (mine.data || []).filter((r) => r.status !== 'failed' && r.kind !== 'write_copy').length
+  let used = (mine.data || []).filter(spendsAChange).length
   const raised = new Set((raises.data || []).filter((r) => r.status === 'done' && Number(r.after?.daily_budget) > Number(r.before?.daily_budget)).map((r) => String(r.object_id)))
 
   const done = []

@@ -281,7 +281,8 @@ export async function publishActions({ supabase, action, body, bot, key, client,
   const pages = await readLandingPages(supabase, client.id)
   const fallback = resolveAdLink('', pages)
 
-  const used = (await today()).filter((a) => a.kind !== 'write_copy').length
+  // A copy ask and a full-EIN read are not changes to an account. A failed try still counts.
+  const used = (await today()).filter((a) => a.kind !== 'write_copy' && a.kind !== 'read_ein').length
   let room = limits.max_per_day - used
   const ads = []
   const refused = []

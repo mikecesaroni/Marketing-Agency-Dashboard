@@ -178,7 +178,7 @@ export function handsLine(key) {
   if (!h.on) return 'Proposes only'
   const limits = `budgets up to ${usd(h.limits.max_budget)} a day, up ${h.limits.max_raise_pct}% at a time, ${h.limits.max_per_day} changes a day`
   if (h.powers.full_access) return `Acts on its own, with full access: ${limits}. Every permission is on, including ones added later`
-  const extras = [h.powers.google ? 'Google Ads too' : '', h.powers.adsets ? `trial ad sets up to ${usd(h.powers.max_adset_budget)} a day, ${h.powers.max_adsets_week} a client a week` : '', h.powers.lead_forms ? 'lead forms' : '', h.powers.upload_media ? 'uploads to the Meta library' : ''].filter(Boolean)
+  const extras = [h.powers.google ? 'Google Ads too' : '', h.powers.adsets ? `trial ad sets up to ${usd(h.powers.max_adset_budget)} a day, ${h.powers.max_adsets_week} a client a week` : '', h.powers.lead_forms ? 'lead forms' : '', h.powers.upload_media ? 'uploads to the Meta library' : '', h.powers.read_full_ein ? 'the full EIN for A2P prep' : ''].filter(Boolean)
   return `Acts on its own: ${limits}${extras.length ? `. ${extras.join(', ')}` : ''}`
 }
 
@@ -241,6 +241,8 @@ export function undoOf(a) {
   // from it later would break, and Meta does not offer a tidy undo. The
   // record stays, with no Put back button.
   if (a.kind === 'upload_media') return null
+  // A read of the full EIN. Nothing was changed, so there is nothing to put back.
+  if (a.kind === 'read_ein') return null
   return null
 }
 

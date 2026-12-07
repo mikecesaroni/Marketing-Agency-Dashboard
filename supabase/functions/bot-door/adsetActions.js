@@ -37,7 +37,7 @@
 // Plain JavaScript with what it needs handed in, bundled into model.js
 // (`npm run bot-model`) and run in Node by scripts/check-bot-door.mjs.
 
-import { accountForBot, handsLimits, handsPowers, mayAct, MIN_BUDGET } from './handsActions.js'
+import { accountForBot, handsLimits, handsPowers, mayAct, MIN_BUDGET, spendsAChange } from './handsActions.js'
 
 /** How many ads one new ad set may start with. */
 export const MAX_TRIAL_ADS = 6
@@ -125,7 +125,7 @@ export async function adsetActions({ supabase, body, bot, key, client, ask, post
   ])
   if (mine.error) throw new Error(mine.error.message)
   if (made.error) throw new Error(made.error.message)
-  const used = (mine.data || []).filter((r) => r.status !== 'failed' && r.kind !== 'write_copy').length
+  const used = (mine.data || []).filter(spendsAChange).length
   // One a person switched off again was still started, so it still counts.
   const madeThisWeek = (made.data || []).filter((r) => r.status !== 'failed').length
   const left = { changes_left_today: Math.max(0, limits.max_per_day - used), new_ad_sets_left_this_week: Math.max(0, powers.max_adsets_week - madeThisWeek) }

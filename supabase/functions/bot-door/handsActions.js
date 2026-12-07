@@ -74,7 +74,19 @@ export const YOU_MAY = [
   ['start_trial_ad_sets', 'adsets'],
   ['make_lead_forms', 'lead_forms'],
   ['upload_media', 'upload_media'],
+  ['read_full_ein', 'read_full_ein'],
 ]
+/**
+ * Whether a bot_actions row spends one of the day's changes.
+ * A failed try does not. Asking the copy system does not. Reading a full
+ * EIN does not: it is a read, written down, and it must not shrink how many
+ * ad changes the key may still make.
+ */
+export function spendsAChange(row) {
+  if (!row || row.status === 'failed') return false
+  if (row.kind === 'write_copy' || row.kind === 'read_ein') return false
+  return true
+}
 /**
  * What this key may do, resolved in one place.
  *
@@ -235,8 +247,8 @@ export async function handsActions({ supabase, action, body, bot, key, client, a
   ])
   if (mine.error) throw new Error(mine.error.message)
   if (raises.error) throw new Error(raises.error.message)
-  // Asking the copy system is not a change to an account.
-  let used = (mine.data || []).filter((r) => r.status !== 'failed' && r.kind !== 'write_copy').length
+  // Asking the copy system, and reading a full EIN, are not changes to an account.
+  let used = (mine.data || []).filter(spendsAChange).length
   const raised = new Set((raises.data || []).filter((r) => r.status === 'done' && Number(r.after?.daily_budget) > Number(r.before?.daily_budget)).map((r) => String(r.object_id)))
 
   const done = []

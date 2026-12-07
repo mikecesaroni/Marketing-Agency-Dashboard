@@ -84,6 +84,18 @@ export async function setBotUploadMedia(id, on) {
 }
 
 /**
+ * Ticks or unticks reading a client's full EIN, on a key whose hands are on
+ * (supabase/bot-read-full-ein.sql). Only an admin; the database checks.
+ * Kept apart from bot_powers_set so a page that has not run that file can
+ * still save the other ticks.
+ */
+export async function setBotReadFullEin(id, on) {
+  const { data, error } = await supabase.rpc('bot_read_full_ein_set', { p_id: id, p_on: Boolean(on) })
+  if (error) throw error
+  return data
+}
+
+/**
  * Turns Full access on or off (supabase/bot-full-access.sql). On means every
  * you_may permission, including ones added later, and the key may act on its
  * own. Only an admin; the database checks. Kept apart from the other tick

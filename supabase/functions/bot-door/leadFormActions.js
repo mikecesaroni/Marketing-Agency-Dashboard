@@ -33,7 +33,7 @@
 // Plain JavaScript with what it needs handed in, bundled into model.js
 // (`npm run bot-model`) and run in Node by scripts/check-bot-door.mjs.
 
-import { handsLimits, handsPowers, mayAct } from './handsActions.js'
+import { handsLimits, handsPowers, mayAct, spendsAChange } from './handsActions.js'
 
 /** The address lead-forms posts a new form to. Kept in step with GRAPH there. */
 export const GRAPH = 'https://graph.facebook.com/v21.0'
@@ -300,7 +300,7 @@ async function changesUsed(supabase, bot, now) {
   const dayAgo = new Date(now.getTime() - 86400000).toISOString()
   const { data, error } = await supabase.from('bot_actions').select('kind, status').eq('bot', bot).gte('created_at', dayAgo)
   if (error) throw new Error(error.message)
-  return (data || []).filter((r) => r.status !== 'failed' && r.kind !== 'write_copy').length
+  return (data || []).filter(spendsAChange).length
 }
 
 /**
@@ -317,7 +317,7 @@ export async function leadFormActions({ supabase, action, body, bot, key, client
     const checkup = data.checkup && typeof data.checkup === 'object' ? data.checkup : {}
     const answers = answersOf(data)
     delete answers.checkup
-    return { status: 200, body: { client: who, filled_in: true, answers, checkup, note: 'What they answered on the onboarding form. Their revenue figures and the team’s call notes are held back, and the GoHighLevel account step (legal name, EIN, privacy page) is not in here.' } }
+    return { status: 200, body: { client: who, filled_in: true, answers, checkup, note: 'What they answered on the onboarding form. Their revenue figures and the team’s call notes are held back, and the GoHighLevel account step (legal name, EIN, privacy page) is not in here. Read that with ghl_setup.' } }
   }
 
   if (action === 'lead_forms') {
