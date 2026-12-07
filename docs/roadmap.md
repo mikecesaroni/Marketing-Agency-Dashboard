@@ -148,6 +148,37 @@ lot they are drawn a little smaller, never under 86 percent.
 It is made in the browser when the button is pressed. The PDF library is
 heavy, so it loads on that click and stays out of every other page.
 
+## The onboarding roadmap
+
+Separate from the 90-day plan above. The 90-day plan is rebuilt from the
+checkup and is never stored. The onboarding roadmap is the setup work, one
+step per team, and it is stored.
+
+It is created once, in the database, the first time the signup form is
+submitted. That covers the client token link and a teammate marking the form
+in. Sending the form again does not make a second copy. A client who already
+has one is left as they are: this does not rewrite anyone's existing
+roadmap. On the client page, **Create onboarding roadmap** does the same
+thing for a client who does not have one.
+
+Each step has an owner (the role, stored the way a task stores who has it),
+a status (To do, In progress, Review, Done) and a milestone. The milestone
+is the line a client update can use when the step is done, for example
+"GoHighLevel connected".
+
+Which steps. If the CRM has no package and no channel clue, every step is
+included. If it does, Google Business Profile, Google LSA, Google Ads and
+Meta are included only when the access tracker requires that platform for
+this client. Static ads and video follow Meta, and are left off The
+Foundation. GoHighLevel, the business phone, missed-call text, the inbox,
+the review funnel, the landing page and booking the onboarding call are on
+every package. The set is chosen once. Changing the package later does not
+add or remove steps.
+
+The Bot door's `roadmap` answer includes `onboarding` when one exists, with
+`milestone_label` on each step. Those steps are already owned. They are not
+handed out with `delegate`.
+
 ## The pieces
 
 | What | Where |
@@ -161,6 +192,7 @@ heavy, so it loads on that click and stays out of every other page.
 | The email: wording, the function, its bundle | `src/lib/roadmapEmail.js`, `supabase/functions/roadmap-email/` (`handler.js`, `index.ts`, `model.js`) |
 | The send log and the two triggers | `supabase/roadmap-email.sql` |
 | The checks (a real PDF is rendered) | `scripts/check-roadmap.mjs`, `scripts/check-client-form.mjs` |
+| The onboarding roadmap (stored setup steps) | `src/lib/onboardingRoadmap.js`, `src/components/OnboardingRoadmapPanel.jsx`, `supabase/onboarding-roadmap.sql` |
 
 A new step is a block in `stepsFor` in `roadmap.js`. A new question is a line
 in `marketingCheckup.js` and its place in a step in `clientForm.js`.

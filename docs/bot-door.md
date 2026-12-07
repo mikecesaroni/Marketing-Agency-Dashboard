@@ -86,6 +86,12 @@ A client sends in their form, the roadmap is made and emailed to them
    handed out 6 roadmap steps for (client): Ken 4, Kyle 2." The roadmap card
    on the client's page shows who has each step.
 
+The same `roadmap` answer may include `onboarding`: the setup steps made
+when the signup form came in. Each one already has an owner (a role), a
+status, and `milestone_label`, the client-facing line for when that step is
+done. Those steps are not handed out with `delegate`, and a Bot still never
+writes to the client.
+
 **What the Bot decides, and what it does not.** It picks who gets a step and
 the day it is due, and may add one line. Everything else is the CRM's: the
 task's title and text come from the roadmap; the step has to be one that
