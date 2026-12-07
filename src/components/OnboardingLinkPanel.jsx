@@ -121,7 +121,7 @@ export default function OnboardingLinkPanel({ client, fixedMode }) {
         <div>
           <h3 className="font-bold text-slate-900">Client onboarding link</h3>
           <p className="text-xs text-slate-500">
-            Send this to the client so they fill in their own onboarding and GHL setup details.
+            Send this to the client. It asks a few things before the call. The rest is filled on the call sheet.
           </p>
         </div>
       )}
@@ -152,10 +152,10 @@ export default function OnboardingLinkPanel({ client, fixedMode }) {
           )}
           <p className="text-[11px] text-slate-500">
             {mode === 'both'
-              ? 'One form in seven short steps: business, area, services, why them, leads, photos, then the account details (EIN, address). This is the link to send every new client.'
+              ? 'The short signup form: business, owner, phones, website, service area, main services, and a time for the call. This is the link to send every new client.'
               : mode === 'intake'
-                ? 'Everything except the account step. Only for a client not on GHL.'
-                : 'Opens straight on the account step. Send when the rest is already in.'}
+                ? 'The same short form. Older links used this address for the questions without the account step.'
+                : 'Opens the account step only (EIN and address). The call sheet is the usual place for those. Send this when the client still has to type them.'}
           </p>
 
           <div className="flex gap-2">

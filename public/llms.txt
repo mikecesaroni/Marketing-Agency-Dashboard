@@ -481,10 +481,10 @@ Client onboarding form   /onboarding/:token
 NOT part of the CRM. This is the form a client fills in, opened with a private token in the link, and it deliberately shows none of the agency navigation. Do not treat it as an admin page and do not fill it in on a client's behalf unless asked to.
 
 What is on it:
-  - One form in nine steps: Your business, Where you work (home base and a mile radius, which is exactly where the ads run), What you sell, Why you, then the marketing checkup (You on Google, Your website and ads, When a lead comes in, Where you are headed), then Your account (the GoHighLevel and text registration details). The checkup asks what they already have, answered by tapping: Google profile, reviews, Local Services Ads, SEO, website, Meta ads, missed calls, reply speed, inbox, follow-up, past customers, print. Their 90-day roadmap is built from it.
-  - Each Continue saves that step; required questions block Continue; the last step sends it in. A ?form=intake or ?form=ghl query on an older link shows one half only.
-  - The questions are src/lib/clientForm.js and src/lib/marketingCheckup.js.
-  - Current monthly revenue is asked on the first step, required, US dollars a month; only the team sees it. The first answer is kept as the baseline (onboarding_intake.revenue_at_start, supabase/client-revenue.sql), so a later edit does not move where the client started; the client page shows "Revenue when we started: $X/mo (given <date>)".
+  - One short form before the onboarding call: business name, owner name, owner cell, advertised phone, website, service area, main services, the best time for the call, and anything else to know. Sending it in starts the 90-day roadmap email. A ?form=ghl link still opens only the account step (EIN and address). ?form=intake is the same short form.
+  - Save for later writes the step without sending it in. Required questions block Send it in. The questions are src/lib/clientForm.js.
+  - Answers already on file stay. They still show when a teammate opens the intake on the client page, and they still pre-fill the call sheet with a Confirm tag. The team fills the rest on the call sheet. The marketing checkup is filled on the roadmap panel during the call, not on this form.
+  - Current monthly revenue is not asked here. The column is still there, the staff form on the client page still has it, and the first answer is still kept as the baseline (onboarding_intake.revenue_at_start, supabase/client-revenue.sql). The client page shows "Revenue when we started: $X/mo (given <date>)".
 
 What you can do:
   - It saves as the client goes. There is no submit-and-lose-everything step.

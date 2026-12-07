@@ -9,9 +9,10 @@ shows where the client stands across twelve parts of their marketing, the
 three phases of what we do about it, and a **Download PDF** button that
 hands over the whole thing as a designed document to send them.
 
-It is built from the marketing checkup: the tap-to-answer questions on the
-onboarding form about what the client already has in place
-(`docs/onboarding-form.md`).
+It is built from the marketing checkup: the tap-to-answer questions about
+what the client already has in place. Those used to be on the onboarding
+form. The client link no longer asks them. The team fills them on this card
+during the call (`docs/onboarding-form.md`).
 
 ## Using it
 

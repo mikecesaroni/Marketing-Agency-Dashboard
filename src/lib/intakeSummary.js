@@ -114,6 +114,13 @@ export const INTAKE_SECTIONS = [
     title: 'CALL NOTES',
     fields: [['call_notes', 'Notes']],
   },
+  {
+    title: 'BEFORE THE CALL',
+    fields: [
+      ['signup_call_time', 'Best time for the onboarding call'],
+      ['signup_notes', 'Anything else we should know'],
+    ],
+  },
 ]
 
 // Input type per field, for anything rendering INTAKE_SECTIONS as a form.

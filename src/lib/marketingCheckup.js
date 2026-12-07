@@ -155,6 +155,11 @@ export function answerLabel(key, value) {
   return Array.isArray(value) ? value.map(label).filter(Boolean).join(', ') : label(value)
 }
 
+/** How many real checkup answers are stored. Signup notes inside the same column do not count. */
+export function checkupAnswerCount(saved) {
+  return Object.keys(cleanCheckup(saved)).length
+}
+
 /** How much of the checkup is answered: { answered, total, required, requiredTotal }. */
 export function checkupProgress(saved) {
   const a = cleanCheckup(saved)

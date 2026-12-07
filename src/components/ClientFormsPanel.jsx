@@ -5,6 +5,7 @@ import OnboardingIntakeForm from './OnboardingIntakeForm'
 import GhlSetupForm from './GhlSetupForm'
 import OnboardingLinkPanel from './OnboardingLinkPanel'
 import { Badge, Button, Card } from './ui'
+import { signupExtras } from '../lib/clientForm'
 import { CLIENT_INTAKE_KEYS } from '../lib/intakeSummary'
 import { GHL_REQUIRED_KEYS, missingRequired } from '../lib/ghlSetupFields'
 
@@ -94,6 +95,8 @@ export default function ClientFormsPanel({ client, intake, onDataChanged }) {
       }).length
     : 0
   const intakeTotal = CLIENT_INTAKE_KEYS.length
+  const extras = signupExtras(intake?.checkup)
+  const extraLine = [extras.callTime && `Best time for the call: ${extras.callTime}`, extras.notes && `Anything else: ${extras.notes}`].filter(Boolean).join(' ')
 
   const ghlMissing = ghl ? missingRequired(ghl) : GHL_REQUIRED_KEYS
   const submitted = (at) => (at ? new Date(at).toLocaleDateString() : null)
@@ -131,9 +134,12 @@ export default function ClientFormsPanel({ client, intake, onDataChanged }) {
       <Row
         title="Onboarding"
         blurb={
-          link?.intake_submitted_at
-            ? `${answered} of ${intakeTotal} questions answered.`
-            : 'About their business, their offer and their customers. Feeds the brief and Make Static Ads.'
+          [
+            link?.intake_submitted_at
+              ? `${answered} of ${intakeTotal} short-form questions answered. Older answers are still in the form.`
+              : 'A few questions before the call. The rest is filled on the call sheet.',
+            extraLine,
+          ].filter(Boolean).join(' ')
         }
         status={intakeStatus}
         onOpen={() => setOpen('intake')}

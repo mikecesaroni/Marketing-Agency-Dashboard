@@ -1265,6 +1265,18 @@ const SOURCE_FORM = {
   Object.assign(off.tables.onboarding_intake[0], { current_monthly_revenue: 85000, revenue_at_start: 60000, revenue_at_start_on: '2026-09-01', call_notes: 'Owner is price sensitive.' })
   const intake = await off.ask({ action: 'intake', client_id: GID })
   check('THE INTAKE A BOT IS HANDED LEAVES OUT THE MONEY AND THE TEAM\'S NOTES: their revenue figures and the call notes are never in the answer', [Object.keys(intake.body.answers).filter((k) => /revenue|call_notes|^id$|client_id/.test(k)), /85000|60000|price sensitive/.test(JSON.stringify(intake.body)), intake.body.answers.service_area, /revenue figures and the team’s call notes are held back/.test(intake.body.note)], [[], false, 'Round Rock', true])
+  Object.assign(off.tables.onboarding_intake[0], {
+    why_people_choose: 'We answer the phone',
+    phone_for_ads: '555-0199',
+    owner_name: 'Dale',
+    contact_phone: '555-0100',
+    business_name: 'Northside Heating',
+    services_offered: 'AC repair',
+    website: 'https://northside.example',
+    checkup: { gbp: 'yes_locked', signup_call_time: 'Tue after 2', signup_notes: 'Dog in the yard' },
+  })
+  const again = await off.ask({ action: 'intake', client_id: GID })
+  check('OLD ANSWER KEYS STILL COME BACK, and the short-form notes ride inside checkup', [again.body.answers.why_people_choose, again.body.answers.phone_for_ads, again.body.answers.owner_name, again.body.answers.offer_headline, again.body.answers.words_to_avoid, again.body.answers.most_profitable_service, again.body.checkup.gbp, again.body.checkup.signup_call_time, again.body.checkup.signup_notes, again.body.answers.current_monthly_revenue, again.body.answers.call_notes], ['We answer the phone', '555-0199', 'Dale', '$79 tune-up', 'cheap', 'System replacements', 'yes_locked', 'Tue after 2', 'Dog in the yard', undefined, undefined])
   const dry = await off.ask({ action: 'make_lead_form', client_id: GID, why, dry_run: true, ...NEW_SPEC })
   const refused = await off.ask({ action: 'make_lead_form', client_id: GID, why, ...NEW_SPEC })
   check('ANY KEY CAN READ forms and intake, and a dry run of the new client\'s form creates nothing', [listed.status, listed.body.forms[0].name, listed.body.forms[0].questions.at(-1).label, intake.body.answers.most_profitable_service, intake.body.filled_in, dry.status, dry.body.dry_run, dry.body.would_send.body.name, dry.body.you_may, off.calls.filter((c) => c.fn === 'lead-forms' && c.body.action === 'create_prepared').length, off.tables.bot_actions.length], [200, 'RIDGELINE LEAD FORM', 'What kind of project is this?', 'System replacements', true, 200, true, 'WC_Lakeside Heating & Air lead form', { make_lead_forms: false }, 0, 0])

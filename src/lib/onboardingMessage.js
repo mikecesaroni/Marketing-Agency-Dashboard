@@ -49,14 +49,10 @@ export function onboardingMessage({ url = '', mode = 'both', driveFolderId = '',
     '',
     'Two quick things and we can get your ads moving.',
     '',
-    '1) Fill out your onboarding form (about ten minutes):',
+    '1) Fill out your onboarding form (about three minutes, before our call):',
     url,
     'It saves as you go, so you can stop and come back to it.',
   ]
-  // Said only when it is true: the onboarding-only link ends at the end of
-  // the onboarding, and promising a second part that never arrives is its
-  // own small broken promise.
-  if (mode === 'both') lines.push('The last step asks for your EIN and business address, so have those handy.')
 
   lines.push(
     '',
