@@ -75,6 +75,7 @@ Everything about one client on a single page.
 - **Landing pages:** the pages their ads send people to, by purpose.
 - **Ad performance** and the **Ad Doctor** (see Reports below).
 - **Client files:** upload, download one or all as a zip.
+- **Library:** put pictures and videos straight into the client's Meta ad library, with no ad made, and see what has been put there and by whom.
 - **Payments & billing:** their ledger and their billing page link.
 - **Make Static Ads** opens the ad builder for this client.
 - **Ask about this client:** a chat that can read their data and their website, and can read and change their Meta account through the CRM. Meeting notes pasted into it can be turned into tasks.
@@ -230,7 +231,7 @@ Ad numbers are yesterday's. Today is usually still filling in. Money comes from 
 
 ## 6. What bots can do (the Bot door)
 
-A bot calls one web address with its key. It never signs in to Meta, Google or Stripe. The CRM makes every change. Ask the door for `guide` to get the exact fields.
+A bot calls one web address with its key. It never signs in to Meta, Google or Stripe. The CRM makes every change. Ask the door for `guide` to get the exact fields. Two longer field lists are on their own pages of it: `guide` with `topic` `lead_form`, and with `topic` `media`.
 
 **Any key can:**
 
@@ -239,6 +240,7 @@ A bot calls one web address with its key. It never signs in to Meta, Google or S
 - Read a client's Meta account as it stands (`account`) and their Google campaigns (`google_account`).
 - Read what is waiting to publish and which ad sets it can go into (`ready`).
 - Read a client's 90-day roadmap and the team (`roadmap`, `team`).
+- Read what has been put in a client's Meta ad library (`media_uploads`).
 - Read a client's instant forms (`lead_forms`) and onboarding answers (`intake`; revenue figures and the team's call notes are held back).
 - Read a client's linked Google Drive folder, one folder at a time, and get a short-lived download link for a file in it (`drive_files`, `drive_file`). Read their saved logo and brand colours (`brand`). A paused client's Drive is not opened.
 - Propose a change for a person to approve (`propose`).
@@ -258,6 +260,7 @@ A bot calls one web address with its key. It never signs in to Meta, Google or S
 - Change Google Ads (`google_act`).
 - Start a trial ad set, a copy of one the client already runs (`trial_adset`).
 - Create a new instant form (`make_lead_form`).
+- Put pictures, or a video by link, into a client's Meta ad library with no ad made (`upload_media`). A file that lands cannot be taken back out from the CRM.
 
 **Full access** is one tick that turns all of the above on for a key, including any permission added later. The limits below still hold, a paused client is still left alone, and a bot-made static still waits for a person. The guide's `full_access` and `you_may` say what a key has.
 
