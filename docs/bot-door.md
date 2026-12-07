@@ -504,6 +504,10 @@ function uses the token it already holds.
   `ready` on a dry run), the image `image_hash` or the `video_id`, or the
   `error`.
 
+The team's channel is told once per upload, by meta-publish whoever sent
+it (the same line an upload from the client page gets), so the door does not
+post a line of its own.
+
 Every real upload is a row in `bot_actions` (`kind` `upload_media`). **Put
 back does nothing for it.** Removing the file from Meta is not clean: an ad
 built from that hash later would break, and this row is the record that it
