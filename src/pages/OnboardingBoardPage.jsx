@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
+import GhlQueuePanel from '../components/GhlQueuePanel'
 import Layout from '../components/Layout'
 import OnboardingBoardRow from '../components/OnboardingBoardRow'
 import { useAuth } from '../context/AuthContext'
-import { clearStageOverride, loadStaffBoard, resendForm, saveStageOverride, setClientUpdates } from '../lib/onboardingBoardStore'
+import { clearStageOverride, loadStaffBoard, resendForm, saveStageOverride, setClientUpdates, updateGhlJob } from '../lib/onboardingBoardStore'
 import { onTheBoard } from '../lib/onboardingStage'
 
 /**
@@ -69,6 +70,17 @@ export default function OnboardingBoardPage() {
           {updatesOn ? 'Turn client updates off' : 'Turn client updates on'}
         </button>
       </div>
+
+      {rows && (
+        <GhlQueuePanel
+          rows={rows}
+          actor={actor}
+          onUpdate={async (input) => {
+            await updateGhlJob(input)
+            load()
+          }}
+        />
+      )}
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search clients" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:w-64" />

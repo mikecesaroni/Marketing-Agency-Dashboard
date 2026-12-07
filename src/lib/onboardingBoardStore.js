@@ -77,6 +77,23 @@ export async function resendForm(clientId) {
   return { url: publicLink(`/onboarding/${inserted.data.token}`), regenerated: true }
 }
 
+/**
+ * Staff move on the GHL build queue. The database checks the status, the
+ * reason and the location id (supabase/ghl-build-queue.sql). This does not
+ * email or text the client.
+ */
+export async function updateGhlJob({ clientId, action, reason, locationId, actor }) {
+  const { data, error } = await supabase.rpc('ghl_build_apply', {
+    p_client_id: clientId,
+    p_do: action,
+    p_reason: reason || null,
+    p_location_id: locationId || null,
+    p_actor: actor || null,
+  })
+  if (error) throw error
+  return data
+}
+
 export async function setClientUpdates(on) {
   const { error } = await supabase.from('app_settings').upsert(
     {

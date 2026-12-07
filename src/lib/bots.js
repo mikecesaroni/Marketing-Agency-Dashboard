@@ -180,7 +180,7 @@ export function handsLine(key) {
   if (!h.on) return 'Proposes only'
   const limits = `budgets up to ${usd(h.limits.max_budget)} a day, up ${h.limits.max_raise_pct}% at a time, ${h.limits.max_per_day} changes a day`
   if (h.powers.full_access) return `Acts on its own, with full access: ${limits}. Every permission is on, including ones added later. ${h.powers.read_full_ein ? 'The full EIN tick is on.' : 'The full EIN stays off until that tick is on.'}`
-  const extras = [h.powers.google ? 'Google Ads too' : '', h.powers.adsets ? `trial ad sets up to ${usd(h.powers.max_adset_budget)} a day, ${h.powers.max_adsets_week} a client a week` : '', h.powers.lead_forms ? 'lead forms' : '', h.powers.upload_media ? 'uploads to the Meta library' : '', h.powers.propose_intake ? 'files intake drafts for a person to accept' : '', h.powers.link_drive ? 'links a Drive folder' : '', h.powers.read_full_ein ? 'the full EIN for A2P prep' : ''].filter(Boolean)
+  const extras = [h.powers.google ? 'Google Ads too' : '', h.powers.adsets ? `trial ad sets up to ${usd(h.powers.max_adset_budget)} a day, ${h.powers.max_adsets_week} a client a week` : '', h.powers.lead_forms ? 'lead forms' : '', h.powers.upload_media ? 'uploads to the Meta library' : '', h.powers.propose_intake ? 'files intake drafts for a person to accept' : '', h.powers.link_drive ? 'links a Drive folder' : '', h.powers.ghl_job ? 'updates the GHL build queue' : '', h.powers.read_full_ein ? 'the full EIN for A2P prep' : ''].filter(Boolean)
   return `Acts on its own: ${limits}${extras.length ? `. ${extras.join(', ')}` : ''}`
 }
 
@@ -249,6 +249,28 @@ export function undoOf(a) {
   if (a.kind === 'propose_intake') return null
   // A Drive folder this Bot linked. Put the previous one back, or clear it
   // when there was none. The folder in Drive is not deleted.
+  // A GoHighLevel build job this Bot moved. Put the previous status back.
+  // The location id and the reason go with it. The sub-account itself is
+  // not deleted.
+  if (a.kind === 'ghl_job') {
+    const before = a.before || {}
+    const after = a.after || {}
+    if (!after.status) return null
+    return {
+      rpc: 'ghl_build_restore',
+      label: 'Put the GHL job back',
+      args: {
+        p_client_id: a.client_id,
+        p_status: before.status || 'queued',
+        p_owner: before.owner || '',
+        p_reason: before.blocked_reason || '',
+        p_location_id: before.location_id || '',
+        p_step_status: before.step_status || '',
+        p_expect_status: after.status,
+      },
+      done: 'The GHL build job was put back.',
+    }
+  }
   if (a.kind === 'link_drive') {
     const was = a.before && Object.prototype.hasOwnProperty.call(a.before, 'drive_folder_id') ? a.before.drive_folder_id : undefined
     const now = String(a.after?.drive_folder_id || a.object_id || '')

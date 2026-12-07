@@ -88,6 +88,16 @@ export async function setBotUploadMedia(id, on) {
  * (supabase/bot-link-drive.sql). Only an admin; the database checks.
  * Full access turns this on without the tick.
  */
+/**
+ * Ticks or unticks updating the GHL build queue (supabase/ghl-build-queue.sql).
+ * Only an admin; the database checks. Full access turns this on without the tick.
+ */
+export async function setBotGhlJob(id, on) {
+  const { data, error } = await supabase.rpc('bot_ghl_job_set', { p_id: id, p_on: Boolean(on) })
+  if (error) throw error
+  return data
+}
+
 export async function setBotLinkDrive(id, on) {
   const { data, error } = await supabase.rpc('bot_link_drive_set', { p_id: id, p_on: Boolean(on) })
   if (error) throw error
@@ -149,8 +159,16 @@ export async function listBotActions() {
 export async function undoBotAction(a, by = '') {
   const undo = undoOf(a)
   if (!undo) throw new Error('There is nothing to put back on that one.')
-  const { data, error } = await supabase.functions.invoke(undo.fn, { body: undo.body })
-  if (error) throw new Error((await readFunctionError(error)).detail || error.message)
+  let data
+  if (undo.rpc) {
+    const { data: restored, error } = await supabase.rpc(undo.rpc, undo.args || {})
+    if (error) throw error
+    data = restored
+  } else {
+    const { data: sent, error } = await supabase.functions.invoke(undo.fn, { body: undo.body })
+    if (error) throw new Error((await readFunctionError(error)).detail || error.message)
+    data = sent
+  }
   if (data?.error) throw new Error(String(data.error))
   const { error: saveErr } = await supabase.from('bot_actions').update({ status: 'undone', undone_by: by || null, undone_at: new Date().toISOString(), result: undo.done }).eq('id', a.id).eq('status', 'done')
   if (saveErr) throw saveErr

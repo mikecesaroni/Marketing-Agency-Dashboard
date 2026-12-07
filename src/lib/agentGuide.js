@@ -86,7 +86,7 @@ export const ROUTES = [
       'One card per client still onboarding: stage, percent, the blocker, the owner, days in stage, and overdue.',
     ],
     actions: [
-      'Resend form copies the live link, or makes a new one only if every link is revoked. Send reminder copies a draft and does not send it. Change stage needs a reason and is logged.',
+      'Resend form copies the live link, or makes a new one only if every link is revoked. Send reminder copies a draft and does not send it. Change stage needs a reason and is logged. The GHL build queue on this page claims a job, marks it built or blocked, or saves the location id. Marking it built moves the stage.',
     ],
   },
   {
