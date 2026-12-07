@@ -70,6 +70,7 @@ export const YOU_MAY = [
   ['change_google_ads', 'google'],
   ['start_trial_ad_sets', 'adsets'],
   ['make_lead_forms', 'lead_forms'],
+  ['upload_media', 'upload_media'],
 ]
 /**
  * What this key may do, resolved in one place.

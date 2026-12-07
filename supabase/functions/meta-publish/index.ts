@@ -41,6 +41,8 @@
 //   publish           {client_id, ...}        -> campaign/adset/creative/ad
 //   publish_batch     {client_id, ads:[...]}  -> several ads into ONE ad set
 //   pause_ad          {client_id, ad_id}      -> sets one ad to PAUSED
+//   upload_media      {client_id, files}      -> media library only. No ad,
+//                                              ad set or campaign is made.
 //
 // Either publish action takes dry_run:true to have Meta check the creative
 // payload and save nothing.
@@ -50,6 +52,7 @@
 // which Meta mixes per viewer. See textOptionsParams.
 
 import { createCallerGuard } from '../_shared/callerGuard.js'
+import { imageBytes, libraryFileName, prepareFiles } from '../_shared/mediaLibrary.js'
 
 const META_API_VERSION = 'v21.0'
 const GRAPH = `https://graph.facebook.com/${META_API_VERSION}`
@@ -318,6 +321,20 @@ async function uploadImage(accountId: string, imageUrl: string, token: string, f
   if (!first?.hash) {
     throw new GraphError('Meta accepted the image but returned no hash.', { step: 'upload image', body })
   }
+  return first.hash
+}
+
+/** The same upload, from bytes the caller already has (a base64 picture). */
+async function uploadImageBytes(accountId: string, bytes: Uint8Array, token: string, filename: string, mime: string): Promise<string> {
+  const blob = new Blob([bytes], { type: mime || 'image/png' })
+  const form = new FormData()
+  form.append('source', blob, filename)
+  form.append('access_token', token)
+  const upload = await fetch(`${GRAPH}/${accountId}/adimages`, { method: 'POST', body: form })
+  const body = await upload.json()
+  if (!upload.ok) throw graphError('upload image', body, upload.status)
+  const first = Object.values(body?.images || {})[0] as { hash?: string } | undefined
+  if (!first?.hash) throw new GraphError('Meta accepted the image but returned no hash.', { step: 'upload image', body })
   return first.hash
 }
 
@@ -1234,7 +1251,7 @@ Deno.serve(async (req) => {
     if (!clientId) return json({ error: 'client_id is required.' }, 400)
 
     const clientRes = await fetch(
-      `${supabaseUrl}/rest/v1/clients?select=id,name,meta_ad_account_id,meta_page_id,meta_pixel_id,website_url,privacy_policy_url&id=eq.${encodeURIComponent(clientId)}`,
+      `${supabaseUrl}/rest/v1/clients?select=id,name,paused_at,meta_ad_account_id,meta_page_id,meta_pixel_id,website_url,privacy_policy_url&id=eq.${encodeURIComponent(clientId)}`,
       { headers: dbHeaders }
     )
     const client = (await clientRes.json())?.[0]
@@ -1568,6 +1585,133 @@ Deno.serve(async (req) => {
       )
 
       return json({ ok: true, form_id: form.id, name: body.form_name || null })
+    }
+
+    // -----------------------------------------------------------------------
+    // MEDIA LIBRARY. Pictures and one or more videos go into the ad account's
+    // media library. No campaign, ad set, creative or ad is created. The Bot
+    // door and the client page both come here. The token and the ad account
+    // are the ones this function already uses.
+    //
+    //   { action: 'upload_media', client_id, files, dry_run? }
+    //
+    // actor is the Bot's name, and it is recorded only when the CRM itself
+    // is calling. A signed-in person cannot set it.
+    // -----------------------------------------------------------------------
+    if (action === 'upload_media') {
+      if (client.paused_at) {
+        return json({ error: `${client.name} is paused, so nothing is uploaded. A paused client is left alone.` }, 400)
+      }
+      const prepared = await prepareFiles(body.files, fetch)
+      if (prepared.error) return json({ error: prepared.error }, 400)
+      const dry = body.dry_run === true
+
+      if (!dry) {
+        let accountStatus: number | null = null
+        try {
+          const acct = await graphGet(account, { fields: 'account_status' }, token)
+          accountStatus = acct?.account_status ?? null
+        } catch {
+          accountStatus = null
+        }
+        if (accountStatus !== null && Number(accountStatus) !== 1) {
+          return json(
+            { error: `Meta reports ${client.name}'s ad account as not active (status ${accountStatus}). Nothing can be sent to it until it is active again.`, code: 'account_not_active' },
+            409
+          )
+        }
+      }
+
+      const tidy = (v: unknown, n: number) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n)
+      let who = 'A team member'
+      let whoKind = 'team'
+      if (caller.who === 'the CRM') {
+        who = tidy(body.actor, 80) || 'the CRM'
+        whoKind = 'bot'
+      } else if (/^[0-9a-f-]{36}$/i.test(String(caller.who || ''))) {
+        try {
+          const profRes = await fetch(`${supabaseUrl}/rest/v1/profiles?select=name,email&user_id=eq.${caller.who}&limit=1`, { headers: dbHeaders })
+          const prof = (await profRes.json())?.[0]
+          who = tidy(prof?.name || prof?.email, 80) || 'A team member'
+        } catch {
+          who = 'A team member'
+        }
+      }
+
+      const logRow = async (row: Record<string, unknown>) => {
+        const saved = await fetch(`${supabaseUrl}/rest/v1/media_uploads`, {
+          method: 'POST',
+          headers: { ...dbHeaders, Prefer: 'return=minimal' },
+          body: JSON.stringify(row),
+        })
+        return saved.ok
+      }
+
+      const filesOut: Record<string, unknown>[] = []
+      let paced = false
+      for (const file of prepared.files as Record<string, any>[]) {
+        if (file.status !== 'ready') {
+          filesOut.push({ label: file.label, type: file.type, status: 'error', error: file.error })
+          continue
+        }
+        if (dry) {
+          filesOut.push({ label: file.label, type: file.type, status: 'ready', ...(file.width ? { width: file.width, height: file.height } : {}) })
+          continue
+        }
+        if (paced) await new Promise((r) => setTimeout(r, 1200))
+        paced = true
+        try {
+          let imageHash = ''
+          let videoId = ''
+          if (file.type === 'video') {
+            videoId = await uploadVideo(account, String(file.url), String(file.label), token)
+          } else {
+            const bytes = await imageBytes(file, fetch)
+            if (bytes.error || !bytes.bytes) throw new Error(bytes.error || 'The picture could not be read.')
+            imageHash = await uploadImageBytes(account, bytes.bytes, token, libraryFileName(file.label, bytes.ext), bytes.mime)
+          }
+          const metaId = imageHash || videoId
+          const logged = await logRow({
+            client_id: client.id,
+            who,
+            who_kind: whoKind,
+            label: file.label,
+            media_type: file.type,
+            meta_id: metaId,
+            status: 'uploaded',
+            error: null,
+          })
+          filesOut.push({
+            label: file.label,
+            type: file.type,
+            status: 'uploaded',
+            ...(imageHash ? { image_hash: imageHash } : { video_id: videoId }),
+            ...(logged ? {} : { log_error: 'The file is in the library, and the upload list could not be written.' }),
+          })
+        } catch (err) {
+          const message = tidy(err instanceof Error ? err.message : err, 300) || 'Meta refused the file.'
+          await logRow({
+            client_id: client.id,
+            who,
+            who_kind: whoKind,
+            label: file.label || 'file',
+            media_type: file.type === 'video' ? 'video' : 'image',
+            meta_id: null,
+            status: 'failed',
+            error: message,
+          }).catch(() => {})
+          filesOut.push({ label: file.label, type: file.type, status: 'error', error: message })
+        }
+      }
+
+      return json({
+        ok: true,
+        ...(dry ? { dry_run: true } : {}),
+        files: filesOut,
+        note: dry
+          ? 'Checked, and nothing was uploaded. No ad, ad set or campaign would be made.'
+          : 'No ad, ad set or campaign was made. Files that landed are in the ad account media library.',
+      })
     }
 
     // -----------------------------------------------------------------------

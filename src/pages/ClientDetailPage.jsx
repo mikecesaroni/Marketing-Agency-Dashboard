@@ -10,6 +10,7 @@ import { isAdmin } from '../lib/access'
 import DeleteClientButton from '../components/DeleteClientButton'
 import Modal from '../components/Modal'
 import MetaAdAccountCard from '../components/MetaAdAccountCard'
+import MetaLibraryPanel from '../components/MetaLibraryPanel'
 import LiveToggle from '../components/LiveToggle'
 import AdPerformanceSection from '../components/AdPerformanceSection'
 import AdDoctorPanel from '../components/AdDoctorPanel'
@@ -83,6 +84,7 @@ export default function ClientDetailPage() {
     { id: 'tasks', label: 'Tasks' },
     { id: 'kpis', label: 'KPIs' },
     { id: 'meta', label: 'Meta' },
+    { id: 'meta-library', label: 'Library' },
     { id: 'ad-performance', label: 'Ads' },
     { id: 'ad-doctor', label: 'Ad Doctor' },
     { id: 'funnel', label: 'Funnel' },
@@ -708,6 +710,10 @@ export default function ClientDetailPage() {
             weeklyKPIs={weeklyKPIs}
             onUpdate={loadClientData}
           />
+        </div>
+
+        <div className="mt-6 md:mt-8">
+          <MetaLibraryPanel client={client} />
         </div>
 
         {/* AD PERFORMANCE */}

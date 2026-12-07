@@ -72,6 +72,18 @@ export async function setBotLeadForms(id, on) {
 }
 
 /**
+ * Ticks or unticks uploading into a client's Meta media library, on a key
+ * whose hands are on (supabase/bot-upload-media.sql). Only an admin; the
+ * database checks. Kept apart from bot_powers_set so a page that has not
+ * run that file can still save the other ticks.
+ */
+export async function setBotUploadMedia(id, on) {
+  const { data, error } = await supabase.rpc('bot_upload_media_set', { p_id: id, p_on: Boolean(on) })
+  if (error) throw error
+  return data
+}
+
+/**
  * Turns Full access on or off (supabase/bot-full-access.sql). On means every
  * you_may permission, including ones added later, and the key may act on its
  * own. Only an admin; the database checks. Kept apart from the other tick
