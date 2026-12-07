@@ -10,7 +10,8 @@ export default defineConfig({
   build: {
     rollupOptions: {
       // Two shells for the one app. client.html is what a client's link
-      // serves (netlify.toml routes the six client paths to it): no web app
+      // serves (public/_redirects rewrites the client paths to it, above
+      // the /* catch-all; netlify.toml repeats the same rules): no web app
       // manifest, so "Add to Home Screen" saves the page itself and not the
       // CRM's start page. See docs/client-dashboards.md.
       input: {

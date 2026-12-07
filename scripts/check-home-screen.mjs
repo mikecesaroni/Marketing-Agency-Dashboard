@@ -1,8 +1,14 @@
 // Self-check for "Add to Home Screen" on a client's page: the CRM manifest
 // comes off, the icon is named for the page, and both come back on a CRM
-// page. Run: node scripts/check-home-screen.mjs
+// page. Also: every client prefix is rewritten to /client.html in
+// public/_redirects, above the /* catch-all. Netlify reads that file before
+// netlify.toml and the first match wins, so a missing line here serves
+// index.html (and its manifest) and the phone icon opens the sign-in page.
+// Run: node scripts/check-home-screen.mjs
 
+import { readFileSync } from 'node:fs'
 import { applyHomeScreen, homeScreenLabel } from '../src/lib/homeScreen.js'
+import { PUBLIC_PREFIXES } from '../src/lib/publicSite.js'
 
 let failures = 0
 const check = (name, got, want) => {
@@ -78,6 +84,37 @@ check('a document with neither tag is fine', (() => {
   r()
   return 'ok'
 })(), 'ok')
+
+// public/_redirects is applied before netlify.toml. The first matching rule
+// wins, and /* matches every client path, so each client prefix has to be
+// rewritten to /client.html on its own line above that catch-all. A line
+// after /* never runs. /privacy stays a real file. The CRM catch-all stays.
+function redirectRules(text) {
+  const rules = []
+  for (const raw of text.split('\n')) {
+    const line = raw.trim()
+    if (!line || line.startsWith('#')) continue
+    const [from, to, status] = line.split(/\s+/)
+    rules.push({ from, to, status: status || '' })
+  }
+  return rules
+}
+
+const rules = redirectRules(readFileSync(new URL('../public/_redirects', import.meta.url), 'utf8'))
+const catchAt = rules.findIndex((r) => r.from === '/*')
+const beforeCatchAll = catchAt < 0 ? [] : rules.slice(0, catchAt)
+check('the CRM catch-all still serves index.html', catchAt > -1 && rules[catchAt].to === '/index.html' && rules[catchAt].status === '200', true)
+check('the privacy page is still a real file, above the catch-all', beforeCatchAll.some((r) => r.from === '/privacy' && r.to === '/privacy.html' && r.status === '200'), true)
+for (const prefix of PUBLIC_PREFIXES) {
+  const from = `${prefix}*`
+  const hit = beforeCatchAll.find((r) => r.from === from)
+  check(`${from} rewrites to /client.html before /*`, Boolean(hit && hit.to === '/client.html' && hit.status === '200'), true)
+}
+// A rule under /* never runs, and a rewrite to index.html is the bug.
+const decoy = redirectRules('# note\n/dashboard/* /index.html 200\n/* /index.html 200\n/report/* /client.html 200\n')
+const decoyBefore = decoy.slice(0, decoy.findIndex((r) => r.from === '/*'))
+check('a rewrite to index.html does not count', decoyBefore.some((r) => r.from === '/dashboard/*' && r.to === '/client.html'), false)
+check('a client rewrite after /* does not count', decoyBefore.some((r) => r.from === '/report/*'), false)
 
 if (failures) {
   console.log(`\n${failures} check(s) failed`)

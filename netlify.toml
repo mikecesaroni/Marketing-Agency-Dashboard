@@ -76,6 +76,12 @@
 # their phone got the sign-in form ("as soon as I added it as a bookmark it
 # wants me to log in"). Served at the edge, before any script runs, so no
 # phone ever sees the manifest on a client page. Before the catch-all.
+#
+# These rules are not enough on their own. Netlify reads public/_redirects
+# first, and that file's /* catch-all matches a client path before anything
+# here runs. The same rewrites have to be in public/_redirects, above /*,
+# or the phone still gets index.html and its manifest. `npm run check`
+# (scripts/check-home-screen.mjs) fails when a client prefix is missing there.
 [[redirects]]
   from = "/dashboard/*"
   to = "/client.html"

@@ -36,6 +36,15 @@ const out = rewriteHtml(html, meta)
 check('the title is replaced', out.includes('<title>Live KPI Dashboard for Belk Heating and Cooling</title>') && !out.includes('<title>The Working Class Marketing CRM</title>'), true)
 check('the open graph tags are in the head', ['og:title', 'og:description', 'og:image', 'og:url', 'twitter:card'].every((p) => out.includes(p)) && out.indexOf('og:title') < out.indexOf('</head>'), true)
 check('the body is untouched', out.slice(out.indexOf('<body')), html.slice(html.indexOf('<body')))
+
+// Client paths are rewritten to client.html, and this rewrite runs on that
+// shell. The preview has to land in its head, and must not grow a manifest
+// or the home screen icon opens the CRM sign-in page again.
+const clientShell = readFileSync(new URL('../client.html', import.meta.url), 'utf8')
+const clientOut = rewriteHtml(clientShell, meta)
+check('the preview still lands in client.html', clientOut.includes('<title>Live KPI Dashboard for Belk Heating and Cooling</title>') && clientOut.includes('og:title') && clientOut.indexOf('og:title') < clientOut.indexOf('</head>'), true)
+check('rewriting client.html does not add the CRM manifest', /rel="manifest"/.test(clientOut), false)
+check('the client shell still opens full screen, and its body is untouched', [clientOut.includes('apple-mobile-web-app-capable'), clientOut.slice(clientOut.indexOf('<body')) === clientShell.slice(clientShell.indexOf('<body'))], [true, true])
 check('names are escaped', rewriteHtml('<html><head><title>x</title></head><body></body></html>', previewMeta({ kind: 'dashboard', name: 'A & B "Heating" <Co>', origin: 'https://x', pathname: '/d' })).includes('Live KPI Dashboard for A &amp; B &quot;Heating&quot; &lt;Co&gt;'), true)
 check('a page with no title gets one', rewriteHtml('<html><head></head><body></body></html>', meta).includes('<title>Live KPI Dashboard for Belk Heating and Cooling</title>'), true)
 
