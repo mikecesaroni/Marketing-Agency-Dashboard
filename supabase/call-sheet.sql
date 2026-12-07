@@ -211,6 +211,9 @@ alter table public.client_contacts
 --    Kept in the database so the trigger and the app cannot drift into
 --    two different lists. The same strings are asserted from
 --    src/lib/callSheet.js by scripts/check-call-sheet.mjs.
+--    Append text with array_append. Concatenating a bare string throws 22P02
+--    because Postgres reads that string as an array literal.
+--    supabase/access-tracker.sql replaces this function and adds access.
 create or replace function public.client_launch_gate_missing(p_client_id uuid)
 returns text[]
 language plpgsql
@@ -228,10 +231,12 @@ begin
   select * into s from public.client_call_sheet where client_id = p_client_id;
 
   if s.client_id is null or s.financing_available is null then
-    missing := missing || 'financing yes/no';
+    -- array_append, not ||: an untyped string on the right is read as an
+    -- array literal and throws 22P02 (malformed array literal).
+    missing := array_append(missing, 'financing yes/no');
   elsif s.financing_available
     and (nullif(btrim(s.financing_provider), '') is null or nullif(btrim(s.financing_terms), '') is null) then
-    missing := missing || 'financing provider and terms';
+    missing := array_append(missing, 'financing provider and terms');
   end if;
 
   if s.client_id is null
@@ -239,7 +244,7 @@ begin
      or nullif(btrim(s.advertised_phone_source_url), '') is null
      or s.advertised_phone_verified is not true
      or s.advertised_phone_verified_on is null then
-    missing := missing || 'advertised phone verified against the website';
+    missing := array_append(missing, 'advertised phone verified against the website');
   end if;
 
   select exists (
@@ -250,17 +255,17 @@ begin
   ) into offers_ok;
 
   if not offers_ok and (s.client_id is null or nullif(btrim(s.offers_ok_to_advertise), '') is null) then
-    missing := missing || 'offers ok to advertise';
+    missing := array_append(missing, 'offers ok to advertise');
   end if;
 
   if s.client_id is null
      or nullif(btrim(s.approved_claims), '') is null
      or nullif(btrim(s.banned_claims), '') is null then
-    missing := missing || 'approved and banned claims';
+    missing := array_append(missing, 'approved and banned claims');
   end if;
 
   if s.client_id is null or s.offers_247 is null then
-    missing := missing || '24/7 yes/no';
+    missing := array_append(missing, '24/7 yes/no');
   end if;
 
   select exists (
@@ -269,7 +274,7 @@ begin
       and nullif(btrim(lp.url), '') is not null
   ) into has_page;
   if not has_page then
-    missing := missing || 'a landing page';
+    missing := array_append(missing, 'a landing page');
   end if;
 
   select exists (
@@ -279,7 +284,7 @@ begin
       and nullif(btrim(cc.name), '') is not null
   ) into has_2fa;
   if not has_2fa then
-    missing := missing || 'a named 2FA contact';
+    missing := array_append(missing, 'a named 2FA contact');
   end if;
 
   return missing;

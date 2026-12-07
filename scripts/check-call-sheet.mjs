@@ -174,7 +174,9 @@ const progress = sheetProgress(ready)
 check('the launch-gate count is 7 of 7 when nothing is missing', progress.gateDone === 7 && progress.gateTotal === 7 && progress.total === 162)
 
 const sql = read('supabase/call-sheet.sql')
+const gateBody = sql.match(/function public\.client_launch_gate_missing\(p_client_id uuid\)[\s\S]*?\n\$\$;/)?.[0] || ''
 check('the SQL names every gate gap the page names', GATE_MESSAGES.every((item) => sql.includes(`'${item}'`)))
+check('gate gaps are appended with array_append, never a bare string', gateBody.includes('array_append') && !/\|\|\s*'/.test(gateBody))
 check('the SQL adds the ready flag and does not drop or rename anything', /add column if not exists ready_for_ads/.test(sql) && !/drop column/i.test(sql) && !/drop table/i.test(sql))
 check('the new tables are staff-only', /enable row level security/.test(sql) && /revoke all on table public.client_call_sheet from public, anon/.test(sql) && /to authenticated/.test(sql))
 check('client token doors are not rewritten here', !/function onboarding_link_load/.test(sql) && !/function bot_/.test(sql))

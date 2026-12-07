@@ -19,7 +19,10 @@
 // website, shows up here as a prefill. It does not count as confirmed, and
 // it does not satisfy the launch gate, until the scribe accepts it or types
 // over it. The gate reads only what was saved on the call sheet, the
-// contacts table, the offers table and landing_pages.
+// contacts table, the offers table and landing_pages. When the caller passes
+// an access array, it also reads the access tracker (src/lib/accessTracker.js).
+
+import { accessGateMissing, requiredAccessPlatforms } from './accessTracker.js'
 
 export const SECTIONS = [
   { n: 1, title: 'Contacts, roles and 2FA', from: 1, to: 17, blurb: 'Who gets the Meta and Google codes, first. Then everyone else we will call.' },
@@ -689,12 +692,14 @@ export function sheetProgress(ctx) {
     if (view.confirmed) confirmed += 1
   }
   const missing = launchGateMissing(ctx)
+  const required = Array.isArray(ctx.access) ? requiredAccessPlatforms(ctx.client, { answers: ctx.sheet?.answers, intake: ctx.intake }) : []
+  const gateTotal = 7 + required.length
   return {
     total: QUESTIONS.length,
     filled,
     confirmed,
-    gateTotal: 7,
-    gateDone: 7 - missing.length,
+    gateTotal,
+    gateDone: gateTotal - missing.length,
     missing,
   }
 }
@@ -724,6 +729,12 @@ export function launchGateMissing(ctx = {}) {
 
   const named = ['meta_2fa', 'google_2fa'].some((role) => text(ctx.contacts?.[role]?.name))
   if (!named) missing.push('a named 2FA contact')
+
+  // Absent (the table is not loaded, or not created yet) leaves the original
+  // gate alone. An array, even an empty one, means access is in force.
+  if (Array.isArray(ctx.access)) {
+    missing.push(...accessGateMissing(ctx.client, ctx.sheet?.answers, ctx.intake, ctx.access))
+  }
   return missing
 }
 

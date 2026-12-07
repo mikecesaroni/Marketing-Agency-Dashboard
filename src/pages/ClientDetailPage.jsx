@@ -27,6 +27,7 @@ import PaymentTracker from '../components/PaymentTracker'
 import ClientFormsPanel from '../components/ClientFormsPanel'
 import OnboardingCallPanel from '../components/OnboardingCallPanel'
 import CallSheetPanel from '../components/CallSheetPanel'
+import AccessTrackerPanel from '../components/AccessTrackerPanel'
 import NextUpBar from '../components/NextUpBar'
 import ClientSnapshot from '../components/ClientSnapshot'
 import ClientTasksPanel from '../components/ClientTasksPanel'
@@ -81,6 +82,7 @@ export default function ClientDetailPage() {
     { id: 'forms', label: 'Forms' },
     { id: 'scripts', label: 'Scripts' },
     { id: 'call-sheet', label: 'Call sheet' },
+    { id: 'access-tracker', label: 'Access' },
     { id: 'onboarding-call', label: 'Call' },
     { id: 'roadmap', label: 'Roadmap' },
     { id: 'tasks', label: 'Tasks' },
@@ -105,6 +107,8 @@ export default function ClientDetailPage() {
   // This client's rows from the Tasks tab, as the task panel last loaded
   // them, for the open-task count up top. tasksKey remounts the panel when
   // the chat adds tasks behind its back.
+  const [accessRows, setAccessRows] = useState(null)
+  const [sheetAnswers, setSheetAnswers] = useState({})
   const [tasks, setTasks] = useState([])
   const [tasksKey, setTasksKey] = useState(0)
   const [weeklyKPIs, setWeeklyKPIs] = useState([])
@@ -645,11 +649,15 @@ export default function ClientDetailPage() {
           <CallSheetPanel
             client={client}
             intake={intake}
+            accessRows={accessRows}
+            onAnswers={setSheetAnswers}
             onIntake={setIntake}
             onClient={(patch) => setClient((current) => (current ? { ...current, ...patch } : current))}
             onReady={(ready) => setClient((current) => (current ? { ...current, ready_for_ads: ready } : current))}
           />
         </div>
+
+        <AccessTrackerPanel client={client} intake={intake} answers={sheetAnswers} onRows={setAccessRows} />
 
         {/* THE LIVE ONBOARDING CALL. The forms above are what the client sends
             back; this is the Zoom where the agency gets every access done on
