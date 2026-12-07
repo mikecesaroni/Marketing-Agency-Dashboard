@@ -30,7 +30,7 @@
 // Plain JavaScript with what it needs handed in, bundled into model.js
 // (`npm run bot-model`) and run in Node by scripts/check-bot-door.mjs.
 
-import { handsLimits, handsPowers, mayAct } from './handsActions.js'
+import { handsLimits, handsPowers, mayAct, spendsAChange } from './handsActions.js'
 import { MAX_FILES, prepareFiles } from '../_shared/mediaLibrary.js'
 
 const NOT_TICKED = 'This key may not upload to a Meta media library. An admin ticks "Upload to the Meta library" for it on the Team page, under its limits. A dry_run still works.'
@@ -42,7 +42,7 @@ async function changesUsed(supabase, bot, now) {
   const dayAgo = new Date(now.getTime() - 86400000).toISOString()
   const { data, error } = await supabase.from('bot_actions').select('kind, status').eq('bot', bot).gte('created_at', dayAgo)
   if (error) throw new Error(error.message)
-  return (data || []).filter((r) => r.status !== 'failed' && r.kind !== 'write_copy').length
+  return (data || []).filter(spendsAChange).length
 }
 
 /** What a Bot is handed for one file. The bytes and the address stay here. */

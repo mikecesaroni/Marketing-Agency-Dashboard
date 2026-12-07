@@ -161,8 +161,8 @@ and a JSON body.
 
 | Action | What comes back |
 |---|---|
-| `guide` | The rules and the list of actions. A Bot reads this first. The default page stays under 10,000 characters. `{"action":"guide","topic":"media"}` is the media-library page, and `topic` `"lead_form"` is the instant-form field list. |
-| `clients` | Every active client: plan, channels, the last 7 days against the 7 before (spend, leads, cost per lead), whether they are under the standard of 5 leads a week, and `landing_pages` (name, url, purpose, and `primary` on the page publish uses). |
+| `guide` | The rules and the list of actions. A Bot reads this first. The default page stays under 10,000 characters. `{"action":"guide","topic":"media"}` is the media-library page, `topic` `"lead_form"` is the instant-form field list, and `topic` `"ghl_setup"` is the GoHighLevel setup form. |
+| `clients` | Every active client: plan, channels, the last 7 days against the 7 before (spend, leads, cost per lead), whether they are under the standard of 5 leads a week, `landing_pages` (name, url, purpose, and `primary` on the page publish uses), and `ghl_setup_form` (`submitted`, `submitted_at` only). |
 | `ads` with `client_id` | Every live Meta ad over 30 days with its verdict (kill, watch, scale, learning, ok), the reasons, the signals and the next move. For a client on Google, a `google` part too (below). |
 | `propose` with `client_id`, `proposals` | Saves up to 20. `pause_ad` needs an `ad_id` that is one of that client's running ads, and only one pause can wait per ad. `note` is words. The channel is told. |
 | `report` with `job`, `summary`, `numbers` | Saves the run. It shows under "What they did". |
@@ -180,7 +180,8 @@ and a JSON body.
 | `landing_pages` with `client_id` | **Any open key.** That client's landing pages, read live: name, url, purpose, and `primary` on the one publish uses. | 
 | `publish` with `client_id`, `adset_id`, `ads` | **Hands on only.** Publishes up to 4 waiting creatives into an ad set that exists. Each ad opens the client's landing page (the one `landing_pages` marks primary). Pass `link` (https) on an ad to send that one somewhere else. No landing page and no link is refused. The website on the Meta card is never used. `turn_on: true` switches them on; `dry_run: true` has Meta check it and saves nothing, and the answer names the link. `{"action":"guide","topic":"publish"}` has the fields. |
 | `lead_forms` with `client_id` | **Any open key.** The instant forms on that client's Facebook Page: id, name, status, locale, questions, privacy policy link, intro, thank-you page, created time. Read only. |
-| `intake` with `client_id` | **Any open key.** What that client answered on the onboarding form (`onboarding_intake`), including the checkup. Read only. Their revenue figures and the team's call notes are held back, and the GoHighLevel account step is not in this answer. |
+| `intake` with `client_id` | **Any open key.** What that client answered on the onboarding form (`onboarding_intake`), including the checkup. Read only. Their revenue figures and the team's call notes are held back, and the GoHighLevel account step is not in this answer. That step is `ghl_setup`. |
+| `ghl_setup` with `client_id` | **Any open key.** The GoHighLevel setup form in this CRM (`ghl_setup`), including the A2P answers. Read only. A paused client is still readable. The EIN is the last 4 digits (`ein_last4`). The full EIN is included only when the call passes `a2p_prep: true` and `you_may.read_full_ein` is true. That read is written to `bot_actions` without the number, and there is nothing to put back. Fields the form does not store come back null. `{"action":"guide","topic":"ghl_setup"}` lists them. |
 | `make_lead_form` with `client_id`, `why` | **A new instant form.** A full spec, or `copy_from` another client's form with `edits`. `dry_run: true` checks it and creates nothing, even when the tick is off. A real create needs the **Make lead forms** tick. It cannot change or archive a form that is already there. A paused client is refused. |
 | `drive_files` with `client_id` | **Any open key.** One folder of the client's linked Google Drive: files and subfolders, with name, type, size, dates, file id and a Drive link. `folder_id` opens a subfolder, `page_token` turns the page, `type` is `video` or `image` (folders stay listed). Read only. A paused client is refused. |
 | `drive_file` with `client_id`, `file_id` | **Any open key.** A short-lived download link for one file from `drive_files`, and only if that file sits inside this client's folder. The link is not a Google login. A paused client is refused. |
@@ -337,14 +338,17 @@ On the Team page, under a key's limits, next to the other ticks, is
 **Full access**. It is off until an admin turns it on, and it asks first.
 
 With it on, every `you_may` permission is on for that key, including ones
-added later. The door decides that in one place (`handsPowers` in
-`handsActions.js`), from the list of switches, so a new switch does not
-need its own full-access case. Today's switches are changing Google Ads,
-starting trial ad sets, making lead forms, and uploading to the Meta library.
+added later, except `read_full_ein`. The door decides that in one place
+(`handsPowers` in `handsActions.js`), from the list of switches, so a new
+switch does not need its own full-access case. Today's switches are
+changing Google Ads, starting trial ad sets, making lead forms, and
+uploading to the Meta library. Seeing a client's full EIN is the one
+switch Full access leaves off: it has to be ticked on that key.
 
 It also means the key may act on its own (`you_can_act` is true). Those
 switches only work with acting on. The guide for that key says
-`full_access: true` and shows the effective `you_may` values, all true.
+`full_access: true` and shows the effective `you_may` values. Those are
+true, except `read_full_ein`, which stays false until that tick is stored.
 
 What it does not do:
 
@@ -545,7 +549,10 @@ own caller). Deploy the site so the client page and the Team tick ship.
 | The reads and writes, approving a pause | `src/lib/botsStore.js` |
 | The screen | `src/components/BotsPanel.jsx`, on the Team page |
 | The Meta media library | `supabase/functions/_shared/mediaLibrary.js` (the checks), `supabase/functions/bot-door/mediaActions.js` (`upload_media`, `media_uploads`), `supabase/functions/meta-publish` (the upload), `supabase/media-uploads.sql`, `supabase/bot-upload-media.sql`, `src/components/MetaLibraryPanel.jsx` |
+| GoHighLevel setup form | `supabase/functions/bot-door/ghlSetupActions.js` (`ghl_setup`). Answers live in `ghl_setup`. The full-EIN tick is `supabase/bot-read-full-ein.sql`, "See full EIN (A2P prep)" on the Team page. Full access does not turn that tick on. |
 | The checks | `scripts/check-bot-door.mjs` |
+
+The full EIN is a separate tick, **See full EIN (A2P prep)**, run from `supabase/bot-read-full-ein.sql` before the Team page that shows it. Full access turns every other `you_may` switch on and leaves this one off, so a key with full access still gets only the last 4 digits until an admin ticks it on that key. The call also has to pass `a2p_prep: true`.
 
 Deploying the door: JWT verification **off** (the key is the credential).
 The whole door, with the CRM's rules it hands a Bot (the Ad Doctor, the

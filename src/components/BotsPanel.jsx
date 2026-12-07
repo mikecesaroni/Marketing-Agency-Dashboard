@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Badge, Button, Card } from './ui'
 import { ACTION_STATUS, PROPOSAL_KINDS, PROPOSAL_STATUS, botJobText, botLaunchJobText, botRoadmapJobText, doorUrl, handsLine, handsOf, handsProblem, keyNameProblem, keyStatus, powersProblem, proposalCounts, sortProposals, undoOf } from '../lib/bots'
-import { approveProposal, createBotKey, declineProposal, listBotActions, listBotKeys, listBotRuns, listProposals, revokeBotKey, setBotFullAccess, setBotHands, setBotLeadForms, setBotPowers, setBotUploadMedia, setBotWake, undoBotAction } from '../lib/botsStore'
+import { approveProposal, createBotKey, declineProposal, listBotActions, listBotKeys, listBotRuns, listProposals, revokeBotKey, setBotFullAccess, setBotHands, setBotLeadForms, setBotPowers, setBotReadFullEin, setBotUploadMedia, setBotWake, undoBotAction } from '../lib/botsStore'
 import { grokStatus } from '../lib/roadmapStore'
 import { copyText } from '../lib/intakeSummary'
 
@@ -113,13 +113,13 @@ export default function BotsPanel({ by = '' }) {
 
   // The extras on a key whose hands are on, and Full access, which turns every one on.
   const savePowers = async () => {
-    const powers = { google: Boolean(hands.google), adsets: Boolean(hands.adsets), lead_forms: Boolean(hands.lead_forms), upload_media: Boolean(hands.upload_media), full_access: Boolean(hands.full_access), max_adset_budget: Number(hands.max_adset_budget), max_adsets_week: Number(hands.max_adsets_week) }
+    const powers = { google: Boolean(hands.google), adsets: Boolean(hands.adsets), lead_forms: Boolean(hands.lead_forms), upload_media: Boolean(hands.upload_media), read_full_ein: Boolean(hands.read_full_ein), full_access: Boolean(hands.full_access), max_adset_budget: Number(hands.max_adset_budget), max_adsets_week: Number(hands.max_adsets_week) }
     const problem = powersProblem(powers)
     if (problem) return setError(problem)
     const k = (keys || []).find((x) => x.id === hands.id)
     const was = handsOf(k).powers
-    if (powers.full_access && !was.full_access && !window.confirm(`Give ${k?.name || 'this Bot'} full access? It may act on its own, and every permission is on, including ones added later. The limits above still apply. You can take this off here.`)) return
-    const adding = [!powers.full_access && powers.google && !was.google ? 'change Google Ads (pause and turn on campaigns and ad groups, move budgets, block search terms)' : '', !powers.full_access && powers.adsets && !was.adsets ? `start trial ad sets on Meta, up to $${powers.max_adset_budget} a day each` : '', !powers.full_access && powers.lead_forms && !was.lead_forms ? 'make new instant forms on a client’s Facebook Page' : '', !powers.full_access && powers.upload_media && !was.upload_media ? 'upload images and video into a client’s Meta media library, with no ad made' : ''].filter(Boolean)
+    if (powers.full_access && !was.full_access && !window.confirm(`Give ${k?.name || 'this Bot'} full access? It may act on its own, and every permission is on, including ones added later, except the full EIN, which stays off until it is ticked here. The limits above still apply. You can take this off here.`)) return
+    const adding = [!powers.full_access && powers.google && !was.google ? 'change Google Ads (pause and turn on campaigns and ad groups, move budgets, block search terms)' : '', !powers.full_access && powers.adsets && !was.adsets ? `start trial ad sets on Meta, up to $${powers.max_adset_budget} a day each` : '', !powers.full_access && powers.lead_forms && !was.lead_forms ? 'make new instant forms on a client’s Facebook Page' : '', !powers.full_access && powers.upload_media && !was.upload_media ? 'upload images and video into a client’s Meta media library, with no ad made' : '', powers.read_full_ein && !was.read_full_ein ? 'see the full EIN on a GoHighLevel setup form for A2P prep' : ''].filter(Boolean)
     // Asked once, when something is added. Taking one away, or changing a number, is not asked.
     if (adding.length && !window.confirm(`Let ${k?.name || 'this Bot'} also ${adding.join(', and ')} on its own?`)) return
     setBusy(`powers-${hands.id}`)
@@ -130,6 +130,7 @@ export default function BotsPanel({ by = '' }) {
       await setBotPowers(hands.id, powers)
       await setBotLeadForms(hands.id, powers.lead_forms)
       await setBotUploadMedia(hands.id, powers.upload_media)
+      await setBotReadFullEin(hands.id, powers.read_full_ein)
       if (!powers.full_access && was.full_access) await setBotFullAccess(hands.id, false)
       setHands(null)
       await load()
@@ -358,7 +359,7 @@ export default function BotsPanel({ by = '' }) {
                   <div className="flex items-center gap-2">
                     <Badge tone={st.tone}>{st.label}</Badge>
                     {!k.revoked_at && (
-                      <Button size="sm" variant="ghost" onClick={() => setHands(hands?.id === k.id ? null : { id: k.id, on: handsOf(k).on, ...handsOf(k).limits, google: k.act_limits?.google === true, adsets: k.act_limits?.adsets === true, lead_forms: k.act_limits?.lead_forms === true, upload_media: k.act_limits?.upload_media === true, full_access: k.act_limits?.full_access === true, max_adset_budget: handsOf(k).powers.max_adset_budget, max_adsets_week: handsOf(k).powers.max_adsets_week })} data-bot-hands-open>
+                      <Button size="sm" variant="ghost" onClick={() => setHands(hands?.id === k.id ? null : { id: k.id, on: handsOf(k).on, ...handsOf(k).limits, google: k.act_limits?.google === true, adsets: k.act_limits?.adsets === true, lead_forms: k.act_limits?.lead_forms === true, upload_media: k.act_limits?.upload_media === true, read_full_ein: k.act_limits?.read_full_ein === true, full_access: k.act_limits?.full_access === true, max_adset_budget: handsOf(k).powers.max_adset_budget, max_adsets_week: handsOf(k).powers.max_adsets_week })} data-bot-hands-open>
                         {handsOf(k).on ? 'Its limits' : 'Let it act on its own'}
                       </Button>
                     )}
@@ -411,7 +412,7 @@ export default function BotsPanel({ by = '' }) {
                           <label className="mt-2 flex items-start gap-2 text-xs text-slate-700">
                             <input type="checkbox" checked={Boolean(hands.full_access)} onChange={(e) => setHands({ ...hands, full_access: e.target.checked })} className="mt-0.5" data-bot-power-full-access />
                             <span>
-                              <span className="font-medium">Full access.</span> Every permission is on, including ones added later, and this key may act on its own. The limits above still hold. A paused client is still refused, and a static it hands in still waits for a person. Back to proposing only clears this along with the ticks below.
+                              <span className="font-medium">Full access.</span> Every permission is on, including ones added later, and this key may act on its own. See full EIN stays off until it is ticked on this key. The limits above still hold. A paused client is still refused, and a static it hands in still waits for a person. Back to proposing only clears this along with the ticks below.
                             </span>
                           </label>
                           <label className="mt-2 flex items-start gap-2 text-xs text-slate-700">
@@ -436,6 +437,12 @@ export default function BotsPanel({ by = '' }) {
                             <input type="checkbox" checked={Boolean(hands.full_access || hands.upload_media)} disabled={Boolean(hands.full_access)} onChange={(e) => setHands({ ...hands, upload_media: e.target.checked })} className="mt-0.5" data-bot-power-upload-media />
                             <span>
                               <span className="font-medium">Upload to the Meta library.</span> Pictures and a video go into the client’s ad account media library as soon as the Bot sends them. No ad, ad set or campaign is made. Putting one back does not remove it from Meta.
+                            </span>
+                          </label>
+                          <label className="mt-2 flex items-start gap-2 text-xs text-slate-700">
+                            <input type="checkbox" checked={Boolean(hands.read_full_ein)} onChange={(e) => setHands({ ...hands, read_full_ein: e.target.checked })} className="mt-0.5" data-bot-power-read-full-ein />
+                            <span>
+                              <span className="font-medium">See full EIN (A2P prep).</span> The full federal tax ID from the GoHighLevel setup form, and only when the Bot also passes a2p_prep. The last 4 digits are readable without this. A full read is written down and cannot be put back. Full access does not turn this on. It has to be ticked on this key.
                             </span>
                           </label>
                           <div className="mt-2 grid gap-2 sm:grid-cols-3">
