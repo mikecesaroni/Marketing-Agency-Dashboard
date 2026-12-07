@@ -247,7 +247,7 @@ const INTAKE_GUIDE = {
 const ONBOARDING_GUIDE = {
   what: 'Who is still being brought on. onboarding_board is read only. The same stage the Onboarding page shows.',
   rules: [
-    'onboarding_board lists who is still being brought on. Any open key. A paused client stays on the list. An archived client does not. Launched clients are left off unless include_launched is true.',
+    'onboarding_board lists who is still being brought on. Any open key. A paused client stays on the list. An archived client does not. A client who is ready for ads and already live is left off unless include_launched is true.',
     'Stage is one of: Link sent, Paid, Form in progress, Form done, Building, Call booked, GHL ready for the call, Access call done, Access verified, Ready for ads, Launched, On hold.',
     'Call booked is a badge beside Building or GHL ready for the call when the call is on the calendar and the build is the main stage. The automatic stage does not move backwards. On hold is only set by a person.',
     'percent is the 16 key checkup answers plus the required intake answers. blocking is the one thing in the way. overdue follows the stage SLA, or an access row open more than 48 hours.',
@@ -256,7 +256,7 @@ const ONBOARDING_GUIDE = {
   ],
   onboarding_board: {
     client_id: 'optional. Off lists the board. On returns that one client.',
-    include_launched: 'true to include clients who are already live. Off by default.',
+    include_launched: 'true to include clients who are ready for ads and already live. Off by default.',
   },
 }
 
