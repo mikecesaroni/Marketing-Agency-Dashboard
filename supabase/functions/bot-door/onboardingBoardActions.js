@@ -6,15 +6,9 @@
 // token, a phone, or an EIN.
 
 import { botBoard, loadBoardRecords } from '../../../src/lib/onboardingBoardData.js'
-import { boardRow, snapshotsFromRecords } from '../../../src/lib/onboardingStage.js'
+import { boardRow, onTheBoard, snapshotsFromRecords } from '../../../src/lib/onboardingStage.js'
 
 const clip = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n)
-
-function listed(row, includeLaunched) {
-  if (!row?.stage) return false
-  if (row.stage === 'launched' && !includeLaunched) return false
-  return true
-}
 
 /**
  * The whole board, or one client when client_id is set.
@@ -24,7 +18,7 @@ export async function onboardingBoardActions({ supabase, body = {}, now = new Da
   const clientId = clip(body.client_id, 40)
   if (clientId && !/^[0-9a-f-]{36}$/i.test(clientId)) return { status: 400, body: { error: 'client_id should be the id from clients.' } }
   const records = await loadBoardRecords(supabase, { clientId })
-  const rows = botBoard(records, now).filter((row) => listed(row, body.include_launched === true))
+  const rows = botBoard(records, now).filter((row) => onTheBoard(row, { includeLive: body.include_launched === true }))
   if (clientId && !rows.length) return { status: 404, body: { error: 'No onboarding row for that client.' } }
   return {
     status: 200,

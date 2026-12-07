@@ -16,11 +16,14 @@ import {
   STAGES,
   automaticStage,
   boardRow,
+  boardRows,
   formCompletion,
   ghlReady,
+  onTheBoard,
   reminderDraft,
   resendDecision,
   signupsWithState,
+  snapshotsFromRecords,
   updatesAreOn,
 } from '../src/lib/onboardingStage.js'
 
@@ -164,6 +167,24 @@ check('Ready for ads comes from the client switch and is not an overdue stage', 
 const live = row({ client: { ...CLIENT, meta_ads_active: true } })
 check('a live Meta channel is Launched', [live.stage, live.blocking, live.overdue, live.next_up], ['launched', '', false, 'Run'])
 
+const shaped = boardRows(snapshotsFromRecords({
+  clients: [{ ...CLIENT, id: 'belk-id', name: 'Belk Heating and Cooling', meta_ads_active: true, ready_for_ads: false, archived: false }],
+  links: [{ client_id: 'belk-id', intake_submitted_at: '2026-12-07T18:00:00Z', revoked: false }],
+  launchMissing: { 'belk-id': ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'] },
+  signups: [{ id: 'loose', business_name: 'Penguin HVAC', revoked: false }],
+}, NOW))
+const belk = shaped.find((item) => item.name === 'Belk Heating and Cooling')
+const prospect = shaped.find((item) => item.name === 'Penguin HVAC')
+const fullyLive = row({ client: { ...CLIENT, id: 'live-id', name: 'Live Co', meta_ads_active: true, ready_for_ads: true } })
+check('a client row keeps its client_id', [Boolean(belk?.client_id), belk?.client_id, prospect?.client_id], [true, 'belk-id', null])
+check('a client still onboarding stays on the board, and one who is ready for ads and live does not', [
+  onTheBoard(belk),
+  belk?.stage,
+  onTheBoard(fullyLive),
+  onTheBoard(fullyLive, { includeLive: true }),
+  onTheBoard(prospect),
+], [true, 'launched', false, true, true])
+
 const held = row({
   override: { stage: 'on_hold', reason: 'Card failed', set_at: hoursAgo(10) },
   link: { intake_submitted_at: '2026-12-07T18:00:00Z' },
@@ -243,11 +264,17 @@ check('the board is a staff page, and nothing on it sends email or SMS', [
 ], [true, false, true, false, true])
 
 const bot = read('supabase/functions/bot-door/onboardingBoardActions.js')
+const dataSrc = read('src/lib/onboardingBoardData.js')
 check('the Bot read does not write and does not return a token', [
   /\.insert\(|\.update\(|\.upsert\(|\.delete\(/.test(bot),
   bot.includes('form_token'),
   bot.includes('export async function onboardingBoardActions'),
 ], [false, false, true])
+check('the staff page and the Bot door share one board rule, and the client read does not ask for created_at', [
+  read('src/pages/OnboardingBoardPage.jsx').includes('onTheBoard'),
+  bot.includes('onTheBoard'),
+  /from\('clients'\)\.select\('[^']*created_at/.test(dataSrc),
+], [true, true, false])
 
 if (failures) {
   console.error(`\n${failures} FAILED`)

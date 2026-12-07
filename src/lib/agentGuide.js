@@ -83,7 +83,7 @@ export const ROUTES = [
     purpose:
       'Every client still being brought on: the stage, how much of the form is in, what is blocking, who owns it, and whether it is overdue.',
     contains: [
-      'One card per client not launched yet: stage, percent, the blocker, the owner, days in stage, and overdue.',
+      'One card per client still onboarding: stage, percent, the blocker, the owner, days in stage, and overdue.',
     ],
     actions: [
       'Resend form copies the live link, or makes a new one only if every link is revoked. Send reminder copies a draft and does not send it. Change stage needs a reason and is logged.',

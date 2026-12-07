@@ -343,6 +343,7 @@ export function boardRow(snap, now = new Date()) {
     : null
   return {
     client_id: snap.client?.id || null,
+    ready_for_ads: snap.client?.ready_for_ads === true,
     signup_id: snap.client ? null : snap.signup?.id || null,
     name: snap.client?.name || snap.signup?.business_name || 'New client',
     plan: planName(snap.client, snap.signup),
@@ -369,6 +370,19 @@ export function boardRow(snap, now = new Date()) {
     source,
     log,
   }
+}
+
+/**
+ * Who belongs on the board. The staff page and the Bot door both use this.
+ * A signup with no client stays. A client stays while they are still
+ * onboarding: not ready for ads, or not live yet. Fully live means ads are
+ * running and ready_for_ads is true, and those stay off unless includeLive
+ * is set (Show launched, and include_launched).
+ */
+export function onTheBoard(row, { includeLive = false } = {}) {
+  if (!row?.stage) return false
+  if (includeLive) return true
+  return !(row.stage === 'launched' && row.ready_for_ads === true)
 }
 
 /** Open signup links that are not a client yet, then every client still in play. */

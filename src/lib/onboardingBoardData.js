@@ -69,7 +69,9 @@ async function loadSignups(supabase) {
 export async function loadBoardRecords(supabase, { clientId = '' } = {}) {
   const id = String(clientId || '')
   const clientQuery = () => {
-    const q = supabase.from('clients').select('id, name, tier, foundation, monthly_fee, paused_at, archived, is_internal, ready_for_ads, drive_folder_id, created_at, meta_ads_active, lsa_active, ghl_active, meta_ad_account_id, google_ads_customer_id, gbp_optimized, lsa_customer_id, lsa_budget_per_day')
+    // clients has no created_at. Asking for it fails the whole read, and the
+    // board then lists only signups that were never tied to a client.
+    const q = supabase.from('clients').select('id, name, tier, foundation, monthly_fee, paused_at, archived, is_internal, ready_for_ads, drive_folder_id, meta_ads_active, lsa_active, ghl_active, meta_ad_account_id, google_ads_customer_id, gbp_optimized, lsa_customer_id, lsa_budget_per_day')
     return id ? q.eq('id', id) : q
   }
   const scoped = (name, columns) => rowsOf(() => {
@@ -146,6 +148,7 @@ export function staffBoard(records, now = new Date()) {
 export function botBoard(records, now = new Date()) {
   return staffBoard(records, now).map((row) => ({
     client_id: row.client_id,
+    ready_for_ads: row.ready_for_ads === true,
     name: row.name,
     plan: row.plan,
     paused: row.paused,

@@ -3,6 +3,7 @@ import Layout from '../components/Layout'
 import OnboardingBoardRow from '../components/OnboardingBoardRow'
 import { useAuth } from '../context/AuthContext'
 import { clearStageOverride, loadStaffBoard, resendForm, saveStageOverride, setClientUpdates } from '../lib/onboardingBoardStore'
+import { onTheBoard } from '../lib/onboardingStage'
 
 /**
  * The Onboarding board. One row per client still being brought on, with the
@@ -38,13 +39,13 @@ export default function OnboardingBoardPage() {
   const shown = useMemo(() => {
     const query = q.trim().toLowerCase()
     return (rows || [])
-      .filter((row) => (showLaunched ? true : row.stage !== 'launched'))
+      .filter((row) => onTheBoard(row, { includeLive: showLaunched }))
       .filter((row) => (overdueOnly ? row.overdue : true))
       .filter((row) => !query || `${row.name} ${row.plan} ${row.stage_name} ${row.blocking} ${row.owner}`.toLowerCase().includes(query))
       .sort((a, b) => Number(b.overdue) - Number(a.overdue) || b.days_in_stage - a.days_in_stage || a.name.localeCompare(b.name))
   }, [rows, q, overdueOnly, showLaunched])
 
-  const overdue = (rows || []).filter((row) => row.overdue && row.stage !== 'launched').length
+  const overdue = (rows || []).filter((row) => row.overdue && onTheBoard(row)).length
 
   const toggleUpdates = async () => {
     const next = !updatesOn
