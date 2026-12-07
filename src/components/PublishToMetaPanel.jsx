@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { fetchLandingPages } from '../lib/landingPagesStore'
-import { defaultMetaLink, pageTitle, pagesForMetaLink, purposeMeta } from '../lib/landingPages'
+import { pageTitle, pagesForMetaLink, pickPublishPage, purposeMeta, resolveAdLink } from '../lib/landingPages'
 import ZoomImage from './ui/ZoomImage'
 import LocationPicker from './LocationPicker'
 import LeadFormPicker from './LeadFormPicker'
@@ -36,7 +36,6 @@ import {
   SPECIAL_AD_CATEGORIES,
   ageFromIntake,
   budgetFromIntake,
-  websiteFromIntake,
   dollarsToCents,
   imagesFromSet,
   locationsFromIntake,
@@ -528,6 +527,13 @@ function Published({ result, onAnother }) {
         </div>
       )}
 
+      {(result.landing_page || result.link) && (
+        <p className="text-[11px] text-green-900/80" data-publish-link>
+          Goes to {result.landing_page ? `${result.landing_page.name} (${result.landing_page.url})` : result.link}
+          {result.link_source === 'landing_page' ? ', this client’s landing page.' : '.'}
+        </p>
+      )}
+
       {rows.some((r) => r.text_options) && (
         <p className="text-[11px] text-green-900/80" data-text-options-note>
           Text options are on: Meta shows each person one of the primary texts, headlines and
@@ -915,24 +921,27 @@ export default function PublishToMetaPanel({
   const [videoCopies, setVideoCopies] = useState({})
 
   const [cta, setCta] = useState('LEARN_MORE')
-  const [linkUrl, setLinkUrl] = useState(() => websiteFromIntake(intake, client))
-  // What the CRM put in the link box on its own (the website default, then
-  // the saved landing page). A link somebody typed is never replaced.
-  const autoLink = useRef(websiteFromIntake(intake, client))
+  const [linkUrl, setLinkUrl] = useState('')
+  // What the CRM put in the link box on its own (the saved landing page, or
+  // the link the other ads in a picked ad set already use). A link somebody
+  // typed is never replaced. The main website is not filled in.
+  const autoLink = useRef('')
   // The box as it stands, for the effect that fills it to read.
   const linkNow = useRef(linkUrl)
   linkNow.current = linkUrl
-  // Landing pages saved on the client, offered as one-click choices below.
+  // Landing pages saved on the client, read when this screen opens and again
+  // if the client changes. Offered as one-click choices below.
   const [savedPages, setSavedPages] = useState([])
   useEffect(() => {
     let cancelled = false
     fetchLandingPages(client?.id)
-      .then((rows) => !cancelled && setSavedPages(pagesForMetaLink(rows)))
+      .then((rows) => !cancelled && setSavedPages(rows || []))
       .catch(() => {})
     return () => {
       cancelled = true
     }
   }, [client?.id])
+  const linkChoices = pagesForMetaLink(savedPages)
 
   // Instant form is the default: no landing page to build, and Meta prefills
   // the fields, so it is both less setup and a better mobile conversion rate.
@@ -1111,26 +1120,23 @@ export default function PublishToMetaPanel({
   // the CRM filled in itself; a typed one stays (the effect below).
   const adsetLink = reuseAdset ? linkFromChecks(adsetChecks, adsetIds, adsets || []) : null
 
-  // Website leads or traffic: the ad sends people somewhere, so the link the
-  // ad set's own ads carry, or else the saved landing page (Landing pages
-  // panel, Meta ads), goes in the box on its own. Only over a link the CRM
-  // filled in itself; a typed one stays.
+  // The link the other ads in a picked ad set already use, or else the
+  // client's landing page, goes in the box on its own. Only over a link the
+  // CRM filled in itself; a typed one stays. The main website is never filled in.
   useEffect(() => {
-    const pick = adsetLink?.url || defaultMetaLink(savedPages, { needsLink: needs.needsLink })
-    if (!pick) return
-    // The website default can be re-applied when the intake arrives, with or
-    // without a trailing slash, so "did the CRM fill this" compares loosely.
+    const page = pickPublishPage(savedPages)
+    const pick = adsetLink?.url || page?.url || ''
     const same = (a, b) => String(a || '').trim().replace(/\/$/, '') === String(b || '').trim().replace(/\/$/, '')
     // Read off a ref rather than inside the updater: React runs an updater
     // twice in development, and the first run moving autoLink made the
     // second run read the CRM's own fill as typed, so the ad set's link
     // never landed.
     const cur = linkNow.current
-    const ours = !cur.trim() || same(cur, autoLink.current) || same(cur, websiteFromIntake(intake, client))
+    const ours = !cur.trim() || same(cur, autoLink.current)
     if (!ours) return
     autoLink.current = pick
-    setLinkUrl(pick)
-  }, [needs.needsLink, adsetLink?.url, savedPages, intake, client])
+    if (!same(cur, pick)) setLinkUrl(pick)
+  }, [adsetLink?.url, savedPages])
 
   // Lazily: this is a live call to Meta, not worth making unless the existing
   // campaigns are actually being looked at.
@@ -1440,7 +1446,18 @@ export default function PublishToMetaPanel({
     blockers.push('a video has no primary text')
   if (pickedSets.some((s) => !copies[String(s.stamp)]?.primary_text?.trim()))
     blockers.push('a creative has no primary text')
-  if (needs.needsLink && !linkUrl.trim()) blockers.push('no landing page')
+  const adLink = needs.needsLink ? resolveAdLink(linkUrl, savedPages) : { link: linkUrl.trim(), error: '' }
+  if (adLink.error) blockers.push(adLink.error)
+  const sameAsAdset = adsetLink && linkUrl.trim().replace(/\/$/, '') === String(adsetLink.url || '').replace(/\/$/, '')
+  const linkHint = adLink.error
+    ? adLink.error
+    : sameAsAdset
+      ? `the same link the ads already in ${adsetLink.adsetName || 'that ad set'} use`
+      : adLink.landing_page
+        ? `this client’s landing page: ${adLink.landing_page.name} (${purposeMeta(adLink.landing_page.purpose).label})`
+        : needs.needsForm
+          ? 'Nobody follows it: the form opens in place. It still has to be https. Meta rejects lead ads that link to a Facebook Page.'
+          : 'this https link overrides the landing page'
   if (needs.needsForm && !leadForm) blockers.push('no instant form picked')
   if (reuseCampaign && !reuseAdset && !campaignId) blockers.push('no campaign picked')
   if (reuseAdset && adsetIds.length === 0) blockers.push('no ad set picked')
@@ -1468,6 +1485,13 @@ export default function PublishToMetaPanel({
     setPublishing(true)
     setError('')
     setPartial(null)
+    const sentLink = resolveAdLink(linkUrl, savedPages)
+    if (needs.needsLink && sentLink.error) {
+      setError(sentLink.error)
+      setPublishing(false)
+      return
+    }
+    const linkOut = sentLink.link || undefined
     // Replaced per ad set once the loop starts, so a run across several is not
     // a frozen message for a minute.
     const targets = reuseAdset ? adsetIds.length : 1
@@ -1497,7 +1521,7 @@ export default function PublishToMetaPanel({
           // typed. Left blank, the function would name the ad itself.
           ad_name: adKindName(c.ad_name?.trim() || metaAdName({ season: s.recipe?.season, date: today, hook: s.recipe?.hook }), AD_KINDS.static),
           cta,
-          link_url: linkUrl.trim() || undefined,
+          link_url: linkOut,
           lead_form_id: leadForm?.id,
           lead_form_name: leadForm?.name,
         }
@@ -1528,7 +1552,7 @@ export default function PublishToMetaPanel({
             AD_KINDS.video
           ),
           cta,
-          link_url: linkUrl.trim() || undefined,
+          link_url: linkOut,
           lead_form_id: leadForm?.id,
           lead_form_name: leadForm?.name,
         }
@@ -2077,26 +2101,14 @@ export default function PublishToMetaPanel({
             value={linkUrl}
             onChange={setLinkUrl}
             placeholder="https://…"
-            hint={
-              adsetLink && linkUrl.trim() === adsetLink.url
-                ? `the same link the ads already in ${adsetLink.adsetName || 'that ad set'} use`
-                : needs.needsForm
-                ? 'Nobody follows it: the form opens in place. Meta rejects lead ads that link to a Facebook Page.'
-                : savedPages.some((p) => p.url === linkUrl.trim())
-                  ? `from the client's saved landing pages (${purposeMeta(savedPages.find((p) => p.url === linkUrl.trim())?.purpose).label})`
-                  : client.website_url
-                    ? 'from the client'
-                    : intake?.website
-                      ? 'from the intake form'
-                      : 'not set on the client'
-            }
+            hint={linkHint}
           />
           {/* The pages saved on the client (Landing pages panel): one click
               instead of hunting for the link in Slack. */}
-          {savedPages.length > 0 && (
+          {linkChoices.length > 0 && (
             <div className="-mt-1 flex flex-wrap items-center gap-1.5 text-xs">
               <span className="text-slate-500">Saved pages:</span>
-              {savedPages.map((p) => (
+              {linkChoices.map((p) => (
                 <button
                   key={p.id}
                   type="button"

@@ -116,3 +116,83 @@ export function pagesForMetaLink(pages = []) {
     .filter((p) => p.purpose !== 'booking')
     .sort((a, b) => (order[a.purpose] ?? 9) - (order[b.purpose] ?? 9))
 }
+
+/** Said when a publish has no saved page and nobody passed a link. The main website is not a stand-in. */
+export const NO_LANDING_PAGE = 'This client has no landing page yet. Add one under Content > Landing pages, or pass a link.'
+
+const PRIMARY_KEYS = ['is_primary', 'primary', 'is_default']
+
+/** A row marked primary or default, when that flag is actually on it. The table has none today. */
+export const isPrimaryPage = (page) => PRIMARY_KEYS.some((key) => page?.[key] === true)
+
+const byNewest = (rows) =>
+  [...rows].sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')) || String(b.id || '').localeCompare(String(a.id || '')))
+
+/**
+ * The landing page a Meta ad uses when nobody passed a link.
+ * A page marked primary (or default) wins. Otherwise the newest Meta ads
+ * page, then website, then other, then Google, then booking. Every saved
+ * page counts: there is no active flag. null when the client has none.
+ */
+export function pickPublishPage(pages = []) {
+  const rows = (Array.isArray(pages) ? pages : []).filter((p) => String(p?.url || '').trim())
+  if (!rows.length) return null
+  const marked = rows.filter(isPrimaryPage)
+  if (marked.length) return byNewest(marked)[0]
+  for (const purpose of ['meta', 'site', 'other', 'google', 'booking']) {
+    const group = rows.filter((p) => (p.purpose || 'other') === purpose)
+    if (group.length) return byNewest(group)[0]
+  }
+  return byNewest(rows)[0]
+}
+
+/** A page the way a Bot and a publish result name it. */
+export function landingPageInfo(page) {
+  if (!page || !String(page.url || '').trim()) return null
+  return { name: pageTitle(page), url: String(page.url).trim(), purpose: page.purpose || 'other' }
+}
+
+/** Every page for one client, newest first. primary marks the one publish uses. */
+export function landingPagesForBot(pages = []) {
+  const picked = pickPublishPage(pages)
+  return byNewest((Array.isArray(pages) ? pages : []).filter((p) => String(p?.url || '').trim())).map((p) => {
+    const info = landingPageInfo(p)
+    return p === picked ? { ...info, primary: true } : info
+  })
+}
+
+/**
+ * An override link. https only. A bare host is taken as https. http is refused.
+ * Empty in, empty url out and no error.
+ */
+export function checkPublishLink(raw) {
+  const text = String(raw ?? '').trim()
+  if (!text) return { url: '', error: '' }
+  if (/^http:\/\//i.test(text)) return { url: '', error: 'link has to be an https address, like https://example.com/your-page.' }
+  const url = normalizeUrl(text)
+  if (!url || !/^https:\/\//i.test(url)) return { url: '', error: 'link has to be an https address, like https://example.com/your-page.' }
+  return { url, error: '' }
+}
+
+const sameAddress = (a, b) => String(a || '').trim().replace(/\/$/, '') === String(b || '').trim().replace(/\/$/, '')
+
+/**
+ * The link one ad will use. `explicit` is a link the caller passed (empty
+ * when they did not). `pages` are that client's landing pages, read at
+ * this moment. A saved page is used as stored. Anything else has to be https.
+ * Nothing here reads the client's main website.
+ */
+export function resolveAdLink(explicit, pages = []) {
+  const rows = Array.isArray(pages) ? pages : []
+  const text = String(explicit ?? '').trim()
+  if (text) {
+    const saved = rows.find((p) => sameAddress(p?.url, text))
+    if (saved) return { link: String(saved.url).trim(), landing_page: landingPageInfo(saved), source: 'landing_page' }
+    const checked = checkPublishLink(text)
+    if (!checked.url) return { error: checked.error }
+    return { link: checked.url, landing_page: null, source: 'link' }
+  }
+  const info = landingPageInfo(pickPublishPage(rows))
+  if (!info) return { error: NO_LANDING_PAGE }
+  return { link: info.url, landing_page: info, source: 'landing_page' }
+}

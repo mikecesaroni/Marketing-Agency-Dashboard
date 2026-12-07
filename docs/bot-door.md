@@ -162,14 +162,14 @@ and a JSON body.
 | Action | What comes back |
 |---|---|
 | `guide` | The rules and the list of actions. A Bot reads this first. The default page stays under 10,000 characters. `{"action":"guide","topic":"media"}` is the media-library page, and `topic` `"lead_form"` is the instant-form field list. |
-| `clients` | Every active client: plan, channels, the last 7 days against the 7 before (spend, leads, cost per lead), and whether they are under the standard of 5 leads a week. |
+| `clients` | Every active client: plan, channels, the last 7 days against the 7 before (spend, leads, cost per lead), whether they are under the standard of 5 leads a week, and `landing_pages` (name, url, purpose, and `primary` on the page publish uses). |
 | `ads` with `client_id` | Every live Meta ad over 30 days with its verdict (kill, watch, scale, learning, ok), the reasons, the signals and the next move. For a client on Google, a `google` part too (below). |
 | `propose` with `client_id`, `proposals` | Saves up to 20. `pause_ad` needs an `ad_id` that is one of that client's running ads, and only one pause can wait per ad. `note` is words. The channel is told. |
 | `report` with `job`, `summary`, `numbers` | Saves the run. It shows under "What they did". |
 | `roadmap` with `client_id` | That client's 90-day roadmap, step by step, with who has each step, and the team. |
 | `team` | Who a step can be given to, and what each person does. |
 | `delegate` with `client_id`, `assignments` | Hands out up to 30 steps: `step` (an id from `roadmap`), `to` (a name from the team), `due`, and an optional one-line `note`. Each becomes a task. Says what was refused and why. |
-| `account` with `client_id` | Their Meta account as it stands, read off Meta at that moment: every campaign, ad set and ad, on or paused, with its daily budget. |
+| `account` with `client_id` | Their Meta account as it stands, read off Meta at that moment: every campaign, ad set and ad, on or paused, with its daily budget. `landing_pages` on the client is the pages their ads can open. |
 | `ready` with `client_id` | What is waiting on the drop boards (dropped, not published, not cleared) with the words the CRM wrote for it, and the ad sets it can go into. |
 | `write_copy` with `client_id`, `creative` | The CRM's copy system writes three primary texts, headlines and descriptions for that creative. Changes nothing. 20 a day. |
 | `act` with `client_id`, `changes` | **Hands on only.** Up to 10 changes: `do` (`pause`, `turn_on`, `set_budget`), `level`, `id`, `daily_budget`, `why`. |
@@ -177,7 +177,8 @@ and a JSON body.
 | `google_act` with `client_id`, `changes` | **Only a key ticked for Google Ads.** Up to 20 changes: `do` (`pause`, `turn_on`, `set_budget`, `add_negative`), `level`, `id`, `daily_budget`, `keyword`, `why`. `dry_run: true` has Google check them and change nothing. |
 | `trial_adset` with `client_id`, `adset_id`, `ad_ids`, `daily_budget` | **Only a key ticked for trial ad sets.** Starts one ad set: a copy of `adset_id` in its own campaign, holding copies of up to 6 ads from that campaign, at `daily_budget` dollars a day. Made paused; `turn_on: true` switches it on. `dry_run: true` has the CRM check it and makes nothing. |
 | `drop_static` with `client_id`, `name`, `about`, `images` | **Any open key.** Hands in a static the Bot made: one to three pictures, one per shape (a web address or `{ "data": "<base64>" }`). It lands on the Content page's static board marked as made by that Bot, and **waits for a person**: no Bot can publish it until somebody approves it there. |
-| `publish` with `client_id`, `adset_id`, `ads` | **Hands on only.** Publishes up to 4 waiting creatives into an ad set that exists. `turn_on: true` switches them on; `dry_run: true` has Meta check it and saves nothing. |
+| `landing_pages` with `client_id` | **Any open key.** That client's landing pages, read live: name, url, purpose, and `primary` on the one publish uses. | 
+| `publish` with `client_id`, `adset_id`, `ads` | **Hands on only.** Publishes up to 4 waiting creatives into an ad set that exists. Each ad opens the client's landing page (the one `landing_pages` marks primary). Pass `link` (https) on an ad to send that one somewhere else. No landing page and no link is refused. The website on the Meta card is never used. `turn_on: true` switches them on; `dry_run: true` has Meta check it and saves nothing, and the answer names the link. `{"action":"guide","topic":"publish"}` has the fields. |
 | `lead_forms` with `client_id` | **Any open key.** The instant forms on that client's Facebook Page: id, name, status, locale, questions, privacy policy link, intro, thank-you page, created time. Read only. |
 | `intake` with `client_id` | **Any open key.** What that client answered on the onboarding form (`onboarding_intake`), including the checkup. Read only. Their revenue figures and the team's call notes are held back, and the GoHighLevel account step is not in this answer. |
 | `make_lead_form` with `client_id`, `why` | **A new instant form.** A full spec, or `copy_from` another client's form with `edits`. `dry_run: true` checks it and creates nothing, even when the tick is off. A real create needs the **Make lead forms** tick. It cannot change or archive a form that is already there. A paused client is refused. |
@@ -219,9 +220,10 @@ What holds it:
 - **So many changes a day** (usual: 40), which stops a Bot stuck in a loop.
 - **Publishing never adds a budget.** A Bot publishes only what the team
   already made and dropped, into an ad set that already exists. The video
-  or picture, its name, the link and the lead form all come from the CRM's
-  records, never from the Bot. It is created paused and turned on only
-  when the Bot asks.
+  or picture, its name and the lead form come from the CRM's records. The
+  link is the client's landing page, read at that moment, unless the ad
+  passes `link` (an https address). The website on the Meta card is never
+  used. It is created paused and turned on only when the Bot asks.
 - **Everything is written down** in `bot_actions` with what it was before.
   "What they did on their own" on the Team page lists each change with a
   button that puts it back, and the channel is told in the CRM's words.

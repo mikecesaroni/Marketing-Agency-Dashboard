@@ -51,6 +51,7 @@
 // the single fields being the first of each): Meta's multiple text options,
 // which Meta mixes per viewer. See textOptionsParams.
 
+import { NO_LANDING_PAGE, resolveAdLink } from '../../../src/lib/landingPages.js'
 import { createCallerGuard } from '../_shared/callerGuard.js'
 import { imageBytes, libraryFileName, prepareFiles } from '../_shared/mediaLibrary.js'
 
@@ -2025,17 +2026,28 @@ Deno.serve(async (req) => {
       ad_name: a.ad_name ?? adName,
       lead_form_id: a.lead_form_id ?? leadFormId,
       lead_form_name: a.lead_form_name ?? leadFormName,
-      // Form ads included, and that is not obvious. The form opens inside
-      // Facebook and this link is never followed, so it used to be pointed at
-      // the advertiser's own Page -- which Meta rejects at the very last step,
-      // creating the ad: "Lead Generation Ads should always link to external
-      // content ... this ad links to a Facebook page" (subcode 1815316).
-      // Verified by validating the same creative twice, once with the Page URL
-      // and once with a real site: the Page URL fails, the site passes.
-      link_url: a.link_url || linkUrlIn || client.website_url,
+      // An explicit link, if this ad or the call passed one. The landing
+      // page is filled in below, live, when this is empty. The client's
+      // main website is not a stand-in.
+      link_url: a.link_url || linkUrlIn || '',
       video_id: a.video_id ?? body.video_id,
       video_thumb_url: a.video_thumb_url ?? body.video_thumb_url,
     }))
+
+    // The pages the ads may open, read now. A page added a minute ago is
+    // here. A failed read stops the publish: it must not guess the website.
+    const pagesRes = await fetch(
+      `${supabaseUrl}/rest/v1/landing_pages?client_id=eq.${encodeURIComponent(clientId)}&select=id,url,label,purpose,created_at`,
+      { headers: dbHeaders }
+    )
+    if (!pagesRes.ok) {
+      return json({ error: 'Could not read this client’s landing pages. Nothing was published.' }, 502)
+    }
+    const landingRows = await pagesRes.json().catch(() => null)
+    if (!Array.isArray(landingRows)) {
+      return json({ error: 'Could not read this client’s landing pages. Nothing was published.' }, 502)
+    }
+    const adLinks: { link: string; landing_page: { name: string; url: string; purpose: string } | null; source: string }[] = []
 
     for (const [i, a] of ads.entries()) {
       // Named so a rejected batch says which creative to go and fix.
@@ -2055,16 +2067,12 @@ Deno.serve(async (req) => {
       if (!CTA_TYPES.has(a.cta)) {
         return json({ error: `"${a.cta}" is not a call-to-action Meta accepts.` }, 400)
       }
-      if (!a.link_url) {
-        return json(
-          {
-            error: spec.needs_form
-              ? `${which} has no website URL. A lead ad still needs one on the creative even though the form opens inside Facebook -- Meta rejects an ad that links to a Page instead. Set ${client.name}'s website on their Meta card, or type one on the publish form.`
-              : `${which} has no landing page URL. Set one on ${client.name}'s Meta card, or type one on the publish form.`,
-          },
-          400
-        )
+      const resolved = resolveAdLink(a.link_url, landingRows)
+      if (resolved.error) {
+        return json({ error: resolved.error === NO_LANDING_PAGE ? NO_LANDING_PAGE : `${which}: ${resolved.error}` }, 400)
       }
+      a.link_url = resolved.link
+      adLinks.push({ link: resolved.link, landing_page: resolved.landing_page, source: resolved.source })
       if (spec.needs_form && !a.lead_form_id) {
         return json(
           { error: `${which} needs an instant form — pick or create one before publishing.` },
@@ -2134,7 +2142,7 @@ Deno.serve(async (req) => {
             instagramUserId: igUserId,
             dryRun: true,
           })
-          checks.push({ ok: true, ad: i + 1, sizes: built.sizes, sent: built.validated })
+          checks.push({ ok: true, ad: i + 1, link: a.link_url, landing_page: adLinks[i]?.landing_page || null, sizes: built.sizes, sent: built.validated })
         } catch (err) {
           checks.push({
             ok: false,
@@ -2320,6 +2328,8 @@ Deno.serve(async (req) => {
           ok: true,
           stamp: a.stamp ?? null,
           ad_name: a.ad_name ?? null,
+          link: a.link_url,
+          landing_page: adLinks[i]?.landing_page || null,
           creative_id: built.creative_id,
           ad_id: built.ad_id,
           sizes: built.sizes,
@@ -2352,6 +2362,8 @@ Deno.serve(async (req) => {
     }
 
     const succeeded = results.filter((r) => r.ok)
+    const sameLink = adLinks.length > 0 && adLinks.every((d) => d.link === adLinks[0].link)
+    const samePage = adLinks.length > 0 && adLinks.every((d) => d.source === 'landing_page' && d.landing_page?.url === adLinks[0].landing_page?.url)
 
     return json({
       // A batch where every ad failed is a failed publish, even though the ad
@@ -2373,6 +2385,10 @@ Deno.serve(async (req) => {
       // Whether the ad landed in something that already existed. The success
       // screen says a very different thing in that case: the ad set may
       // already be live, so only the new ad is switched off.
+      // The address the ads open, and the landing page when that is what was used.
+      link: sameLink ? adLinks[0].link : null,
+      landing_page: samePage ? adLinks[0].landing_page : null,
+      link_source: sameLink ? adLinks[0].source : null,
       reused_adset: Boolean(existingAdset),
       adset_live:
         String(existingAdset?.effective_status || existingAdset?.status || '').toUpperCase() ===

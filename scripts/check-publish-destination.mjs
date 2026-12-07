@@ -74,7 +74,7 @@ check('the panel derives its needs from the picked ad sets', /creativeNeeds\(\{ 
 check('the form section and its blocker follow the ad sets', /needs\.needsForm && !leadForm\) blockers\.push/.test(panel) && /\{needs\.needsForm && \(\s*<Section/.test(panel), true)
 check('no section or blocker reads the objective buttons directly any more', (panel.match(/chosenObjective\?\.needs/g) || []).length, 0)
 check('the form the other ads use is picked on its own', /formFromChecks\(adsetChecks, adsetIds/.test(panel) && /setLeadForm\(\(cur\) => cur \|\|/.test(panel), true)
-check('the link the other ads use goes in the box over a CRM-filled one', /adsetLink\?\.url \|\| defaultMetaLink/.test(panel), true)
+check('the link the other ads use goes in the box over the saved landing page, and the main website is not filled in', /adsetLink\?\.url \|\| page\?\.url/.test(panel) && /pickPublishPage\(savedPages\)/.test(panel) && !/websiteFromIntake\(/.test(panel), true)
 const fn = readFileSync(new URL('../supabase/functions/meta-adset-check/index.ts', import.meta.url), 'utf8')
 check('the check function reads the ad set\'s ads and names the form', /creative\{object_story_spec,asset_feed_spec\}/.test(fn) && /usesFromAds\(/.test(fn) && /lead_form_name/.test(fn) && /uses,\s*\}/.test(fn), true)
 check('reading the ads never turns into a refusal', /try \{\s*const found = await graphGet\(\s*`\$\{adsetId\}\/ads`/.test(fn) && /\} catch \{\s*uses = null/.test(fn), true)

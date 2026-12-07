@@ -28,8 +28,10 @@
 // (`npm run bot-model`) and run in Node by scripts/check-bot-door.mjs.
 
 import { AD_KINDS, adKindName, metaAdName } from '../../../src/lib/adNaming.js'
+import { NO_LANDING_PAGE, resolveAdLink } from '../../../src/lib/landingPages.js'
 import { textOptionsForPublish } from '../../../src/lib/textOptions.js'
 import { handsLimits, mayAct } from './handsActions.js'
+import { readLandingPages } from './landingPages.js'
 
 /** How many ads one publish call may carry. Each takes Meta several seconds. */
 export const MAX_PUBLISH = 4
@@ -55,32 +57,6 @@ const actId = (raw) => {
   return bare ? `act_${bare}` : ''
 }
 const bucketUrl = (supabaseUrl, path) => `${supabaseUrl}/storage/v1/object/public/client-files/${String(path).split('/').map(encodeURIComponent).join('/')}`
-
-// "we dont have one", "n/a", "-": an answer that is not an address.
-const NOT_A_URL = /^(n\/?a|none|no|nope|tbd|na|-+|\.+)$/i
-/** What somebody typed, as an address Meta will take, or nothing (src/lib/metaPublish.js tidyUrl). */
-function tidyUrl(raw) {
-  const text = clean(raw)
-  if (!text || NOT_A_URL.test(text)) return ''
-  try {
-    const url = new URL(/^https?:\/\//i.test(text) ? text : `https://${text}`)
-    return url.hostname.includes('.') ? url.toString() : ''
-  } catch {
-    return ''
-  }
-}
-/**
- * Where an ad sends people, picked the way the publish page picks it
- * (src/lib/metaPublish.js websiteFromIntake): the client's own site, else
- * the one on their onboarding form, else their booking page.
- */
-export function landingPage(client, intake) {
-  for (const raw of [client?.website_url, intake?.website, intake?.booking_url]) {
-    const url = tidyUrl(raw)
-    if (url) return url
-  }
-  return ''
-}
 
 /** What the business sells, off the client row and their onboarding answers: the fields copy-ahead sends. */
 export function copyFacts(client, intake) {
@@ -209,9 +185,12 @@ export const adSetsForBot = (list) =>
  *                              asks the CRM's copy system for three primary
  *                              texts, headlines and descriptions. Changes
  *                              nothing. So many a day.
- *   publish    { client_id, adset_id, ads: [{ creative, primary_text?,
+ *   publish    { client_id, adset_id, ads: [{ creative, link?, primary_text?,
  *                headline?, description?, cta? }], turn_on?, dry_run? }
  *                              only a key whose hands are on.
+ *                              link is an optional https address. Without it
+ *                              the ad goes to the client's landing page,
+ *                              read live. Never the website on the Meta card.
  *
  * key is the bot_keys row; ask(fn, body) calls one of the CRM's own
  * functions and answers { ok, data, error }; post(text) tells the channel.
@@ -297,10 +276,10 @@ export async function publishActions({ supabase, action, body, bot, key, client,
     if (!form) return { status: 400, body: { error: 'That ad set takes leads on a Meta form, and the CRM has no form on record for this client. Propose it, and a person publishes the first one.' } }
   }
 
-  // A lead ad is refused without somewhere to send people.
-  const { data: intake } = await supabase.from('onboarding_intake').select('website, booking_url').eq('client_id', client.id).maybeSingle()
-  const link = landingPage(client, intake)
-  if (!link) return { status: 400, body: { error: `${client.name} has no website on record, and an ad needs somewhere to send people. Propose it, and a person sets the website on their Meta card.` } }
+  // Where each ad sends people, read now from landing_pages. The website
+  // on the Meta card is not a stand-in. An ad may pass its own https link.
+  const pages = await readLandingPages(supabase, client.id)
+  const fallback = resolveAdLink('', pages)
 
   const used = (await today()).filter((a) => a.kind !== 'write_copy').length
   let room = limits.max_per_day - used
@@ -320,14 +299,23 @@ export async function publishActions({ supabase, action, body, bot, key, client,
     if (!clean(copy.primary_text)) { refused.push({ creative: id, reason: 'It has no words yet. Ask for some with write_copy and send the ones you pick.' }); continue }
     const cta = clean(raw?.cta).toUpperCase() || 'LEARN_MORE'
     if (!CTAS.has(cta)) { refused.push({ creative: id, reason: `cta has to be one of ${[...CTAS].join(', ')}.` }); continue }
+    // link is the override. link_url on the call is ignored: that name is
+    // what we send to meta-publish, and a Bot must not set it by sneaking
+    // it onto the creative.
+    const resolved = clean(raw?.link) ? resolveAdLink(raw.link, pages) : fallback
+    if (resolved.error) { refused.push({ creative: id, reason: resolved.error }); continue }
     picked.add(id)
     room -= 1
-    ads.push({ r, ad: { ...r.ad, primary_text: clean(copy.primary_text), headline: clean(copy.headline), description: clean(copy.description), ...(textOptionsForPublish(copy) || {}), ad_name: r.ad_name, cta, link_url: link, ...(form ? { lead_form_id: form.lead_form_id, lead_form_name: form.lead_form_name } : {}) } })
+    ads.push({ r, landing: resolved.landing_page, source: resolved.source, ad: { ...r.ad, primary_text: clean(copy.primary_text), headline: clean(copy.headline), description: clean(copy.description), ...(textOptionsForPublish(copy) || {}), ad_name: r.ad_name, cta, link_url: resolved.link, ...(form ? { lead_form_id: form.lead_form_id, lead_form_name: form.lead_form_name } : {}) } })
   }
-  if (!ads.length) return { status: 200, body: { published: 0, ads: [], refused, failed: [] } }
+  if (!ads.length) {
+    if (refused.length && refused.every((r) => r.reason === NO_LANDING_PAGE)) return { status: 400, body: { error: NO_LANDING_PAGE, refused } }
+    return { status: 200, body: { published: 0, ads: [], refused, failed: [] } }
+  }
+  const wentTo = (a) => (a.landing ? `${a.landing.name} (${a.landing.url})` : a.ad.link_url)
 
   const sent = await ask('meta-publish', { action: 'publish_batch', client_id: client.id, adset_id: adsetId, campaign_id: adset.campaign_id, published_by: bot, ads: ads.map((a) => a.ad), ...(dry ? { dry_run: true } : {}) })
-  if (dry) return { status: sent.ok ? 200 : 502, body: sent.ok ? { dry_run: true, ok: true, would_publish: ads.map((a) => ({ creative: a.r.creative, ad_name: a.ad.ad_name })), into: String(adset.name || adsetId), refused, note: 'Meta checked it and nothing was saved.' } : { dry_run: true, ok: false, error: `It would not publish: ${clip(sent.error, 400)}`, refused } }
+  if (dry) return { status: sent.ok ? 200 : 502, body: sent.ok ? { dry_run: true, ok: true, would_publish: ads.map((a) => ({ creative: a.r.creative, ad_name: a.ad.ad_name, link: a.ad.link_url, landing_page: a.landing })), landing_page: fallback.landing_page || null, into: String(adset.name || adsetId), refused, note: `Meta checked it and nothing was saved. ${ads.map((a) => `${a.r.creative} would go to ${wentTo(a)}`).join(' ')}` } : { dry_run: true, ok: false, error: `It would not publish: ${clip(sent.error, 400)}`, refused } }
 
   const results = Array.isArray(sent.data?.results) ? sent.data.results : []
   const into = `the ad set "${clip(adset.name || adsetId, 120)}"`
@@ -352,9 +340,9 @@ export async function publishActions({ supabase, action, body, bot, key, client,
       if (!t.ok) onNote = `Published, but Meta would not turn it on: ${clip(t.error, 300)}`
     }
     const summary = `Published the ${a.r.kind} "${clip(a.r.name, 120)}" into ${into}${on ? ' and turned it on' : ', paused'}`
-    const { error } = await supabase.from('bot_actions').insert({ client_id: client.id, bot, kind: 'publish', level: 'ad', object_id: adId, object_name: clip(a.ad.ad_name, 200), before: {}, after: { status: on ? 'on' : 'paused', adset_id: adsetId, creative: a.r.creative }, summary, why: clip(body.why, 500) || null, status: 'done', result: onNote })
+    const { error } = await supabase.from('bot_actions').insert({ client_id: client.id, bot, kind: 'publish', level: 'ad', object_id: adId, object_name: clip(a.ad.ad_name, 200), before: {}, after: { status: on ? 'on' : 'paused', adset_id: adsetId, creative: a.r.creative, link: a.ad.link_url }, summary, why: clip(body.why, 500) || null, status: 'done', result: onNote })
     if (error) throw new Error(error.message)
-    published.push({ creative: a.r.creative, ad_id: adId, ad_name: a.ad.ad_name, status: on ? 'on' : 'paused', ...(onNote ? { note: onNote } : {}) })
+    published.push({ creative: a.r.creative, ad_id: adId, ad_name: a.ad.ad_name, status: on ? 'on' : 'paused', link: a.ad.link_url, landing_page: a.landing, ...(onNote ? { note: onNote } : {}) })
   }
 
   if (published.length) {
@@ -365,5 +353,8 @@ export async function publishActions({ supabase, action, body, bot, key, client,
       // published and written down either way
     }
   }
-  return { status: 200, body: { published: published.length, ads: published, refused, failed, into: String(adset.name || adsetId), note: 'Each ad is in Meta and written down in the CRM, where a person can pause it.' } }
+  const where = ads.every((a) => a.source === 'landing_page' && a.landing)
+    ? `Each ad goes to ${wentTo(ads[0])}, this client’s landing page.`
+    : `Each ad’s link is named on it.${fallback.landing_page ? ` The landing page is ${fallback.landing_page.name} (${fallback.landing_page.url}).` : ''}`
+  return { status: 200, body: { published: published.length, ads: published, refused, failed, into: String(adset.name || adsetId), landing_page: fallback.landing_page || null, note: `${where} Each ad is in Meta and written down in the CRM, where a person can pause it.` } }
 }
