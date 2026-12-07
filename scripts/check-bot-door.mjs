@@ -14,7 +14,8 @@ import { MAX_FILES, judgeImage, prepareFiles, prepareOne } from '../supabase/fun
 import { createBotDoorHandler } from '../supabase/functions/bot-door/handler.js'
 import { MAX_GOOGLE_CHANGES, googleAccountForBot, googleChangesInWords, judgeGoogleChange } from '../supabase/functions/bot-door/googleHands.js'
 import { HANDS_USUAL, MAX_CHANGES, POWERS_USUAL, RAISE_EVERY_DAYS, YOU_MAY, accountForBot, changesInWords, handsLimits, handsPowers, judgeChange, youMay } from '../supabase/functions/bot-door/handsActions.js'
-import { MAX_COPY_A_DAY, MAX_PUBLISH, READY_DAYS, adSetsForBot, copyFacts, landingPage } from '../supabase/functions/bot-door/publishActions.js'
+import { NO_LANDING_PAGE } from '../src/lib/landingPages.js'
+import { MAX_COPY_A_DAY, MAX_PUBLISH, READY_DAYS, adSetsForBot, copyFacts } from '../supabase/functions/bot-door/publishActions.js'
 import { MAX_ASSIGNMENTS, dayOne, roadmapActions, roadmapFlags } from '../supabase/functions/bot-door/roadmapActions.js'
 import { GROK, SYSTEM, askFor, createGrokHandOutHandler, gradeAssignments, pickModel, readAssignments } from '../supabase/functions/grok-hand-out/handler.js'
 import { ADMIN_ONLY } from '../src/lib/access.js'
@@ -203,7 +204,7 @@ check('day one of their 90 days does not move from one run to the next: the day 
   const mod = code(read('supabase/functions/bot-door/roadmapActions.js'))
   check('handing out writes tasks and nothing else, and reaches no ad platform, no client and no other function', [[...mod.matchAll(/\.from\('([a-z_]+)'\)\s*\.(insert|update|upsert|delete)\(/g)].map((m) => `${m[1]}.${m[2]}`), /graph\.facebook\.com|googleads|meta-manage|functions\.invoke|\/functions\/v1\/|resend|fetch\(/.test(mod)], [['tasks.insert'], false])
   check('the task\'s title is the step\'s, never the Bot\'s', [mod.includes("insert({ title: step.title, description,"), /title: (a|raw|body)\./.test(mod)], [true, false])
-  check('the door hands the three new actions to that logic, and the guide lists them', [[...new Set([...doorCode.matchAll(/action === '([a-z_]+)'/g)].map((m) => m[1]))], /roadmap: \{ client_id: 'uuid from clients' \},\s*team: \{\},\s*delegate: \{ client_id: 'uuid', assignments:/.test(doorCode), doorCode.includes('const out = await roadmapActions({ supabase, action, body, bot, clientId: client?.id || \'\', post })'), doorCode.includes('roadmap: roadmaps.get(c.id) || { ready: false },')], [['guide', 'clients', 'ads', 'propose', 'report', 'team', 'roadmap', 'delegate', 'drop_static', 'account', 'act', 'google_account', 'google_act', 'trial_adset'], true, true, true])
+  check('the door hands the three new actions to that logic, and the guide lists them', [[...new Set([...doorCode.matchAll(/action === '([a-z_]+)'/g)].map((m) => m[1]))], /roadmap: \{ client_id: 'uuid from clients' \},\s*team: \{\},\s*delegate: \{ client_id: 'uuid', assignments:/.test(doorCode), doorCode.includes('const out = await roadmapActions({ supabase, action, body, bot, clientId: client?.id || \'\', post })'), doorCode.includes('roadmap: roadmaps.get(c.id) || { ready: false },')], [['guide', 'clients', 'ads', 'propose', 'report', 'team', 'roadmap', 'delegate', 'drop_static', 'landing_pages', 'account', 'act', 'google_account', 'google_act', 'trial_adset'], true, true, true])
   check('the function is only the hand-over: the door, bundled, from a pinned commit of this repo, given its library', [/import \{ createBotDoorHandler \} from 'https:\/\/cdn\.jsdelivr\.net\/gh\/mikecesaroni\/Marketing-Agency-Dashboard@[0-9a-f]{40}\/supabase\/functions\/bot-door\/model\.js'/.test(doorShim), code(doorShim).includes("Deno.serve(createBotDoorHandler({ createClient, env: (name: string) => Deno.env.get(name) || '' }))"), /\.from\(|action ===/.test(code(doorShim)), /Deno\./.test(doorCode)], [true, true, false, false])
   check('the guide tells a Bot the hand-out rule, and never to write to a client', [doorCode.includes('Only steps the roadmap gives you, each one once, never one marked outside their plan.'), doorCode.includes('Never write to a client, and never promise one anything.')], [true, true])
   const bundle = await rolldown({ input: new URL('../supabase/functions/bot-door/model.entry.js', import.meta.url).pathname, platform: 'neutral', logLevel: 'silent' })
@@ -549,6 +550,13 @@ const handTables = ({ can_act = true, limits = LIMITS } = {}) => ({
   ],
   bot_proposals: [],
   bot_actions: [],
+  // Newest Meta page is the one publish uses. A newer website page, and the
+  // website on the Meta card, are not.
+  landing_pages: [
+    { id: 'lp-old', client_id: GID, url: 'https://northside.example/old-meta', label: 'Old meta', purpose: 'meta', created_at: '2026-08-01T00:00:00.000Z' },
+    { id: 'lp-free', client_id: GID, url: 'https://northside.example/free-estimate', label: 'Free estimate', purpose: 'meta', created_at: '2026-11-02T00:00:00.000Z' },
+    { id: 'lp-site', client_id: GID, url: 'https://northside.example/', label: 'Main site', purpose: 'site', created_at: '2026-12-01T00:00:00.000Z' },
+  ],
   slack_hook: 'https://hooks.slack.test/services/T/B/x',
 })
 const ENV = (name) => ({ SUPABASE_URL: 'https://x.supabase.co', SUPABASE_SERVICE_ROLE_KEY: 'the-service-key' })[name] || ''
@@ -959,10 +967,11 @@ function handDoor(opts = {}, crmOpts = {}) {
   const batch = p.calls.find((c) => c.fn === 'meta-publish' && c.body.action === 'publish_batch')
   const today = new Date().toISOString().slice(0, 10)
   check('GROK PUBLISHES: the CRM\'s publish function is handed the ad set and the ads, as the publish page would', [out.status, out.body.published, batch.url, { ...batch.body, ads: batch.body.ads.length }], [200, 2, 'https://x.supabase.co/functions/v1/meta-publish', { action: 'publish_batch', client_id: GID, adset_id: 's1', campaign_id: 'c0', published_by: 'Grok Bot 2.0', ads: 2 }])
-  check('THE CREATIVE IS THE CRM\'S, NEVER THE BOT\'S: the video, its name, the link and the form all come from the CRM\'s own records', batch.body.ads[0], { video_id: 'mv1', video_thumb_url: 'https://thumb/1.jpg', primary_text: 'Furnace ready for winter?', headline: '$79 tune-up', description: 'Book today', primary_texts: ['Furnace ready for winter?', 'Cold snap coming.'], headlines: ['$79 tune-up', 'Beat the rush'], descriptions: ['Book today'], ad_name: `WC_Video | ${today} | Year-round | $79 tune-up`, cta: 'LEARN_MORE', link_url: 'https://northside.example/', lead_form_id: 'form9', lead_form_name: 'Quote form' })
-  check('the words are the CRM\'s unless the Bot sends its own; a static goes with every size that was saved', batch.body.ads[1], { stamp: '1765000000001', images: { feed: `https://x.supabase.co/storage/v1/object/public/client-files/ads/${GID}/1765000000001-feed.png`, square: `https://x.supabase.co/storage/v1/object/public/client-files/ads/${GID}/1765000000001-square.png` }, primary_text: 'Heat out? We are there today.', headline: 'Same-day repair', description: 'Call now', ad_name: `WC_Static | ${today} | Winter | AC died? Same-day repair`, cta: 'CALL_NOW', link_url: 'https://northside.example/', lead_form_id: 'form9', lead_form_name: 'Quote form' })
+  const usedPage = { name: 'Free estimate', url: 'https://northside.example/free-estimate', purpose: 'meta' }
+  check('THE CREATIVE IS THE CRM\'S, NEVER THE BOT\'S: the video, its name and the form come from the CRM, and the link is the landing page, not a link_url the Bot sent and not the main website', batch.body.ads[0], { video_id: 'mv1', video_thumb_url: 'https://thumb/1.jpg', primary_text: 'Furnace ready for winter?', headline: '$79 tune-up', description: 'Book today', primary_texts: ['Furnace ready for winter?', 'Cold snap coming.'], headlines: ['$79 tune-up', 'Beat the rush'], descriptions: ['Book today'], ad_name: `WC_Video | ${today} | Year-round | $79 tune-up`, cta: 'LEARN_MORE', link_url: usedPage.url, lead_form_id: 'form9', lead_form_name: 'Quote form' })
+  check('the words are the CRM\'s unless the Bot sends its own; a static goes with every size that was saved', batch.body.ads[1], { stamp: '1765000000001', images: { feed: `https://x.supabase.co/storage/v1/object/public/client-files/ads/${GID}/1765000000001-feed.png`, square: `https://x.supabase.co/storage/v1/object/public/client-files/ads/${GID}/1765000000001-square.png` }, primary_text: 'Heat out? We are there today.', headline: 'Same-day repair', description: 'Call now', ad_name: `WC_Static | ${today} | Winter | AC died? Same-day repair`, cta: 'CALL_NOW', link_url: usedPage.url, lead_form_id: 'form9', lead_form_name: 'Quote form' })
   const switched = p.calls.filter((c) => c.fn === 'meta-manage' && c.body.action === 'update').map((c) => c.body)
-  check('IT IS CREATED PAUSED AND TURNED ON ONLY WHEN ASKED, by the CRM', [switched, out.body.ads], [[{ action: 'update', client_id: GID, level: 'ad', object_id: 'new1', status: 'ACTIVE' }, { action: 'update', client_id: GID, level: 'ad', object_id: 'new2', status: 'ACTIVE' }], [{ creative: 'video:v1', ad_id: 'new1', ad_name: `WC_Video | ${today} | Year-round | $79 tune-up`, status: 'on' }, { creative: 'static:1765000000001', ad_id: 'new2', ad_name: `WC_Static | ${today} | Winter | AC died? Same-day repair`, status: 'on' }]])
+  check('IT IS CREATED PAUSED AND TURNED ON ONLY WHEN ASKED, by the CRM, and the answer names the landing page', [switched, out.body.ads, out.body.landing_page], [[{ action: 'update', client_id: GID, level: 'ad', object_id: 'new1', status: 'ACTIVE' }, { action: 'update', client_id: GID, level: 'ad', object_id: 'new2', status: 'ACTIVE' }], [{ creative: 'video:v1', ad_id: 'new1', ad_name: `WC_Video | ${today} | Year-round | $79 tune-up`, status: 'on', link: usedPage.url, landing_page: usedPage }, { creative: 'static:1765000000001', ad_id: 'new2', ad_name: `WC_Static | ${today} | Winter | AC died? Same-day repair`, status: 'on', link: usedPage.url, landing_page: usedPage }], usedPage])
   check('what has no words yet, and what is not waiting, is refused with the reason', out.body.refused, [{ creative: 'video:v2', reason: 'It has no words yet. Ask for some with write_copy and send the ones you pick.' }, { creative: 'video:v3', reason: 'Not something still waiting on the drop boards. Use a creative from the ready action.' }])
   check('each published ad is written down, and the channel is told', [p.tables.bot_actions.map((a) => [a.kind, a.object_id, a.after.status, a.summary, a.why, a.status]), p.calls.filter((c) => c.fn === 'channel').map((c) => c.body.text)], [[['publish', 'new1', 'on', 'Published the video "tune-up.mp4" into the ad set "Homeowners" and turned it on', 'Two new creatives waiting; the ad set has one live ad.', 'done'], ['publish', 'new2', 'on', 'Published the static "AC died? Same-day repair" into the ad set "Homeowners" and turned it on', 'Two new creatives waiting; the ad set has one live ad.', 'done']], [':robot_face: *Grok Bot 2.0* published 2 ads for *Northside Heating  Air* on its own: on. · <https://marketing-agency-dashboard.netlify.app/team|Open Bots>']])
 
@@ -971,7 +980,7 @@ function handDoor(opts = {}, crmOpts = {}) {
   check('without turn_on it stays paused, and a website ad set carries no form', [paused.body.ads[0].status, quiet.calls.filter((c) => c.body.action === 'update').length, 'lead_form_id' in quiet.calls.find((c) => c.body.action === 'publish_batch').body.ads[0], quiet.tables.bot_actions[0].summary], ['paused', 0, false, 'Published the video "tune-up.mp4" into the ad set "Lookalike", paused'])
   const dry = handDoor()
   const tryIt = await dry.ask({ action: 'publish', client_id: GID, adset_id: 's1', dry_run: true, ads: [{ creative: 'video:v1' }] })
-  check('a dry run has Meta check it and saves nothing', [tryIt.body.dry_run, tryIt.body.ok, tryIt.body.would_publish.length, dry.calls.find((c) => c.body.action === 'publish_batch').body.dry_run, dry.tables.bot_actions.length, dry.calls.filter((c) => c.fn === 'channel').length], [true, true, 1, true, 0, 0])
+  check('a dry run has Meta check it and saves nothing, and names the link it would use', [tryIt.body.dry_run, tryIt.body.ok, tryIt.body.would_publish, tryIt.body.landing_page, dry.calls.find((c) => c.body.action === 'publish_batch').body.dry_run, dry.tables.bot_actions.length, dry.calls.filter((c) => c.fn === 'channel').length], [true, true, [{ creative: 'video:v1', ad_name: tryIt.body.would_publish[0].ad_name, link: 'https://northside.example/free-estimate', landing_page: { name: 'Free estimate', url: 'https://northside.example/free-estimate', purpose: 'meta' } }], { name: 'Free estimate', url: 'https://northside.example/free-estimate', purpose: 'meta' }, true, 0, 0])
   const noForm = handDoor()
   noForm.tables.published_ads = []
   const blocked = await noForm.ask({ action: 'publish', client_id: GID, adset_id: 's1', ads: [{ creative: 'video:v1' }] })
@@ -983,17 +992,29 @@ function handDoor(opts = {}, crmOpts = {}) {
   const tight = handDoor({ limits: { max_budget: 100, max_raise_pct: 20, max_per_day: 1 } })
   const one = await tight.ask({ action: 'publish', client_id: GID, adset_id: 's2', ads: [{ creative: 'video:v1' }, { creative: 'static:1765000000001' }] })
   check('publishing counts against the changes a day, and four ads a call is the most', [one.body.published, one.body.refused.map((x) => x.reason), MAX_PUBLISH], [1, ['You have made 1 change in the last day, which is your limit. Propose the rest.'], 4])
-  // Found on the first live dry run (2026-12-04): a client with no website
-  // on their row. The publish page falls back to their onboarding form.
-  check('where an ad sends people is picked the way the publish page picks it: their site, else the form\'s, else their booking page', [landingPage({ website_url: 'https://a.example' }, { website: 'b.example' }), landingPage({ website_url: '' }, { website: 'b.example', booking_url: 'c.example' }), landingPage({}, { website: 'n/a', booking_url: 'book.example/us' }), landingPage({ website_url: 'none' }, { website: 'no dot' }), landingPage({}, null)], ['https://a.example/', 'https://b.example/', 'https://book.example/us', '', ''])
   const noSite = handDoor()
   noSite.tables.clients[0].website_url = null
   noSite.tables.onboarding_intake[0].website = 'northside-from-the-form.example'
   await noSite.ask({ action: 'publish', client_id: GID, adset_id: 's2', ads: [{ creative: 'video:v1' }] })
   const nowhere = handDoor()
-  nowhere.tables.clients[0].website_url = null
+  nowhere.tables.landing_pages = []
+  nowhere.tables.clients[0].website_url = 'https://northside.example'
   const stuck = await nowhere.ask({ action: 'publish', client_id: GID, adset_id: 's2', ads: [{ creative: 'video:v1' }] })
-  check('so a client with no site on their row still publishes, and one with nowhere to send people is refused before anything is sent', [noSite.calls.find((c) => c.body.action === 'publish_batch').body.ads[0].link_url, stuck.status, stuck.body.error, nowhere.calls.filter((c) => c.body.action === 'publish_batch').length], ['https://northside-from-the-form.example/', 400, 'Northside Heating & Air has no website on record, and an ad needs somewhere to send people. Propose it, and a person sets the website on their Meta card.', 0])
+  check('the landing page is used even when the Meta card and the form have a website, and no landing page is refused in so many words with nothing sent', [noSite.calls.find((c) => c.body.action === 'publish_batch').body.ads[0].link_url, stuck.status, stuck.body.error, nowhere.calls.filter((c) => c.body.action === 'publish_batch').length, nowhere.tables.bot_actions.length], ['https://northside.example/free-estimate', 400, NO_LANDING_PAGE, 0, 0])
+  const special = handDoor()
+  const overrode = await special.ask({ action: 'publish', client_id: GID, adset_id: 's2', ads: [{ creative: 'video:v1', link: 'https://special.example/spring' }] })
+  const http = await special.ask({ action: 'publish', client_id: GID, adset_id: 's2', ads: [{ creative: 'video:v1', link: 'http://special.example/spring' }] })
+  check('link on an ad overrides the landing page, and http is refused with nothing sent', [overrode.status, special.calls.find((c) => c.body.action === 'publish_batch').body.ads[0].link_url, overrode.body.ads[0].landing_page, overrode.body.ads[0].link, http.body.published, http.body.refused[0].reason, special.calls.filter((c) => c.body.action === 'publish_batch').length], [200, 'https://special.example/spring', null, 'https://special.example/spring', 0, 'link has to be an https address, like https://example.com/your-page.', 1])
+  const look = handDoor({ can_act: false })
+  const account = await look.ask({ action: 'account', client_id: GID })
+  const pages = await look.ask({ action: 'landing_pages', client_id: GID })
+  const everyone = await look.ask({ action: 'clients' })
+  const primary = (list) => (list || []).find((p) => p.primary)
+  check('account, clients and landing_pages name the page publish uses, read live', [account.body.client.landing_pages.map((p) => p.url), primary(account.body.client.landing_pages).name, primary(pages.body.landing_pages).url, pages.body.note.includes('publish uses the page marked primary'), primary(everyone.body.clients.find((c) => c.id === GID).landing_pages).url, look.calls.filter((c) => c.fn === 'meta-publish').length], [['https://northside.example/', 'https://northside.example/free-estimate', 'https://northside.example/old-meta'], 'Free estimate', 'https://northside.example/free-estimate', true, 'https://northside.example/free-estimate', 0])
+  const emptyPages = handDoor({ can_act: false })
+  emptyPages.tables.landing_pages = []
+  const noneListed = await emptyPages.ask({ action: 'landing_pages', client_id: GID })
+  check('a client with no landing page is told where to add one', [noneListed.status, noneListed.body.landing_pages, noneListed.body.note], [200, [], NO_LANDING_PAGE])
   check('what the business sells, as the copy system is told it', copyFacts({ id: 'c', name: 'N', industry: null, market: 'Austin' }, { industry_trade: 'Plumbing', services_offered: 'Drains', current_offers_guarantees: '$50 off' }), { client_id: 'c', client_name: 'N', industry: 'Plumbing', market: 'Austin', service_area: undefined, services: 'Drains', offer: '$50 off', guarantee: undefined, price_range: undefined, why_choose: undefined, ideal_customer: undefined, cta_label: undefined, words_to_avoid: undefined })
 }
 {
@@ -1417,8 +1438,9 @@ const SOURCE_FORM = {
   const every = (await handDoor({ can_act: false, limits: { ...LIMITS, full_access: true } }).ask({ action: 'guide' })).body
   const adsets = (await handDoor({ can_act: true, limits: { ...LIMITS, adsets: true } }).ask({ action: 'guide' })).body
   const badTopic = await g.ask({ action: 'guide', topic: 'nope' })
-  const lengths = [plain, hands, every, adsets, media, form].map((b) => JSON.stringify(b).length)
-  check('the guide a Bot reads first, and the media and lead-form pages, each stay under 10,000 characters', [lengths.map((n) => n < 10000), plain.actions.upload_media, plain.you_may.upload_media, media.caps.files_per_call, /8 MB/.test(media.caps.image), /400 MB/.test(media.caps.video), Boolean(form.make_lead_form.questions), badTopic.status], [[true, true, true, true, true, true], { topic: 'media' }, false, 6, true, true, true, 400])
+  const publishTopic = (await g.ask({ action: 'guide', topic: 'publish' })).body
+  const lengths = [plain, hands, every, adsets, media, form, publishTopic].map((b) => JSON.stringify(b).length)
+  check('the guide a Bot reads first, and the media, lead-form and publish pages, each stay under 10,000 characters', [lengths.map((n) => n < 10000), plain.actions.upload_media, plain.you_may.upload_media, media.caps.files_per_call, /8 MB/.test(media.caps.image), /400 MB/.test(media.caps.video), Boolean(form.make_lead_form.questions), publishTopic.topic, /link/.test(JSON.stringify(publishTopic.publish)) && /landing page/.test(publishTopic.rules.join(' ')), plain.actions.landing_pages, /landing page/.test(plain.rules.join('\n')) && /topic "publish"/.test(plain.rules.join('\n')), badTopic.status, badTopic.body.error], [[true, true, true, true, true, true, true], { topic: 'media' }, false, 6, true, true, true, 'publish', true, { client_id: 'uuid from clients' }, true, 400, 'topic is "publish", "media" or "lead_form", or leave it off for the whole guide.'])
   if (lengths.some((n) => n >= 10000)) console.log('        guide lengths', lengths)
 
   const src = code(read('supabase/functions/bot-door/mediaActions.js'))

@@ -1,3 +1,157 @@
+//#region src/lib/landingPages.js
+/**
+* A pasted address as a real https URL, or '' when it is not one.
+* "workingclassgroup.com/dynamic-flow" is accepted; "dynamic flow" is not.
+* UTM tags and other query strings are kept as pasted.
+*/
+function normalizeUrl(input) {
+	const raw = String(input || "").trim();
+	if (!raw || /\s/.test(raw)) return "";
+	const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`;
+	try {
+		const u = new URL(withScheme);
+		if (!/^https?:$/.test(u.protocol)) return "";
+		if (!u.hostname.includes(".")) return "";
+		return u.toString();
+	} catch {
+		return "";
+	}
+}
+/** The address without the scheme or a trailing slash, for a tight row. */
+function shortUrl(url) {
+	return String(url || "").replace(/^https?:\/\//i, "").replace(/^www\./i, "").replace(/\/$/, "");
+}
+const ACRONYMS = /* @__PURE__ */ new Set([
+	"hvac",
+	"ac",
+	"nc",
+	"ny",
+	"tx",
+	"fl",
+	"ga",
+	"sc",
+	"va",
+	"llc",
+	"inc",
+	"usa",
+	"lsa",
+	"seo",
+	"ppc",
+	"faq",
+	"iaq",
+	"uv"
+]);
+/** "https://x.com/dynamic-flow" becomes "Dynamic Flow"; a bare domain becomes the domain. */
+function labelFromUrl(url) {
+	const clean = normalizeUrl(url);
+	if (!clean) return "";
+	const u = new URL(clean);
+	const last = u.pathname.split("/").filter(Boolean).pop() || "";
+	if (!last) return u.hostname.replace(/^www\./i, "");
+	return decodeURIComponent(last).replace(/\.(html?|php|aspx?)$/i, "").split(/[-_+\s]+/).filter(Boolean).map((w) => ACRONYMS.has(w.toLowerCase()) ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1)).join(" ");
+}
+/** What a page is called on screen: its label, or a label made from the address. */
+const pageTitle = (p) => p?.label?.trim() || labelFromUrl(p?.url) || shortUrl(p?.url);
+/** Said when a publish has no saved page and nobody passed a link. The main website is not a stand-in. */
+const NO_LANDING_PAGE = "This client has no landing page yet. Add one under Content > Landing pages, or pass a link.";
+const PRIMARY_KEYS = [
+	"is_primary",
+	"primary",
+	"is_default"
+];
+/** A row marked primary or default, when that flag is actually on it. The table has none today. */
+const isPrimaryPage = (page) => PRIMARY_KEYS.some((key) => page?.[key] === true);
+const byNewest = (rows) => [...rows].sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")) || String(b.id || "").localeCompare(String(a.id || "")));
+/**
+* The landing page a Meta ad uses when nobody passed a link.
+* A page marked primary (or default) wins. Otherwise the newest Meta ads
+* page, then website, then other, then Google, then booking. Every saved
+* page counts: there is no active flag. null when the client has none.
+*/
+function pickPublishPage(pages = []) {
+	const rows = (Array.isArray(pages) ? pages : []).filter((p) => String(p?.url || "").trim());
+	if (!rows.length) return null;
+	const marked = rows.filter(isPrimaryPage);
+	if (marked.length) return byNewest(marked)[0];
+	for (const purpose of [
+		"meta",
+		"site",
+		"other",
+		"google",
+		"booking"
+	]) {
+		const group = rows.filter((p) => (p.purpose || "other") === purpose);
+		if (group.length) return byNewest(group)[0];
+	}
+	return byNewest(rows)[0];
+}
+/** A page the way a Bot and a publish result name it. */
+function landingPageInfo(page) {
+	if (!page || !String(page.url || "").trim()) return null;
+	return {
+		name: pageTitle(page),
+		url: String(page.url).trim(),
+		purpose: page.purpose || "other"
+	};
+}
+/**
+* An override link. https only. A bare host is taken as https. http is refused.
+* Empty in, empty url out and no error.
+*/
+function checkPublishLink(raw) {
+	const text = String(raw ?? "").trim();
+	if (!text) return {
+		url: "",
+		error: ""
+	};
+	if (/^http:\/\//i.test(text)) return {
+		url: "",
+		error: "link has to be an https address, like https://example.com/your-page."
+	};
+	const url = normalizeUrl(text);
+	if (!url || !/^https:\/\//i.test(url)) return {
+		url: "",
+		error: "link has to be an https address, like https://example.com/your-page."
+	};
+	return {
+		url,
+		error: ""
+	};
+}
+const sameAddress = (a, b) => String(a || "").trim().replace(/\/$/, "") === String(b || "").trim().replace(/\/$/, "");
+/**
+* The link one ad will use. `explicit` is a link the caller passed (empty
+* when they did not). `pages` are that client's landing pages, read at
+* this moment. A saved page is used as stored. Anything else has to be https.
+* Nothing here reads the client's main website.
+*/
+function resolveAdLink(explicit, pages = []) {
+	const rows = Array.isArray(pages) ? pages : [];
+	const text = String(explicit ?? "").trim();
+	if (text) {
+		const saved = rows.find((p) => sameAddress(p?.url, text));
+		if (saved) return {
+			link: String(saved.url).trim(),
+			landing_page: landingPageInfo(saved),
+			source: "landing_page"
+		};
+		const checked = checkPublishLink(text);
+		if (!checked.url) return { error: checked.error };
+		return {
+			link: checked.url,
+			landing_page: null,
+			source: "link"
+		};
+	}
+	const info = landingPageInfo(pickPublishPage(rows));
+	if (!info) return { error: NO_LANDING_PAGE };
+	return {
+		link: info.url,
+		landing_page: info,
+		source: "landing_page"
+	};
+}
+//#endregion
 //#region supabase/functions/_shared/callerGuard.js
 const same = (a, b) => {
 	if (a.length !== b.length) return false;
@@ -1672,16 +1826,28 @@ Deno.serve(async (req) => {
 			ad_name: a.ad_name ?? adName,
 			lead_form_id: a.lead_form_id ?? leadFormId,
 			lead_form_name: a.lead_form_name ?? leadFormName,
-			link_url: a.link_url || linkUrlIn || client.website_url,
+			link_url: a.link_url || linkUrlIn || "",
 			video_id: a.video_id ?? body.video_id,
 			video_thumb_url: a.video_thumb_url ?? body.video_thumb_url
 		}));
+		const pagesRes = await fetch(`${supabaseUrl}/rest/v1/landing_pages?client_id=eq.${encodeURIComponent(clientId)}&select=id,url,label,purpose,created_at`, { headers: dbHeaders });
+		if (!pagesRes.ok) return json({ error: "Could not read this client’s landing pages. Nothing was published." }, 502);
+		const landingRows = await pagesRes.json().catch(() => null);
+		if (!Array.isArray(landingRows)) return json({ error: "Could not read this client’s landing pages. Nothing was published." }, 502);
+		const adLinks = [];
 		for (const [i, a] of ads.entries()) {
 			const which = batch ? `Ad ${i + 1}${a.ad_name ? ` ("${a.ad_name}")` : ""}` : "This ad";
 			if (!a.video_id && Object.keys(a.images).length === 0) return json({ error: `${which} has no image or video to publish.` }, 400);
 			if (!a.primary_text) return json({ error: `${which} has no primary text — that is the copy above the image.` }, 400);
 			if (!CTA_TYPES.has(a.cta)) return json({ error: `"${a.cta}" is not a call-to-action Meta accepts.` }, 400);
-			if (!a.link_url) return json({ error: spec.needs_form ? `${which} has no website URL. A lead ad still needs one on the creative even though the form opens inside Facebook -- Meta rejects an ad that links to a Page instead. Set ${client.name}'s website on their Meta card, or type one on the publish form.` : `${which} has no landing page URL. Set one on ${client.name}'s Meta card, or type one on the publish form.` }, 400);
+			const resolved = resolveAdLink(a.link_url, landingRows);
+			if (resolved.error) return json({ error: resolved.error === "This client has no landing page yet. Add one under Content > Landing pages, or pass a link." ? NO_LANDING_PAGE : `${which}: ${resolved.error}` }, 400);
+			a.link_url = resolved.link;
+			adLinks.push({
+				link: resolved.link,
+				landing_page: resolved.landing_page,
+				source: resolved.source
+			});
 			if (spec.needs_form && !a.lead_form_id) return json({ error: `${which} needs an instant form — pick or create one before publishing.` }, 400);
 		}
 		if (!existingAdset && !body.dry_run) {
@@ -1723,6 +1889,8 @@ Deno.serve(async (req) => {
 				checks.push({
 					ok: true,
 					ad: i + 1,
+					link: a.link_url,
+					landing_page: adLinks[i]?.landing_page || null,
 					sizes: built.sizes,
 					sent: built.validated
 				});
@@ -1846,6 +2014,8 @@ Deno.serve(async (req) => {
 					ok: true,
 					stamp: a.stamp ?? null,
 					ad_name: a.ad_name ?? null,
+					link: a.link_url,
+					landing_page: adLinks[i]?.landing_page || null,
 					creative_id: built.creative_id,
 					ad_id: built.ad_id,
 					sizes: built.sizes,
@@ -1867,6 +2037,8 @@ Deno.serve(async (req) => {
 			}
 		}
 		const succeeded = results.filter((r) => r.ok);
+		const sameLink = adLinks.length > 0 && adLinks.every((d) => d.link === adLinks[0].link);
+		const samePage = adLinks.length > 0 && adLinks.every((d) => d.source === "landing_page" && d.landing_page?.url === adLinks[0].landing_page?.url);
 		return json({
 			ok: succeeded.length > 0,
 			status: "PAUSED",
@@ -1880,6 +2052,9 @@ Deno.serve(async (req) => {
 				published: succeeded.length,
 				failed: results.length - succeeded.length
 			} : {},
+			link: sameLink ? adLinks[0].link : null,
+			landing_page: samePage ? adLinks[0].landing_page : null,
+			link_source: sameLink ? adLinks[0].source : null,
 			reused_adset: Boolean(existingAdset),
 			adset_live: String(existingAdset?.effective_status || existingAdset?.status || "").toUpperCase() === "ACTIVE",
 			ads_manager_url: `https://adsmanager.facebook.com/adsmanager/manage/ads?act=${client.meta_ad_account_id}&selected_adset_ids=${adsetId}`

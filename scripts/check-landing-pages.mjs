@@ -1,5 +1,6 @@
 // Self-check for the landing pages arithmetic. Run: node scripts/check-landing-pages.mjs
-import { defaultMetaLink, guessPurpose, labelFromUrl, landingPagesBlock, normalizeUrl, pagesForMetaLink, pagesText, pageTitle, shortUrl, sortPages } from '../src/lib/landingPages.js'
+import { readFileSync } from 'node:fs'
+import { NO_LANDING_PAGE, checkPublishLink, defaultMetaLink, guessPurpose, labelFromUrl, landingPageInfo, landingPagesBlock, landingPagesForBot, normalizeUrl, pagesForMetaLink, pagesText, pageTitle, pickPublishPage, resolveAdLink, shortUrl, sortPages } from '../src/lib/landingPages.js'
 
 let failures = 0
 const check = (name, got, want) => {
@@ -36,6 +37,29 @@ check('website leads pulls the saved Meta page', defaultMetaLink(pages, { needsL
 check('with no Meta page the website page stands in', defaultMetaLink(pages.filter((p) => p.purpose !== 'meta'), { needsLink: true }), 'https://x.com/')
 check('an instant-form objective leaves the box alone', defaultMetaLink(pages, { needsLink: false }), '')
 check('nothing saved, nothing pulled', defaultMetaLink([], { needsLink: true }), '')
+
+const picked = pickPublishPage(pages)
+check('publish uses the newest Meta page, not an older Meta page and not a newer website page', [picked.id, picked.url], ['3', 'https://x.com/meta-b'])
+check('a page marked primary wins even when it is older', pickPublishPage([{ ...pages[4], is_primary: true }, pages[2]]).url, 'https://x.com/')
+check('with no Meta page the newest website page is used', pickPublishPage(pages.filter((p) => p.purpose !== 'meta')).url, 'https://x.com/')
+check('a booking page is used only when nothing else is saved', pickPublishPage(pages.filter((p) => p.purpose === 'booking')).url, 'https://x.com/book')
+check('no pages, no publish link', pickPublishPage([]), null)
+check('the list a Bot sees names the page publish uses', landingPagesForBot(pages).map((p) => [p.name, p.url, p.purpose, p.primary || false]), [
+  ['Meta B', 'https://x.com/meta-b', 'meta', true],
+  ['Search page', 'https://x.com/google-lp', 'google', false],
+  ['x.com', 'https://x.com/', 'site', false],
+  ['Meta A', 'https://x.com/meta-a', 'meta', false],
+  ['Book', 'https://x.com/book', 'booking', false],
+])
+check('an https link is kept, a bare host becomes https, http is refused', [checkPublishLink('https://x.com/p').url, checkPublishLink('x.com/p').url, checkPublishLink('http://x.com/p').error, checkPublishLink('').url], ['https://x.com/p', 'https://x.com/p', 'link has to be an https address, like https://example.com/your-page.', ''])
+check('no link uses the landing page and says which', resolveAdLink('', pages), { link: 'https://x.com/meta-b', landing_page: landingPageInfo(pages[2]), source: 'landing_page' })
+check('a passed https link overrides, and the main website is not consulted', resolveAdLink('https://other.example/spring', pages), { link: 'https://other.example/spring', landing_page: null, source: 'link' })
+check('a passed link that is one of the saved pages names that page', resolveAdLink('https://x.com/', pages).landing_page.name, 'x.com')
+check('nothing saved and no link is refused in so many words', resolveAdLink('http://nope.example', []), { error: 'link has to be an https address, like https://example.com/your-page.' })
+check('nothing saved and no link names where to add one', resolveAdLink('', []), { error: NO_LANDING_PAGE })
+
+const publishFn = readFileSync(new URL('../supabase/functions/meta-publish/index.ts', import.meta.url), 'utf8')
+check('the publish function reads landing pages live and never fills a missing link from the website on the Meta card', [/link_url: a\.link_url \|\| linkUrlIn \|\| client\.website_url/.test(publishFn), /rest\/v1\/landing_pages/.test(publishFn), publishFn.includes('resolveAdLink') && publishFn.includes('NO_LANDING_PAGE')], [false, true, true])
 
 console.log(failures === 0 ? '\nAll checks passed' : `\n${failures} FAILED`)
 process.exit(failures ? 1 : 0)

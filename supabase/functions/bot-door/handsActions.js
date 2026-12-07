@@ -31,6 +31,9 @@
 // Plain JavaScript with what it needs handed in, bundled into model.js
 // (`npm run bot-model`) and run in Node by scripts/check-bot-door.mjs.
 
+import { landingPagesForBot } from '../../../src/lib/landingPages.js'
+import { readLandingPages } from './landingPages.js'
+
 /** The limits a key gets when an admin turns its hands on without choosing any. */
 export const HANDS_USUAL = { max_budget: 100, max_raise_pct: 20, max_per_day: 40 }
 /** How many changes one call may carry. */
@@ -201,10 +204,11 @@ export async function handsActions({ supabase, action, body, bot, key, client, a
   const account = accountForBot(read.data)
 
   if (action === 'account') {
+    const pages = landingPagesForBot(await readLandingPages(supabase, client.id))
     return {
       status: 200,
       body: {
-        client: { id: client.id, name: client.name },
+        client: { id: client.id, name: client.name, landing_pages: pages },
         as_of: 'now, read off Meta',
         ...account,
         you_can_act: mayAct(key),

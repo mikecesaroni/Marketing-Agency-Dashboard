@@ -11,7 +11,7 @@ export const OBJECTIVES = [
   {
     value: 'LEADS_FORM',
     label: 'Leads (instant form)',
-    hint: 'The form opens inside Facebook and Meta prefills name, phone and email. Still needs the client’s website on the creative — see below.',
+    hint: 'The form opens inside Facebook and Meta prefills name, phone and email. The creative still needs an https link: the client’s landing page.',
     needsPixel: false,
     needsForm: true,
     // Counter-intuitive, and it cost three rejected ads to learn. Nobody ever
