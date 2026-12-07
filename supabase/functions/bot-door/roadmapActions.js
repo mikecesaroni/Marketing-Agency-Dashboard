@@ -84,21 +84,47 @@ export function roadmapForBot(roadmap, handed) {
   }
 }
 
+/**
+ * The stored onboarding roadmap, if this client has one. Null when they do
+ * not, or when the table is not there yet, so the 90-day answer still works.
+ * milestone_label is the client-facing line for when that step is done.
+ * These steps are already owned. They are not handed out with delegate.
+ */
+export async function onboardingForBot(supabase, clientId) {
+  try {
+    const res = await supabase.from('client_onboarding_steps').select('step_key, title, owners, status, milestone_label, sort_order').eq('client_id', clientId).order('sort_order')
+    if (!res || res.error || !Array.isArray(res.data) || res.data.length === 0) return null
+    const steps = [...res.data]
+      .sort((a, b) => (Number(a.sort_order) || 0) - (Number(b.sort_order) || 0))
+      .map((s) => ({
+        step: s.step_key,
+        title: s.title,
+        owner: Array.isArray(s.owners) ? s.owners : [],
+        status: s.status || 'todo',
+        milestone_label: s.milestone_label || null,
+      }))
+    return { steps }
+  } catch {
+    return null
+  }
+}
+
 /** Everything about one client the three actions read. */
 async function read(supabase, clientId, now) {
-  const [client, intake, links, mails, tasks, members] = await Promise.all([
+  const [client, intake, links, mails, tasks, members, onboarding] = await Promise.all([
     supabase.from('clients').select('id, name, tier, foundation, monthly_fee, archived').eq('id', clientId).maybeSingle(),
     supabase.from('onboarding_intake').select('*').eq('client_id', clientId).maybeSingle(),
     supabase.from('onboarding_links').select('intake_submitted_at').eq('client_id', clientId).order('intake_submitted_at', { ascending: true }),
     supabase.from('roadmap_emails').select('created_at, status').eq('client_id', clientId).order('created_at', { ascending: true }),
     supabase.from('tasks').select('id, roadmap_step, assignees, due_date, status').eq('client_id', clientId),
     supabase.from('team_members').select('name, title').eq('active', true).order('sort_order').order('name'),
+    onboardingForBot(supabase, clientId),
   ])
   for (const r of [client, intake, links, mails, tasks, members]) if (r.error) throw new Error(r.error.message)
   const submittedAt = (links.data || []).map((l) => l.intake_submitted_at).find(Boolean)
   const emailedAt = (mails.data || []).find((m) => m.status === 'sent')?.created_at
   const roadmap = buildRoadmap({ client: client.data, intake: intake.data, start: dayOne({ submittedAt, emailedAt, now }) })
-  return { client: client.data, roadmap, handed: handedOut(tasks.data), team: (members.data || []).map((m) => ({ name: m.name, does: m.title || null })) }
+  return { client: client.data, roadmap, handed: handedOut(tasks.data), team: (members.data || []).map((m) => ({ name: m.name, does: m.title || null })), onboarding }
 }
 
 const HOW_TO_HAND_OUT = 'Give each step to the person whose line of work fits it. A step is due inside its phase; spread the days so nobody has everything due at once. Skip a step that is outside their plan or already handed to somebody. If nobody fits a step, leave it and say so in your report.'
@@ -148,11 +174,11 @@ export async function roadmapActions({ supabase, action, body = {}, bot = 'A Bot
     return { status: 200, body: { team: (data || []).map((m) => ({ name: m.name, does: m.title || null })), how: HOW_TO_HAND_OUT } }
   }
 
-  const { client, roadmap, handed, team } = await read(supabase, clientId, now)
+  const { client, roadmap, handed, team, onboarding } = await read(supabase, clientId, now)
   if (!client || client.archived) return { status: 400, body: { error: 'client_id is needed: the id of an active client, from the clients action.' } }
   const who = { id: client.id, name: client.name }
 
-  if (action === 'roadmap') return { status: 200, body: { client: who, roadmap: roadmapForBot(roadmap, handed), team, how: HOW_TO_HAND_OUT } }
+  if (action === 'roadmap') return { status: 200, body: { client: who, roadmap: roadmapForBot(roadmap, handed), onboarding: onboarding || null, team, how: HOW_TO_HAND_OUT } }
 
   if (action !== 'delegate') return { status: 400, body: { error: 'Unknown action.' } }
   if (!roadmap.ready) return { status: 200, body: { client: who, saved: 0, refused: [], note: roadmapForBot(roadmap, handed).why } }

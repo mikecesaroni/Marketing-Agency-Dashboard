@@ -200,6 +200,17 @@ function standIn({ checkup = CHECKUP, team = [{ name: 'Ken', title: 'Onboarding 
   const many = await standIn().ask('delegate', { assignments: Array.from({ length: MAX_ASSIGNMENTS + 10 }, () => ({ step: 'nope', to: 'Ken' })) })
   check('a call has to say what to hand out, and no more than thirty at a time', [none.status, /assignments is needed/.test(none.body.error), MAX_ASSIGNMENTS, many.body.refused.length], [400, true, 30, 30])
 }
+{
+  const bare = standIn()
+  const none = await bare.ask('roadmap')
+  check('a client with no onboarding roadmap still gets the 90-day one', [none.body.onboarding, none.body.roadmap.ready], [null, true])
+  const withSteps = standIn()
+  withSteps.tables.client_onboarding_steps = [
+    { client_id: CID, step_key: 'ghl', title: 'GoHighLevel sub-account from the master snapshot and A2P registration', owners: ['GoHighLevel Specialist'], status: 'done', milestone_label: 'GoHighLevel connected', sort_order: 10 },
+  ]
+  const got = await withSteps.ask('roadmap')
+  check('the onboarding roadmap rides along, with the owner, the status and the client-facing milestone', [got.body.onboarding, got.body.roadmap.ready], [{ steps: [{ step: 'ghl', title: 'GoHighLevel sub-account from the master snapshot and A2P registration', owner: ['GoHighLevel Specialist'], status: 'done', milestone_label: 'GoHighLevel connected' }] }, true])
+}
 check('day one of their 90 days does not move from one run to the next: the day the form came in, else the day it was first emailed, else today', [dayOne({ submittedAt: '2026-12-07T15:00:00Z', emailedAt: '2026-12-09T15:00:00Z', now: new Date('2026-12-20T15:00:00Z') }), dayOne({ submittedAt: null, emailedAt: '2026-12-09T15:00:00Z', now: new Date('2026-12-20T15:00:00Z') }), dayOne({ now: new Date('2026-12-20T03:00:00Z') })], ['2026-12-07', '2026-12-09', '2026-12-19'])
 {
   const mod = code(read('supabase/functions/bot-door/roadmapActions.js'))

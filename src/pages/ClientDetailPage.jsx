@@ -37,6 +37,7 @@ import ScriptStudioCard from '../components/ScriptStudioCard'
 import ClientJumpBar from '../components/ClientJumpBar'
 import ScorecardPanel from '../components/ScorecardPanel'
 import RoadmapPanel from '../components/RoadmapPanel'
+import OnboardingRoadmapPanel from '../components/OnboardingRoadmapPanel'
 import { fetchNextStepsFor } from '../lib/nextStepsData'
 import { markStepDone, undoStepDone, whoAmI } from '../lib/completeStep'
 import { Button, Card } from '../components/ui'
@@ -84,6 +85,7 @@ export default function ClientDetailPage() {
     { id: 'call-sheet', label: 'Call sheet' },
     { id: 'access-tracker', label: 'Access' },
     { id: 'onboarding-call', label: 'Call' },
+    { id: 'onboarding-roadmap', label: 'Setup' },
     { id: 'roadmap', label: 'Roadmap' },
     { id: 'tasks', label: 'Tasks' },
     { id: 'kpis', label: 'KPIs' },
@@ -665,6 +667,10 @@ export default function ClientDetailPage() {
         <div id="onboarding-call" className="scroll-mt-28 md:scroll-mt-32">
           <OnboardingCallPanel client={client} intake={intake} />
         </div>
+
+        {/* THE ONBOARDING ROADMAP. Setup steps, one per team, made once when
+            the signup form comes in. Separate from the 90-day plan below. */}
+        <OnboardingRoadmapPanel client={client} intake={intake} answers={sheetAnswers} />
 
         {/* THE 90-DAY ROADMAP, built from their checkup answers, with the PDF to send them. */}
         <RoadmapPanel client={client} intake={intake} onIntake={setIntake} />

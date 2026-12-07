@@ -93,10 +93,11 @@ export function phonePlan(answers) {
 }
 
 /**
- * Platform keys this client must have at accepted or verified.
- * `answers` is client_call_sheet.answers. `intake` is the onboarding form.
+ * The package and channel signals requiredAccessPlatforms is built from.
+ * `hasChannelData` is false when the CRM has no package and no channel clue:
+ * that is the "unknown" case. The onboarding roadmap includes every step then.
  */
-export function requiredAccessPlatforms(client = {}, { answers = {}, intake = {} } = {}) {
+export function channelSignals(client = {}, intake = {}) {
   const tier = tierOf(client).tier
   const foundation = client?.foundation === true
   const metaAccount = text(client?.meta_ad_account_id) !== ''
@@ -113,6 +114,15 @@ export function requiredAccessPlatforms(client = {}, { answers = {}, intake = {}
   const hasChannelData = foundation || tier > 0 || metaAccount || metaLive || googleId !== '' || lsaClues || gbpOn
   const lsaApplies = tier >= 2 || foundation || (tier === 0 && lsaClues) || (googleOnly && lsaLive)
   const googleApplies = tier >= 2 || googleOnly || (tier !== 1 && googleId !== '') || (tier === 0 && !foundation && lsaApplies)
+  return { tier, foundation, gbpOn, googleOnly, hasChannelData, lsaApplies, googleApplies }
+}
+
+/**
+ * Platform keys this client must have at accepted or verified.
+ * `answers` is client_call_sheet.answers. `intake` is the onboarding form.
+ */
+export function requiredAccessPlatforms(client = {}, { answers = {}, intake = {} } = {}) {
+  const { tier, foundation, gbpOn, googleOnly, hasChannelData, lsaApplies, googleApplies } = channelSignals(client, intake)
 
   const keys = new Set(['gohighlevel', 'website_dns'])
   if (!hasChannelData) {
