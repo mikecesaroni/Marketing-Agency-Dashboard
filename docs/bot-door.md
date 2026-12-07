@@ -161,7 +161,7 @@ and a JSON body.
 
 | Action | What comes back |
 |---|---|
-| `guide` | The rules and the list of actions. A Bot reads this first. |
+| `guide` | The rules and the list of actions. A Bot reads this first. The default page stays under 10,000 characters. `{"action":"guide","topic":"media"}` is the media-library page, and `topic` `"lead_form"` is the instant-form field list. |
 | `clients` | Every active client: plan, channels, the last 7 days against the 7 before (spend, leads, cost per lead), and whether they are under the standard of 5 leads a week. |
 | `ads` with `client_id` | Every live Meta ad over 30 days with its verdict (kill, watch, scale, learning, ok), the reasons, the signals and the next move. For a client on Google, a `google` part too (below). |
 | `propose` with `client_id`, `proposals` | Saves up to 20. `pause_ad` needs an `ad_id` that is one of that client's running ads, and only one pause can wait per ad. `note` is words. The channel is told. |
@@ -184,6 +184,8 @@ and a JSON body.
 | `drive_files` with `client_id` | **Any open key.** One folder of the client's linked Google Drive: files and subfolders, with name, type, size, dates, file id and a Drive link. `folder_id` opens a subfolder, `page_token` turns the page, `type` is `video` or `image` (folders stay listed). Read only. A paused client is refused. |
 | `drive_file` with `client_id`, `file_id` | **Any open key.** A short-lived download link for one file from `drive_files`, and only if that file sits inside this client's folder. The link is not a Google login. A paused client is refused. |
 | `brand` with `client_id` | **Any open key.** The logo the Ad Studio remembers, and the two brand colours from the onboarding form. Read only. A paused client is refused. |
+| `upload_media` with `client_id`, `files` | **Upload to the Meta library.** One to six files, each with a `label` (or `name`). A picture is PNG or JPEG, up to 8 MB, each side at least 600 px, as `data` (base64) or an https `url` (a `drive_file` link is fine). A video is an https `url` only, up to 400 MB when the address says how big it is. `dry_run: true` checks and uploads nothing, even when the tick is off. A real upload needs **Upload to the Meta library**. It makes no ad, ad set or campaign. A paused client is refused. |
+| `media_uploads` with `client_id` | **Any open key.** The last 50 files sent to that client's Meta library: label, type, Meta image hash or video id, status, who, when. Read only. A paused client is refused. |
 
 Anything else is refused. So is a call with no key, a wrong key or a key
 that has been shut.
@@ -336,7 +338,7 @@ With it on, every `you_may` permission is on for that key, including ones
 added later. The door decides that in one place (`handsPowers` in
 `handsActions.js`), from the list of switches, so a new switch does not
 need its own full-access case. Today's switches are changing Google Ads,
-starting trial ad sets, and making lead forms.
+starting trial ad sets, making lead forms, and uploading to the Meta library.
 
 It also means the key may act on its own (`you_can_act` is true). Those
 switches only work with acting on. The guide for that key says
@@ -350,8 +352,9 @@ What it does not do:
 - A paused client is still refused.
 - A static the Bot hands in still waits for a person before any Bot can
   publish it. Publishing rules are unchanged.
-- Every change is still written down, and the Team page can still put it
-  back.
+- Every change is still written down. The Team page can put a change back,
+  except a file put in the Meta library: that row has no Put back, because
+  deleting the file could break an ad that uses it later.
 - The key is still checked the same way: the shape, the hash, and a shut
   key is still refused. Full access does not skip any of that.
 
@@ -465,6 +468,62 @@ to approve into a change the way a Meta pause is. The Bot proposes one
 `note` per client naming what to block and what to pause, and a person does
 it in Google Ads.
 
+## A client's Meta media library
+
+"put creatives into a client's Meta ad account media library without
+creating any ads, ad sets or campaigns." (2026-12-07)
+
+`upload_media` sends pictures, and a video by address, into the ad account
+that is already connected on the client. The door does not talk to Meta. It
+asks `meta-publish`, the same function a person's click uses, and that
+function uses the token it already holds.
+
+- Up to **6 files** a call. A 7th is refused, not quietly dropped.
+- A picture is **PNG or JPEG**, up to **8 MB**, each side at least **600
+  px**. 1080×1350 and 1080×1920 are the usual sizes. WebP is refused.
+  Bytes (`data`, plain base64 or a data URL) or an https address (`url`),
+  including the download link `drive_file` already gives.
+- A video is an **https address only** (Meta's `file_url`). Up to **400 MB**
+  when the address says the size. A `drive_file` link, or an address that
+  says it is a video and does not say a size, is still accepted, and Meta's
+  own limit applies. Base64 video is refused, so a large file is never
+  pulled through the door.
+- `dry_run: true` checks every file and uploads nothing. It works while the
+  tick is off, and it does not count toward the day's changes.
+- A real upload needs **Upload to the Meta library** (`you_may.upload_media`),
+  off on every existing key until an admin ticks it (Team, the key, Its
+  limits, once hands are on) or turns on Full access, which includes it.
+  The upload happens then. There is no approval step.
+- Each file that is actually sent counts as one of the key's changes for
+  the day (usual: 40). A file Meta refuses is written down and does not
+  count. A file the check refuses is not written down.
+- A paused client is refused, and so is a client with no Meta ad account.
+- Each file comes back with its `label`, `status` (`uploaded` or `error`;
+  `ready` on a dry run), the image `image_hash` or the `video_id`, or the
+  `error`.
+
+Every real upload is a row in `bot_actions` (`kind` `upload_media`). **Put
+back does nothing for it.** Removing the file from Meta is not clean: an ad
+built from that hash later would break, and this row is the record that it
+went in. The result on the row says so.
+
+The same uploads are listed in `media_uploads` (client, who, label, type,
+Meta id, status, time). `media_uploads` on the door reads the last 50 for
+one client. Any open key can read it. The client page has the same list,
+and a drop zone that says **Upload to Meta library**, for a signed-in team
+member. A video dropped there is kept to 50 MB by the file bucket; a larger
+video is pasted as a link.
+
+The long field list is `{"action":"guide","topic":"media"}`. The default
+guide only points at it, so the page a Bot reads first stays under 10,000
+characters. The instant-form fields moved the same way, to `topic`
+`lead_form`.
+
+To turn it on: run `supabase/media-uploads.sql`, then
+`supabase/bot-upload-media.sql` (both safe to re-run). Deploy `bot-door`
+and `meta-publish` with JWT verification **off** on both (each checks its
+own caller). Deploy the site so the client page and the Team tick ship.
+
 ## The pieces
 
 | What | Where |
@@ -479,6 +538,7 @@ it in Google Ads.
 | The words: the job text, how a proposal is said | `src/lib/bots.js` |
 | The reads and writes, approving a pause | `src/lib/botsStore.js` |
 | The screen | `src/components/BotsPanel.jsx`, on the Team page |
+| The Meta media library | `supabase/functions/_shared/mediaLibrary.js` (the checks), `supabase/functions/bot-door/mediaActions.js` (`upload_media`, `media_uploads`), `supabase/functions/meta-publish` (the upload), `supabase/media-uploads.sql`, `supabase/bot-upload-media.sql`, `src/components/MetaLibraryPanel.jsx` |
 | The checks | `scripts/check-bot-door.mjs` |
 
 Deploying the door: JWT verification **off** (the key is the credential).

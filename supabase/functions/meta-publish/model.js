@@ -131,6 +131,345 @@ function createCallerGuard({ env, fetch: call = fetch, cron = false }) {
 		}
 	};
 }
+/** The most one picture may weigh. Same ceiling as a static a Bot hands in. */
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+const DRIVE_VIDEO = /^https:\/\/[^/\s]+\/functions\/v1\/drive-video\?t=[0-9a-f-]{36}$/i;
+const clip = (v, n) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n);
+/** A web address a file may be fetched from: https, a named public host. The URL, or null. */
+function safePublicUrl(raw) {
+	let u;
+	try {
+		u = new URL(String(raw || "").trim());
+	} catch {
+		return null;
+	}
+	const host = u.hostname.toLowerCase();
+	if (u.protocol !== "https:" || u.username || u.password) return null;
+	if (!host.includes(".") || /^[0-9.]+$/.test(host) || host.includes(":") || host.startsWith("[")) return null;
+	if (/(^|\.)(localhost|local|internal|lan|home|corp|intranet)$/.test(host)) return null;
+	return u;
+}
+/** The short-lived download link drive_file hands a Bot. */
+function isDriveVideoLink(raw) {
+	return DRIVE_VIDEO.test(String(raw || ""));
+}
+/** The name the Media Library shows. The label, made safe, plus the type. */
+function libraryFileName(label, ext) {
+	return `${String(label || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "creative"}.${ext === "jpeg" ? "jpg" : String(ext || "png").replace(/[^a-z0-9]/g, "") || "png"}`;
+}
+/**
+* What a run of bytes is, when it is a PNG or a JPEG: { mime, ext, width, height }.
+* Null for anything else, including WebP. The PNG and JPEG walks match
+* sniffImage in the Bot door's dropActions.js.
+*/
+function sniffPngJpeg(bytes) {
+	const b = bytes;
+	if (!b || b.length < 30) return null;
+	const u16 = (i) => b[i] << 8 | b[i + 1];
+	const u32 = (i) => (b[i] << 24 | b[i + 1] << 16 | b[i + 2] << 8 | b[i + 3]) >>> 0;
+	if (b[0] === 137 && b[1] === 80 && b[2] === 78 && b[3] === 71 && b[4] === 13 && b[5] === 10 && b[6] === 26 && b[7] === 10) return {
+		mime: "image/png",
+		ext: "png",
+		width: u32(16),
+		height: u32(20)
+	};
+	if (b[0] === 255 && b[1] === 216 && b[2] === 255) {
+		let i = 2;
+		while (i + 9 < b.length) {
+			if (b[i] !== 255) {
+				i += 1;
+				continue;
+			}
+			const m = b[i + 1];
+			if (m === 255) {
+				i += 1;
+				continue;
+			}
+			if (m >= 192 && m <= 207 && m !== 196 && m !== 200 && m !== 204) return {
+				mime: "image/jpeg",
+				ext: "jpg",
+				width: u16(i + 7),
+				height: u16(i + 5)
+			};
+			if (m === 216 || m === 1 || m >= 208 && m <= 215) {
+				i += 2;
+				continue;
+			}
+			i += 2 + u16(i + 2);
+		}
+	}
+	return null;
+}
+/** A picture this library will take, or the reason it will not. */
+function judgeImage(bytes) {
+	if (!bytes || bytes.length > 8388608) return { error: "That picture is over 8 MB. Export it smaller." };
+	const tag = (i) => bytes.length >= i + 4 ? String.fromCharCode(bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]) : "";
+	if (tag(0) === "RIFF" && tag(8) === "WEBP") return { error: "WebP is not accepted. Export a PNG or a JPEG." };
+	const info = sniffPngJpeg(bytes);
+	if (!info) return { error: "It has to be a PNG or a JPEG." };
+	if (info.width < 600 || info.height < 600) return { error: `It is ${info.width} x ${info.height}. Each side needs 600 pixels at least. 1080 x 1350 and 1080 x 1920 are the usual sizes.` };
+	return info;
+}
+/** The bytes a caller sent as base64 (a data: address is fine). { bytes } or { error }. */
+function decodeBase64(raw) {
+	const text = String(raw || "").replace(/^data:[^,]*,/, "").replace(/\s+/g, "");
+	if (!text) return { error: "A picture needs a url or data." };
+	if (text.length > Math.ceil(8388608 / 3) * 4 + 4) return { error: "That picture is over 8 MB. Export it smaller." };
+	let bin;
+	try {
+		bin = atob(text);
+	} catch {
+		return { error: "data has to be the picture’s bytes in base64." };
+	}
+	if (bin.length > 8388608) return { error: "That picture is over 8 MB. Export it smaller." };
+	const out = new Uint8Array(bin.length);
+	for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+	return { bytes: out };
+}
+const cancel = (res) => res?.body?.cancel?.().catch(() => {});
+/**
+* Fetches a public https address, following redirects by hand so each hop is
+* checked. range: true reads only the size and the type, and does not keep
+* the body. Otherwise the body is kept, up to maxBytes.
+*/
+async function fetchChecked(raw, call, { maxBytes = MAX_IMAGE_BYTES, range = false } = {}) {
+	let url = safePublicUrl(raw);
+	if (!url) return { error: "The address has to be https, on a public site." };
+	for (let hop = 0; hop < 4; hop += 1) {
+		const stop = new AbortController();
+		const timer = setTimeout(() => stop.abort(), 2e4);
+		let res;
+		try {
+			res = await call(url.href, {
+				method: "GET",
+				redirect: "manual",
+				headers: range ? { Range: "bytes=0-0" } : { Accept: "image/*" },
+				signal: stop.signal
+			});
+		} catch {
+			return { error: "The file could not be fetched from that address." };
+		} finally {
+			clearTimeout(timer);
+		}
+		if (res.status >= 300 && res.status < 400) {
+			const next = res.headers.get("location");
+			await cancel(res);
+			url = next ? safePublicUrl(new URL(next, url).href) : null;
+			if (!url) return { error: "That address sends on to somewhere a file cannot be fetched from." };
+			continue;
+		}
+		if (!res.ok && res.status !== 206) {
+			await cancel(res);
+			return { error: `That address answered ${res.status}.` };
+		}
+		const type = String(res.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+		const rangeHeader = String(res.headers.get("content-range") || "");
+		const lenHeader = res.headers.get("content-length");
+		const total = /\/(\d+)\s*$/.exec(rangeHeader);
+		const length = total ? Number(total[1]) : lenHeader && /^\d+$/.test(lenHeader) ? Number(lenHeader) : null;
+		if (range) {
+			await cancel(res);
+			return {
+				url: url.href,
+				type,
+				length
+			};
+		}
+		if (length !== null && length > maxBytes) {
+			await cancel(res);
+			return { error: "That picture is over 8 MB. Export it smaller." };
+		}
+		const reader = res.body && res.body.getReader ? res.body.getReader() : null;
+		if (!reader) {
+			const bytes = new Uint8Array(await res.arrayBuffer());
+			if (bytes.length > maxBytes) return { error: "That picture is over 8 MB. Export it smaller." };
+			return {
+				url: url.href,
+				type,
+				bytes
+			};
+		}
+		const parts = [];
+		let size = 0;
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			size += value.length;
+			if (size > maxBytes) {
+				await reader.cancel().catch(() => {});
+				return { error: "That picture is over 8 MB. Export it smaller." };
+			}
+			parts.push(value);
+		}
+		const bytes = new Uint8Array(size);
+		let at = 0;
+		for (const p of parts) {
+			bytes.set(p, at);
+			at += p.length;
+		}
+		return {
+			url: url.href,
+			type,
+			bytes
+		};
+	}
+	return { error: "That address sends on too many times." };
+}
+async function checkVideo(raw, call) {
+	const peeked = await fetchChecked(raw, call, { range: true });
+	if (peeked.error) return peeked;
+	if (peeked.length !== null && peeked.length > 419430400) return { error: "That video is over 400 MB." };
+	const drive = isDriveVideoLink(peeked.url);
+	const videoType = peeked.type.startsWith("video/");
+	if (peeked.length === null && !drive && !videoType) return { error: "That address did not say how big the video is. Use a drive_file download link, or an address that sends the size." };
+	if (peeked.type.startsWith("image/") || peeked.type.startsWith("text/") || peeked.type.includes("html")) return { error: "That address is not a video." };
+	if (peeked.type && !videoType && peeked.type !== "application/octet-stream" && peeked.type !== "binary/octet-stream" && !drive) return { error: "That address is not a video." };
+	return { url: peeked.url };
+}
+/** image or video, from an explicit type or from a video file name on the address. */
+function kindOf(raw) {
+	const t = String(raw?.type || "").trim().toLowerCase();
+	if (t === "video" || t === "image") return t;
+	if (/\.(mp4|mov|m4v|webm)(?:$|\?)/i.test(String(raw?.url || ""))) return "video";
+	return "image";
+}
+/** One file, checked. { label, type, status: 'ready', url?, data?, ... } or status 'error'. */
+async function prepareOne(raw, call) {
+	const label = clip(raw?.label ?? raw?.name, 80);
+	const type = kindOf(raw);
+	if (!label) return {
+		label: "",
+		type,
+		status: "error",
+		error: "Each file needs a label (or a name), up to 80 characters."
+	};
+	if (type === "video") {
+		if (raw?.data) return {
+			label,
+			type,
+			status: "error",
+			error: "A video is sent as an https address (url), not as bytes. A drive_file download link is one."
+		};
+		const url = String(raw?.url || "").trim();
+		if (!url) return {
+			label,
+			type,
+			status: "error",
+			error: "A video needs a url: an https address, or a drive_file download link."
+		};
+		const checked = await checkVideo(url, call);
+		if (checked.error) return {
+			label,
+			type,
+			status: "error",
+			error: checked.error
+		};
+		return {
+			label,
+			type,
+			status: "ready",
+			url: checked.url
+		};
+	}
+	const data = raw?.data ? String(raw.data) : "";
+	const url = String(raw?.url || "").trim();
+	if (data && url) return {
+		label,
+		type,
+		status: "error",
+		error: "Send a picture as url or as data, not both."
+	};
+	if (!data && !url) return {
+		label,
+		type,
+		status: "error",
+		error: "A picture needs a url (https, including a drive_file link) or data (base64 PNG or JPEG)."
+	};
+	if (data) {
+		const decoded = decodeBase64(data);
+		if (decoded.error) return {
+			label,
+			type,
+			status: "error",
+			error: decoded.error
+		};
+		const judged = judgeImage(decoded.bytes);
+		if (judged.error) return {
+			label,
+			type,
+			status: "error",
+			error: judged.error
+		};
+		return {
+			label,
+			type,
+			status: "ready",
+			data,
+			ext: judged.ext,
+			mime: judged.mime,
+			width: judged.width,
+			height: judged.height
+		};
+	}
+	const got = await fetchChecked(url, call, { maxBytes: MAX_IMAGE_BYTES });
+	if (got.error) return {
+		label,
+		type,
+		status: "error",
+		error: got.error
+	};
+	const judged = judgeImage(got.bytes);
+	if (judged.error) return {
+		label,
+		type,
+		status: "error",
+		error: judged.error
+	};
+	return {
+		label,
+		type,
+		status: "ready",
+		url: got.url,
+		ext: judged.ext,
+		mime: judged.mime,
+		width: judged.width,
+		height: judged.height
+	};
+}
+/**
+* The picture's bytes, after prepareOne has already said it is ready.
+* { bytes, ext, mime } or { error }. call is fetch.
+*/
+async function imageBytes(file, call) {
+	if (file?.data) {
+		const decoded = decodeBase64(file.data);
+		if (decoded.error) return decoded;
+		const judged = judgeImage(decoded.bytes);
+		if (judged.error) return judged;
+		return {
+			bytes: decoded.bytes,
+			ext: judged.ext,
+			mime: judged.mime
+		};
+	}
+	const got = await fetchChecked(file?.url, call, { maxBytes: MAX_IMAGE_BYTES });
+	if (got.error) return got;
+	const judged = judgeImage(got.bytes);
+	if (judged.error) return judged;
+	return {
+		bytes: got.bytes,
+		ext: judged.ext,
+		mime: judged.mime
+	};
+}
+/** The whole list, or { error } when the list itself is not one this will take. */
+async function prepareFiles(list, call) {
+	if (!Array.isArray(list) || list.length === 0) return { error: `files is needed: a list of { label, url or data }, 6 at most.` };
+	if (list.length > 6) return { error: `Up to 6 files in one call.` };
+	const files = [];
+	for (const raw of list) files.push(await prepareOne(raw || {}, call));
+	return { files };
+}
 //#endregion
 //#region supabase/functions/meta-publish/index.ts
 const GRAPH = `https://graph.facebook.com/v21.0`;
@@ -301,6 +640,25 @@ async function uploadImage(accountId, imageUrl, token, filename = "ad.png") {
 		url: imageUrl
 	});
 	const blob = await res.blob();
+	const form = new FormData();
+	form.append("source", blob, filename);
+	form.append("access_token", token);
+	const upload = await fetch(`${GRAPH}/${accountId}/adimages`, {
+		method: "POST",
+		body: form
+	});
+	const body = await upload.json();
+	if (!upload.ok) throw graphError("upload image", body, upload.status);
+	const first = Object.values(body?.images || {})[0];
+	if (!first?.hash) throw new GraphError("Meta accepted the image but returned no hash.", {
+		step: "upload image",
+		body
+	});
+	return first.hash;
+}
+/** The same upload, from bytes the caller already has (a base64 picture). */
+async function uploadImageBytes(accountId, bytes, token, filename, mime) {
+	const blob = new Blob([bytes], { type: mime || "image/png" });
 	const form = new FormData();
 	form.append("source", blob, filename);
 	form.append("access_token", token);
@@ -908,7 +1266,7 @@ Deno.serve(async (req) => {
 		}
 		const clientId = body.client_id;
 		if (!clientId) return json({ error: "client_id is required." }, 400);
-		const client = (await (await fetch(`${supabaseUrl}/rest/v1/clients?select=id,name,meta_ad_account_id,meta_page_id,meta_pixel_id,website_url,privacy_policy_url&id=eq.${encodeURIComponent(clientId)}`, { headers: dbHeaders })).json())?.[0];
+		const client = (await (await fetch(`${supabaseUrl}/rest/v1/clients?select=id,name,paused_at,meta_ad_account_id,meta_page_id,meta_pixel_id,website_url,privacy_policy_url&id=eq.${encodeURIComponent(clientId)}`, { headers: dbHeaders })).json())?.[0];
 		if (!client) return json({ error: "That client was not found." }, 404);
 		if (!client.meta_ad_account_id) return json({ error: `${client.name} has no Meta ad account connected. Set one on the client page first.` }, 400);
 		const account = actId(client.meta_ad_account_id);
@@ -1068,6 +1426,125 @@ Deno.serve(async (req) => {
 					})() } : {}
 				}, pToken, "create instant form")).id,
 				name: body.form_name || null
+			});
+		}
+		if (action === "upload_media") {
+			if (client.paused_at) return json({ error: `${client.name} is paused, so nothing is uploaded. A paused client is left alone.` }, 400);
+			const prepared = await prepareFiles(body.files, fetch);
+			if (prepared.error) return json({ error: prepared.error }, 400);
+			const dry = body.dry_run === true;
+			if (!dry) {
+				let accountStatus = null;
+				try {
+					accountStatus = (await graphGet(account, { fields: "account_status" }, token))?.account_status ?? null;
+				} catch {
+					accountStatus = null;
+				}
+				if (accountStatus !== null && Number(accountStatus) !== 1) return json({
+					error: `Meta reports ${client.name}'s ad account as not active (status ${accountStatus}). Nothing can be sent to it until it is active again.`,
+					code: "account_not_active"
+				}, 409);
+			}
+			const tidy = (v, n) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n);
+			let who = "A team member";
+			let whoKind = "team";
+			if (caller.who === "the CRM") {
+				who = tidy(body.actor, 80) || "the CRM";
+				whoKind = "bot";
+			} else if (/^[0-9a-f-]{36}$/i.test(String(caller.who || ""))) try {
+				const prof = (await (await fetch(`${supabaseUrl}/rest/v1/profiles?select=name,email&user_id=eq.${caller.who}&limit=1`, { headers: dbHeaders })).json())?.[0];
+				who = tidy(prof?.name || prof?.email, 80) || "A team member";
+			} catch {
+				who = "A team member";
+			}
+			const logRow = async (row) => {
+				return (await fetch(`${supabaseUrl}/rest/v1/media_uploads`, {
+					method: "POST",
+					headers: {
+						...dbHeaders,
+						Prefer: "return=minimal"
+					},
+					body: JSON.stringify(row)
+				})).ok;
+			};
+			const filesOut = [];
+			let paced = false;
+			for (const file of prepared.files) {
+				if (file.status !== "ready") {
+					filesOut.push({
+						label: file.label,
+						type: file.type,
+						status: "error",
+						error: file.error
+					});
+					continue;
+				}
+				if (dry) {
+					filesOut.push({
+						label: file.label,
+						type: file.type,
+						status: "ready",
+						...file.width ? {
+							width: file.width,
+							height: file.height
+						} : {}
+					});
+					continue;
+				}
+				if (paced) await new Promise((r) => setTimeout(r, 1200));
+				paced = true;
+				try {
+					let imageHash = "";
+					let videoId = "";
+					if (file.type === "video") videoId = await uploadVideo(account, String(file.url), String(file.label), token);
+					else {
+						const bytes = await imageBytes(file, fetch);
+						if (bytes.error || !bytes.bytes) throw new Error(bytes.error || "The picture could not be read.");
+						imageHash = await uploadImageBytes(account, bytes.bytes, token, libraryFileName(file.label, bytes.ext), bytes.mime);
+					}
+					const metaId = imageHash || videoId;
+					const logged = await logRow({
+						client_id: client.id,
+						who,
+						who_kind: whoKind,
+						label: file.label,
+						media_type: file.type,
+						meta_id: metaId,
+						status: "uploaded",
+						error: null
+					});
+					filesOut.push({
+						label: file.label,
+						type: file.type,
+						status: "uploaded",
+						...imageHash ? { image_hash: imageHash } : { video_id: videoId },
+						...logged ? {} : { log_error: "The file is in the library, and the upload list could not be written." }
+					});
+				} catch (err) {
+					const message = tidy(err instanceof Error ? err.message : err, 300) || "Meta refused the file.";
+					await logRow({
+						client_id: client.id,
+						who,
+						who_kind: whoKind,
+						label: file.label || "file",
+						media_type: file.type === "video" ? "video" : "image",
+						meta_id: null,
+						status: "failed",
+						error: message
+					}).catch(() => {});
+					filesOut.push({
+						label: file.label,
+						type: file.type,
+						status: "error",
+						error: message
+					});
+				}
+			}
+			return json({
+				ok: true,
+				...dry ? { dry_run: true } : {},
+				files: filesOut,
+				note: dry ? "Checked, and nothing was uploaded. No ad, ad set or campaign would be made." : "No ad, ad set or campaign was made. Files that landed are in the ad account media library."
 			});
 		}
 		if (action === "send_to_library") {

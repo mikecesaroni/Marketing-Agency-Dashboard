@@ -10,6 +10,7 @@ import { GOOGLE_DAYS, GOOGLE_LISTED, campaignFlag, campaignTotals, googleAds, go
 import { ADSET_WEEK_DAYS, MAX_TRIAL_ADS, judgeTrial } from '../supabase/functions/bot-door/adsetActions.js'
 import { applyEdits, buildPayload, formForBot, specFromForm } from '../supabase/functions/bot-door/leadFormActions.js'
 import { MAX_BOT_WAITING, MAX_DROPS_A_DAY, MAX_IMAGE_BYTES, MIN_IMAGE_WIDTH, safeImageUrl, shapeOf, sniffImage } from '../supabase/functions/bot-door/dropActions.js'
+import { MAX_FILES, judgeImage, prepareFiles, prepareOne } from '../supabase/functions/_shared/mediaLibrary.js'
 import { createBotDoorHandler } from '../supabase/functions/bot-door/handler.js'
 import { MAX_GOOGLE_CHANGES, googleAccountForBot, googleChangesInWords, judgeGoogleChange } from '../supabase/functions/bot-door/googleHands.js'
 import { HANDS_USUAL, MAX_CHANGES, POWERS_USUAL, RAISE_EVERY_DAYS, YOU_MAY, accountForBot, changesInWords, handsLimits, handsPowers, judgeChange, youMay } from '../supabase/functions/bot-door/handsActions.js'
@@ -74,7 +75,7 @@ check('and the guide it is handed lists the same five', (doorCode.match(/actions
 // IT NEVER TALKS TO AN AD PLATFORM AND NEVER HOLDS ITS KEY. A change goes to
 // the CRM's own functions (a Bot's hands, further down), and the door itself
 // writes three tables of its own and nothing else.
-const doorParts = ['handler', 'googleActions', 'roadmapActions', 'handsActions', 'publishActions'].map((f) => code(read(`supabase/functions/bot-door/${f}.js`))).join('\n')
+const doorParts = ['handler', 'googleActions', 'roadmapActions', 'handsActions', 'publishActions', 'mediaActions'].map((f) => code(read(`supabase/functions/bot-door/${f}.js`))).join('\n')
 check('no part of the door talks to an ad platform or reads its key', [/graph\.facebook\.com|googleapis\.com|googleads\.g/.test(doorParts), /META_ACCESS_TOKEN|GOOGLE_ADS_|ANTHROPIC_API_KEY/.test(doorParts), /functions\.invoke/.test(doorParts)], [false, false, false])
 const writes = [...doorCode.matchAll(/\.from\('([a-z_]+)'\)\s*\.(insert|update|upsert|delete)\(/g)].map((m) => `${m[1]}.${m[2]}`).sort()
 check('it writes its own three tables and nothing else', writes, ['bot_keys.update', 'bot_proposals.insert', 'bot_runs.insert'])
@@ -356,7 +357,7 @@ async function askDoor(handler, body, key = BOT_KEY) {
   tables.bot_keys[1].act_limits = { full_access: true }
   check('FULL ACCESS DOES NOT OPEN A SHUT KEY', (await askDoor(handler, { action: 'guide' }, SHUT_KEY)).status, 401)
   const guide = (await askDoor(handler, { action: 'guide' })).body
-  check('the guide every Bot reads first tells it about Google: the verdicts, to act only if this key may, and otherwise a note', [guide.bot, guide.rules.some((r) => /A client on Google has a "google" part in the ads answer: a flag on any running campaign that is spending with nothing to show/.test(r) && /If you_may\.change_google_ads is true, act on it with google_act/.test(r) && /Otherwise propose one note for that client/.test(r)), /Google when they are on it/.test(guide.morning_ad_check[1]), /otherwise one note for each client whose Google has a flagged campaign, keywords marked waste or search terms to block/.test(guide.morning_ad_check[3]), guide.full_access, guide.you_may, JSON.stringify(guide).length < 10000, tables.bot_keys[0].last_used_at > '2026'], ['Grok Bot 2.0', true, true, true, false, { change_google_ads: false, start_trial_ad_sets: false, make_lead_forms: false }, true, true])
+  check('the guide every Bot reads first tells it about Google: the verdicts, to act only if this key may, and otherwise a note', [guide.bot, guide.rules.some((r) => /A client on Google has a "google" part in the ads answer: a flag on any running campaign that is spending with nothing to show/.test(r) && /If you_may\.change_google_ads is true, act on it with google_act/.test(r) && /Otherwise propose one note for that client/.test(r)), /Google when they are on it/.test(guide.morning_ad_check[1]), /otherwise one note for each client whose Google has a flagged campaign, keywords marked waste or search terms to block/.test(guide.morning_ad_check[3]), guide.full_access, guide.you_may, JSON.stringify(guide).length < 10000, tables.bot_keys[0].last_used_at > '2026'], ['Grok Bot 2.0', true, true, true, false, { change_google_ads: false, start_trial_ad_sets: false, make_lead_forms: false, upload_media: false }, true, true])
   const { status, body: got } = await askDoor(handler, { action: 'ads', client_id: GID })
   check('A CLIENT ON GOOGLE GETS GOOGLE VERDICTS, even with no Meta ads at all', [status, got.client, got.note, got.ads, got.google.connected, got.google.account.spend, got.google.keywords.map((k) => `${k.keyword}: ${k.verdict}`), got.google.search_terms_to_block.map((t) => t.search_term)], [200, { id: GID, name: 'Northside Heating & Air', paused: false }, 'No Meta ad numbers in the last 30 days.', [], true, 770, ['air conditioner: waste', 'ac install: expensive', 'ac repair near me: winner'], ['hvac jobs near me', 'air conditioner brands']])
   check('it is their last 30 days and only theirs: nothing older, and nobody else\'s rows', [JSON.stringify(got).includes('old waste'), JSON.stringify(got).includes('not theirs'), got.google.campaigns.length, GOOGLE_DAYS], [false, false, 3, 30])
@@ -469,6 +470,19 @@ function crm({ refuse = new Set(), meta = META, pictures = {}, formsByClient = {
         note: 'Read only. Nothing in Drive was changed.',
       })
     }
+    if (fn === 'meta-publish' && body.action === 'upload_media') {
+      if (body.dry_run) return answer({ ok: true, dry_run: true, files: (body.files || []).map((f) => ({ label: f.label, type: f.type, status: 'ready' })) })
+      if (refuse.has('upload')) return answer({ error: 'Meta reports the ad account as not active' }, 409)
+      return answer({
+        ok: true,
+        files: (body.files || []).map((f, i) => (refuse.has(f.label)
+          ? { label: f.label, type: f.type, status: 'error', error: 'upload image: Meta refused the file' }
+          : f.type === 'video'
+            ? { label: f.label, type: 'video', status: 'uploaded', video_id: `vid${i + 1}` }
+            : { label: f.label, type: 'image', status: 'uploaded', image_hash: `hash${i + 1}` })),
+        note: 'No ad, ad set or campaign was made.',
+      })
+    }
     if (fn === 'drive-assets' && body.action === 'download') {
       if (refuse.has('leak')) return answer({ download_url: 'https://www.googleapis.com/drive/v3/files/x?access_token=ya29.LEAKED', access_token: 'ya29.LEAKED' })
       if (body.file_id === 'fileOther0000000001') return answer({ error: 'That file is not in a Drive folder linked to Northside Heating & Air.' }, 400)
@@ -556,7 +570,7 @@ function handDoor(opts = {}, crmOpts = {}) {
   // ---- hands on
   const on = handDoor({}, { refuse: new Set(['a3']) })
   const g2 = (await on.ask({ action: 'guide' })).body
-  check('hands on, the guide says so, with the limits and the rule', [g2.you_can_act, g2.full_access, g2.your_limits, g2.rules.some((r) => /you_can_act says what your key may do/.test(r) && /full_access true means every you_may is true/.test(r) && /What is over a limit, propose instead\./.test(r)), Object.keys(g2.actions).slice(-12), g2.launch_what_is_waiting.length, g2.you_may], [true, false, LIMITS, true, ['act', 'google_account', 'google_act', 'trial_adset', 'drop_static', 'publish', 'lead_forms', 'intake', 'make_lead_form', 'drive_files', 'drive_file', 'brand'], 4, { change_google_ads: false, start_trial_ad_sets: false, make_lead_forms: false }])
+  check('hands on, the guide says so, with the limits and the rule', [g2.you_can_act, g2.full_access, g2.your_limits, g2.rules.some((r) => /you_can_act says what your key may do/.test(r) && /full_access true means every you_may is true/.test(r) && /What is over a limit, propose instead\./.test(r)), Object.keys(g2.actions).slice(-12), g2.launch_what_is_waiting.length, g2.you_may], [true, false, LIMITS, true, ['google_act', 'trial_adset', 'drop_static', 'publish', 'lead_forms', 'intake', 'make_lead_form', 'drive_files', 'drive_file', 'brand', 'upload_media', 'media_uploads'], 4, { change_google_ads: false, start_trial_ad_sets: false, make_lead_forms: false, upload_media: false }])
   const did = await on.ask({
     action: 'act',
     client_id: GID,
@@ -631,7 +645,7 @@ function handDoor(opts = {}, crmOpts = {}) {
   // ---- ticked
   const d = trial()
   const guide = (await d.ask({ action: 'guide' })).body
-  check('ticked, the guide says so, with what a new ad set is held to, and when to use one', [guide.you_may, guide.your_limits, guide.rules.some((r) => /If you_may\.start_trial_ad_sets is true you can start a trial ad set with trial_adset/.test(r) && /You cannot make a campaign or an audience/.test(r)), Object.keys(guide.actions.trial_adset)], [{ change_google_ads: false, start_trial_ad_sets: true, make_lead_forms: false }, { ...LIMITS, max_adset_budget: 30, max_adsets_week: 2 }, true, ['client_id', 'adset_id', 'ad_ids', 'daily_budget', 'name', 'turn_on', 'why', 'dry_run']])
+  check('ticked, the guide says so, with what a new ad set is held to, and when to use one', [guide.you_may, guide.your_limits, guide.rules.some((r) => /If you_may\.start_trial_ad_sets is true you can start a trial ad set with trial_adset/.test(r) && /You cannot make a campaign or an audience/.test(r)), Object.keys(guide.actions.trial_adset)], [{ change_google_ads: false, start_trial_ad_sets: true, make_lead_forms: false, upload_media: false }, { ...LIMITS, max_adset_budget: 30, max_adsets_week: 2 }, true, ['client_id', 'adset_id', 'ad_ids', 'daily_budget', 'name', 'turn_on', 'why', 'dry_run']])
   const did = await d.ask(want)
   check('TICKED, GROK STARTS A TRIAL AD SET: the copy is handed to the CRM\'s own function, as the CRM, for this client, paused', [did.status, copies(d).map((c) => c.body), copies(d).map((c) => `${c.url} ${c.auth}`), did.body.done, did.body.ad_set, did.body.ads.map((a) => [a.id, a.copy_of]), did.body.changes_left_today, did.body.new_ad_sets_left_this_week], [200, [{ action: 'duplicate_adset', client_id: GID, adset_id: 's1', ad_ids: ['a2', 'a3'], daily_budget_cents: 2500, status: 'PAUSED' }], ['https://x.supabase.co/functions/v1/meta-manage Bearer the-service-key'], true, { id: 'new-s', name: 'WC_Homeowners - Trial', status: 'paused', daily_budget: 25, budget: 'its own daily budget', copy_of: { id: 's1', name: 'Homeowners' } }, [['na1', 'a2'], ['na2', 'a3']], 39, 1])
   check('it is written down, with what it was copied from, and the channel is told in the CRM\'s own words', [d.tables.bot_actions.map((a) => [a.kind, a.level, a.object_id, a.object_name, a.before, a.after, a.summary, a.why, a.status, a.result]), d.calls.filter((c) => c.fn === 'channel').map((c) => c.body.text), /92%/.test(JSON.stringify(d.calls.filter((c) => c.fn === 'channel')))], [[['new_adset', 'adset', 'new-s', 'WC_Homeowners - Trial', { copied_from: 's1', copied_from_name: 'Homeowners' }, { status: 'paused', daily_budget: 25, budget_on: 'adset', ads: ['na1', 'na2'] }, 'Started the trial ad set "WC_Homeowners - Trial", a copy of "Homeowners", at $25 a day with 2 ads (paused)', 'One ad takes 92% of the spend; these two never got a test.', 'done', null]], [':robot_face: *Grok Bot 2.0* started a trial ad set for *Northside Heating  Air* on its own: at $25 a day, 2 ads, paused. · <https://marketing-agency-dashboard.netlify.app/team|Open Bots>'], false])
@@ -818,7 +832,7 @@ function handDoor(opts = {}, crmOpts = {}) {
   check('A MADE-UP NEGATIVE IS REFUSED: the word the business sells, a term on the wrong campaign, a broad match', [j({ do: 'add_negative', id: '111', keyword: 'ac repair' }).refused, j({ do: 'add_negative', id: '222', keyword: 'hvac jobs near me' }).refused, j({ do: 'add_negative', id: '111', keyword: 'hvac jobs near me', match: 'broad' }).refused, j({ do: 'add_negative', id: '111' }).refused], ['That is not a search term the CRM lists to block for this client. Use one from search_terms_to_block in the ads action, exactly as written.', 'That search term did not show in this campaign. Block it on the campaign the ads action gives for it.', 'match has to be exact or phrase.', 'keyword is needed: the search term to block, exactly as the ads action lists it.'])
   check('only this client\'s own Google account, and only these four things', [j({ do: 'pause', level: 'campaign', id: '999' }).refused, j({ do: 'pause', level: 'ad_group', id: '111' }).refused, j({ do: 'remove', level: 'campaign', id: '111' }).refused, j({ do: 'pause', level: 'keyword', id: '111' }).refused], ['id is not a campaign in this client’s Google Ads account. Use an id from the google_account action.', 'id is not an ad group in this client’s Google Ads account. Use an id from the google_account action.', 'do has to be pause, turn_on, set_budget or add_negative.', 'level has to be campaign or ad_group.'])
   check('what a run of Google changes did, in a few words', googleChangesInWords([{ kind: 'pause' }, { kind: 'add_negative' }, { kind: 'add_negative' }, { kind: 'set_budget', before: { daily_budget: 50 }, after: { daily_budget: 20 } }]), 'paused 1, lowered 1 budget, blocked 2 search terms')
-  check('IT IS ITS OWN SWITCH: a key with its hands on may not change Google Ads until an admin ticks that too, and a key with its hands off never may', [handsPowers({ can_act: true, act_limits: {} }), handsPowers({ can_act: true, act_limits: { google: true, adsets: true, lead_forms: true, max_adset_budget: 45, max_adsets_week: 3 } }), handsPowers({ can_act: false, act_limits: { google: true, adsets: true, lead_forms: true } }).google, handsPowers({ can_act: false, act_limits: { lead_forms: true } }).lead_forms, POWERS_USUAL], [{ google: false, adsets: false, lead_forms: false, full_access: false, acting: true, max_adset_budget: 30, max_adsets_week: 2 }, { google: true, adsets: true, lead_forms: true, full_access: false, acting: true, max_adset_budget: 45, max_adsets_week: 3 }, false, false, { max_adset_budget: 30, max_adsets_week: 2 }])
+  check('IT IS ITS OWN SWITCH: a key with its hands on may not change Google Ads until an admin ticks that too, and a key with its hands off never may', [handsPowers({ can_act: true, act_limits: {} }), handsPowers({ can_act: true, act_limits: { google: true, adsets: true, lead_forms: true, max_adset_budget: 45, max_adsets_week: 3 } }), handsPowers({ can_act: false, act_limits: { google: true, adsets: true, lead_forms: true } }).google, handsPowers({ can_act: false, act_limits: { lead_forms: true } }).lead_forms, POWERS_USUAL], [{ google: false, adsets: false, lead_forms: false, upload_media: false, full_access: false, acting: true, max_adset_budget: 30, max_adsets_week: 2 }, { google: true, adsets: true, lead_forms: true, upload_media: false, full_access: false, acting: true, max_adset_budget: 45, max_adsets_week: 3 }, false, false, { max_adset_budget: 30, max_adsets_week: 2 }])
   YOU_MAY.push(['read_the_drive', 'drive'])
   let futureOn
   let futureOff
@@ -830,7 +844,7 @@ function handDoor(opts = {}, crmOpts = {}) {
   } finally {
     YOU_MAY.pop()
   }
-  check('A FUTURE SWITCH IS COVERED BY FULL ACCESS IN THE ONE LIST, and a tick still works on its own', [futureOn.drive, futureOn.google, futureOn.acting, futureOn.full_access, futureOn.max_adset_budget, futureOn.max_adsets_week, shutSwitch, futureOff.drive, YOU_MAY.map((x) => x[0])], [true, true, true, true, 30, 2, false, true, ['change_google_ads', 'start_trial_ad_sets', 'make_lead_forms']])
+  check('A FUTURE SWITCH IS COVERED BY FULL ACCESS IN THE ONE LIST, and a tick still works on its own', [futureOn.drive, futureOn.google, futureOn.acting, futureOn.full_access, futureOn.max_adset_budget, futureOn.max_adsets_week, shutSwitch, futureOff.drive, YOU_MAY.map((x) => x[0])], [true, true, true, true, 30, 2, false, true, ['change_google_ads', 'start_trial_ad_sets', 'make_lead_forms', 'upload_media']])
 }
 {
   const withGoogle = (o = {}) => {
@@ -848,14 +862,14 @@ function handDoor(opts = {}, crmOpts = {}) {
 
   const g = withGoogle({ door: { limits: { ...LIMITS, google: true } }, crm: { refuse: new Set(['444']) } })
   const guide = (await g.ask({ action: 'guide' })).body
-  check('ticked, the guide says so', [guide.full_access, guide.you_may, guide.your_limits], [false, { change_google_ads: true, start_trial_ad_sets: false, make_lead_forms: false }, LIMITS])
+  check('ticked, the guide says so', [guide.full_access, guide.you_may, guide.your_limits], [false, { change_google_ads: true, start_trial_ad_sets: false, make_lead_forms: false, upload_media: false }, LIMITS])
 
   // Full access, with none of the ticks stored and the acting column still off.
   const full = withGoogle({ door: { can_act: false, limits: { ...LIMITS, full_access: true } } })
   const fullGuide = (await full.ask({ action: 'guide' })).body
   const fullDry = await full.ask({ action: 'google_act', client_id: GID, dry_run: true, changes: [{ do: 'pause', level: 'campaign', id: '111', why: 'flagged, spending with nothing to show' }] })
   const over = await full.ask({ action: 'google_act', client_id: GID, changes: [{ do: 'set_budget', id: '111', daily_budget: 120, why: 'too far' }] })
-  check('FULL ACCESS: the guide says so, every you_may is on, and the key may act', [fullGuide.full_access, fullGuide.you_can_act, fullGuide.you_may, fullGuide.your_limits.max_budget, fullGuide.your_limits.max_raise_pct, fullGuide.your_limits.max_per_day, fullGuide.your_limits.max_adset_budget, fullGuide.your_limits.max_adsets_week, JSON.stringify(fullGuide).length < 10000], [true, true, { change_google_ads: true, start_trial_ad_sets: true, make_lead_forms: true }, 100, 20, 40, 30, 2, true])
+  check('FULL ACCESS: the guide says so, every you_may is on, and the key may act', [fullGuide.full_access, fullGuide.you_can_act, fullGuide.you_may, fullGuide.your_limits.max_budget, fullGuide.your_limits.max_raise_pct, fullGuide.your_limits.max_per_day, fullGuide.your_limits.max_adset_budget, fullGuide.your_limits.max_adsets_week, JSON.stringify(fullGuide).length < 10000], [true, true, { change_google_ads: true, start_trial_ad_sets: true, make_lead_forms: true, upload_media: true }, 100, 20, 40, 30, 2, true])
   check('a dry run that the missing Google tick used to refuse is allowed, and nothing is written', [fullDry.status, fullDry.body.dry_run, fullDry.body.would_do.map((d) => d.summary), full.tables.bot_actions.length, full.calls.filter((c) => c.fn === 'google-manage' && c.body.action === 'set_status').map((c) => c.body.validate_only)], [200, true, ['Paused the Google campaign "Search, AC repair"'], 0, [true]])
   check('a change over the budget ceiling is still refused, and nothing is sent', [over.body.done, over.body.refused.map((r) => r.reason), full.calls.filter((c) => c.body.action === 'set_budget').length, full.tables.bot_actions.length], [0, ['$120 a day is over your limit of $100. Propose it instead.'], 0, 0])
   const did = await g.ask({
@@ -1301,7 +1315,119 @@ const SOURCE_FORM = {
   const src = code(read('supabase/functions/bot-door/driveActions.js'))
   check('THE DOOR DOES NOT TALK TO GOOGLE: it asks drive-assets, holds no token, and only reads', [/https?:\/\/[^'"\s]*googleapis\.com/.test(src), /\bfetch\(/.test(src), /GOOGLE_SERVICE_ACCOUNT_JSON/.test(src), [...new Set([...src.matchAll(/ask\('([a-z-]+)'/g)].map((m) => m[1]))], [...new Set([...src.matchAll(/action: '([a-z_]+)'/g)].map((m) => m[1]))], /\.(insert|update|delete|upsert)\(/.test(src)], [false, false, false, ['drive-assets'], ['browse', 'download'], false])
   const guide = (await off.ask({ action: 'guide' })).body
-  check('the guide a Bot reads names the three Drive calls, and stays under 12,000 characters', [guide.rules.some((r) => /drive_files, drive_file and brand only read/.test(r) && /A paused client is refused/.test(r) && /never a Google login/.test(r)), Object.keys(guide.actions).slice(-3), JSON.stringify(guide).length < 12000], [true, ['drive_files', 'drive_file', 'brand'], true])
+  check('the guide a Bot reads names the three Drive calls, and stays under 12,000 characters', [guide.rules.some((r) => /drive_files, drive_file and brand only read/.test(r) && /A paused client is refused/.test(r) && /never a Google login/.test(r)), ['drive_files', 'drive_file', 'brand'].map((k) => k in guide.actions), JSON.stringify(guide).length < 12000], [true, [true, true, true], true])
+}
+
+// ------------------------------------------------ the Meta media library
+// "put creatives into a client's Meta ad account media library without
+// creating any ads, ad sets or campaigns." (2026-12-07)
+//
+// The rule: A PICTURE OR A VIDEO GOES INTO THE LIBRARY AND NOTHING ELSE IS
+// MADE. THE TICK IS OFF UNTIL AN ADMIN TURNS IT ON. A PAUSED CLIENT IS LEFT
+// ALONE. PUTTING THE CHANGE BACK DOES NOT DELETE THE FILE.
+{
+  const be32 = (n) => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255]
+  const png = (w, h) => Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, ...be32(w), ...be32(h), ...new Array(20).fill(0)])
+  const jpg = (w, h) => Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0xff, 0xc0, 0, 17, 8, h >> 8, h & 255, w >> 8, w & 255, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1])
+  const webp = () => Uint8Array.from([...Buffer.from('RIFF'), 0, 0, 0, 0, ...Buffer.from('WEBPVP8X'), 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+  const b64 = (bytes) => Buffer.from(bytes).toString('base64')
+  const VIDEO = 'https://x.supabase.co/functions/v1/drive-video?t=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
+  const clip = (headers, status = 206) => () => new Response(new Uint8Array([0]), { status, headers })
+  const pictures = {
+    [VIDEO]: clip({ 'content-type': 'video/mp4', 'content-range': 'bytes 0-0/72000000' }),
+    'https://files.example/winter.mp4': clip({ 'content-type': 'video/mp4' }, 200),
+    'https://files.example/huge.mp4': clip({ 'content-type': 'video/mp4', 'content-range': 'bytes 0-0/500000000' }),
+    'https://files.example/mystery.bin': clip({ 'content-type': 'application/octet-stream' }, 200),
+    'https://files.example/page.html': clip({ 'content-type': 'text/html', 'content-length': '1200' }, 200),
+  }
+  const call = async (url, init) => {
+    const made = pictures[String(url)]
+    return made ? made() : new Response('not found', { status: 404 })
+  }
+  const feed = await prepareOne({ label: 'Feed', data: `data:image/png;base64,${b64(png(1080, 1350))}` }, call)
+  const story = await prepareOne({ name: 'Story', data: b64(jpg(1080, 1920)) }, call)
+  const wide = await prepareOne({ label: 'Wide', url: VIDEO, type: 'video' }, call)
+  const silent = await prepareOne({ label: 'Spot', url: 'https://files.example/winter.mp4', type: 'video' }, call)
+  const huge = await prepareOne({ label: 'Huge', url: 'https://files.example/huge.mp4', type: 'video' }, call)
+  const mystery = await prepareOne({ label: 'Mystery', url: 'https://files.example/mystery.bin', type: 'video' }, call)
+  const page = await prepareOne({ label: 'Page', url: 'https://files.example/page.html', type: 'video' }, call)
+  const seven = await prepareFiles(Array.from({ length: 7 }, (_, i) => ({ label: `n${i}`, data: b64(png(1080, 1350)) })), call)
+  check('A PICTURE FOR THE LIBRARY is a PNG or a JPEG, at the usual sizes, and a WebP or a small one is said in words', [feed.status, feed.width, feed.height, story.status, story.ext, judgeImage(webp()).error, judgeImage(png(400, 1080)).error, (await prepareOne({ label: 'Web', url: 'http://files.example/a.png' }, call)).error], ['ready', 1080, 1350, 'ready', 'jpg', 'WebP is not accepted. Export a PNG or a JPEG.', 'It is 400 x 1080. Each side needs 600 pixels at least. 1080 x 1350 and 1080 x 1920 are the usual sizes.', 'The address has to be https, on a public site.'])
+  check('A VIDEO IS AN ADDRESS: a drive link and a video that does not say its size are accepted, a video over 400 MB is not, and an address that is not a video is not', [wide.status, wide.url, silent.status, huge.error, mystery.error, page.error, MAX_FILES], ['ready', VIDEO, 'ready', 'That video is over 400 MB.', 'That address did not say how big the video is. Use a drive_file download link, or an address that sends the size.', 'That address is not a video.', 6])
+  check('a seventh file is refused, not quietly dropped', [seven.error, seven.files], ['Up to 6 files in one call.', undefined])
+
+  const lib = (o = {}) => handDoor({ can_act: true, limits: { ...LIMITS, upload_media: true }, ...(o.door || {}) }, { pictures, ...(o.crm || {}) })
+  const files = [
+    { label: 'Feed', data: b64(png(1080, 1350)) },
+    { label: 'Spot', type: 'video', url: VIDEO },
+  ]
+
+  const off = handDoor({ can_act: true }, { pictures })
+  const dry = await off.ask({ action: 'upload_media', client_id: GID, files, dry_run: true })
+  const refused = await off.ask({ action: 'upload_media', client_id: GID, files })
+  check('THE TICK IS OFF: a dry run still checks and uploads nothing, and a real upload is refused with nothing sent', [dry.status, dry.body.dry_run, dry.body.files.map((f) => f.status), dry.body.you_may, off.calls.filter((c) => c.fn === 'meta-publish').length, off.tables.bot_actions.length, refused.status, refused.body.error, refused.body.you_may], [200, true, ['ready', 'ready'], { upload_media: false }, 0, 0, 403, 'This key may not upload to a Meta media library. An admin ticks "Upload to the Meta library" for it on the Team page, under its limits. A dry_run still works.', { upload_media: false }])
+
+  const paused = lib()
+  paused.tables.clients[0].paused_at = '2026-12-01'
+  const held = await paused.ask({ action: 'upload_media', client_id: GID, files, dry_run: true })
+  const heldList = await paused.ask({ action: 'media_uploads', client_id: GID })
+  check('A PAUSED CLIENT IS REFUSED before anything is read or uploaded', [held.status, /paused/.test(held.body.error), heldList.status, paused.calls.filter((c) => c.fn === 'meta-publish' || c.fn === 'picture').length], [400, true, 400, 0])
+
+  const bare = lib()
+  bare.tables.clients[0].meta_ad_account_id = null
+  const none = await bare.ask({ action: 'upload_media', client_id: GID, files })
+  check('no Meta ad account is said in words, and nothing is sent', [none.status, /no Meta ad account/.test(none.body.error), bare.calls.filter((c) => c.fn === 'meta-publish').length], [400, true, 0])
+
+  const on = lib()
+  const did = await on.ask({ action: 'upload_media', client_id: GID, why: 'Winter creative, no ad yet.', files })
+  const sent = on.calls.find((c) => c.fn === 'meta-publish' && c.body.action === 'upload_media')
+  const rows = on.tables.bot_actions
+  check('TICKED, THE FILES GO TO THE LIBRARY THROUGH THE CRM, and no ad, ad set or campaign is named', [did.status, did.body.uploaded, did.body.files, did.body.changes_left_today, /No ad, ad set or campaign was made/.test(did.body.note), sent.auth, sent.body.actor, sent.body.client_id, sent.body.files.map((f) => [f.label, f.type, 'data' in f, 'url' in f]), Object.keys(sent.body).sort(), /campaign_id|adset_id|creative|ACTIVE/.test(JSON.stringify(sent.body))], [200, 2, [{ label: 'Feed', type: 'image', status: 'uploaded', width: 1080, height: 1350, image_hash: 'hash1' }, { label: 'Spot', type: 'video', status: 'uploaded', video_id: 'vid2' }], 38, true, 'Bearer the-service-key', 'Grok Bot 2.0', GID, [['Feed', 'image', true, false], ['Spot', 'video', false, true]], ['action', 'actor', 'client_id', 'files'], false])
+  check('EACH UPLOAD IS WRITTEN DOWN, and putting it back does not delete it from Meta', [rows.map((a) => [a.kind, a.level, a.object_id, a.status, a.result, a.why]), rows.map((a) => undoOf(a)), /put 2 files in \*.+Meta media library\. No ad was made\./.test(on.calls.filter((c) => c.fn === 'channel').map((c) => c.body.text).join(' ')), did.body.files.every((f) => !('data' in f) && !('url' in f))], [[['upload_media', 'image', 'hash1', 'done', 'In the Meta library. Putting this back does not remove it from Meta.', 'Winter creative, no ad yet.'], ['upload_media', 'video', 'vid2', 'done', 'In the Meta library. Putting this back does not remove it from Meta.', 'Winter creative, no ad yet.']], [null, null], true, true])
+
+  const few = lib({ door: { limits: { ...LIMITS, upload_media: true, max_per_day: 1 } } })
+  const capped = await few.ask({ action: 'upload_media', client_id: GID, files })
+  check('each file that lands counts as one change for the day, and the one over the limit is not sent', [capped.body.uploaded, capped.body.files.map((f) => f.status), /your limit/.test(capped.body.files[1].error), capped.body.changes_left_today, few.tables.bot_actions.length, few.calls.filter((c) => c.body?.action === 'upload_media').length, few.calls.find((c) => c.body?.action === 'upload_media').body.files.length], [1, ['uploaded', 'error'], true, 0, 1, 1, 1])
+
+  const no = lib({ crm: { refuse: new Set(['Feed']) } })
+  const part = await no.ask({ action: 'upload_media', client_id: GID, files })
+  check('a file Meta refuses is named and does not count, and the one it takes does', [part.body.uploaded, part.body.files.map((f) => [f.status, f.error || f.image_hash || f.video_id]), part.body.changes_left_today, no.tables.bot_actions.map((a) => a.status)], [1, [['error', 'upload image: Meta refused the file'], ['uploaded', 'vid2']], 39, ['failed', 'done']])
+
+  const down = lib({ crm: { refuse: new Set(['upload']) } })
+  const all = await down.ask({ action: 'upload_media', client_id: GID, files })
+  check('when the account itself is refused, every file is written down as failed and none of them count', [all.body.uploaded, all.body.changes_left_today, down.tables.bot_actions.map((a) => a.status), /not active/.test(all.body.files[0].error)], [0, 40, ['failed', 'failed'], true])
+
+  const open = handDoor({ can_act: false })
+  open.tables.media_uploads = [
+    { client_id: GID, label: 'Older', media_type: 'video', meta_id: 'vid0', status: 'uploaded', error: null, who: 'A team member', who_kind: 'team', created_at: '2026-11-01T00:00:00.000Z' },
+    { client_id: GID, label: 'Winter feed', media_type: 'image', meta_id: 'hash9', status: 'uploaded', error: null, who: 'Grok Bot 2.0', who_kind: 'bot', created_at: '2026-12-01T00:00:00.000Z' },
+  ]
+  const listed = await open.ask({ action: 'media_uploads', client_id: GID })
+  check('ANY OPEN KEY CAN READ the library list, newest first, and nothing is uploaded', [listed.status, listed.body.uploads.map((u) => [u.label, u.type, u.meta_id, u.who_kind]), listed.body.note, open.calls.filter((c) => c.fn === 'meta-publish').length], [200, [['Winter feed', 'image', 'hash9', 'bot'], ['Older', 'video', 'vid0', 'team']], 'Read only. Newest first, 50 at most. Nothing was uploaded.', 0])
+
+  const full = handDoor({ can_act: false, limits: { ...LIMITS, full_access: true } }, { pictures })
+  const via = await full.ask({ action: 'upload_media', client_id: GID, files: [{ label: 'Feed', data: b64(png(1080, 1350)) }] })
+  check('FULL ACCESS uploads without the tick being stored', [via.status, via.body.uploaded, via.body.files[0].image_hash, full.tables.bot_keys[0].act_limits.upload_media, full.tables.bot_actions.length], [200, 1, 'hash1', undefined, 1])
+
+  const g = handDoor({ can_act: false })
+  const plain = (await g.ask({ action: 'guide' })).body
+  const media = (await g.ask({ action: 'guide', topic: 'media' })).body
+  const form = (await g.ask({ action: 'guide', topic: 'lead_form' })).body
+  const hands = (await handDoor({ can_act: true }).ask({ action: 'guide' })).body
+  const every = (await handDoor({ can_act: false, limits: { ...LIMITS, full_access: true } }).ask({ action: 'guide' })).body
+  const adsets = (await handDoor({ can_act: true, limits: { ...LIMITS, adsets: true } }).ask({ action: 'guide' })).body
+  const badTopic = await g.ask({ action: 'guide', topic: 'nope' })
+  const lengths = [plain, hands, every, adsets, media, form].map((b) => JSON.stringify(b).length)
+  check('the guide a Bot reads first, and the media and lead-form pages, each stay under 10,000 characters', [lengths.map((n) => n < 10000), plain.actions.upload_media, plain.you_may.upload_media, media.caps.files_per_call, /8 MB/.test(media.caps.image), /400 MB/.test(media.caps.video), Boolean(form.make_lead_form.questions), badTopic.status], [[true, true, true, true, true, true], { topic: 'media' }, false, 6, true, true, true, 400])
+  if (lengths.some((n) => n >= 10000)) console.log('        guide lengths', lengths)
+
+  const src = code(read('supabase/functions/bot-door/mediaActions.js'))
+  const pub = read('supabase/functions/meta-publish/index.ts')
+  check('THE DOOR DOES NOT TALK TO META: it asks meta-publish, writes the activity log, and makes no campaign', [[...new Set([...src.matchAll(/ask\('([a-z-]+)'/g)].map((m) => m[1]))], [...new Set([...src.matchAll(/\.from\('([a-z_]+)'\)\s*\.(insert|update|upsert|delete)\(/g)].map((m) => `${m[1]}.${m[2]}`))], /graph\.facebook|META_ACCESS_TOKEN|\bfetch\(|create_campaign|create_adset/.test(src), /if \(action === 'upload_media'\)/.test(pub), /adimages/.test(pub) && /advideos/.test(pub), /paused_at/.test(pub)], [['meta-publish'], ['bot_actions.insert'], false, true, true, true])
+  const tableSql = read('supabase/media-uploads.sql')
+  const tickSql = read('supabase/bot-upload-media.sql')
+  const app = read('src/App.jsx')
+  check('the list is a new table the team can read, the tick is its own function, and the client page stays behind sign-in', [/create table if not exists public\.media_uploads/.test(tableSql), /policy media_uploads_read[\s\S]*for select/.test(tableSql), /for insert/.test(tableSql), /create or replace function public\.bot_upload_media_set/.test(tickSql), /if not k\.can_act/.test(tickSql), panel.includes('data-bot-power-upload-media'), store.includes("supabase.rpc('bot_upload_media_set', { p_id: id, p_on: Boolean(on) })"), handsLine({ can_act: true, act_limits: { upload_media: true } }).endsWith('uploads to the Meta library'), read('src/pages/ClientDetailPage.jsx').includes('<MetaLibraryPanel'), read('src/components/MetaLibraryPanel.jsx').includes('Upload to Meta library'), app.indexOf('<Route element={<RequireAuth />}>') < app.indexOf('path="/client/:clientId"')], [true, true, false, true, true, true, true, true, true, true, true])
 }
 
 console.log(failures === 0 ? '\nAll Bot door checks pass' : `\n${failures} FAILED`)
