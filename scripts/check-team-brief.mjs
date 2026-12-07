@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs'
 // WAITING COSTS MONEY OR A DAY. The morning brief is the whole picture in
 // one short message; the alerts are the changes that cannot wait.
 
-import { CLEAR_WORTHY, IMMEDIATE, accountConnectedSlack, adsPublishedSlack, alertKeys, alertsSlack, briefHtml, briefSections, briefSlack, briefSubject, briefText, buildBrief, clientAddedSlack, diffAlerts, driveLinkedSlack, firstName, formSubmittedSlack, liveClientIds, setupLine, setupNext, taskAssignedSlack, taskDoneSlack } from '../src/lib/teamBrief.js'
+import { CLEAR_WORTHY, IMMEDIATE, accountConnectedSlack, adsPublishedSlack, alertKeys, alertsSlack, briefHtml, briefSections, briefSlack, briefSubject, briefText, buildBrief, clientAddedSlack, diffAlerts, driveLinkedSlack, firstName, MEDIA_NAMES_SHOWN, mediaUploadedSlack, formSubmittedSlack, liveClientIds, setupLine, setupNext, taskAssignedSlack, taskDoneSlack } from '../src/lib/teamBrief.js'
 import { buildWeeklyStatus, reportWeeks } from '../src/lib/weeklyStatus.js'
 import { nextSteps } from '../src/lib/nextSteps.js'
 import { addDays } from '../src/lib/dates.js'
@@ -305,6 +305,25 @@ check('nobody known: still a sentence, no "by"', driveLinkedSlack([{ client: { i
 check('two at once (the sweep): a counted title, one line each', driveLinkedSlack([{ client: { id: 'd1', name: 'A' }, folderId: '1', by: 'Ken' }, { client: { id: 'd2', name: 'B' }, folderId: '2', by: 'Josh' }]).blocks[0].text.text.split('\n').map((l) => l.slice(0, 15)), ['*Drive folders ', '📁 A · by Ken ·', '📁 B · by Josh '])
 check('the context points at the video board', drive.blocks[1].elements[0].text, '<https://crm.example/content|Video board> · what they add there shows up in Make Static Ads')
 check('no folders, no post', driveLinkedSlack([]), null)
+
+// --- statics put in a client's Meta library ---------------------------------------------
+// ("make sure message is being sent to crm updates channel when statics are
+// added to meta library", 2026-12-07)
+{
+  const acme = { id: 'm1', name: 'Acme & Sons' }
+  const one = mediaUploadedSlack([{ client: acme, label: 'Winter <tune-up> 4:5', type: 'image', who: 'Ethan Swiatlowski', whoKind: 'team' }], { appUrl: 'https://crm.example/' })
+  check('A STATIC PUT IN THE LIBRARY BY A PERSON: who by first name, how many, the client linked to their Library panel, the name, and that no ad was made', [one.text, one.blocks[0].text.text, one.blocks[1].elements[0].text], ['Ethan added 1 static to Acme & Sons\'s Meta library: Winter <tune-up> 4:5. No ad was made.', '*Added to the Meta library*\n🖼️ <https://crm.example/client/m1#meta-library|Acme &amp; Sons> · 1 static from *Ethan*: Winter &lt;tune-up&gt; 4:5', 'No ad was made. They are in the ad account library, ready to use in Ads Manager.'])
+  const bot = mediaUploadedSlack([1, 2, 3].map((n) => ({ client: acme, label: `Ad ${n}`, type: 'image', who: 'Grok Bot 3.0', whoKind: 'bot' })).concat([{ client: acme, label: 'Clip', type: 'video', who: 'Grok Bot 3.0', whoKind: 'bot' }]))
+  check('A BOT\'S BATCH IS ONE LINE: the Bot named whole and marked as one, statics and videos counted apart', [bot.text, bot.blocks[0].text.text], ['Grok Bot 3.0 (a Bot) added 3 statics and 1 video to Acme & Sons\'s Meta library: Ad 1, Ad 2, Ad 3, Clip. No ad was made.', '*Added to the Meta library (4)*\n🖼️ Acme &amp; Sons · 3 statics and 1 video from *Grok Bot 3.0* (a Bot): Ad 1, Ad 2, Ad 3, Clip'])
+  const many = mediaUploadedSlack(Array.from({ length: 11 }, (_, i) => ({ client: acme, label: `S${i + 1}`, type: 'image', who: 'Grok Bot 3.0', whoKind: 'bot' })))
+  const mixed = mediaUploadedSlack([{ client: acme, label: 'A', type: 'image', who: 'Ken', whoKind: 'team' }, { client: { id: 'm2', name: 'Belk' }, label: 'B', type: 'video', who: 'Grok Bot 3.0', whoKind: 'bot' }, { client: acme, label: 'C', type: 'image', who: 'ken', whoKind: 'team' }])
+  check('a long batch names the first few and counts the rest; two clients or two people are a line each; a video alone has its own mark', [many.text.endsWith(`S${MEDIA_NAMES_SHOWN} and ${11 - MEDIA_NAMES_SHOWN} more. No ad was made.`), mixed.blocks[0].text.text.split('\n').slice(1), mediaUploadedSlack([])], [true, ['🖼️ Acme &amp; Sons · 2 statics from *Ken*: A, C', '🎬 Belk · 1 video from *Grok Bot 3.0* (a Bot): B'], null])
+  const digest = readFileSync(new URL('../supabase/functions/team-digest/index.ts', import.meta.url), 'utf8')
+  const publish = readFileSync(new URL('../supabase/functions/meta-publish/index.ts', import.meta.url), 'utf8')
+  const at = publish.indexOf("if (action === 'upload_media')")
+  const upload = publish.slice(at, publish.indexOf('// Pause one ad.', at))
+  check('IT IS POSTED ONCE PER UPLOAD, RIGHT AWAY AND AGAIN BY THE SWEEP IF MISSED: the action, the quarter-hour catch-up, and the call from meta-publish once something landed', [/if \(action === 'media_uploaded'\)/.test(digest), /subject: `media:\$\{r\.id\}`/.test(digest), /\.from\('media_uploads'\)[^\n]*\.eq\('status', 'uploaded'\)/.test(digest), /const media = await mediaToPost\(\)/.test(digest) && /const mediaResult = await postMedia\(media\)/.test(digest), /recordThenPost\('publish', /.test(digest.slice(digest.indexOf('const postMedia'))), /if \(!dry && filesOut\.some\(\(f\) => f\.status === 'uploaded'\)\)/.test(upload) && /functions\/v1\/team-digest/.test(upload) && /action: 'media_uploaded', client_id: client\.id/.test(upload)], [true, true, true, true, true, true])
+}
 check('no forms, no message', formSubmittedSlack([]), null)
 
 // --- a task ticked done ---------------------------------------------------------------

@@ -1705,6 +1705,29 @@ Deno.serve(async (req) => {
         }
       }
 
+      // The channel hears what landed (team-digest media_uploaded posts each
+      // upload once, named for the client and who put it there). Here, so a
+      // Bot and the client page are told alike. Awaited, briefly: a slow
+      // Slack does not hold the answer up for long, and the quarter-hour
+      // sweep posts anything this call missed.
+      if (!dry && filesOut.some((f) => f.status === 'uploaded')) {
+        const stop = new AbortController()
+        const timer = setTimeout(() => stop.abort(), 8000)
+        try {
+          const told = await fetch(`${supabaseUrl}/functions/v1/team-digest`, {
+            method: 'POST',
+            headers: dbHeaders,
+            body: JSON.stringify({ action: 'media_uploaded', client_id: client.id }),
+            signal: stop.signal,
+          })
+          await told.body?.cancel()
+        } catch {
+          // the sweep posts it
+        } finally {
+          clearTimeout(timer)
+        }
+      }
+
       return json({
         ok: true,
         ...(dry ? { dry_run: true } : {}),

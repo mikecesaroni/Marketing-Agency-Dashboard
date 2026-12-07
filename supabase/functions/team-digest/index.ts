@@ -54,6 +54,10 @@
 //                      is linked: one line per client and folder. The alerts
 //                      run sweeps the last three days too
 //                      (supabase/drive-linked.sql stamps when).
+//   media_uploaded     from meta-publish (client_id) when pictures or videos
+//                      land in a client's Meta ad library: one line per
+//                      client and person; each upload once. The alerts run
+//                      sweeps the last three days too.
 
 import { createCallerGuard } from '../_shared/callerGuard.js'
 import { createClient } from 'npm:@supabase/supabase-js@2'
@@ -75,11 +79,12 @@ import {
   buildWeeklyStatus,
   clientAddedSlack,
   diffAlerts,
-  fetchStatusRows,
-  formSubmittedSlack,
-  fetchWeeklyRows,
   driveLinkedSlack,
+  fetchStatusRows,
+  fetchWeeklyRows,
+  formSubmittedSlack,
   liveClientIds,
+  mediaUploadedSlack,
   onboardingTasksSlack,
   payPerLeadFromRows,
   statusFromRows,
@@ -524,6 +529,41 @@ Deno.serve(async (req) => {
       return json({ day, ...(await postDrives(items)) })
     }
 
+    // Pictures and videos put in a client's Meta ad library (2026-12-07:
+    // "make sure message is being sent to crm updates channel when statics
+    // are added to meta library"): one subject per upload (media:<the
+    // media_uploads row>), so each is posted once whatever run carried it.
+    // meta-publish calls media_uploaded the moment a call lands, for a Bot and
+    // for the client page alike, and the quarter-hour sweep posts any it
+    // missed. Recorded under kind 'publish' (something sent to Meta): a kind
+    // of its own would need the table's check rule replaced.
+    type MediaItem = { subject: string; client: { id: string; name: string }; label: string; type: string; who: string; whoKind: string; at: string }
+    const mediaToPost = async (only?: { clientId: string }): Promise<MediaItem[]> => {
+      const since = new Date(Date.now() - 3 * 86400000).toISOString()
+      let q = supabase.from('media_uploads').select('id, client_id, label, media_type, who, who_kind, created_at, clients(id, name, archived)').eq('status', 'uploaded').gte('created_at', since).order('created_at')
+      if (only) q = q.eq('client_id', only.clientId)
+      const { data: rows } = await q
+      const items: MediaItem[] = (rows || [])
+        .filter((r: any) => r.clients && !r.clients.archived)
+        .map((r: any) => ({ subject: `media:${r.id}`, client: { id: r.clients.id, name: r.clients.name }, label: String(r.label || ''), type: String(r.media_type || 'image'), who: String(r.who || ''), whoKind: String(r.who_kind || 'team'), at: String(r.created_at || '') }))
+      if (!items.length) return []
+      const { data: done } = await supabase.from('team_digests').select('subject').eq('kind', 'publish').in('subject', items.map((i) => i.subject))
+      const seen = new Set((done || []).map((d) => d.subject))
+      return items.filter((i) => !seen.has(i.subject))
+    }
+    const postMedia = async (items: MediaItem[]) => {
+      if (!items.length) return { posted: false, count: 0 }
+      return recordThenPost('publish', items.map((i) => ({ subject: i.subject, model: { client: i.client, label: i.label, type: i.type, who: i.who, who_kind: i.whoKind, at: i.at } })), mediaUploadedSlack(items, { appUrl }))
+    }
+
+    if (action === 'media_uploaded') {
+      const clientId = String(body.client_id || '')
+      if (!/^[0-9a-f-]{36}$/i.test(clientId)) return json({ error: 'client_id is needed.' }, 400)
+      const items = await mediaToPost({ clientId })
+      if (!items.length) return json({ day, skipped: 'nothing new to say' })
+      return json({ day, ...(await postMedia(items)) })
+    }
+
     // Our own businesses are on the roster (2026-11-19: "can we include both
     // Horizons in the morning brief"): the brief, its alerts and the weekly
     // status watch their ads like a client's.
@@ -540,12 +580,15 @@ Deno.serve(async (req) => {
       const message = alertsSlack(diff, { appUrl })
       const forms = await formsToPost()
       const drives = await drivesToPost()
-      if (body.dry_run) return json({ day, dry_run: true, fresh: diff.fresh, cleared: diff.cleared, message, forms, drives })
+      const media = await mediaToPost()
+      if (body.dry_run) return json({ day, dry_run: true, fresh: diff.fresh, cleared: diff.cleared, message, forms, drives, media })
       // Forms first: a client who just filled theirs in is the best news of
       // the quarter hour. Posted on their own, recorded per submission. Then
       // any Drive folder linked that the page did not manage to tell us.
       const formResult = await postForms(forms)
       const driveResult = await postDrives(drives)
+      // And anything put in a Meta library that meta-publish did not manage to tell us.
+      const mediaResult = await postMedia(media)
 
       const url = await slackUrl()
       let posted = false
@@ -577,7 +620,7 @@ Deno.serve(async (req) => {
           model: { fresh: diff.fresh, cleared: diff.cleared },
         })
       }
-      return json({ day, fresh: diff.fresh.length, cleared: diff.cleared.length, posted, forms: formResult.count, drives: driveResult.count, error: error || formResult.error || driveResult.error || undefined })
+      return json({ day, fresh: diff.fresh.length, cleared: diff.cleared.length, posted, forms: formResult.count, drives: driveResult.count, media: mediaResult.count, error: error || formResult.error || driveResult.error || mediaResult.error || undefined })
     }
 
     // brief and preview

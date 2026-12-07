@@ -1694,6 +1694,23 @@ Deno.serve(async (req) => {
 					});
 				}
 			}
+			if (!dry && filesOut.some((f) => f.status === "uploaded")) {
+				const stop = new AbortController();
+				const timer = setTimeout(() => stop.abort(), 8e3);
+				try {
+					await (await fetch(`${supabaseUrl}/functions/v1/team-digest`, {
+						method: "POST",
+						headers: dbHeaders,
+						body: JSON.stringify({
+							action: "media_uploaded",
+							client_id: client.id
+						}),
+						signal: stop.signal
+					})).body?.cancel();
+				} catch {} finally {
+					clearTimeout(timer);
+				}
+			}
 			return json({
 				ok: true,
 				...dry ? { dry_run: true } : {},

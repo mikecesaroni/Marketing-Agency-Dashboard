@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { accountConnectedSlack, adsPublishedSlack, alertKeys, alertsSlack, briefHtml, briefSlack, briefSubject, briefText, buildBrief, buildWeeklyStatus, clientAddedSlack, diffAlerts, driveLinkedSlack, fetchStatusRows, fetchWeeklyRows, formSubmittedSlack, liveClientIds, onboardingTasksSlack, payPerLeadFromRows, statusFromRows, taskAssignedSlack, taskDoneSlack, weeklyText } from "https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@ed1dd4e3802cccb5c1d962ed863d0be0ebe37976/supabase/functions/team-digest/model.js";
+import { accountConnectedSlack, adsPublishedSlack, alertKeys, alertsSlack, briefHtml, briefSlack, briefSubject, briefText, buildBrief, buildWeeklyStatus, clientAddedSlack, diffAlerts, driveLinkedSlack, fetchStatusRows, fetchWeeklyRows, formSubmittedSlack, liveClientIds, mediaUploadedSlack, onboardingTasksSlack, payPerLeadFromRows, statusFromRows, taskAssignedSlack, taskDoneSlack, weeklyText } from "https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@ed1dd4e3802cccb5c1d962ed863d0be0ebe37976/supabase/functions/team-digest/model.js";
 //#region supabase/functions/_shared/callerGuard.js
 const same = (a, b) => {
 	if (a.length !== b.length) return false;
@@ -746,6 +746,58 @@ Deno.serve(async (req) => {
 				...await postDrives(items)
 			});
 		}
+		const mediaToPost = async (only) => {
+			const since = (/* @__PURE__ */ new Date(Date.now() - 3 * 864e5)).toISOString();
+			let q = supabase.from("media_uploads").select("id, client_id, label, media_type, who, who_kind, created_at, clients(id, name, archived)").eq("status", "uploaded").gte("created_at", since).order("created_at");
+			if (only) q = q.eq("client_id", only.clientId);
+			const { data: rows } = await q;
+			const items = (rows || []).filter((r) => r.clients && !r.clients.archived).map((r) => ({
+				subject: `media:${r.id}`,
+				client: {
+					id: r.clients.id,
+					name: r.clients.name
+				},
+				label: String(r.label || ""),
+				type: String(r.media_type || "image"),
+				who: String(r.who || ""),
+				whoKind: String(r.who_kind || "team"),
+				at: String(r.created_at || "")
+			}));
+			if (!items.length) return [];
+			const { data: done } = await supabase.from("team_digests").select("subject").eq("kind", "publish").in("subject", items.map((i) => i.subject));
+			const seen = new Set((done || []).map((d) => d.subject));
+			return items.filter((i) => !seen.has(i.subject));
+		};
+		const postMedia = async (items) => {
+			if (!items.length) return {
+				posted: false,
+				count: 0
+			};
+			return recordThenPost("publish", items.map((i) => ({
+				subject: i.subject,
+				model: {
+					client: i.client,
+					label: i.label,
+					type: i.type,
+					who: i.who,
+					who_kind: i.whoKind,
+					at: i.at
+				}
+			})), mediaUploadedSlack(items, { appUrl }));
+		};
+		if (action === "media_uploaded") {
+			const clientId = String(body.client_id || "");
+			if (!/^[0-9a-f-]{36}$/i.test(clientId)) return json({ error: "client_id is needed." }, 400);
+			const items = await mediaToPost({ clientId });
+			if (!items.length) return json({
+				day,
+				skipped: "nothing new to say"
+			});
+			return json({
+				day,
+				...await postMedia(items)
+			});
+		}
 		const statusRaw = await fetchStatusRows(supabase, {
 			internalColumn: true,
 			day,
@@ -764,6 +816,7 @@ Deno.serve(async (req) => {
 			const message = alertsSlack(diff, { appUrl });
 			const forms = await formsToPost();
 			const drives = await drivesToPost();
+			const media = await mediaToPost();
 			if (body.dry_run) return json({
 				day,
 				dry_run: true,
@@ -771,10 +824,12 @@ Deno.serve(async (req) => {
 				cleared: diff.cleared,
 				message,
 				forms,
-				drives
+				drives,
+				media
 			});
 			const formResult = await postForms(forms);
 			const driveResult = await postDrives(drives);
+			const mediaResult = await postMedia(media);
 			const url = await slackUrl();
 			let posted = false;
 			let error = "";
@@ -816,7 +871,8 @@ Deno.serve(async (req) => {
 				posted,
 				forms: formResult.count,
 				drives: driveResult.count,
-				error: error || formResult.error || driveResult.error || void 0
+				media: mediaResult.count,
+				error: error || formResult.error || driveResult.error || mediaResult.error || void 0
 			});
 		}
 		const weekly = body.weekly ?? dow === 1 ? buildWeeklyStatus({

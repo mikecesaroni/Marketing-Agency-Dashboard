@@ -923,6 +923,55 @@ export function driveLinkedSlack(items = [], { appUrl = '' } = {}) {
 }
 
 /**
+ * Pictures and videos put in a client's Meta ad library (2026-12-07: "make
+ * sure message is being sent to crm updates channel when statics are added
+ * to meta library"). They go in from the client page's Library panel or from
+ * a Bot (upload_media), and no ad is made either way. One line per client
+ * and person, naming what went in, so a batch of statics is one post and
+ * not one per file. A Bot is named whole ("Grok Bot 3.0"), a person by
+ * first name, as every other post does.
+ *
+ * items: [{ client: { id, name }, label, type: 'image' | 'video', who, whoKind: 'bot' | 'team' }]
+ */
+export const MEDIA_NAMES_SHOWN = 8
+export function mediaUploadedSlack(items = [], { appUrl = '' } = {}) {
+  const list = (Array.isArray(items) ? items : []).filter(Boolean)
+  if (!list.length) return null
+  const model = { appUrl: String(appUrl || '').replace(/\/$/, '') }
+  const groups = new Map()
+  for (const it of list) {
+    const bot = it.whoKind === 'bot'
+    const key = `${it.client?.id || ''}|${bot ? 'bot' : 'team'}|${String(it.who || '').trim().toLowerCase()}`
+    if (!groups.has(key)) groups.set(key, { client: it.client || {}, who: it.who, bot, items: [] })
+    groups.get(key).items.push(it)
+  }
+  const whoOf = (g) => (g.bot ? String(g.who || '').trim() || 'A Bot' : firstName(g.who) || 'Someone')
+  const what = (g) => {
+    const videos = g.items.filter((i) => i.type === 'video').length
+    const statics = g.items.length - videos
+    return [statics ? `${statics} static${statics === 1 ? '' : 's'}` : '', videos ? `${videos} video${videos === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ')
+  }
+  const names = (g) => {
+    const all = g.items.map((i) => String(i.label || '').trim() || 'untitled')
+    return all.length > MEDIA_NAMES_SHOWN ? `${all.slice(0, MEDIA_NAMES_SHOWN).join(', ')} and ${all.length - MEDIA_NAMES_SHOWN} more` : all.join(', ')
+  }
+  const all = [...groups.values()]
+  const plain = (g) => `${whoOf(g)}${g.bot ? ' (a Bot)' : ''} added ${what(g)} to ${String(g.client.name || 'a client')}'s Meta library: ${names(g)}`
+  const line = (g) => {
+    const icon = g.items.every((i) => i.type === 'video') ? '🎬' : '🖼️'
+    const name = link(model, `/client/${g.client.id || ''}#meta-library`, slackEsc(g.client.name || 'A client'))
+    return `${icon} ${name} · ${slackEsc(what(g))} from *${slackEsc(whoOf(g))}*${g.bot ? ' (a Bot)' : ''}: ${slackEsc(names(g))}`
+  }
+  return {
+    text: `${all.map(plain).join(' · ')}. No ad was made.`,
+    blocks: [
+      ...slackSections(list.length === 1 ? 'Added to the Meta library' : `Added to the Meta library (${list.length})`, all.map(line)),
+      { type: 'context', elements: [{ type: 'mrkdwn', text: 'No ad was made. They are in the ad account library, ready to use in Ads Manager.' }] },
+    ],
+  }
+}
+
+/**
  * What a cleared alert says. An ad account problem that clears is the bill
  * paid or the review passed (2026-11-17, "send updates when the account has
  * been paid and is up and running again"), so it says so, with the account

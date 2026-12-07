@@ -21,6 +21,9 @@
 //   - Every upload is written to bot_actions ("What they did on their own").
 //     Putting one back cannot delete it from Meta, so there is nothing to
 //     put back. The record says so.
+//   - The channel is told by meta-publish, which posts each upload once
+//     whoever sent it (team-digest media_uploaded). This file does not post
+//     too, or a Bot's upload would be said twice.
 //   - The per-client list is media_uploads, written by meta-publish. This
 //     file only reads it.
 //
@@ -34,7 +37,6 @@ const NOT_TICKED = 'This key may not upload to a Meta media library. An admin ti
 
 const clip = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n)
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
-const safeName = (name) => String(name || '').replace(/[<>&]/g, '')
 
 async function changesUsed(supabase, bot, now) {
   const dayAgo = new Date(now.getTime() - 86400000).toISOString()
@@ -59,9 +61,9 @@ function shown(file, extra = {}) {
 /**
  * upload_media and media_uploads.
  * ask(fn, body) calls one of the CRM's functions. call is fetch, for reading
- * a picture or checking a video address. post(text) tells the channel.
+ * a picture or checking a video address.
  */
-export async function mediaActions({ supabase, action, body, bot, key, client, ask, post, call, now = new Date() }) {
+export async function mediaActions({ supabase, action, body, bot, key, client, ask, call, now = new Date() }) {
   const who = { id: client.id, name: client.name, paused: Boolean(client.paused_at) }
   if (client.paused_at) {
     return { status: 400, body: { error: `${client.name} is paused, so nothing is uploaded. A paused client is left alone.` } }
@@ -144,7 +146,6 @@ export async function mediaActions({ supabase, action, body, bot, key, client, a
   }
 
   let spent = 0
-  const done = []
   for (let n = 0; n < queue.length; n += 1) {
     const i = queue[n]
     const f = prepared.files[i]
@@ -172,18 +173,9 @@ export async function mediaActions({ supabase, action, body, bot, key, client, a
     if (saveErr) throw new Error(saveErr.message)
     if (ok) {
       spent += 1
-      done.push(f.label)
       results[i] = shown(f, { status: 'uploaded', ...(hash ? { image_hash: hash } : { video_id: videoId }) })
     } else {
       results[i] = shown(f, { status: 'error', error })
-    }
-  }
-
-  if (done.length) {
-    try {
-      await post(`:robot_face: *${safeName(bot)}* put ${plural(done.length, 'file')} in *${safeName(client.name)}*'s Meta media library. No ad was made.`)
-    } catch {
-      // the uploads are done and written down either way
     }
   }
 
