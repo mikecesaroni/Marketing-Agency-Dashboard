@@ -126,6 +126,8 @@ check('and the financing gap closes', !launchGateMissing(confirmed).includes('fi
 const phone = QUESTIONS.find((question) => question.n === 111)
 const phoneView = questionView(phone, prefilled)
 check('the advertised number shows as unconfirmed prefill', phoneView.prefilled === true && phoneView.confirmed === false)
+const signupOnly = questionView(QUESTIONS.find((question) => question.n === 97), { ...blankState(), intake: { checkup: { signup_call_time: 'Tue after 2', signup_notes: 'Dog in the yard' } } })
+check('signup notes stored beside the checkup do not mark the checkup filled', signupOnly.filled === false)
 
 const edited = applyPartEdit(confirmed, QUESTIONS.find((question) => question.n === 51), QUESTIONS.find((question) => question.n === 51).parts[0], 'no')
 check('a yes/no stores false, not the word no', edited.sheet.offers_247 === false)

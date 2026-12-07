@@ -9,6 +9,7 @@
 import { supabase } from './supabaseClient'
 import { readFunctionError } from './functionError'
 import { cleanCheckup } from './marketingCheckup.js'
+import { withSignupExtras } from './clientForm.js'
 
 const text = (v) => {
   const s = String(v ?? '').trim()
@@ -18,12 +19,14 @@ const text = (v) => {
 /**
  * Saves a client's checkup answers, and the two review numbers the roadmap
  * reads beside them. Makes the answers row when the client has none yet.
+ * The two notes from the short signup form live in the same column and are
+ * copied through, so saving the checkup does not wipe them.
  * Returns the row as saved.
  */
 export async function saveCheckup(client, { checkup, reviewsCount, reviewsRating }) {
-  const change = { checkup: cleanCheckup(checkup), reviews_count: text(reviewsCount), reviews_star_rating: text(reviewsRating) }
-  const { data: have, error: readErr } = await supabase.from('onboarding_intake').select('id').eq('client_id', client.id).maybeSingle()
+  const { data: have, error: readErr } = await supabase.from('onboarding_intake').select('id, checkup').eq('client_id', client.id).maybeSingle()
   if (readErr) throw readErr
+  const change = { checkup: withSignupExtras(have?.checkup, cleanCheckup(checkup)), reviews_count: text(reviewsCount), reviews_star_rating: text(reviewsRating) }
   const write = have
     ? supabase.from('onboarding_intake').update(change).eq('client_id', client.id)
     : supabase.from('onboarding_intake').insert({ client_id: client.id, business_name: client.name || null, ...change })

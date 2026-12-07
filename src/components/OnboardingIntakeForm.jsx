@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { supabase } from '../lib/supabaseClient'
+import { signupExtras } from '../lib/clientForm'
 import { copyText, formatIntake } from '../lib/intakeSummary'
 
 export default function OnboardingIntakeForm({ client, onSuccess, onClose }) {
@@ -171,10 +172,13 @@ export default function OnboardingIntakeForm({ client, onSuccess, onClose }) {
   // Copies what's on screen rather than what's saved, so it works mid-call
   // before anyone has hit Save.
   const handleCopyAll = async () => {
-    const ok = await copyText(formatIntake(formData, client.name))
+    const extras = signupExtras(existingIntake?.checkup)
+    const ok = await copyText(formatIntake({ ...formData, signup_call_time: extras.callTime, signup_notes: extras.notes }, client.name))
     setCopied(ok ? 'ok' : 'fail')
     setTimeout(() => setCopied(null), 2000)
   }
+
+  const extras = signupExtras(existingIntake?.checkup)
 
   return (
     <form onSubmit={handleSubmit} className="space-y-6 max-h-[70vh] overflow-y-auto pr-2">
@@ -196,6 +200,17 @@ export default function OnboardingIntakeForm({ client, onSuccess, onClose }) {
           {copied === 'ok' ? '✓ Copied' : copied === 'fail' ? 'Copy failed' : 'Copy All'}
         </button>
       </div>
+
+      <p className="text-xs text-slate-500">
+        The link the client gets asks only the short list. Answers already on file stay in this form, and they pre-fill the call sheet.
+      </p>
+      {(extras.callTime || extras.notes) && (
+        <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700" data-signup-extras>
+          <p className="text-xs font-semibold text-slate-900">From the signup form, before the call</p>
+          {extras.callTime && <p className="mt-1">Best time for the call: {extras.callTime}</p>}
+          {extras.notes && <p className="mt-1 whitespace-pre-wrap">Anything else: {extras.notes}</p>}
+        </div>
+      )}
 
       {/* BUSINESS */}
       <div className="border-b pb-4">

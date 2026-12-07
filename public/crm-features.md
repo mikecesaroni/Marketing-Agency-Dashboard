@@ -83,7 +83,7 @@ Everything about one client on a single page.
 
 ### Onboarding
 
-- **The onboarding form** (client fills it, nine steps, saves as they go): the business, where they work, what they sell, why them, then a marketing checkup.
+- **The onboarding form** (client fills it from their link, a few questions, saves as they go): business name, owner, cell, advertised phone, website, service area, main services, a time for the call, and anything else. The rest is filled on the call sheet.
 - **The GoHighLevel setup form** (legal name and account details) as a second form.
 - **Starter tasks:** a new client arrives with the onboarding tasks already on the board.
 - **90-day roadmap:** twelve parts of their marketing scored from the checkup, in three phases (Catch every lead, Get found, Scale what works). It downloads as a PDF and is emailed to the client automatically when their form comes in.

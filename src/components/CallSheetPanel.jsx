@@ -7,7 +7,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../lib/supabaseClient'
+import { signupExtras } from '../lib/clientForm'
 import { GHL_SETUP_SECTIONS } from '../lib/ghlSetupFields'
+import { checkupAnswerCount } from '../lib/marketingCheckup'
 import { addLandingPage } from '../lib/landingPagesStore'
 import { whoAmI } from '../lib/completeStep'
 import { Button, Card, Input, Select, Textarea } from './ui'
@@ -379,6 +381,7 @@ export default function CallSheetPanel({ client, intake, onIntake, onReady, onCl
   }
 
   const visible = (question) => !gateOnly || question.gate || question.type === 'landing'
+  const extras = signupExtras(intake?.checkup)
 
   return (
     <Card padding="none" className="mb-6 p-4 md:mb-8 md:p-6" data-call-sheet>
@@ -389,6 +392,13 @@ export default function CallSheetPanel({ client, intake, onIntake, onReady, onCl
             <p className="mt-0.5 text-xs text-slate-500">
               Fill it on the call. It saves as you type. A grey Confirm means the answer was already on file and has not been checked.
             </p>
+            {(extras.callTime || extras.notes) && (
+              <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700" data-signup-extras>
+                <p className="text-xs font-semibold text-slate-900">From the signup form, before the call</p>
+                {extras.callTime && <p className="mt-1">Best time for the call: {extras.callTime}</p>}
+                {extras.notes && <p className="mt-1 whitespace-pre-wrap">Anything else: {extras.notes}</p>}
+              </div>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs text-slate-500" data-save-state={saveState}>
@@ -549,7 +559,7 @@ function QuestionRow({ question, view, offers, pages, checkup, pageUrl, addingPa
       {question.type === 'note' && <p className="ml-8 mt-1 text-xs text-slate-600">{question.note}</p>}
       {question.type === 'checkup' && (
         <p className="ml-8 mt-1 text-xs text-slate-600">
-          {checkup && Object.keys(checkup).length > 0 ? `${Object.keys(checkup).length} checkup answers on file.` : 'No checkup answers yet.'}{' '}
+          {checkupAnswerCount(checkup) > 0 ? `${checkupAnswerCount(checkup)} checkup answers on file.` : 'No checkup answers yet.'}{' '}
           <a href="#roadmap" className="text-blue-700 hover:underline">
             Open the roadmap
           </a>

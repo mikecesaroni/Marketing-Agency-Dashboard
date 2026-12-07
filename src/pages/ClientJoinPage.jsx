@@ -447,7 +447,7 @@ function Signup({ token }) {
                     Your payment is in. Opening your form…
                   </p>
                 )}
-                <p>A short form about your business, where you work and what you want more of. It takes about ten minutes and it is what your ads are built from.</p>
+                <p>A few questions before your onboarding call: your business, how to reach you, and where you work. It takes a few minutes.</p>
                 <GoButton href={form.path} data-form-button>
                   Fill out your onboarding form
                 </GoButton>

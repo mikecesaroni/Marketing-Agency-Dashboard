@@ -5,12 +5,18 @@
 // The column lists below are the tables as they stand (2026-09-25); a new
 // question needs its column added there, and here.
 
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
 import {
   CHECKUP_FORM_KEYS,
   FORM_FIELDS,
   FORM_STEPS,
   GHL_FORM_KEYS,
   INTAKE_FORM_KEYS,
+  SIGNUP_EXTRA_KEYS,
+  SIGNUP_PREFILL,
   emptyAnswers,
   mergeAnswers,
   missingOnStep,
@@ -18,10 +24,15 @@ import {
   progress,
   splitAnswers,
   stepsFor,
+  withSignupExtras,
 } from '../src/lib/clientForm.js'
+import { QUESTIONS, blankState, questionView } from '../src/lib/callSheet.js'
 import { CLIENT_INTAKE_KEYS } from '../src/lib/intakeSummary.js'
-import { CHECKUP, CHECKUP_KEYS } from '../src/lib/marketingCheckup.js'
+import { CHECKUP_KEYS } from '../src/lib/marketingCheckup.js'
 import { GHL_REQUIRED_KEYS } from '../src/lib/ghlSetupFields.js'
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+const read = (path) => readFileSync(join(root, path), 'utf8')
 
 let failures = 0
 function check(name, actual, expected) {
@@ -37,63 +48,89 @@ const GHL_COLUMNS = new Set(['legal_business_name', 'dba_name', 'business_addres
 check('every key is unique', new Set(FORM_FIELDS.map((f) => f.key)).size, FORM_FIELDS.length)
 check('every intake key is a real column', INTAKE_FORM_KEYS.filter((k) => !INTAKE_COLUMNS.has(k)), [])
 check('every ghl key is a real column', GHL_FORM_KEYS.filter((k) => !GHL_COLUMNS.has(k)), [])
-check('every field names its table', FORM_FIELDS.filter((f) => !['intake', 'ghl', 'checkup'].includes(f.table)).map((f) => f.key), [])
+check('every field names its table', FORM_FIELDS.filter((f) => !['intake', 'ghl', 'checkup', 'signup'].includes(f.table)).map((f) => f.key), [])
 check('the ghl step covers everything the build needs', GHL_REQUIRED_KEYS.filter((k) => !GHL_FORM_KEYS.includes(k)), [])
 check('the ghl build fields are required on the form', GHL_REQUIRED_KEYS.filter((k) => !FORM_FIELDS.find((f) => f.key === k)?.required), [])
 check('the client page counts the same intake keys', CLIENT_INTAKE_KEYS, INTAKE_FORM_KEYS)
-check('the radius is asked, and required', FORM_FIELDS.find((f) => f.key === 'service_radius_miles')?.required, true)
-check('what makes you better is asked, and required', FORM_FIELDS.find((f) => f.key === 'why_people_choose')?.required, true)
-// 2026-12-04, "totally redo all questions": the checkup's three steps (Google,
-// the website and ads, what happens to a lead) and where they are headed.
-check('nine steps, the checkup in the middle, account last', FORM_STEPS.map((s) => s.key), ['business', 'area', 'services', 'why', 'google', 'online', 'leads', 'goals', 'account'])
+check('the radius stays a column, and is not on the short form', [INTAKE_COLUMNS.has('service_radius_miles'), FORM_FIELDS.some((f) => f.key === 'service_radius_miles')], [true, false])
+check('what makes you better stays a column, and is asked on the call sheet instead', [INTAKE_COLUMNS.has('why_people_choose'), FORM_FIELDS.some((f) => f.key === 'why_people_choose')], [true, false])
+check('one short step for the link a client is sent', FORM_STEPS.map((s) => s.key), ['before'])
 // "Take that out of the onboarding form": we make the Drive folder and the
 // onboarding message carries the link; the form never asks for it.
 check('no photos step', FORM_STEPS.some((s) => s.drive || s.key === 'photos'), false)
 check('every step has fields of its own', FORM_STEPS.every((s) => s.fields.length > 0), true)
 check('dropped: the questions almost nobody answered', ['average_job_value', 'customer_age_min', 'brand_color_primary', 'has_logo', 'leads_needed_per_month', 'lsa_ad_budget_per_day', 'bad_experience_past_marketers', 'offer_headline', 'words_to_avoid', 'response_time_to_lead', 'crm_system', 'service_pricing', 'terms_url', 'dba_name'].filter((k) => FORM_FIELDS.some((f) => f.key === k)), [])
-// 2026-11-18: monthly revenue is asked, required, as a number, on the first step.
-check('current monthly revenue is asked on the first step, required, as a number', (({ type, required, table }) => [type, required, table])(FORM_FIELDS.find((f) => f.key === 'current_monthly_revenue') || {}).concat(FORM_STEPS[0].fields.some((f) => f.key === 'current_monthly_revenue')), ['number', true, 'intake', true])
+check('monthly revenue is not on the short form, and a save does not touch that column', [FORM_FIELDS.some((f) => f.key === 'current_monthly_revenue'), 'current_monthly_revenue' in splitAnswers(emptyAnswers()).intake], [false, false])
 check('select fields carry options', FORM_FIELDS.filter((f) => f.type === 'select' && !(f.options?.length > 0)).map((f) => f.key), [])
-check('prefill sources exist', FORM_FIELDS.filter((f) => f.prefillFrom && !FORM_FIELDS.some((g) => g.key === f.prefillFrom)).map((f) => f.key), [])
+check('prefill sources exist, or are the email column the short form no longer asks', FORM_FIELDS.filter((f) => f.prefillFrom && !FORM_FIELDS.some((g) => g.key === f.prefillFrom) && f.prefillFrom !== 'contact_email').map((f) => f.key), [])
 
 check('old ghl-only link: just the account step', stepsFor('ghl').map((s) => s.key), ['account'])
-check('old intake-only link: everything but the account', stepsFor('intake').some((s) => s.key === 'account'), false)
-check('plain link: the whole form', stepsFor('').length, FORM_STEPS.length)
+check('old intake-only link is the same short form', stepsFor('intake').map((s) => s.key), ['before'])
+check('plain link: the short form', stepsFor('').map((s) => s.key), ['before'])
+
+const SHORT_KEYS = ['business_name', 'owner_name', 'contact_phone', 'phone_for_ads', 'website', 'service_area', 'services_offered', 'signup_call_time', 'signup_notes']
+check('the short form is these fields, in this order', FORM_STEPS[0].fields.map((f) => f.key), SHORT_KEYS)
+check('five of them are required', FORM_STEPS[0].fields.filter((f) => f.required).map((f) => f.key), ['business_name', 'owner_name', 'contact_phone', 'service_area', 'services_offered'])
+check('the two notes are not columns', SIGNUP_EXTRA_KEYS.filter((k) => INTAKE_COLUMNS.has(k) || GHL_COLUMNS.has(k)), [])
+check('the checkup is not on the client form; the questions still exist for the call', [CHECKUP_FORM_KEYS, CHECKUP_KEYS.length > 40], [[], true])
 
 const empty = emptyAnswers()
 check('empty answers: a string, or an empty list for a tap-all question', FORM_FIELDS.every((f) => (f.type === 'multi' ? Array.isArray(empty[f.key]) && empty[f.key].length === 0 : empty[f.key] === '')), true)
-const merged = mergeAnswers(empty, { business_name: 'Belk', service_radius_miles: 25, ignored: 'x' }, { ein: '12-3456789' })
-check('merge: rows in, numbers as strings, unknown keys out', [merged.business_name, merged.service_radius_miles, merged.ein, 'ignored' in merged], ['Belk', '25', '12-3456789', false])
+const merged = mergeAnswers(empty, { business_name: 'Belk', service_radius_miles: 25, contact_email: 'd@b.com', ignored: 'x', checkup: { gbp: 'yes_locked', signup_call_time: 'Tue after 2', signup_notes: 'Dog in the yard' } }, { ein: '12-3456789' })
+check('merge: short answers and the two notes, email kept for the account link, checkup taps not turned into fields', [merged.business_name, merged.signup_call_time, merged.signup_notes, merged.contact_email, merged.ein, 'service_radius_miles' in merged, 'gbp' in merged, 'ignored' in merged], ['Belk', 'Tue after 2', 'Dog in the yard', 'd@b.com', '12-3456789', false, false, false])
 
-const area = FORM_STEPS.find((s) => s.key === 'area')
-check('missing on a step, in order', missingOnStep(area, { service_area: ' ', service_radius_miles: '' }), ['service_area', 'service_radius_miles'])
-check('nothing missing once answered', missingOnStep(area, { service_area: 'Austin, TX', service_radius_miles: '25' }), [])
+const step = FORM_STEPS[0]
+check('missing on the step, in order', missingOnStep(step, empty), ['business_name', 'owner_name', 'contact_phone', 'service_area', 'services_offered'])
+check('nothing missing once the required ones are answered', missingOnStep(step, { business_name: 'Belk', owner_name: 'Dale', contact_phone: '555', service_area: 'Austin, TX', services_offered: 'AC repair' }), [])
 
 const pre = prefillAccount({ ...empty, business_name: 'Belk Heating', owner_name: 'Dale', contact_phone: '555', contact_email: 'd@b.com', website: 'belk.com', legal_business_name: 'Belk Heating LLC' })
 check('prefill: account fields from earlier answers, never over a typed one', [pre.legal_business_name, pre.main_phone, pre.support_email, pre.authorized_rep_name, pre.authorized_rep_email, pre.website_url], ['Belk Heating LLC', '555', 'd@b.com', 'Dale', 'd@b.com', 'belk.com'])
 
-const split = splitAnswers({ ...empty, business_name: 'Belk', service_radius_miles: '25', meta_ad_budget_per_day: 'lots', ein: ' ' })
-check('split: intake and ghl apart, numbers numeric, junk null, blanks null', [split.intake.business_name, split.intake.service_radius_miles, split.intake.meta_ad_budget_per_day, split.ghl.ein, 'ein' in split.intake], ['Belk', 25, null, null, false])
+const split = splitAnswers({ ...empty, business_name: 'Belk', service_radius_miles: '25', meta_ad_budget_per_day: 'lots', why_people_choose: 'We show up', ein: ' ' })
+check('split writes the short columns only, and does not clear an answer the form no longer asks', [split.intake.business_name, 'service_radius_miles' in split.intake, 'why_people_choose' in split.intake, 'meta_ad_budget_per_day' in split.intake, 'current_monthly_revenue' in split.intake, 'checkup' in split.intake, split.ghl.ein, 'ein' in split.intake], ['Belk', false, false, false, false, false, null, false])
+
+const kept = ['most_profitable_service', 'why_people_choose', 'ideal_customer', 'current_offers_guarantees', 'service_radius_miles', 'target_cities', 'jobs_to_avoid', 'typical_price_range', 'licensed_insured_certified', 'lead_form_questions', 'main_goal', 'industry_trade', 'years_in_business', 'reviews_star_rating', 'financing_available']
+check('columns that moved to the call are absent from a short save', kept.filter((k) => k in split.intake), [])
+
+const noted = splitAnswers({ ...empty, business_name: 'Belk', signup_call_time: 'Tue after 2' }, { checkupBase: { gbp: 'no', site_has: ['call'], signup_notes: 'Old note' } })
+check('best time is stored in checkup, and the checkup answers already there are copied through', noted.intake.checkup, { gbp: 'no', site_has: ['call'], signup_call_time: 'Tue after 2' })
+const cleared = splitAnswers({ ...empty }, { checkupBase: { gbp: 'no', signup_call_time: 'Tue after 2' } })
+check('clearing the best time removes that key and keeps the checkup answer', cleared.intake.checkup, { gbp: 'no' })
+check('a checkup save keeps the signup notes and does not treat them as checkup answers', withSignupExtras({ gbp: 'no', signup_call_time: 'Tue after 2', signup_notes: 'Dog' }, { gbp: 'yes_access' }), { gbp: 'yes_access', signup_call_time: 'Tue after 2', signup_notes: 'Dog' })
 
 const p = progress({ ...empty, business_name: 'Belk', website: 'x' })
-check('progress counts required and all', [p.required, p.answered, p.requiredTotal > 10, p.total > 30], [1, 2, true, true])
+check('progress counts required and all', [p.required, p.answered, p.requiredTotal, p.total], [1, 2, 5, 9])
 
-// --- the marketing checkup: tap-to-answer, kept in one column -----------------
-check('every checkup question is on the form, once', [CHECKUP_FORM_KEYS.length, [...CHECKUP_FORM_KEYS].sort()], [CHECKUP_KEYS.length, [...CHECKUP_KEYS].sort()])
-check('a checkup question is answered with a tap, bar the one story', FORM_FIELDS.filter((f) => f.table === 'checkup' && !['choice', 'multi'].includes(f.type)).map((f) => f.key), ['tried_before'])
-check('every tap question has answers, each with a key and the words', FORM_FIELDS.filter((f) => ['choice', 'multi'].includes(f.type) && !(f.options.length >= 2 && f.options.every((o) => o.value && o.label))).map((f) => f.key), [])
-check('a tap-all question can be answered "None of these"', FORM_FIELDS.filter((f) => f.type === 'multi' && f.options.at(-1).value !== 'none').map((f) => f.key), [])
-check('the basics they named are asked, and needed: Google profile, LSA, SEO, the website, Meta, missed calls, the inbox, follow-up', ['gbp', 'lsa', 'seo', 'site', 'meta_ads', 'missed_call', 'inbox', 'follow_up', 'phone_line', 'review_ask', 'past_list'].filter((k) => !CHECKUP[k]?.required || !CHECKUP_FORM_KEYS.includes(k)), [])
-check('where a client could honestly not know, there is a way to say so', ['gbp', 'lsa', 'seo', 'maps_rank', 'leads_now', 'close_rate', 'call_booking'].filter((k) => !CHECKUP[k].options.some((o) => /not sure|never checked|no idea/i.test(o.label))), [])
 check('no long dashes in what a client reads', FORM_FIELDS.filter((f) => /[—–]/.test([f.label, f.help, f.placeholder, ...(f.options || []).map((o) => o.label || o)].join(' '))).map((f) => f.key), [])
-const tapped = splitAnswers({ ...empty, business_name: 'Belk', gbp: 'no', site_has: ['call', 'form'], print: [], lsa: '' })
-check('split: the checkup rides inside the intake payload as one object, answered questions only', [tapped.intake.checkup, 'gbp' in tapped.intake, 'checkup' in tapped.ghl], [{ gbp: 'no', site_has: ['call', 'form'] }, false, false])
-check('split: an answer the form does not offer is never saved', splitAnswers({ ...empty, gbp: 'maybe', site_has: ['call', 'lasers'] }).intake.checkup, { site_has: ['call'] })
-const back = mergeAnswers(empty, { business_name: 'Belk', checkup: { gbp: 'yes_locked', site_has: ['call'], gone_question: 'x' } }, null)
-check('merge: checkup answers come back out of the one column', [back.gbp, back.site_has, back.lsa, 'gone_question' in back], ['yes_locked', ['call'], '', false])
-const google = FORM_STEPS.find((s) => s.key === 'google')
-check('an unanswered needed tap blocks the step; a tap-all with nothing picked counts as blank', [missingOnStep(google, { ...empty }).includes('gbp'), missingOnStep(google, { ...empty, gbp: 'no', review_ask: 'none', lsa: 'none', seo: 'never' }), progress({ ...empty, site_has: [] }).answered], [true, [], 0])
-check('the typed answers the ads are written from are all still asked', ['services_offered', 'most_profitable_service', 'why_people_choose', 'ideal_customer', 'current_offers_guarantees', 'service_area', 'service_radius_miles', 'target_cities', 'jobs_to_avoid', 'typical_price_range', 'licensed_insured_certified', 'lead_form_questions', 'main_goal'].filter((k) => !INTAKE_FORM_KEYS.includes(k)), [])
+
+const intake = {
+  business_name: 'Belk',
+  owner_name: 'Dale',
+  contact_phone: '555-0100',
+  phone_for_ads: '555-0199',
+  website: 'https://belk.example',
+  service_area: 'Round Rock, TX',
+  services_offered: 'AC repair',
+  why_people_choose: 'We show up',
+  checkup: { gbp: 'no', signup_call_time: 'Tue after 2' },
+}
+const ctx = { ...blankState(), intake }
+const prefillOk = SIGNUP_PREFILL.every(({ key, question }) => {
+  const view = questionView(QUESTIONS.find((q) => q.n === question), ctx)
+  const shown = view.parts.some((item) => String(item.value) === String(intake[key]) || String(item.value) === String(intake[key]).replace('https://', ''))
+  return view.prefilled === true && view.confirmed === false && (shown || key === 'website' || key === 'phone_for_ads')
+})
+check('each short-form answer that maps to a call-sheet question shows as unconfirmed prefill', prefillOk, true)
+const why = questionView(QUESTIONS.find((q) => q.n === 80), ctx)
+check('an older answer still prefills its call-sheet question with Confirm', why.prefilled === true && why.confirmed === false && why.parts[0].value === 'We show up', true)
+const onlyTime = questionView(QUESTIONS.find((q) => q.n === 97), { ...blankState(), intake: { checkup: { signup_call_time: 'Tue after 2', signup_notes: 'Dog' } } })
+check('the two signup notes do not count as the marketing checkup', onlyTime.filled, false)
+const realCheckup = questionView(QUESTIONS.find((q) => q.n === 97), ctx)
+check('a real checkup answer still counts', realCheckup.filled, true)
+
+const page = read('src/pages/ClientOnboardingPage.jsx')
+check('sending the form still stamps intake through the same token function', /onboarding_link_save_intake',\s*\{\s*p_token: token, p_data: intake, p_submit: submit\s*\}/.test(page), true)
+check('the page does not call a new token function', (page.match(/supabase\.rpc\('([^']+)'/g) || []).sort(), ["supabase.rpc('onboarding_link_load'", "supabase.rpc('onboarding_link_save_ghl'", "supabase.rpc('onboarding_link_save_intake'"])
 
 if (failures > 0) {
   console.log(`\n${failures} check(s) FAILED`)

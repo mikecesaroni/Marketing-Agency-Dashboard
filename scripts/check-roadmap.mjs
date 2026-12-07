@@ -131,7 +131,7 @@ const panel = read('src/components/RoadmapPanel.jsx')
 const dl = read('src/lib/roadmapPdfDownload.js')
 check('the PDF library is loaded on the click, never with the page', [/await Promise\.all\(\[import\('@react-pdf\/renderer'\), import\('\.\/roadmapPdf\.js'\)\]\)/.test(dl), /^import .*(@react-pdf|roadmapPdf(\.js)?')/m.test(dl), /@react-pdf|roadmapPdf'/.test(panel)], [true, false, false])
 check('the roadmap is on every client\'s page, with its own jump pill', [read('src/pages/ClientDetailPage.jsx').includes('<RoadmapPanel client={client} intake={intake} onIntake={setIntake} />'), read('src/pages/ClientDetailPage.jsx').includes("{ id: 'roadmap', label: 'Roadmap' }")], [true, true])
-check('a roadmap is never saved, only the answers, and to the column the form writes', [/from\('onboarding_intake'\)\.update\(change\)/.test(read('src/lib/roadmapStore.js')), /checkup: cleanCheckup\(checkup\)/.test(read('src/lib/roadmapStore.js')), /alter table public\.onboarding_intake add column if not exists checkup jsonb/.test(read('supabase/onboarding-checkup.sql'))], [true, true, true])
+check('a roadmap is never saved, only the answers, and to the column the form writes', [/from\('onboarding_intake'\)\.update\(change\)/.test(read('src/lib/roadmapStore.js')), /checkup: withSignupExtras\(have\?\.checkup, cleanCheckup\(checkup\)\)/.test(read('src/lib/roadmapStore.js')), /alter table public\.onboarding_intake add column if not exists checkup jsonb/.test(read('supabase/onboarding-checkup.sql'))], [true, true, true])
 
 // ------------------------------------------------------------ the email
 // "Make it so it automatically emails it to the client after it's made."

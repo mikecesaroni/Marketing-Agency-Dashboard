@@ -23,6 +23,7 @@
 // an access array, it also reads the access tracker (src/lib/accessTracker.js).
 
 import { accessGateMissing, requiredAccessPlatforms } from './accessTracker.js'
+import { checkupAnswerCount } from './marketingCheckup.js'
 
 export const SECTIONS = [
   { n: 1, title: 'Contacts, roles and 2FA', from: 1, to: 17, blurb: 'Who gets the Meta and Google codes, first. Then everyone else we will call.' },
@@ -672,8 +673,7 @@ export function questionView(question, ctx) {
     return { parts: [], filled: pages.length > 0, confirmed: pages.length > 0, prefilled: false }
   }
   if (question.type === 'checkup') {
-    const checkup = ctx.intake?.checkup
-    const filled = checkup && typeof checkup === 'object' && Object.keys(checkup).length > 0
+    const filled = checkupAnswerCount(ctx.intake?.checkup) > 0
     return { parts: [], filled, confirmed: filled, prefilled: false }
   }
   const parts = (question.parts || []).map((part) => ({ part, ...partValue(part, ctx, question) }))

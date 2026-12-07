@@ -20,16 +20,14 @@ import { toggleAnswer } from '../lib/marketingCheckup'
 // credential, and it only ever reaches the `onboarding_link_*` functions,
 // which resolve it to exactly one client.
 //
-// One form, six short steps, and the GoHighLevel account details are the
-// last of them rather than a second form on a second link: every client is
-// on GHL now. Each Continue saves that step, so nothing is lost if they stop.
-// Older links still carry ?form=intake or ?form=ghl and get that half only.
-// The photos folder is not asked for here (2026-11-02): we make it and the
-// onboarding message carries the link.
+// The link a client is sent is one short step: the few things they can
+// answer before the call. Sending it in stamps intake_submitted_at, which
+// is what starts the roadmap. Each save writes only those fields, so an
+// answer already on file is left alone.
 //
-// The middle steps are the marketing checkup (2026-12-04): what the client
-// already has in place, as questions answered with a tap. Their 90-day
-// roadmap is built from them (src/lib/roadmap.js).
+// An older ?form=ghl link still opens the account step only. ?form=intake
+// is the same short form as the plain link. The photos folder is not asked
+// for here (2026-11-02): we make it and the onboarding message carries the link.
 
 const AGENCY = 'The Working Class Marketing'
 
@@ -168,7 +166,7 @@ function Question({ field, value, onChange, invalid }) {
       </label>
       {field.help && <p className="text-xs text-slate-500">{field.help}</p>}
       {control}
-      {invalid && <p className="text-xs text-red-600">Needed before you continue.</p>}
+      {invalid && <p className="text-xs text-red-600">Needed before you send this in.</p>}
     </div>
   )
 }
@@ -214,6 +212,9 @@ export default function ClientOnboardingPage() {
   // The Slack invite shown once the form is in, when one is saved.
   const [slack, setSlack] = useState('')
   const [answers, setAnswers] = useState(emptyAnswers)
+  // The checkup object already on the row, so a save can add the two signup
+  // notes without replacing the checkup answers.
+  const [checkupBase, setCheckupBase] = useState(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -236,13 +237,11 @@ export default function ClientOnboardingPage() {
       setClientName(data.client_name || '')
       setSlack(slackInvite(data.slack_invite))
       setAnswers((prev) => mergeAnswers(prev, data.intake, data.ghl))
-      setSubmittedBefore(Boolean(data.intake_submitted_at && (only === 'intake' || data.ghl_submitted_at)))
-      // A returning visitor who already sent the business half lands on the
-      // account step rather than at the top.
-      if (!only && data.intake_submitted_at && !data.ghl_submitted_at) {
-        const at = stepsFor('').findIndex((s) => s.key === 'account')
-        if (at >= 0) setIndex(at)
-      }
+      const loadedCheckup = data.intake?.checkup
+      setCheckupBase(loadedCheckup && typeof loadedCheckup === 'object' && !Array.isArray(loadedCheckup) ? loadedCheckup : {})
+      // The short form is in once intake_submitted_at is set. The account
+      // link is in once the account step was sent.
+      setSubmittedBefore(only === 'ghl' ? Boolean(data.ghl_submitted_at) : Boolean(data.intake_submitted_at))
       setLoading(false)
     })()
     return () => {
@@ -261,13 +260,15 @@ export default function ClientOnboardingPage() {
 
   /** Save what this step owns. `submit` marks the whole form sent. */
   const saveStep = async (current, submit) => {
-    const { intake, ghl } = splitAnswers(prefillAccount(answers))
+    const { intake, ghl } = splitAnswers(prefillAccount(answers), { checkupBase })
     const tables = new Set(current.fields.map((f) => f.table))
     const wantsIntake = tables.has('intake') || (submit && steps.some((s) => s.fields.some((f) => f.table === 'intake')))
     const wantsGhl = tables.has('ghl') || (submit && steps.some((s) => s.fields.some((f) => f.table === 'ghl')))
     if (wantsIntake) {
       const { error: e } = await supabase.rpc('onboarding_link_save_intake', { p_token: token, p_data: intake, p_submit: submit })
       if (e) throw e
+      // Only after the write lands. A failed save has to send the notes again.
+      if (intake.checkup) setCheckupBase(intake.checkup)
     }
     if (wantsGhl) {
       const { error: e } = await supabase.rpc('onboarding_link_save_ghl', { p_token: token, p_data: ghl, p_submit: submit })
@@ -346,8 +347,9 @@ export default function ClientOnboardingPage() {
           <div className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-emerald-100 text-2xl text-emerald-700">✓</div>
           <h1 className="text-2xl font-bold text-slate-900">Thank you{clientName ? `, ${clientName}` : ''}.</h1>
           <p className="text-sm text-slate-600">
-            We have what we need to build your ads and set up your account. If anything is missing we
-            will come back to you directly rather than sending this form again.
+            {only === 'ghl'
+              ? 'We have what we need to set up your account. If anything is missing we will come back to you directly.'
+              : 'We have what we need before the call. We will go through the rest with you then.'}
           </p>
           {slack && (
             <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4" data-form-slack>
@@ -382,7 +384,7 @@ export default function ClientOnboardingPage() {
           <p className="mt-1 text-sm text-slate-300">
             {only === 'ghl'
               ? 'A few details off your business registration, and your account is on its way.'
-              : 'About fifteen minutes, and most of it is tapping an answer. It is what your ads and your 90-day plan are built from, so honest beats polished. It saves as you go.'}
+              : 'A few questions before your onboarding call. It saves as you go, and you can come back to this link.'}
           </p>
           <div className="mt-4 flex items-center gap-3">
             <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/15">
