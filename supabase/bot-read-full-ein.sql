@@ -9,10 +9,11 @@
 -- It is off until an admin ticks "See full EIN (A2P prep)" on the Team
 -- page, and only on a key that may already act.
 --
--- Full access turns every you_may switch on, including this one, without
--- this tick being stored (handsPowers reads the one list). Turning hands
--- off already replaces act_limits with the budget limits only, so this
--- tick goes with them.
+-- Full access turns every other you_may switch on. This one it does not.
+-- The shared Bots' key has Full access, so the full EIN stays off until
+-- this tick is stored on the key (handsPowers leaves read_full_ein out of
+-- that expansion). Turning hands off already replaces act_limits with the
+-- budget limits only, so this tick goes with them.
 --
 -- The other bot_powers functions are left as they are, so a page that does
 -- not know about this tick can still save the others. Run this whole file

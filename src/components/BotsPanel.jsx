@@ -118,8 +118,8 @@ export default function BotsPanel({ by = '' }) {
     if (problem) return setError(problem)
     const k = (keys || []).find((x) => x.id === hands.id)
     const was = handsOf(k).powers
-    if (powers.full_access && !was.full_access && !window.confirm(`Give ${k?.name || 'this Bot'} full access? It may act on its own, and every permission is on, including ones added later. The limits above still apply. You can take this off here.`)) return
-    const adding = [!powers.full_access && powers.google && !was.google ? 'change Google Ads (pause and turn on campaigns and ad groups, move budgets, block search terms)' : '', !powers.full_access && powers.adsets && !was.adsets ? `start trial ad sets on Meta, up to $${powers.max_adset_budget} a day each` : '', !powers.full_access && powers.lead_forms && !was.lead_forms ? 'make new instant forms on a client’s Facebook Page' : '', !powers.full_access && powers.upload_media && !was.upload_media ? 'upload images and video into a client’s Meta media library, with no ad made' : '', !powers.full_access && powers.read_full_ein && !was.read_full_ein ? 'see the full EIN on a GoHighLevel setup form for A2P prep' : ''].filter(Boolean)
+    if (powers.full_access && !was.full_access && !window.confirm(`Give ${k?.name || 'this Bot'} full access? It may act on its own, and every permission is on, including ones added later, except the full EIN, which stays off until it is ticked here. The limits above still apply. You can take this off here.`)) return
+    const adding = [!powers.full_access && powers.google && !was.google ? 'change Google Ads (pause and turn on campaigns and ad groups, move budgets, block search terms)' : '', !powers.full_access && powers.adsets && !was.adsets ? `start trial ad sets on Meta, up to $${powers.max_adset_budget} a day each` : '', !powers.full_access && powers.lead_forms && !was.lead_forms ? 'make new instant forms on a client’s Facebook Page' : '', !powers.full_access && powers.upload_media && !was.upload_media ? 'upload images and video into a client’s Meta media library, with no ad made' : '', powers.read_full_ein && !was.read_full_ein ? 'see the full EIN on a GoHighLevel setup form for A2P prep' : ''].filter(Boolean)
     // Asked once, when something is added. Taking one away, or changing a number, is not asked.
     if (adding.length && !window.confirm(`Let ${k?.name || 'this Bot'} also ${adding.join(', and ')} on its own?`)) return
     setBusy(`powers-${hands.id}`)
@@ -412,7 +412,7 @@ export default function BotsPanel({ by = '' }) {
                           <label className="mt-2 flex items-start gap-2 text-xs text-slate-700">
                             <input type="checkbox" checked={Boolean(hands.full_access)} onChange={(e) => setHands({ ...hands, full_access: e.target.checked })} className="mt-0.5" data-bot-power-full-access />
                             <span>
-                              <span className="font-medium">Full access.</span> Every permission is on, including ones added later, and this key may act on its own. The limits above still hold. A paused client is still refused, and a static it hands in still waits for a person. Back to proposing only clears this along with the ticks below.
+                              <span className="font-medium">Full access.</span> Every permission is on, including ones added later, and this key may act on its own. See full EIN stays off until it is ticked on this key. The limits above still hold. A paused client is still refused, and a static it hands in still waits for a person. Back to proposing only clears this along with the ticks below.
                             </span>
                           </label>
                           <label className="mt-2 flex items-start gap-2 text-xs text-slate-700">
@@ -440,9 +440,9 @@ export default function BotsPanel({ by = '' }) {
                             </span>
                           </label>
                           <label className="mt-2 flex items-start gap-2 text-xs text-slate-700">
-                            <input type="checkbox" checked={Boolean(hands.full_access || hands.read_full_ein)} disabled={Boolean(hands.full_access)} onChange={(e) => setHands({ ...hands, read_full_ein: e.target.checked })} className="mt-0.5" data-bot-power-read-full-ein />
+                            <input type="checkbox" checked={Boolean(hands.read_full_ein)} onChange={(e) => setHands({ ...hands, read_full_ein: e.target.checked })} className="mt-0.5" data-bot-power-read-full-ein />
                             <span>
-                              <span className="font-medium">See full EIN (A2P prep).</span> The full federal tax ID from the GoHighLevel setup form, and only when the Bot also passes a2p_prep. The last 4 digits are readable without this. A full read is written down and cannot be put back. Full access turns this on with the other permissions.
+                              <span className="font-medium">See full EIN (A2P prep).</span> The full federal tax ID from the GoHighLevel setup form, and only when the Bot also passes a2p_prep. The last 4 digits are readable without this. A full read is written down and cannot be put back. Full access does not turn this on. It has to be ticked on this key.
                             </span>
                           </label>
                           <div className="mt-2 grid gap-2 sm:grid-cols-3">

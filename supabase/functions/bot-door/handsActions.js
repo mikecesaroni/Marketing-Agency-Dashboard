@@ -65,9 +65,13 @@ export const POWERS_USUAL = { max_adset_budget: 30, max_adsets_week: 2 }
  * name the guide shows and the key it is stored under in act_limits.
  *
  * THIS IS THE LIST. A new permission is one line here, and the door reads it
- * from handsPowers. Full access turns every line on. Nothing else mentions
- * full access, so a switch added later is covered without anyone remembering
- * to wire it.
+ * from handsPowers. Full access turns every line on except the ones in
+ * NOT_IN_FULL_ACCESS. Nothing else mentions full access, so a switch added
+ * later is covered without anyone remembering to wire it.
+ *
+ * read_full_ein is the exception. It is a client's federal tax ID, and the
+ * shared Bots' key has Full access, so that switch stays off until an admin
+ * ticks it on this key.
  */
 export const YOU_MAY = [
   ['change_google_ads', 'google'],
@@ -76,6 +80,7 @@ export const YOU_MAY = [
   ['upload_media', 'upload_media'],
   ['read_full_ein', 'read_full_ein'],
 ]
+const NOT_IN_FULL_ACCESS = new Set(['read_full_ein'])
 /**
  * Whether a bot_actions row spends one of the day's changes.
  * A failed try does not. Asking the copy system does not. Reading a full
@@ -92,10 +97,12 @@ export function spendsAChange(row) {
  *
  * Each you_may switch is off until an admin ticks it, and none of them count
  * unless the key may act. Full access (act_limits.full_access) turns every
- * switch on, including ones added to YOU_MAY later, and it means the key may
- * act on its own even when the can_act column is still off. A shut key may
- * do none of it. The numbers (how big a trial ad set, how many a week) are
- * limits, not switches, and full access does not move them.
+ * switch on, including ones added to YOU_MAY later, except read_full_ein,
+ * which stays off until that tick is stored on the key. Full access also
+ * means the key may act on its own even when the can_act column is still
+ * off. A shut key may do none of it. The numbers (how big a trial ad set,
+ * how many a week) are limits, not switches, and full access does not move
+ * them.
  */
 export function handsPowers(key) {
   const l = (key && key.act_limits) || {}
@@ -104,7 +111,7 @@ export function handsPowers(key) {
   const on = !revoked && (Boolean(key && key.can_act) || full)
   const n = (v, usual) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : usual)
   const powers = {}
-  for (const [, stored] of YOU_MAY) powers[stored] = on && (full || l[stored] === true)
+  for (const [, stored] of YOU_MAY) powers[stored] = on && ((full && !NOT_IN_FULL_ACCESS.has(stored)) || l[stored] === true)
   powers.full_access = full
   powers.acting = on
   powers.max_adset_budget = n(l.max_adset_budget, POWERS_USUAL.max_adset_budget)

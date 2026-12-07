@@ -12,8 +12,8 @@
 //
 // THE EIN IS THE LAST 4 DIGITS. The full number comes back only when the
 // call passes a2p_prep: true AND you_may.read_full_ein is true. That switch
-// is off until an admin ticks it. Full access turns every you_may switch on,
-// including this one (handsPowers, the one list). A full read is written to
+// is off until an admin ticks it on this key. Full access does not turn it
+// on (handsPowers leaves it out of that expansion). A full read is written to
 // bot_actions without the number, and there is nothing to put back. It does
 // not count as one of the day's changes.
 //

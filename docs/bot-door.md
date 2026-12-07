@@ -338,14 +338,17 @@ On the Team page, under a key's limits, next to the other ticks, is
 **Full access**. It is off until an admin turns it on, and it asks first.
 
 With it on, every `you_may` permission is on for that key, including ones
-added later. The door decides that in one place (`handsPowers` in
-`handsActions.js`), from the list of switches, so a new switch does not
-need its own full-access case. Today's switches are changing Google Ads,
-starting trial ad sets, making lead forms, and uploading to the Meta library.
+added later, except `read_full_ein`. The door decides that in one place
+(`handsPowers` in `handsActions.js`), from the list of switches, so a new
+switch does not need its own full-access case. Today's switches are
+changing Google Ads, starting trial ad sets, making lead forms, and
+uploading to the Meta library. Seeing a client's full EIN is the one
+switch Full access leaves off: it has to be ticked on that key.
 
 It also means the key may act on its own (`you_can_act` is true). Those
 switches only work with acting on. The guide for that key says
-`full_access: true` and shows the effective `you_may` values, all true.
+`full_access: true` and shows the effective `you_may` values. Those are
+true, except `read_full_ein`, which stays false until that tick is stored.
 
 What it does not do:
 
@@ -546,10 +549,10 @@ own caller). Deploy the site so the client page and the Team tick ship.
 | The reads and writes, approving a pause | `src/lib/botsStore.js` |
 | The screen | `src/components/BotsPanel.jsx`, on the Team page |
 | The Meta media library | `supabase/functions/_shared/mediaLibrary.js` (the checks), `supabase/functions/bot-door/mediaActions.js` (`upload_media`, `media_uploads`), `supabase/functions/meta-publish` (the upload), `supabase/media-uploads.sql`, `supabase/bot-upload-media.sql`, `src/components/MetaLibraryPanel.jsx` |
-| GoHighLevel setup form | `supabase/functions/bot-door/ghlSetupActions.js` (`ghl_setup`). Answers live in `ghl_setup`. The full-EIN tick is `supabase/bot-read-full-ein.sql`, "See full EIN (A2P prep)" on the Team page. Full access turns that tick on with every other `you_may` switch. |
+| GoHighLevel setup form | `supabase/functions/bot-door/ghlSetupActions.js` (`ghl_setup`). Answers live in `ghl_setup`. The full-EIN tick is `supabase/bot-read-full-ein.sql`, "See full EIN (A2P prep)" on the Team page. Full access does not turn that tick on. |
 | The checks | `scripts/check-bot-door.mjs` |
 
-The full EIN is a separate tick, **See full EIN (A2P prep)**, run from `supabase/bot-read-full-ein.sql` before the Team page that shows it. Full access already turns every `you_may` switch on, so a key with full access can be handed the full EIN when it passes `a2p_prep: true`, without that tick stored. Existing keys without full access stay on the last 4 digits until an admin ticks it.
+The full EIN is a separate tick, **See full EIN (A2P prep)**, run from `supabase/bot-read-full-ein.sql` before the Team page that shows it. Full access turns every other `you_may` switch on and leaves this one off, so a key with full access still gets only the last 4 digits until an admin ticks it on that key. The call also has to pass `a2p_prep: true`.
 
 Deploying the door: JWT verification **off** (the key is the credential).
 The whole door, with the CRM's rules it hands a Bot (the Ad Doctor, the
