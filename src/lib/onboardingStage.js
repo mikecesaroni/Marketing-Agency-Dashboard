@@ -15,6 +15,7 @@ import { accessOverdue, accessWaitHours, phonePlan, requiredAccessPlatforms } fr
 import { containsSecret, einLast4 } from './callSheet.js'
 import { FORM_FIELDS, KEY_CHECKUP_KEYS, fieldSatisfied, mergeAnswers, progress } from './clientForm.js'
 import { onFoundation, tierLabel, tierOf, TIER_BY_NUMBER } from './clientTiers.js'
+import { ghlReadiness, scrubEin } from './ghlQueue.js'
 
 export const CLIENT_UPDATES_KEY = 'client_updates_enabled'
 
@@ -113,15 +114,27 @@ function porting(snap) {
   return phonePlan(snap.answers || {}) === PORTING
 }
 
-/** The sub-account is far enough along to show on the call. */
+function formIn(snap) {
+  return Boolean(snap.link?.intake_submitted_at || snap.ghlSubmitted)
+}
+
+/**
+ * The sub-account is far enough along to show on the call.
+ * A built queue job is that signal: the other roadmap steps stay open for
+ * their own owners. With no job, the old rule stands (the live switch when
+ * there are no steps, otherwise ghl, missed call, landing, and phone).
+ */
 export function ghlReady(snap) {
+  if (snap.ghlJob?.status === 'built' && formIn(snap)) return true
   const steps = snap.steps || []
-  if (!steps.length) return snap.client?.ghl_active === true && Boolean(snap.link?.intake_submitted_at || snap.ghlSubmitted)
+  if (!steps.length) return snap.client?.ghl_active === true && formIn(snap)
   const keys = ['ghl', 'missed_call', 'landing', ...(porting(snap) ? [] : ['phone'])]
   return keys.every((key) => READY.has(stepStatus(snap, key)))
 }
 
 export function ghlBuilding(snap) {
+  if (snap.ghlJob?.status === 'built') return false
+  if (snap.ghlJob?.status === 'in_progress') return true
   return stepStatus(snap, 'ghl') === 'in_progress'
 }
 
@@ -254,7 +267,7 @@ function launchLine(snap) {
 }
 
 /** The one thing in the way, in the order a person would clear them. */
-export function currentBlocker(snap, stage, now) {
+function blockerLine(snap, stage, now) {
   if (stage === 'launched') return ''
   if (stage === 'on_hold') {
     const access = openAccessLine(snap, now)
@@ -280,6 +293,15 @@ export function currentBlocker(snap, stage, now) {
   }
   if (access && stageRank(stage) >= stageRank('form_done')) return access
   return ''
+}
+
+export function currentBlocker(snap, stage, now) {
+  const line = blockerLine(snap, stage, now)
+  if (snap.ghlJob?.status !== 'blocked') return line
+  const why = scrubEin(snap.ghlJob.blocked_reason)
+  if (!why) return line
+  if (!line || line.startsWith('GHL ')) return `GHL blocked: ${why}`
+  return line
 }
 
 function slaOverdue(snap, stage, now, enteredAt) {
@@ -335,6 +357,22 @@ export function boardRow(snap, now = new Date()) {
   const entered = eventTime(snap.events, stage) || signalTime(stage, snap)
   const days = entered ? daysSince(entered, when) : 0
   const completion = snap.client ? formCompletion(snap.answers || {}, { uploads: snap.uploads || [] }) : { pct: 0, required: 0, requiredTotal: 0, keyDone: 0, keyTotal: KEY_CHECKUP_KEYS.length }
+  const packet = snap.ghlJob ? ghlReadiness(snap.ghl || {}) : null
+  const ghlJob = snap.ghlJob
+    ? {
+        status: snap.ghlJob.status || '',
+        owner: text(snap.ghlJob.owner),
+        blocked_reason: scrubEin(snap.ghlJob.blocked_reason),
+        location_id: text(snap.ghlJob.location_id),
+        snapshot_name: text(snap.ghlJob.snapshot_name),
+        source: snap.ghlJob.source || '',
+        created_at: snap.ghlJob.created_at || null,
+        started_at: snap.ghlJob.started_at || null,
+        built_at: snap.ghlJob.built_at || null,
+        ready: packet.ready,
+        missing: packet.missing,
+      }
+    : null
   const callAt = snap.link?.access_call_at || null
   const showCall = Boolean(callAt) && !snap.callDone && stageRank(stage) >= stageRank('form_done') && stageRank(stage) < stageRank('access_call_done')
   const overdue = stage === 'on_hold' ? accessRows(snap).some((row) => accessOverdue(row, when.getTime())) : slaOverdue(snap, stage, when, entered || when.toISOString())
@@ -365,6 +403,7 @@ export function boardRow(snap, now = new Date()) {
     drive_folder: Boolean(snap.client?.drive_folder_id),
     form_started_at: snap.link?.intake_started_at || null,
     form_submitted_at: snap.link?.intake_submitted_at || null,
+    ghl_job: ghlJob,
     override: override ? { stage: override.stage, reason: text(override.reason), at: override.set_at || override.at || null } : null,
     automatic_stage: auto,
     source,
@@ -506,6 +545,7 @@ export function snapshotsFromRecords(records = {}, now = new Date()) {
   const calls = byClient(records.callSteps)
   const sheets = new Map((records.sheets || []).filter((row) => row?.client_id).map((row) => [row.client_id, row]))
   const overrides = new Map((records.overrides || []).filter((row) => row?.client_id).map((row) => [row.client_id, row]))
+  const jobs = new Map((records.ghlJobs || []).filter((row) => row?.client_id).map((row) => [row.client_id, row]))
   const missing = records.launchMissing || {}
   const google = records.googleLive || {}
   const signupsByClient = new Map()
@@ -546,6 +586,8 @@ export function snapshotsFromRecords(records = {}, now = new Date()) {
       launchMissing: missing[client.id] || [],
       googleLive: google[client.id] === true,
       ghlSubmitted: Boolean(link?.ghl_submitted_at || ghl.get(client.id)?.completed_at),
+      ghlJob: jobs.get(client.id) || null,
+      ghl: ghlForForm(ghl.get(client.id)),
     })
   }
   for (const signup of loose) {

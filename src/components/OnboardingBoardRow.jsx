@@ -102,6 +102,11 @@ export default function OnboardingBoardRow({ row, updatesOn, actor, onResend, on
           <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${STAGE_TONE[row.stage] || 'bg-slate-100 text-slate-700'}`}>{row.stage_name}</span>
           {row.call_booked_at && <span className="rounded-full bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-800">Call booked {formatCallEt(row.call_booked_at)}</span>}
           {row.waiting_on_second_payment && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">Waiting on 2nd payment</span>}
+          {row.ghl_job && (
+            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
+              GHL {row.ghl_job.status === 'in_progress' ? 'in progress' : row.ghl_job.status}
+            </span>
+          )}
           {row.overdue && <span className="rounded-full bg-amber-200 px-2 py-0.5 text-xs font-semibold text-amber-950">Overdue</span>}
         </div>
       </div>

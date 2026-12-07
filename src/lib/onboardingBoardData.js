@@ -79,7 +79,7 @@ export async function loadBoardRecords(supabase, { clientId = '' } = {}) {
     return id ? q.eq('client_id', id) : q
   })
 
-  const [clients, links, intakes, ghlRaw, steps, access, events, overrides, callSteps, sheets, uploads, settings, googleRows, signups] = await Promise.all([
+  const [clients, links, intakes, ghlRaw, steps, access, events, overrides, callSteps, sheets, uploads, settings, googleRows, signups, ghlJobs] = await Promise.all([
     rowsOf(clientQuery),
     scoped('onboarding_links', 'id, client_id, token, revoked, created_at, intake_started_at, intake_submitted_at, access_call_at, access_call_source, ghl_submitted_at'),
     scoped('onboarding_intake', '*'),
@@ -94,6 +94,7 @@ export async function loadBoardRecords(supabase, { clientId = '' } = {}) {
     rowsOf(() => supabase.from('app_settings').select('value').eq('key', CLIENT_UPDATES_KEY)),
     googleLiveRows(supabase),
     loadSignups(supabase),
+    scoped('ghl_build_jobs', 'client_id, status, blocked_reason, owner, location_id, snapshot_name, source, created_at, started_at, built_at, blocked_at, updated_at'),
   ])
   const ghl = ghlRaw.map(withoutEin)
 
@@ -124,6 +125,7 @@ export async function loadBoardRecords(supabase, { clientId = '' } = {}) {
     sheets,
     uploads,
     signups,
+    ghlJobs,
     launchMissing,
     googleLive,
     updatesOn: updatesAreOn(settings[0]?.value),
@@ -169,5 +171,16 @@ export function botBoard(records, now = new Date()) {
     drive_folder: row.drive_folder,
     override: row.override ? { stage: row.override.stage, reason: row.override.reason } : null,
     automatic_stage: row.automatic_stage,
+    ghl_job: row.ghl_job
+      ? {
+          status: row.ghl_job.status,
+          owner: row.ghl_job.owner,
+          blocked_reason: row.ghl_job.blocked_reason,
+          location_id: row.ghl_job.location_id,
+          snapshot_name: row.ghl_job.snapshot_name,
+          ready: row.ghl_job.ready,
+          missing: row.ghl_job.missing,
+        }
+      : null,
   }))
 }

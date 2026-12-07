@@ -143,6 +143,31 @@ const soon = row({
 }, NOW)
 check('GHL not ready inside 24 hours of the call is overdue', [soon.stage, soon.overdue], ['building', true])
 
+const claimed = row({
+  link: { intake_submitted_at: '2026-12-07T18:00:00Z' },
+  ghlJob: { client_id: CLIENT.id, status: 'in_progress', owner: 'GoHighLevel Specialist' },
+})
+check('claiming the GHL job is Building, through the same stage rules', [claimed.stage, claimed.ghl_job.status, claimed.ghl_job.owner], ['building', 'in_progress', 'GoHighLevel Specialist'])
+
+const builtJob = row({
+  link: { intake_submitted_at: '2026-12-07T18:00:00Z', access_call_at: '2026-12-12T15:00:00Z' },
+  steps: [
+    { step_key: 'ghl', status: 'todo' },
+    { step_key: 'missed_call', status: 'todo' },
+    { step_key: 'landing', status: 'todo' },
+    { step_key: 'phone', status: 'todo' },
+  ],
+  ghlJob: { client_id: CLIENT.id, status: 'built', location_id: 've9EPM428h8vShlRW1KT' },
+})
+check('a built job is GHL ready for the call even while the other roadmap steps are still open', [builtJob.stage, builtJob.call_booked_at != null, builtJob.ghl_job.location_id, ghlReady({ client: CLIENT, link: { intake_submitted_at: '2026-12-07T18:00:00Z' }, steps: [], ghlJob: { status: 'built' } }), ghlReady({ client: { ...CLIENT, ghl_active: false }, link: { intake_submitted_at: '2026-12-07T18:00:00Z' }, steps: [] })], ['ghl_ready', true, 've9EPM428h8vShlRW1KT', true, false])
+
+const blockedJob = row({
+  link: { intake_submitted_at: '2026-12-07T18:00:00Z', access_call_at: '2026-12-12T15:00:00Z' },
+  steps: [{ step_key: 'ghl', status: 'todo' }],
+  ghlJob: { client_id: CLIENT.id, status: 'blocked', blocked_reason: 'Waiting on the website' },
+})
+check('a blocked job names the reason when the build is what is in the way', [blockedJob.stage, blockedJob.blocking], ['call_booked', 'GHL blocked: Waiting on the website'])
+
 const callDone = row({
   link: { intake_submitted_at: '2026-12-07T18:00:00Z', access_call_at: '2026-12-08T15:00:00Z' },
   callDone: true,
@@ -254,7 +279,7 @@ check('the new tables are additive, staff only, and client updates default off',
 ], [true, true, true, true, true, true, false, true, true, false, false, true, true, true])
 
 const app = read('src/App.jsx')
-const page = [read('src/pages/OnboardingBoardPage.jsx'), read('src/components/OnboardingBoardRow.jsx'), read('src/lib/onboardingBoardStore.js'), read('supabase/functions/bot-door/onboardingBoardActions.js')].join('\n')
+const page = [read('src/pages/OnboardingBoardPage.jsx'), read('src/components/OnboardingBoardRow.jsx'), read('src/components/GhlQueuePanel.jsx'), read('src/lib/onboardingBoardStore.js'), read('supabase/functions/bot-door/onboardingBoardActions.js')].join('\n')
 check('the board is a staff page, and nothing on it sends email or SMS', [
   app.indexOf('<Route element={<RequireAuth />}>') < app.indexOf('path="/onboarding-board"'),
   isPublicPath('/onboarding-board'),
