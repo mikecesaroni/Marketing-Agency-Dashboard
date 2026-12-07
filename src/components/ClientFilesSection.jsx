@@ -5,7 +5,7 @@ import { toUploadable } from '../lib/imageUpload'
 import Modal from './Modal'
 import DriveFolderFiles from './DriveFolderFiles'
 
-export default function ClientFilesSection({ clientId, clientName, driveFolderId }) {
+export default function ClientFilesSection({ clientId, clientName, driveFolderId, ownerName = '', driveShareError = '', onDriveShared }) {
   const [files, setFiles] = useState([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -382,7 +382,7 @@ export default function ClientFilesSection({ clientId, clientName, driveFolderId
         </div>
       )}
 
-      <DriveFolderFiles clientId={clientId} driveFolderId={driveFolderId} />
+      <DriveFolderFiles clientId={clientId} driveFolderId={driveFolderId} businessName={clientName} ownerName={ownerName} driveShareError={driveShareError} onShared={onDriveShared} />
 
       <Modal isOpen={!!renaming} onClose={() => setRenaming(null)} title="Rename File">
         <form

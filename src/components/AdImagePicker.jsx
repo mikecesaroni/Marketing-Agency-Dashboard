@@ -167,6 +167,11 @@ export default function AdImagePicker({
       setFolderInput('')
       setDriveFiles(null)
     } catch (err) {
+      if (err.linked && err.folderId) {
+        onFolderSaved?.(err.folderId)
+        setFolderInput('')
+        setDriveFiles(null)
+      }
       setDriveError(err.message)
     } finally {
       setSavingFolder(false)

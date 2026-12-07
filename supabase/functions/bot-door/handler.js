@@ -65,6 +65,7 @@
 //                                A real create needs the "Make lead forms" tick.
 //   drive_files { client_id, folder_id?, page_token?, type? }   one Drive folder. Read only.
 //   drive_file  { client_id, file_id }   a short-lived download link. Read only.
+//   link_drive_folder { client_id, url, replace? }   save a drive.google.com folder link. Needs you_may.link_drive.
 //   brand       { client_id }      the remembered logo and the two brand colours. Read only.
 //   upload_media { client_id, files, dry_run? }   into the Meta media library. No ad is made.
 //   media_uploads { client_id }    what was put in that library. Read only.
@@ -73,6 +74,7 @@ import { diagnoseAds } from '../../../src/lib/adDoctorRules.js'
 import { landingPagesForBot } from '../../../src/lib/landingPages.js'
 import { adsetActions } from './adsetActions.js'
 import { driveActions } from './driveActions.js'
+import { driveLinkActions } from './driveLinkActions.js'
 import { dropActions } from './dropActions.js'
 import { mediaActions } from './mediaActions.js'
 import { googleAds } from './googleActions.js'
@@ -238,6 +240,25 @@ const INTAKE_GUIDE = {
   },
 }
 
+const DRIVE_GUIDE = {
+  what: 'Link a Google Drive folder the service account can already see. Reading a folder is drive_files and drive_file, which do not need this.',
+  rules: [
+    'link_drive_folder saves the link on the client. url is an https://drive.google.com/drive/folders/… link. A bare id is refused.',
+    'The service account has to be able to open the folder. A folder the CRM created is readable, because the same account made it.',
+    'replace defaults to false. A folder already linked is left as it is unless replace is true.',
+    'The same folder again only applies sharing. It does not write a second log row and does not tell the channel again.',
+    'Anyone with the link is set to edit, or to view when the Team page says view. If Drive refuses, the link is still saved and sharing_error says why.',
+    'A paused client is refused. The change counts toward the daily limit. Put it back from the Team page.',
+    'It needs you_may.link_drive. Full access turns that on.',
+  ],
+  link_drive_folder: {
+    client_id: 'uuid from clients',
+    url: 'https://drive.google.com/drive/folders/…',
+    replace: 'true only to replace a folder already linked',
+    why: 'optional, up to 500 characters',
+  },
+}
+
 const GUIDE = {
   what: 'The Bot door of The Working Class Marketing CRM. You read what the CRM knows, propose changes, hand out the steps of a client’s 90-day roadmap to the team, and report what you did. Every change to an ad account is made by the CRM, through this door, and nowhere else.',
   rules: [
@@ -251,7 +272,7 @@ const GUIDE = {
     'make_lead_form creates a new instant form. dry_run: true checks it and creates nothing, even when you_may.make_lead_forms is false. lead_forms only reads. Fields: topic "lead_form".',
     'upload_media puts PNG or JPEG pictures, or a video by an https address, into a client\'s Meta media library and makes no ad, ad set or campaign. It needs you_may.upload_media. media_uploads lists what was put there. The caps and the fields are in this guide with topic "media". A paused client is refused.',
     'publish sends each ad to the client’s landing page. Pass link (https) on an ad to override. No landing page and no link is refused. The website on the Meta card is never used. Details: topic "publish".',
-    'drive_files, drive_file and brand only read. drive_files lists one folder of the client’s linked Google Drive: folder_id opens a subfolder, page_token the next page, type is video or image. drive_file gives a short-lived download link for one file inside that folder, never a Google login. brand gives the saved logo and their two brand colours. A paused client is refused.',
+    'drive_files, drive_file and brand only read. drive_files lists one folder of the client’s linked Google Drive: folder_id opens a subfolder, page_token the next page, type is video or image. drive_file gives a short-lived download link for one file inside that folder, never a Google login. brand gives the saved logo and their two brand colours. A paused client is refused. link_drive_folder: topic "drive".',
     'ghl_setup reads the GoHighLevel setup form. submitted needs a saved row; a link stamp alone is not. EIN is the last 4 unless a2p_prep and you_may.read_full_ein. Full access does not turn that on. A paused client is still readable. Fields: topic "ghl_setup".',
     'intake, launch_gate and propose_intake: topic "intake". propose_intake needs you_may.propose_intake and never writes the call sheet.',
     'A static you made goes in with drop_static: one to three pictures (4:5 at 1080 × 1350 for the feeds, 9:16 at 1080 × 1920 for Stories and Reels), a name, and a line on what the ad is for. It waits on the team’s drop board, marked as made by you: no Bot can publish it until a person approves it. ready lists those under waiting_for_a_person. Never hand in a picture with a real person’s likeness, another company’s logo, or a claim (a price, a rating, a guarantee) the client’s own records do not carry.',
@@ -284,6 +305,7 @@ const GUIDE = {
     make_lead_form: { topic: 'lead_form', client_id: 'uuid', why: 'up to 500 characters', dry_run: 'true checks and creates nothing' },
     drive_files: { client_id: 'uuid from clients', folder_id: 'optional: a folder id from drive_files. Off for their linked folder', page_token: 'optional: next_page_token from the page before', type: 'optional: video or image. Folders are still listed' },
     drive_file: { client_id: 'uuid from clients', file_id: 'a file id from drive_files' },
+    link_drive_folder: { topic: 'drive' },
     brand: { client_id: 'uuid from clients' },
     upload_media: { topic: 'media' },
     media_uploads: { client_id: 'uuid from clients' },
@@ -344,9 +366,9 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
         const acting = powers.acting
         const limits = acting ? { ...handsLimits(holder), ...(powers.adsets ? { max_adset_budget: Math.min(powers.max_adset_budget, handsLimits(holder).max_budget), max_adsets_week: powers.max_adsets_week } : {}) } : null
         const topic = clip(body.topic, 20)
-        const topicGuide = topic === 'media' ? MEDIA_GUIDE : topic === 'lead_form' ? LEAD_FORM_GUIDE : topic === 'publish' ? PUBLISH_GUIDE : topic === 'ghl_setup' ? GHL_SETUP_GUIDE : topic === 'intake' ? INTAKE_GUIDE : null
+        const topicGuide = topic === 'media' ? MEDIA_GUIDE : topic === 'lead_form' ? LEAD_FORM_GUIDE : topic === 'publish' ? PUBLISH_GUIDE : topic === 'ghl_setup' ? GHL_SETUP_GUIDE : topic === 'intake' ? INTAKE_GUIDE : topic === 'drive' ? DRIVE_GUIDE : null
         if (topicGuide) return json({ bot, topic, you_can_act: acting, full_access: powers.full_access, your_limits: limits, you_may: youMay(holder), ...topicGuide })
-        if (topic) return json({ error: 'topic is "publish", "media", "lead_form", "ghl_setup" or "intake", or leave it off for the whole guide.' }, 400)
+        if (topic) return json({ error: 'topic is "publish", "media", "lead_form", "ghl_setup", "intake" or "drive", or leave it off for the whole guide.' }, 400)
         return json({ bot, you_can_act: acting, full_access: powers.full_access, your_limits: limits, you_may: youMay(holder), ...GUIDE })
       }
 
@@ -553,7 +575,7 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
       // publishing what is waiting (handsActions.js, googleHands.js,
       // adsetActions.js, publishActions.js). Changing and publishing are
       // refused there unless an admin turned this key's hands on.
-      if (['account', 'act', 'ready', 'write_copy', 'publish', 'landing_pages', 'google_account', 'google_act', 'trial_adset', 'lead_forms', 'intake', 'launch_gate', 'propose_intake', 'make_lead_form', 'drive_files', 'drive_file', 'brand', 'upload_media', 'media_uploads', 'ghl_setup'].includes(action)) {
+      if (['account', 'act', 'ready', 'write_copy', 'publish', 'landing_pages', 'google_account', 'google_act', 'trial_adset', 'lead_forms', 'intake', 'launch_gate', 'propose_intake', 'make_lead_form', 'drive_files', 'drive_file', 'link_drive_folder', 'brand', 'upload_media', 'media_uploads', 'ghl_setup'].includes(action)) {
         const client = await clientFor()
         if (!client) return json({ error: 'client_id is needed: the id of an active client, from the clients action.' }, 400)
         // One of the CRM's own functions, called the way the CRM's own
@@ -574,7 +596,7 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
           if (typeof hook === 'string' && hook) await call(hook, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: `${text} · <${appUrl}/team|Open Bots>` }) })
         }
         const given = { supabase, action, body, bot, key: holder, client, ask, post }
-        const out = action === 'intake' || action === 'launch_gate' || action === 'propose_intake' ? await intakeActions(given) : action === 'ghl_setup' ? await ghlSetupActions(given) : action === 'landing_pages' ? await landingPagesAction({ supabase, client }) : ['upload_media', 'media_uploads'].includes(action) ? await mediaActions({ ...given, call }) : ['drive_files', 'drive_file', 'brand'].includes(action) ? await driveActions({ ...given, supabaseUrl: env('SUPABASE_URL') }) : ['lead_forms', 'make_lead_form'].includes(action) ? await leadFormActions(given) : action === 'account' || action === 'act' ? await handsActions(given) : action === 'google_account' || action === 'google_act' ? await googleHands(given) : action === 'trial_adset' ? await adsetActions(given) : await publishActions({ ...given, supabaseUrl: env('SUPABASE_URL') })
+        const out = action === 'intake' || action === 'launch_gate' || action === 'propose_intake' ? await intakeActions(given) : action === 'ghl_setup' ? await ghlSetupActions(given) : action === 'landing_pages' ? await landingPagesAction({ supabase, client }) : ['upload_media', 'media_uploads'].includes(action) ? await mediaActions({ ...given, call }) : action === 'link_drive_folder' ? await driveLinkActions(given) : ['drive_files', 'drive_file', 'brand'].includes(action) ? await driveActions({ ...given, supabaseUrl: env('SUPABASE_URL') }) : ['lead_forms', 'make_lead_form'].includes(action) ? await leadFormActions(given) : action === 'account' || action === 'act' ? await handsActions(given) : action === 'google_account' || action === 'google_act' ? await googleHands(given) : action === 'trial_adset' ? await adsetActions(given) : await publishActions({ ...given, supabaseUrl: env('SUPABASE_URL') })
         return json({ bot, ...out.body }, out.status)
       }
 

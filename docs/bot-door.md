@@ -378,6 +378,12 @@ saved by `bot_full_access_set` in `supabase/bot-full-access.sql`. Who turned
 it on or off is kept the same way as the other ticks (`can_act_by`,
 `can_act_at`).
 
+## Linking a Drive folder
+
+`link_drive_folder` saves a `https://drive.google.com` folder link onto the client. It needs `you_may.link_drive` (the Team page tick **Link a Drive folder**, or Full access). A bare id is refused. A folder already linked is left as it is unless `replace` is true. The same folder again only sets who can use the link. The change is written down and can be put back. Fields are on `{"action":"guide","topic":"drive"}`.
+
+Reading stays `drive_files` and `drive_file`. A folder the CRM created is readable, because the same service account made it. Those calls do not write.
+
 ## A client's Drive folder, read only
 
 The Video Editor bot needs the footage that already sits in the client's

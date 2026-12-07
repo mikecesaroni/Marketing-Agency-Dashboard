@@ -2,6 +2,7 @@ import { supabase } from './supabaseClient'
 import { readFunctionError } from './functionError'
 import { readMe } from './tasksData'
 import { announceDriveLinked } from './teamBriefClient'
+import { applyDriveSharing } from './driveFolderClient'
 
 // Client side of the Drive integration.
 //
@@ -160,6 +161,27 @@ export async function saveDriveFolder(clientId, input, { additional = false } = 
   }
   const me = readMe() || null
   const tell = () => announceDriveLinked(clientId, me || '').catch(() => {})
+  // The link is saved first. Sharing is a second step. If Drive refuses, the
+  // folder stays linked and the error says so. Callers that need the id still
+  // have it on the error.
+  const openForAnyone = async (id) => {
+    if (!id) return
+    try {
+      const result = await applyDriveSharing(clientId, id)
+      if (result?.sharing_error) {
+        const err = new Error(`The folder is linked. Drive would not open it for anyone with the link: ${result.sharing_error}`)
+        err.linked = true
+        err.folderId = id
+        throw err
+      }
+    } catch (err) {
+      if (err.linked) throw err
+      const wrapped = new Error(`The folder is linked. Drive would not open it for anyone with the link: ${err.message}`)
+      wrapped.linked = true
+      wrapped.folderId = id
+      throw wrapped
+    }
+  }
 
   if (!additional) {
     const { error } = await supabase
@@ -168,6 +190,7 @@ export async function saveDriveFolder(clientId, input, { additional = false } = 
       .eq('id', clientId)
     if (error) throw new Error(error.message)
     if (folderId) tell()
+    await openForAnyone(folderId)
     return folderId
   }
 
@@ -194,6 +217,7 @@ export async function saveDriveFolder(clientId, input, { additional = false } = 
   if (error) throw new Error(error.message)
   // A second folder beside the first is not "Drive linked" again.
   if (!data.drive_folder_id) tell()
+  await openForAnyone(folderId)
   return folderId
 }
 

@@ -231,6 +231,11 @@ function DriveCard({ row, onLinked }) {
       setLinking(false)
       onLinked()
     } catch (err) {
+      if (err.linked) {
+        setDraft('')
+        setLinking(false)
+        onLinked()
+      }
       setError(err.message)
     } finally {
       setBusy(false)

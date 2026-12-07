@@ -1,5 +1,7 @@
 # Google Drive folders in the Ad Studio
 
+The CRM can also make a client folder when their form comes in. That setup, the parent folder, and the message you copy to the client are in [drive-folder-automation.md](drive-folder-automation.md). Pasting a link by hand, below, still works.
+
 Point a client at their Drive folder once, and every photo in it becomes
 pickable in the Ad Studio — including one taken on a phone at a job site a
 minute ago. Nothing is uploaded into the CRM and nothing is downloaded by hand.

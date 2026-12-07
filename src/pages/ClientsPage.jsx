@@ -4,6 +4,8 @@ import Layout from '../components/Layout'
 import Modal from '../components/Modal'
 import AddClientForm from '../components/AddClientForm'
 import SignupLinkPanel from '../components/SignupLinkPanel'
+import { DriveBackfill } from '../components/DriveFolderSettings'
+import { useAuth } from '../context/AuthContext'
 import { fetchClientsWithKPIs, money } from '../lib/queries'
 import { liveClients } from '../lib/liveClients'
 import { cached, keys } from '../lib/pageCache'
@@ -255,6 +257,7 @@ export default function ClientsPage() {
 
   // Two ways in: add them by hand, or send a signup link they pay through
   // and land here on their own (src/components/SignupLinkPanel.jsx).
+  const { role } = useAuth()
   const addButton = (
     <div className="flex w-full flex-col gap-2 sm:flex-row md:w-auto">
       <Button variant="outline" size="lg" onClick={() => setShowSignup(true)} className="w-full md:w-auto" data-signup-open>
@@ -279,6 +282,12 @@ export default function ClientsPage() {
         <Card tone="danger" className="mb-4 text-red-700">
           Error: {error}
         </Card>
+      )}
+
+      {role === 'admin' && (
+        <div className="mb-4">
+          <DriveBackfill />
+        </div>
       )}
 
       <div className="flex flex-col md:flex-row gap-2 mb-4">
