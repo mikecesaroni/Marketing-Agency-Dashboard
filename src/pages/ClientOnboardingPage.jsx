@@ -5,10 +5,15 @@ import { announceForm } from '../lib/teamBriefClient'
 import { firstName } from '../lib/roadmapEmail'
 import DriveThankYou from '../components/DriveThankYou'
 import { SLACK_WHY, slackInvite } from '../lib/slackInvite'
-import { Button, Input, Select, Textarea } from '../components/ui'
+import { bookingLink } from '../lib/bookingLink'
+import IntakeQuestion from '../components/IntakeQuestion'
+import { judgeUpload } from '../lib/intakeUpload'
 import {
-  RADIUS_CHIPS,
+  SECRET_MESSAGE,
   emptyAnswers,
+  fieldVisible,
+  firstMissingSection,
+  formHasSecret,
   mergeAnswers,
   missingOnStep,
   prefillAccount,
@@ -16,191 +21,15 @@ import {
   splitAnswers,
   stepsFor,
 } from '../lib/clientForm'
-import { toggleAnswer } from '../lib/marketingCheckup'
 
-// The client-facing onboarding form. No login: the token in the URL is the
-// credential, and it only ever reaches the `onboarding_link_*` functions,
-// which resolve it to exactly one client.
-//
-// The link a client is sent is one short step: the few things they can
-// answer before the call. Sending it in stamps intake_submitted_at, which
-// is what starts the roadmap. Each save writes only those fields, so an
-// answer already on file is left alone.
-//
-// An older ?form=ghl link still opens the account step only. ?form=intake
-// is the same short form as the plain link. The photos folder is not asked
-// for here (2026-11-02): we make it and the onboarding message carries the link.
+// The client form. The token in the URL is the only credential. Saves go
+// through onboarding_link_save_intake and onboarding_link_save_ghl. Files
+// go through the upload function, which signs one private path for this client.
 
 const AGENCY = 'The Working Class Marketing'
 
 function fieldId(key) {
   return `q-${key}`
-}
-
-/** One question. Big inputs, a line of help, red only when it is missing. */
-function Question({ field, value, onChange, invalid }) {
-  const id = fieldId(field.key)
-  const areaRef = useRef(null)
-  useEffect(() => {
-    const el = areaRef.current
-    if (!el) return
-    el.style.height = 'auto'
-    el.style.height = Math.min(el.scrollHeight, 480) + 'px'
-  }, [value])
-
-  // A checkup question: a short list to tap. One answer, or all that apply.
-  const tappable = field.type === 'choice' || field.type === 'multi'
-  let control
-  if (tappable) {
-    const many = field.type === 'multi'
-    const picked = many ? (Array.isArray(value) ? value : []) : value
-    const isOn = (v) => (many ? picked.includes(v) : picked === v)
-    const tap = (v) => {
-      if (many) return onChange(field.key, toggleAnswer(picked, v))
-      // Tapping the chosen answer again clears it, unless one is needed.
-      onChange(field.key, picked === v && !field.required ? '' : v)
-    }
-    control = (
-      <div id={id} role={many ? 'group' : 'radiogroup'} aria-labelledby={`${id}-label`} className={`flex flex-wrap gap-2 rounded-xl ${invalid ? 'ring-2 ring-red-300 ring-offset-4' : ''}`} data-question={field.key}>
-        {field.options.map((o) => (
-          <button
-            key={o.value}
-            type="button"
-            role={many ? 'checkbox' : 'radio'}
-            aria-checked={isOn(o.value)}
-            onClick={() => tap(o.value)}
-            className={`max-w-full rounded-xl border px-3.5 py-2.5 text-left text-sm font-medium leading-snug transition ${
-              isOn(o.value) ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-300 bg-white text-slate-700 hover:border-slate-500'
-            }`}
-            data-answer={o.value}
-          >
-            {many && <span className={`mr-2 inline-grid h-4 w-4 place-items-center rounded border align-[-2px] text-[10px] ${isOn(o.value) ? 'border-white bg-white text-slate-900' : 'border-slate-400'}`}>{isOn(o.value) ? '✓' : ''}</span>}
-            {o.label}
-          </button>
-        ))}
-      </div>
-    )
-  } else if (field.type === 'textarea') {
-    control = (
-      <Textarea
-        ref={areaRef}
-        id={id}
-        name={field.key}
-        size="lg"
-        rows={2}
-        value={value ?? ''}
-        onChange={(e) => onChange(field.key, e.target.value)}
-        placeholder={field.placeholder}
-        invalid={invalid}
-      />
-    )
-  } else if (field.type === 'select') {
-    control = (
-      <Select id={id} name={field.key} size="lg" value={value ?? ''} onChange={(e) => onChange(field.key, e.target.value)} invalid={invalid}>
-        <option value="">Choose…</option>
-        {field.options.map((o) => (
-          <option key={o} value={o}>
-            {o}
-          </option>
-        ))}
-      </Select>
-    )
-  } else if (field.type === 'radius') {
-    control = (
-      <div className="space-y-2">
-        <div className="flex flex-wrap gap-2">
-          {RADIUS_CHIPS.map((n) => (
-            <button
-              key={n}
-              type="button"
-              onClick={() => onChange(field.key, String(n))}
-              className={`rounded-full border px-3.5 py-1.5 text-sm font-medium transition ${
-                String(value) === String(n)
-                  ? 'border-slate-900 bg-slate-900 text-white'
-                  : 'border-slate-300 bg-white text-slate-700 hover:border-slate-500'
-              }`}
-            >
-              {n} miles
-            </button>
-          ))}
-        </div>
-        <div className="flex items-center gap-2">
-          <div className="w-28">
-            <Input
-              id={id}
-              name={field.key}
-              size="lg"
-              type="number"
-              inputMode="numeric"
-              min={1}
-              max={300}
-              value={value ?? ''}
-              onChange={(e) => onChange(field.key, e.target.value)}
-              placeholder="miles"
-              invalid={invalid}
-            />
-          </div>
-          <span className="text-sm text-slate-500">miles, or type your own</span>
-        </div>
-      </div>
-    )
-  } else {
-    control = (
-      <Input
-        id={id}
-        name={field.key}
-        size="lg"
-        type={field.type === 'number' ? 'number' : field.type === 'email' ? 'email' : field.type === 'tel' ? 'tel' : 'text'}
-        inputMode={field.type === 'number' ? 'decimal' : field.type === 'tel' ? 'tel' : undefined}
-        value={value ?? ''}
-        onChange={(e) => onChange(field.key, e.target.value)}
-        placeholder={field.placeholder}
-        invalid={invalid}
-      />
-    )
-  }
-
-  return (
-    <div className={`space-y-1.5 ${field.half ? '' : 'sm:col-span-2'}`}>
-      <label {...(tappable ? { id: `${id}-label` } : { htmlFor: id })} className="block text-sm font-semibold text-slate-900">
-        {field.label}
-        {field.required ? <span className="text-orange-600"> *</span> : <span className="ml-1.5 text-xs font-normal text-slate-400">optional</span>}
-      </label>
-      {field.help && <p className="text-xs text-slate-500">{field.help}</p>}
-      {control}
-      {invalid && <p className="text-xs text-red-600">Needed before you send this in.</p>}
-    </div>
-  )
-}
-
-function Stepper({ steps, index, onJump, done }) {
-  return (
-    <ol className="flex flex-wrap gap-1.5">
-      {steps.map((s, i) => {
-        const state = i < index || done.has(s.key) ? 'done' : i === index ? 'now' : 'todo'
-        return (
-          <li key={s.key}>
-            <button
-              type="button"
-              onClick={() => onJump(i)}
-              className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition ${
-                state === 'now'
-                  ? 'bg-slate-900 text-white'
-                  : state === 'done'
-                    ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
-                    : 'bg-white/70 text-slate-500 hover:bg-white'
-              }`}
-            >
-              <span className={`grid h-4 w-4 place-items-center rounded-full text-[10px] ${state === 'now' ? 'bg-white/20' : state === 'done' ? 'bg-emerald-600 text-white' : 'bg-slate-200 text-slate-600'}`}>
-                {state === 'done' ? '✓' : i + 1}
-              </span>
-              <span className="hidden sm:inline">{s.title}</span>
-            </button>
-          </li>
-        )
-      })}
-    </ol>
-  )
 }
 
 export default function ClientOnboardingPage() {
@@ -211,20 +40,26 @@ export default function ClientOnboardingPage() {
 
   const [index, setIndex] = useState(0)
   const [clientName, setClientName] = useState('')
-  // The Slack invite shown once the form is in, when one is saved.
   const [slack, setSlack] = useState('')
+  const [driveUrl, setDriveUrl] = useState('')
+  const [bookingUrl, setBookingUrl] = useState('')
   const [answers, setAnswers] = useState(emptyAnswers)
-  // The checkup object already on the row, so a save can add the two signup
-  // notes without replacing the checkup answers.
-  const [checkupBase, setCheckupBase] = useState(null)
+  const [uploads, setUploads] = useState([])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [savedAt, setSavedAt] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [done, setDone] = useState(false)
   const [submittedBefore, setSubmittedBefore] = useState(false)
-  const [savedSteps, setSavedSteps] = useState(() => new Set())
   const [missing, setMissing] = useState([])
+  const [callAt, setCallAt] = useState('')
+
+  const answersRef = useRef(answers)
+  const ready = useRef(false)
+  const dirty = useRef(false)
+  const extraRef = useRef({})
+  answersRef.current = answers
 
   useEffect(() => {
     let cancelled = false
@@ -236,56 +71,106 @@ export default function ClientOnboardingPage() {
         setLoading(false)
         return
       }
+      const next = mergeAnswers(emptyAnswers(), data.intake, data.ghl, data)
       setClientName(data.client_name || '')
       setSlack(slackInvite(data.slack_invite))
-      setAnswers((prev) => mergeAnswers(prev, data.intake, data.ghl))
+      setDriveUrl(data.drive_folder_url || '')
+      setBookingUrl(bookingLink(data.booking_url))
+      setAnswers(next)
+      setUploads(Array.isArray(data.uploads) ? data.uploads : [])
+      setCallAt(data.access_call_at || '')
+      setSubmittedBefore(Boolean(data.intake_submitted_at))
       const loadedCheckup = data.intake?.checkup
-      setCheckupBase(loadedCheckup && typeof loadedCheckup === 'object' && !Array.isArray(loadedCheckup) ? loadedCheckup : {})
-      // The short form is in once intake_submitted_at is set. The account
-      // link is in once the account step was sent.
-      setSubmittedBefore(only === 'ghl' ? Boolean(data.ghl_submitted_at) : Boolean(data.intake_submitted_at))
+      extraRef.current = { checkupBase: loadedCheckup && typeof loadedCheckup === 'object' && !Array.isArray(loadedCheckup) ? loadedCheckup : {}, loadedIntake: data.intake || {}, loadedGhl: data.ghl || {} }
+      const start = firstMissingSection(steps, next, { uploads: data.uploads || [] })
+      setIndex(start)
+      ready.current = true
       setLoading(false)
     })()
     return () => {
       cancelled = true
     }
-  }, [token, only])
+  }, [token, steps])
 
-  const step = steps[index]
-  const isLast = index === steps.length - 1
-  const prog = progress(answers, steps)
+  const step = steps[index] || steps[0]
+  const prog = progress(answers, steps, { uploads })
+  const visible = (step?.fields || []).filter((field) => fieldVisible(field, answers))
 
   const change = (key, value) => {
+    dirty.current = true
     setAnswers((prev) => ({ ...prev, [key]: value }))
-    if (missing.includes(key)) setMissing((prev) => prev.filter((k) => k !== key))
+    if (missing.includes(key)) setMissing((prev) => prev.filter((item) => item !== key))
   }
 
-  /** Save what this step owns. `submit` marks the whole form sent. */
-  const saveStep = async (current, submit) => {
-    const { intake, ghl } = splitAnswers(prefillAccount(answers), { checkupBase })
-    const tables = new Set(current.fields.map((f) => f.table))
-    const wantsIntake = tables.has('intake') || (submit && steps.some((s) => s.fields.some((f) => f.table === 'intake')))
-    const wantsGhl = tables.has('ghl') || (submit && steps.some((s) => s.fields.some((f) => f.table === 'ghl')))
+  const payload = (source) => {
+    const filled = { ...prefillAccount(source), last_section: step?.key || '' }
+    return splitAnswers(filled, extraRef.current)
+  }
+
+  const saveStep = async (submit) => {
+    if (formHasSecret(answersRef.current)) {
+      const err = new Error(SECRET_MESSAGE)
+      err.code = 'secret'
+      throw err
+    }
+    const sent = payload(answersRef.current)
+    const tables = new Set(steps.flatMap((item) => item.fields.map((field) => field.table)))
+    const wantsIntake = tables.has('intake') || tables.has('checkup')
+    const wantsGhl = tables.has('ghl') || tables.has('address') || tables.has('rep')
     if (wantsIntake) {
-      const { error: e } = await supabase.rpc('onboarding_link_save_intake', { p_token: token, p_data: intake, p_submit: submit })
+      const { error: e } = await supabase.rpc('onboarding_link_save_intake', { p_token: token, p_data: sent.intake, p_submit: submit })
       if (e) throw e
-      // Only after the write lands. A failed save has to send the notes again.
-      if (intake.checkup) setCheckupBase(intake.checkup)
+      if (sent.intake.checkup) {
+        extraRef.current = { ...extraRef.current, checkupBase: sent.intake.checkup, loadedIntake: { ...extraRef.current.loadedIntake, ...sent.intake } }
+      }
     }
-    if (wantsGhl) {
-      const { error: e } = await supabase.rpc('onboarding_link_save_ghl', { p_token: token, p_data: ghl, p_submit: submit })
+    if (wantsGhl && Object.keys(sent.ghl).length) {
+      const { error: e } = await supabase.rpc('onboarding_link_save_ghl', { p_token: token, p_data: sent.ghl, p_submit: submit && wantsGhl })
       if (e) throw e
+      extraRef.current = { ...extraRef.current, loadedGhl: { ...extraRef.current.loadedGhl, ...sent.ghl } }
     }
-    return { intake: wantsIntake, ghl: wantsGhl }
+    dirty.current = false
+    setSavedAt('Saved')
+    return { intake: wantsIntake, ghl: wantsGhl && Object.keys(sent.ghl).length > 0 }
   }
 
-  const go = async (toIndex, { submit = false, force = false } = {}) => {
+  useEffect(() => {
+    if (!ready.current || !dirty.current) return undefined
+    const timer = setTimeout(() => {
+      saveStep(false).catch((err) => setError(err.code === 'secret' || err.message === 'secret_refused' ? SECRET_MESSAGE : err.message))
+    }, 1000)
+    return () => clearTimeout(timer)
+    // saveStep closes over the latest answers via the ref.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [answers, index])
+
+  useEffect(() => {
+    const send = () => {
+      if (!ready.current || !dirty.current) return
+      const sent = payload(answersRef.current)
+      const body = JSON.stringify({ p_token: token, p_data: sent.intake, p_ghl: sent.ghl })
+      const base = import.meta.env.VITE_SUPABASE_URL
+      const key = import.meta.env.VITE_SUPABASE_ANON_KEY
+      if (base) navigator.sendBeacon(`${base}/functions/v1/onboarding-beacon`, body)
+      if (base && key) {
+        fetch(`${base}/rest/v1/rpc/onboarding_link_save_intake`, {
+          method: 'POST',
+          keepalive: true,
+          headers: { 'Content-Type': 'application/json', apikey: key, Authorization: `Bearer ${key}` },
+          body: JSON.stringify({ p_token: token, p_data: sent.intake, p_submit: false }),
+        }).catch(() => {})
+      }
+    }
+    window.addEventListener('pagehide', send)
+    return () => window.removeEventListener('pagehide', send)
+  }, [token, step])
+
+  const go = async (toIndex, { submit = false } = {}) => {
     setError('')
     setNotice('')
-    // Moving forward, or sending in: the step's must-haves have to be in.
-    if (!force && (toIndex > index || submit)) {
-      const gaps = missingOnStep(step, answers)
-      if (gaps.length > 0) {
+    if (toIndex > index || submit) {
+      const gaps = missingOnStep(step, answers, { uploads })
+      if (gaps.length) {
         setMissing(gaps)
         document.getElementById(fieldId(gaps[0]))?.scrollIntoView({ behavior: 'smooth', block: 'center' })
         return
@@ -293,46 +178,53 @@ export default function ClientOnboardingPage() {
     }
     setSaving(true)
     try {
-      const sent = await saveStep(step, submit)
-      setSavedSteps((prev) => new Set([...prev, step.key]))
+      const sent = await saveStep(submit)
       if (submit) {
         setDone(true)
-        // The team's channel hears it now. Best effort: the answers are
-        // saved either way, and the quarter-hour sweep catches a miss.
+        setSubmittedBefore(true)
         for (const form of ['intake', 'ghl']) if (sent[form]) announceForm(token, form).catch(() => {})
       } else {
-        // Carry the business answers into the account step the first time
-        // it is opened, so the EIN is about the only thing left to type.
-        const next = steps[toIndex]
-        if (next?.key === 'account') setAnswers((prev) => prefillAccount(prev))
-        setIndex(toIndex)
+        setIndex(Math.max(0, Math.min(steps.length - 1, toIndex)))
         setMissing([])
       }
       window.scrollTo({ top: 0, behavior: 'smooth' })
     } catch (err) {
-      setError(err.message || 'Something went wrong saving your answers.')
+      setError(err.code === 'secret' || String(err.message || '').includes('secret_refused') ? SECRET_MESSAGE : err.message || 'Something went wrong saving your answers.')
     } finally {
       setSaving(false)
     }
   }
 
-  const saveForLater = async () => {
+  const onUpload = async (field, file) => {
+    const problem = judgeUpload({ kind: field.uploadKind, fileName: file.name, byteSize: file.size }).error
+    if (problem) {
+      setError(problem)
+      return
+    }
     setError('')
-    setSaving(true)
-    try {
-      await saveStep(step, false)
-      setSavedSteps((prev) => new Set([...prev, step.key]))
-      setNotice('Saved. You can close this and come back to the same link later.')
-    } catch (err) {
-      setError(err.message || 'Something went wrong saving your answers.')
-    } finally {
-      setSaving(false)
+    const prepared = await supabase.functions.invoke('onboarding-upload', {
+      body: { token, action: 'prepare', kind: field.uploadKind, file_name: file.name, byte_size: file.size, content_type: file.type },
+    })
+    if (prepared.error || !prepared.data?.path) {
+      setError(prepared.data?.error || 'We could not take that file yet. You can send it later.')
+      return
     }
+    const put = await supabase.storage.from('intake-files').uploadToSignedUrl(prepared.data.path, prepared.data.token, file)
+    if (put.error) {
+      setError('That file did not finish uploading. You can try again, or send it later.')
+      return
+    }
+    const recorded = await supabase.functions.invoke('onboarding-upload', {
+      body: { token, action: 'record', kind: field.uploadKind, file_name: file.name, byte_size: file.size, content_type: file.type, path: prepared.data.path },
+    })
+    if (recorded.error || !recorded.data?.id) {
+      setError('The file uploaded, but we could not list it yet.')
+      return
+    }
+    setUploads((prev) => [...prev, recorded.data])
   }
 
-  if (loading) {
-    return <div className="grid min-h-screen place-items-center bg-slate-100 text-slate-500">Loading…</div>
-  }
+  if (loading) return <div className="grid min-h-screen place-items-center bg-slate-100 text-slate-500">Loading…</div>
 
   if (error && !clientName) {
     return (
@@ -343,122 +235,100 @@ export default function ClientOnboardingPage() {
   }
 
   if (done) {
+    const booked = answers.access_call?.choice === 'booked'
+    const stages = ['Paid', 'Tell us about your business', booked ? 'Access call booked' : 'Book your access call', 'We build your account', 'Access call', 'Launch']
     return (
-      <div className="grid min-h-screen place-items-center bg-gradient-to-b from-slate-950 to-slate-800 p-6">
-        <div className="max-w-md space-y-4 rounded-3xl bg-white p-8 text-center shadow-2xl">
-          <div className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-emerald-100 text-2xl text-emerald-700">✓</div>
-          <h1 className="text-2xl font-bold text-slate-900">Thank you{clientName ? `, ${clientName}` : ''}.</h1>
-          <p className="text-sm text-slate-600">
-            {only === 'ghl'
-              ? 'We have what we need to set up your account. If anything is missing we will come back to you directly.'
-              : 'We have what we need before the call. We will go through the rest with you then.'}
+      <div className="min-h-screen bg-slate-100 px-4 py-8">
+        <div className="mx-auto max-w-lg space-y-4 rounded-3xl bg-white p-6 shadow-xl">
+          <h1 className="text-2xl font-bold text-slate-900">You are in{clientName ? `, ${clientName}` : ''}.</h1>
+          <ol className="space-y-1 text-sm text-slate-600">
+            {stages.map((label, i) => (
+              <li key={label}>{i < 2 || (i === 2 && booked) ? '✓' : i === 2 ? '●' : '○'} {label}</li>
+            ))}
+          </ol>
+          <p className="text-sm text-slate-700">
+            {callAt ? `Your access call is ${callAt}.` : booked ? 'You booked your access call on the calendar.' : 'We will call you to book the access call.'}
           </p>
+          <div className="rounded-2xl bg-slate-50 p-4 text-sm text-slate-700">
+            <p className="font-semibold text-slate-900">What we will do on the call</p>
+            <p className="mt-1">Connect Facebook and Instagram, Google Ads, Local Services, your Google Business Profile and your website. Then we set you up in your new CRM and download the app together.</p>
+            <p className="mt-2">Have the owner there, whoever gets the Meta and Google codes, and whoever manages the website. Be at a computer, logged into those accounts.</p>
+          </div>
+          <p className="text-sm text-slate-700">Your 90-day plan is on its way to your email.</p>
           {only !== 'ghl' && <DriveThankYou token={token} firstName={firstName(answers.owner_name)} business={clientName} />}
           {slack && (
-            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4" data-form-slack>
-              <p className="text-sm font-semibold text-slate-900">One last thing: join our Slack</p>
-              <p className="mt-1 text-sm text-slate-600">{SLACK_WHY}</p>
-              <a
-                href={slack}
-                target="_blank"
-                rel="noreferrer"
-                className="mt-3 inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-slate-900 px-4 text-sm font-semibold text-white transition hover:bg-slate-800"
-                data-slack-button
-              >
+            <div className="space-y-2" data-form-slack>
+              <a href={slack} target="_blank" rel="noreferrer" className="flex min-h-11 items-center justify-center rounded-xl bg-slate-900 px-4 text-sm font-semibold text-white">
                 Join our Slack
               </a>
+              <p className="text-xs text-slate-500">{SLACK_WHY}</p>
             </div>
           )}
-          <p className="text-xs text-slate-400">You can reopen this link any time to change an answer.</p>
+          {driveUrl ? (
+            <a href={driveUrl} target="_blank" rel="noreferrer" className="flex min-h-11 items-center justify-center rounded-xl border border-slate-300 px-4 text-sm font-semibold text-slate-800">
+              Add more photos
+            </a>
+          ) : null}
+          <button type="button" className="min-h-11 text-sm font-medium text-slate-600 underline" onClick={() => setDone(false)}>
+            Edit my answers
+          </button>
         </div>
       </div>
     )
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-slate-950 via-slate-900 to-slate-100 px-4 pb-16 pt-6 md:pt-10">
-      <div className="mx-auto max-w-2xl">
-        {/* HEADER: who, what, how long. */}
-        <header className="mb-5 text-white">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-orange-300">{AGENCY}</p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight md:text-3xl">
-            {clientName ? `Welcome, ${clientName}.` : 'Welcome.'}
-          </h1>
-          <p className="mt-1 text-sm text-slate-300">
-            {only === 'ghl'
-              ? 'A few details off your business registration, and your account is on its way.'
-              : 'A few questions before your onboarding call. It saves as you go, and you can come back to this link.'}
-          </p>
-          <div className="mt-4 flex items-center gap-3">
-            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/15">
-              <div className="h-full rounded-full bg-gradient-to-r from-orange-400 to-amber-300 transition-all" style={{ width: `${Math.round((prog.required / Math.max(1, prog.requiredTotal)) * 100)}%` }} />
-            </div>
-            <span className="text-[11px] text-slate-300">
-              {prog.required} of {prog.requiredTotal} must-haves
-            </span>
+    <div className="min-h-screen bg-slate-100 px-4 pb-28 pt-6">
+      <div className="mx-auto max-w-lg">
+        <header className="mb-4">
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{AGENCY}</p>
+          <p className="mt-1 text-sm text-slate-600" data-progress>{prog.label}</p>
+          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-200">
+            <div className="h-full bg-slate-900" style={{ width: `${prog.pct}%` }} />
           </div>
-          <div className="mt-3">
-            <Stepper steps={steps} index={index} onJump={(i) => (i < index ? go(i, { force: true }) : i === index ? null : go(i))} done={savedSteps} />
-          </div>
+          <h1 className="mt-4 text-xl font-bold text-slate-900">Section {index + 1} of {steps.length} · {step.title}</h1>
+          <p className="mt-1 text-sm text-slate-600">{step.blurb}</p>
+          {savedAt ? <p className="mt-1 text-xs text-emerald-700">{savedAt}</p> : null}
         </header>
-
-        {submittedBefore && (
+        {submittedBefore ? (
           <div className="mb-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-900">
             You have already sent this in. Change anything you like and submit again; we see the update.
           </div>
-        )}
-        {submittedBefore && only !== 'ghl' && (
+        ) : null}
+        {submittedBefore && only !== 'ghl' ? (
           <div className="mb-3">
             <DriveThankYou token={token} firstName={firstName(answers.owner_name)} business={clientName} />
           </div>
-        )}
-        {notice && <div className="mb-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-900">{notice}</div>}
-        {error && <div className="mb-3 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700">{error}</div>}
-
-        {/* THE STEP. */}
-        <section className="rounded-3xl bg-white p-5 shadow-2xl shadow-slate-900/20 md:p-7" key={step.key}>
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-            Step {index + 1} of {steps.length}
-          </p>
-          <h2 className="mt-0.5 text-xl font-bold text-slate-900 md:text-2xl">{step.title}</h2>
-          <p className="mt-1 text-sm text-slate-500">{step.blurb}</p>
-
-          <div className="mt-5 grid gap-4 sm:grid-cols-2">
-            {step.fields.map((f) => (
-              <Question key={f.key} field={f} value={answers[f.key]} onChange={change} invalid={missing.includes(f.key)} />
-            ))}
-          </div>
-
-          {missing.length > 0 && (
-            <p className="mt-4 rounded-lg bg-orange-50 px-3 py-2 text-xs text-orange-800">
-              {missing.length === 1 ? 'One thing' : `${missing.length} things`} still needed on this step, marked in red.
-            </p>
-          )}
-
-          <div className="mt-6 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-4">
-            {index > 0 && (
-              <Button variant="outline" size="lg" onClick={() => go(index - 1, { force: true })} disabled={saving}>
-                ← Back
-              </Button>
-            )}
-            <Button variant="ghost" size="lg" onClick={saveForLater} disabled={saving} className="text-slate-500">
-              {saving ? 'Saving…' : 'Save for later'}
-            </Button>
-            <Button
-              variant="dark"
-              size="lg"
-              onClick={() => (isLast ? go(index, { submit: true, force: false }) : go(index + 1))}
-              disabled={saving}
-              className="ml-auto min-w-[10rem] bg-gradient-to-r from-orange-600 to-amber-500 hover:from-orange-700 hover:to-amber-600"
-            >
-              {saving ? 'Saving…' : isLast ? 'Send it in' : 'Continue →'}
-            </Button>
-          </div>
-        </section>
-
-        <p className="mt-4 text-center text-[11px] text-slate-500">
-          Questions? Reply to the message this link came in, or call us. Nothing here is shared outside {AGENCY}.
-        </p>
+        ) : null}
+        {notice ? <p className="mb-3 text-sm text-emerald-700">{notice}</p> : null}
+        {error ? <p className="mb-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p> : null}
+        <div className="space-y-3">
+          {visible.map((field) => (
+            <IntakeQuestion
+              key={field.key}
+              field={field}
+              answers={answers}
+              files={uploads}
+              invalid={missing.includes(field.key)}
+              bookingUrl={bookingUrl}
+              onChange={change}
+              onUpload={onUpload}
+            />
+          ))}
+        </div>
+      </div>
+      <div className="fixed inset-x-0 bottom-0 border-t border-slate-200 bg-white px-4 py-3">
+        <div className="mx-auto flex max-w-lg gap-2">
+          <button type="button" className="min-h-11 flex-1 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700" disabled={index === 0 || saving} onClick={() => go(index - 1)}>
+            Back
+          </button>
+          <button type="button" className="min-h-11 flex-1 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700" disabled={saving} onClick={() => go(index, { submit: false }).then(() => setNotice('Saved. This link brings you back to the first question that still needs an answer.'))}>
+            Save for later
+          </button>
+          <button type="button" className="min-h-11 flex-[1.4] rounded-xl bg-slate-900 text-sm font-semibold text-white" disabled={saving} onClick={() => go(index + 1, { submit: index === steps.length - 1 })}>
+            {saving ? 'Saving…' : index === steps.length - 1 ? 'Send it in' : 'Continue'}
+          </button>
+        </div>
       </div>
     </div>
   )

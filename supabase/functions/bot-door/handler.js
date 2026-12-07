@@ -189,7 +189,7 @@ const GHL_SETUP_GUIDE = {
     'ein_last4 is the last 4 digits. ein, the full number, is included only when the call passes a2p_prep: true and you_may.read_full_ein is true. Otherwise that key is left off.',
     'you_may.read_full_ein is off until an admin ticks "See full EIN (A2P prep)" on the Team page, on a key that may act. Full access does not turn this one on. The tick has to be stored on the key.',
     'A full-EIN read is written to bot_actions. The number is not in that log. There is nothing to put back, and it does not count as one of the day’s changes.',
-    'A field this form does not store comes back null. It keeps one authorised-representative name (authorized_contact.name), not a first name, last name and title. sms_terms_url is the terms page. industry and use_case are not questions on this form.',
+    'A field this form does not store comes back null. authorized_contact keeps one name, and title when they typed one. first_name and last_name stay null. sms_terms_url is the terms page. industry and use_case are not questions on this form.',
     'clients includes ghl_setup_form: { submitted, submitted_at } and nothing else from the form.',
   ],
   ghl_setup: {
@@ -208,7 +208,7 @@ const GHL_SETUP_GUIDE = {
     website: 'or null',
     privacy_policy_url: 'or null',
     sms_terms_url: 'or null',
-    authorized_contact: '{ first_name, last_name, title, name, email, phone }. first_name, last_name and title are null',
+    authorized_contact: '{ first_name, last_name, title, name, email, phone }. first_name and last_name are null. title is the job title when it was typed',
     industry: 'null',
     use_case: 'null',
     sample_messages: 'a list with the one sample on file, or null',
@@ -221,7 +221,7 @@ const GHL_SETUP_GUIDE = {
 const INTAKE_GUIDE = {
   what: 'The call sheet, the launch gate, and filing a draft for a person to accept. Nothing here writes the call sheet.',
   rules: [
-    'intake reads. It keeps the onboarding form (filled_in, answers, checkup, note) and adds call_sheet, contacts and offers.',
+    'intake reads. It keeps the onboarding form (filled_in, answers, checkup, note) and adds call_sheet, contacts and offers. uploads and access_call are extra when the client sent files or asked to book.',
     'Revenue figures and the team’s call notes stay out of answers. The note still says they are held back.',
     'The EIN is the last 4 digits, on question 20. The full number is never in this answer. ghl_setup is where a ticked key reads the full EIN.',
     'A 2FA contact (meta_2fa, google_2fa, backup_2fa) is a name and a role. The phone that receives the code is not included. Other contacts include the phone and email on file.',

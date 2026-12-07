@@ -447,13 +447,13 @@ function Signup({ token }) {
                     Your payment is in. Opening your form…
                   </p>
                 )}
-                <p>A few questions before your onboarding call: your business, how to reach you, and where you work. It takes a few minutes.</p>
+                <p>Tell us about the business, the offers, and the photos. It takes about 15 minutes and saves as you go.</p>
                 <GoButton href={form.path} data-form-button>
                   Fill out your onboarding form
                 </GoButton>
               </>
             ) : (
-              <p className="text-slate-400">A short form about your business. It opens here as soon as your {hasSetup ? 'payments are' : 'payment is'} in.</p>
+              <p className="text-slate-400">A form about your business, your offers and your photos. It opens here as soon as your {hasSetup ? 'payments are' : 'payment is'} in.</p>
             )}
           </Step>
         </div>

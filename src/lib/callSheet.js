@@ -168,7 +168,12 @@ export const QUESTIONS = [
   q(42, 4, 'Brands they install, or will not touch', { fresh: true, parts: [answer('brands_installed', 'Brands', 'text')] }),
   q(43, 4, 'Most common jobs, with a rough price and time (Field Services, optional)', { fresh: true, parts: [answer('fs_job_catalog', 'Jobs', 'long')] }),
 
-  q(44, 5, 'Home base city', { parts: [intake('service_area', 'Home base', 'text')] }),
+  q(44, 5, 'Home base city', {
+    parts: [
+      column('home_base_city', 'Home base city', 'text'),
+      intake('service_area', 'Cities you cover', 'text'),
+    ],
+  }),
   q(45, 5, 'Cities to target, and areas to skip', { parts: [intake('target_cities', 'Cities', 'long')] }),
   q(46, 5, 'Zip codes served', { fresh: true, parts: [answer('service_zips', 'Zips', 'long')] }),
   q(47, 5, 'Service radius in miles', { parts: [intake('service_radius_miles', 'Miles', 'number')] }),
@@ -463,6 +468,7 @@ const TEXT_COLUMNS = [
   'banned_claims',
   'hours_office',
   'hours_field',
+  'home_base_city',
   'membership_name',
   'membership_price',
   'membership_includes',
@@ -491,6 +497,7 @@ export function blankSheet() {
     banned_claims: '',
     hours_office: '',
     hours_field: '',
+    home_base_city: '',
     membership_offered: null,
     membership_name: '',
     membership_price: '',
@@ -605,10 +612,27 @@ function readBag(ctx, table) {
 function prefillOf(part, ctx) {
   if (!part.prefill) return null
   const [table, key] = part.prefill
-  const raw = readBag(ctx, table)[key]
+  const bag = readBag(ctx, table)
+  // The form stores yes / no / not sure as words. "Not sure" is not a yes
+  // and not a no, so it must not fall through to an older checkbox.
+  if (key === 'financing_available' && text(bag.financing_answer)) return asBool(bag.financing_answer)
+  const raw = bag[key]
   if (part.type === 'yesno') return asBool(raw)
   if (!presentValue(raw, part.type)) return null
   return raw
+}
+
+/** A client answer waiting on Confirm. confirmed:false is the flag; a missing flag is a scribe answer. */
+function pendingAnswer(ctx, question, part) {
+  const entry = answerEntry(ctx, question.n)
+  if (!entry || entry.confirmed !== false) return null
+  const value = entry.value
+  const parts = question.parts || []
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    return Object.prototype.hasOwnProperty.call(value, part.key) ? value[part.key] : null
+  }
+  if (parts.length === 1 && parts[0].key === part.key) return value
+  return null
 }
 
 function answerEntry(ctx, n) {
@@ -629,6 +653,8 @@ export function partValue(part, ctx, question) {
         : { value: false, present: false, confirmed: false, prefilled: false }
     }
     if (presentValue(stored, part.type)) return { value: stored, present: true, confirmed: true, prefilled: false }
+    const pending = pendingAnswer(ctx, question, part)
+    if (presentValue(pending, part.type)) return { value: pending, present: true, confirmed: false, prefilled: true }
     const pre = prefillOf(part, ctx)
     if (presentValue(pre, part.type)) return { value: pre, present: true, confirmed: false, prefilled: true }
     return { value: part.type === 'yesno' ? null : '', present: false, confirmed: false, prefilled: false }
@@ -638,6 +664,10 @@ export function partValue(part, ctx, question) {
     const stored = row[part.key]
     if (presentValue(stored, part.type === 'number' ? 'text' : part.type)) {
       return { value: stored, present: true, confirmed: true, prefilled: false }
+    }
+    const pending = pendingAnswer(ctx, question, part)
+    if (presentValue(pending, part.type === 'number' ? 'text' : part.type)) {
+      return { value: pending, present: true, confirmed: false, prefilled: true }
     }
     const mirror = part.mirror
     const mirrored = mirror ? readBag(ctx, mirror[0])[mirror[1]] : null
@@ -655,7 +685,10 @@ export function partValue(part, ctx, question) {
   const answerParts = (question.parts || []).filter((item) => item.home === 'answers')
   let stored = entry?.value
   if (answerParts.length > 1) stored = stored && typeof stored === 'object' ? stored[part.key] : null
-  if (presentValue(stored, part.type)) return { value: stored, present: true, confirmed: confirmed || entry?.confirmed !== false, prefilled: false }
+  if (presentValue(stored, part.type)) {
+    if (entry?.confirmed === false) return { value: stored, present: true, confirmed: false, prefilled: true }
+    return { value: stored, present: true, confirmed: confirmed || entry?.confirmed !== false, prefilled: false }
+  }
   return { value: part.type === 'yesno' ? null : '', present: false, confirmed: false, prefilled: false }
 }
 

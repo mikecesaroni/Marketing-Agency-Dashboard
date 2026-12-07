@@ -152,10 +152,10 @@ export default function OnboardingLinkPanel({ client, fixedMode }) {
           )}
           <p className="text-[11px] text-slate-500">
             {mode === 'both'
-              ? 'The short signup form: business, owner, phones, website, service area, main services, and a time for the call. This is the link to send every new client.'
+              ? 'The full form: the business, offers, photos, checkup, and the texting registration. About 15 minutes, and it saves as they go. This is the link to send every new client.'
               : mode === 'intake'
-                ? 'The same short form. Older links used this address for the questions without the account step.'
-                : 'Opens the account step only (EIN and address). The call sheet is the usual place for those. Send this when the client still has to type them.'}
+                ? 'The same full form. Older links used this address for the questions.'
+                : 'Opens the registration section only (EIN, address, and the texting contact). Send this when that part is all they still have to type.'}
           </p>
 
           <div className="flex gap-2">

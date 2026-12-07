@@ -481,9 +481,9 @@ Client onboarding form   /onboarding/:token
 NOT part of the CRM. This is the form a client fills in, opened with a private token in the link, and it deliberately shows none of the agency navigation. Do not treat it as an admin page and do not fill it in on a client's behalf unless asked to.
 
 What is on it:
-  - One short form before the onboarding call: business name, owner name, owner cell, advertised phone, website, service area, main services, the best time for the call, and anything else to know. Sending it in starts the 90-day roadmap email. A ?form=ghl link still opens only the account step (EIN and address). ?form=intake is the same short form.
+  - The client form before the access call: ten sections covering the business, services, offers, proof, service area, customers, brand files, the 16 key checkup answers, the texting registration, and who gets the login codes. Sending it in starts the 90-day roadmap email. A ?form=ghl link still opens only the registration section. ?form=intake is the full form.
   - Save for later writes the step without sending it in. Required questions block Send it in. The questions are src/lib/clientForm.js.
-  - Answers already on file stay. They still show when a teammate opens the intake on the client page, and they still pre-fill the call sheet with a Confirm tag. The team fills the rest on the call sheet. The marketing checkup is filled on the roadmap panel during the call, not on this form.
+  - Answers already on file stay. They still show when a teammate opens the intake on the client page, and they still pre-fill the call sheet with a Confirm tag. The 16 key answers are asked here. The rest of the checkup stays on the roadmap panel. The team confirms the gate facts on the call sheet.
   - Current monthly revenue is not asked here. The column is still there, the staff form on the client page still has it, and the first answer is still kept as the baseline (onboarding_intake.revenue_at_start, supabase/client-revenue.sql). The client page shows "Revenue when we started: $X/mo (given <date>)".
 
 What you can do:
