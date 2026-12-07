@@ -39,6 +39,13 @@ const GAP = {
   '24/7 yes/no': 51,
   'a landing page': 162,
   'a named 2FA contact': 8,
+  'Meta access accepted': '#access-tracker',
+  'Google Ads access accepted': '#access-tracker',
+  'Google LSA access accepted': '#access-tracker',
+  'Google Business Profile access accepted': '#access-tracker',
+  'website and DNS access accepted': '#access-tracker',
+  'GoHighLevel access accepted': '#access-tracker',
+  'LC Phone access accepted': '#access-tracker',
 }
 
 const INTAKE_KEYS = [
@@ -90,7 +97,7 @@ function yesNoValue(value) {
   return ''
 }
 
-export default function CallSheetPanel({ client, intake, onIntake, onReady, onClient }) {
+export default function CallSheetPanel({ client, intake, onIntake, onReady, onClient, accessRows = null, onAnswers }) {
   const [state, setState] = useState(() => ({ ...blankState(), intake: intake || {} }))
   const [schemaMissing, setSchemaMissing] = useState(false)
   const [loaded, setLoaded] = useState(false)
@@ -156,7 +163,12 @@ export default function CallSheetPanel({ client, intake, onIntake, onReady, onCl
     load()
   }, [load])
 
-  const progress = useMemo(() => sheetProgress(state), [state])
+  const gateCtx = useMemo(() => ({ ...state, client, access: accessRows }), [state, client, accessRows])
+  const progress = useMemo(() => sheetProgress(gateCtx), [gateCtx])
+
+  useEffect(() => {
+    onAnswers?.(state.sheet?.answers || {})
+  }, [state.sheet?.answers, onAnswers])
 
   const flush = useCallback(async () => {
     if (!loadedRef.current || !client?.id) return
@@ -302,6 +314,10 @@ export default function CallSheetPanel({ client, intake, onIntake, onReady, onCl
   const editOffers = (offers) => commit({ ...stateRef.current, offers })
 
   const jumpTo = (n) => {
+    if (String(n).startsWith('#')) {
+      document.getElementById(String(n).slice(1))?.scrollIntoView({ block: 'start' })
+      return
+    }
     const question = QUESTION_BY_NUMBER.get(Number(n))
     if (!question) return
     setGateOnly(false)
@@ -325,7 +341,7 @@ export default function CallSheetPanel({ client, intake, onIntake, onReady, onCl
         stateRef.current = next
         setState(next)
       }
-      const missing = launchGateMissing(stateRef.current)
+      const missing = launchGateMissing({ ...stateRef.current, client, access: accessRows })
       if (ready && missing.length) {
         setError(`Still missing: ${missing.join(', ')}`)
         return
@@ -389,10 +405,10 @@ export default function CallSheetPanel({ client, intake, onIntake, onReady, onCl
 
         <div className="mt-3 flex flex-wrap items-center gap-3">
           <div className="h-2 w-36 overflow-hidden rounded-full bg-slate-200" aria-hidden="true">
-            <div className={`h-full ${progress.gateDone === 7 ? 'bg-green-500' : 'bg-blue-500'}`} style={{ width: `${Math.round((progress.gateDone / 7) * 100)}%` }} />
+            <div className={`h-full ${progress.gateDone === progress.gateTotal ? 'bg-green-500' : 'bg-blue-500'}`} style={{ width: `${Math.round((progress.gateDone / progress.gateTotal) * 100)}%` }} />
           </div>
           <span className="text-sm font-semibold tabular-nums text-slate-700" data-gate-progress>
-            Launch gate {progress.gateDone}/7
+            Launch gate {progress.gateDone}/{progress.gateTotal}
           </span>
           <span className="text-xs tabular-nums text-slate-500">
             {progress.filled}/{progress.total} filled ({Math.round((progress.filled / progress.total) * 100)}%) · {progress.confirmed} confirmed

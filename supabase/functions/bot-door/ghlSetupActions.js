@@ -3,8 +3,10 @@
 // The agency's form inside GoHighLevel has no submissions. The answers are
 // the ones this CRM keeps, one row per client in ghl_setup (supabase/ghl-setup.sql),
 // filled from the staff form (src/lib/ghlSetupFields.js) or the account step
-// of the client form. onboarding_links.ghl_submitted_at and
-// ghl_setup.completed_at are the two stamps that mean it was submitted.
+// of the client form. submitted is true only when a ghl_setup row is on file
+// and one of the stamps is set: ghl_setup.completed_at, or
+// onboarding_links.ghl_submitted_at. A link stamp with no saved row is not
+// submitted. The note on ghl_setup names that time so it is not silent.
 //
 // ANY OPEN KEY MAY READ IT, the same as intake. A paused client is still
 // readable: this is a form already in the CRM, and the answer says paused.
@@ -40,14 +42,34 @@ export function einLast4(value) {
   return digits.slice(-4)
 }
 
-/** When the form was submitted: the later of the link stamp and completed_at, or null. */
-export function ghlSetupFlag(setup, links) {
+/** A saved ghl_setup row, not an empty stand-in and not a missing lookup. */
+function isSetupRow(setup) {
+  return setup != null && typeof setup === 'object' && !Array.isArray(setup) && Object.keys(setup).length > 0
+}
+
+/** The later onboarding-link submit time, or null. Does not by itself mean submitted. */
+export function ghlLinkSubmittedAt(links) {
   const stamps = []
-  const done = text(setup?.completed_at)
-  if (done) stamps.push(done)
   for (const link of links || []) {
     const at = text(link?.ghl_submitted_at)
     if (at) stamps.push(at)
+  }
+  stamps.sort()
+  return stamps.length ? stamps[stamps.length - 1] : null
+}
+
+/**
+ * submitted is true only when a ghl_setup row exists and a stamp is set
+ * (completed_at, or the link's ghl_submitted_at). A link stamp with no saved
+ * row is not submitted. The shape stays { submitted, submitted_at }.
+ */
+export function ghlSetupFlag(setup, links) {
+  const stamps = []
+  if (isSetupRow(setup)) {
+    const done = text(setup?.completed_at)
+    if (done) stamps.push(done)
+    const linkAt = ghlLinkSubmittedAt(links)
+    if (linkAt) stamps.push(linkAt)
   }
   stamps.sort()
   const submitted_at = stamps.length ? stamps[stamps.length - 1] : null
@@ -120,6 +142,7 @@ export async function ghlSetupActions({ supabase, body, bot, key, client }) {
   if (linkError) throw new Error(linkError.message)
 
   const flag = ghlSetupFlag(row, links || [])
+  const linkAt = ghlLinkSubmittedAt(links)
   const mayReadFull = handsPowers(key).read_full_ein === true
   const full = body?.a2p_prep === true && mayReadFull
   const setup = setupForBot(row, { ...flag, fullEin: full })
@@ -141,7 +164,11 @@ export async function ghlSetupActions({ supabase, body, bot, key, client }) {
   }
 
   const note = [
-    row ? 'What they answered on the GoHighLevel setup form. A field the form does not ask is null.' : `${client.name} has no GoHighLevel setup form on file.`,
+    row
+      ? 'What they answered on the GoHighLevel setup form. A field the form does not ask is null.'
+      : linkAt
+        ? `${client.name} has a GoHighLevel submit time on the onboarding link (${linkAt}) but no saved answers.`
+        : `${client.name} has no GoHighLevel setup form on file.`,
     full
       ? 'The full EIN is included. This read is written down and cannot be put back.'
       : 'The EIN is the last 4 digits. The full number is returned only with a2p_prep: true and you_may.read_full_ein.',

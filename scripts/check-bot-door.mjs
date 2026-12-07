@@ -1501,7 +1501,7 @@ const GHL_SHAPE = {
 }
 check('THE EIN IS THE LAST 4 DIGITS, and a short one is not padded', [einLast4('12-3456789'), einLast4(' 12-3456789 '), einLast4('XX-XXX6789'), einLast4(''), einLast4(null), einLast4('123')], ['6789', '6789', '6789', null, null, '123'])
 check('a field the form does not store is null, and the full number stays out until asked', [setupForBot(GHL_ROW, ghlSetupFlag(GHL_ROW, [{ ghl_submitted_at: '2026-09-02T12:00:00.000Z' }])), 'ein' in setupForBot(GHL_ROW, { fullEin: false }), JSON.stringify(setupForBot(GHL_ROW)).includes(EIN), JSON.stringify(setupForBot(GHL_ROW)).includes('34567')], [GHL_SHAPE, false, false, false])
-check('the later stamp is when it was submitted, and neither stamp means it was not', [ghlSetupFlag(GHL_ROW, [{ ghl_submitted_at: '2026-09-04T00:00:00.000Z' }]), ghlSetupFlag({}, []), ghlSetupFlag(null, [{ ghl_submitted_at: null }])], [{ submitted: true, submitted_at: '2026-09-04T00:00:00.000Z' }, { submitted: false, submitted_at: null }, { submitted: false, submitted_at: null }])
+check('the later stamp is when it was submitted, and a link stamp with no saved row is not', [ghlSetupFlag(GHL_ROW, [{ ghl_submitted_at: '2026-09-04T00:00:00.000Z' }]), ghlSetupFlag({}, []), ghlSetupFlag(null, [{ ghl_submitted_at: null }]), ghlSetupFlag(null, [{ ghl_submitted_at: '2026-10-01T00:00:00.000Z' }]), ghlSetupFlag({ client_id: MID, completed_at: null }, [{ ghl_submitted_at: '2026-10-01T00:00:00.000Z' }])], [{ submitted: true, submitted_at: '2026-09-04T00:00:00.000Z' }, { submitted: false, submitted_at: null }, { submitted: false, submitted_at: null }, { submitted: false, submitted_at: null }, { submitted: true, submitted_at: '2026-10-01T00:00:00.000Z' }])
 check('reading the full EIN does not spend one of the day’s changes', [spendsAChange({ kind: 'read_ein', status: 'done' }), spendsAChange({ kind: 'pause', status: 'done' }), spendsAChange({ kind: 'pause', status: 'failed' }), spendsAChange({ kind: 'write_copy', status: 'done' })], [false, true, false, false])
 {
   const open = handDoor({ can_act: false })
@@ -1514,7 +1514,9 @@ check('reading the full EIN does not spend one of the day’s changes', [spendsA
   const listed = await open.ask({ action: 'clients' })
   const north = listed.body.clients.find((c) => c.id === GID)
   const meta = listed.body.clients.find((c) => c.id === MID)
-  check('clients adds whether the form was submitted, and not the EIN', [north.ghl_setup_form, meta.ghl_setup_form, JSON.stringify(listed.body).includes(EIN), JSON.stringify(listed.body).includes('34567'), north.landing_pages !== undefined], [{ submitted: true, submitted_at: '2026-09-03T15:00:00.000Z' }, { submitted: true, submitted_at: '2026-10-01T00:00:00.000Z' }, false, false, true])
+  check('clients adds whether the form was submitted, and not the EIN', [north.ghl_setup_form, meta.ghl_setup_form, JSON.stringify(listed.body).includes(EIN), JSON.stringify(listed.body).includes('34567'), north.landing_pages !== undefined], [{ submitted: true, submitted_at: '2026-09-03T15:00:00.000Z' }, { submitted: false, submitted_at: null }, false, false, true])
+  const formless = await open.ask({ action: 'ghl_setup', client_id: MID })
+  check('a submit time with no saved answers is not submitted, and the note says so', [formless.status, formless.body.submitted, formless.body.submitted_at, /no saved answers/.test(formless.body.note) && /2026-10-01/.test(formless.body.note)], [200, false, null, true])
   open.tables.clients[0].paused_at = '2026-12-01T00:00:00.000Z'
   const paused = await open.ask({ action: 'ghl_setup', client_id: GID })
   check('a paused client is still readable, and the answer says so', [paused.status, paused.body.client.paused, paused.body.ein_last4, 'ein' in paused.body], [200, true, '6789', false])
