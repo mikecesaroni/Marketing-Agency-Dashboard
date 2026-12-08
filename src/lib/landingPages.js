@@ -122,7 +122,7 @@ export const NO_LANDING_PAGE = 'This client has no landing page yet. Add one und
 
 const PRIMARY_KEYS = ['is_primary', 'primary', 'is_default']
 
-/** A row marked primary or default, when that flag is actually on it. The table has none today. */
+/** A row marked primary. is_primary is the column (supabase/bot-edit-landing-pages.sql). A row without the flag is not marked. */
 export const isPrimaryPage = (page) => PRIMARY_KEYS.some((key) => page?.[key] === true)
 
 const byNewest = (rows) =>
@@ -157,7 +157,8 @@ export function landingPagesForBot(pages = []) {
   const picked = pickPublishPage(pages)
   return byNewest((Array.isArray(pages) ? pages : []).filter((p) => String(p?.url || '').trim())).map((p) => {
     const info = landingPageInfo(p)
-    return p === picked ? { ...info, primary: true } : info
+    const row = { id: p.id, ...info }
+    return p === picked ? { ...row, primary: true } : row
   })
 }
 

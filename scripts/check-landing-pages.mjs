@@ -44,12 +44,12 @@ check('a page marked primary wins even when it is older', pickPublishPage([{ ...
 check('with no Meta page the newest website page is used', pickPublishPage(pages.filter((p) => p.purpose !== 'meta')).url, 'https://x.com/')
 check('a booking page is used only when nothing else is saved', pickPublishPage(pages.filter((p) => p.purpose === 'booking')).url, 'https://x.com/book')
 check('no pages, no publish link', pickPublishPage([]), null)
-check('the list a Bot sees names the page publish uses', landingPagesForBot(pages).map((p) => [p.name, p.url, p.purpose, p.primary || false]), [
-  ['Meta B', 'https://x.com/meta-b', 'meta', true],
-  ['Search page', 'https://x.com/google-lp', 'google', false],
-  ['x.com', 'https://x.com/', 'site', false],
-  ['Meta A', 'https://x.com/meta-a', 'meta', false],
-  ['Book', 'https://x.com/book', 'booking', false],
+check('the list a Bot sees names the page publish uses, and includes the id an update needs', landingPagesForBot(pages).map((p) => [p.id, p.name, p.url, p.purpose, p.primary || false]), [
+  ['3', 'Meta B', 'https://x.com/meta-b', 'meta', true],
+  ['2', 'Search page', 'https://x.com/google-lp', 'google', false],
+  ['5', 'x.com', 'https://x.com/', 'site', false],
+  ['4', 'Meta A', 'https://x.com/meta-a', 'meta', false],
+  ['1', 'Book', 'https://x.com/book', 'booking', false],
 ])
 check('an https link is kept, a bare host becomes https, http is refused', [checkPublishLink('https://x.com/p').url, checkPublishLink('x.com/p').url, checkPublishLink('http://x.com/p').error, checkPublishLink('').url], ['https://x.com/p', 'https://x.com/p', 'link has to be an https address, like https://example.com/your-page.', ''])
 check('no link uses the landing page and says which', resolveAdLink('', pages), { link: 'https://x.com/meta-b', landing_page: landingPageInfo(pages[2]), source: 'landing_page' })

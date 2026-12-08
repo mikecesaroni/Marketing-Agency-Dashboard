@@ -180,7 +180,7 @@ export function handsLine(key) {
   if (!h.on) return 'Proposes only'
   const limits = `budgets up to ${usd(h.limits.max_budget)} a day, up ${h.limits.max_raise_pct}% at a time, ${h.limits.max_per_day} changes a day`
   if (h.powers.full_access) return `Acts on its own, with full access: ${limits}. Every permission is on, including ones added later. ${h.powers.read_full_ein ? 'The full EIN tick is on.' : 'The full EIN stays off until that tick is on.'}`
-  const extras = [h.powers.google ? 'Google Ads too' : '', h.powers.adsets ? `trial ad sets up to ${usd(h.powers.max_adset_budget)} a day, ${h.powers.max_adsets_week} a client a week` : '', h.powers.lead_forms ? 'lead forms' : '', h.powers.upload_media ? 'uploads to the Meta library' : '', h.powers.propose_intake ? 'files intake drafts for a person to accept' : '', h.powers.link_drive ? 'links a Drive folder' : '', h.powers.ghl_job ? 'updates the GHL build queue' : '', h.powers.withdraw_proposals ? 'withdraws its own waiting proposals' : '', h.powers.pause_clients ? 'pauses clients in the CRM' : '', h.powers.set_google_ids ? 'saves Google and LSA customer ids' : '', h.powers.read_full_ein ? 'the full EIN for A2P prep' : ''].filter(Boolean)
+  const extras = [h.powers.google ? 'Google Ads too' : '', h.powers.adsets ? `trial ad sets up to ${usd(h.powers.max_adset_budget)} a day, ${h.powers.max_adsets_week} a client a week` : '', h.powers.lead_forms ? 'lead forms' : '', h.powers.upload_media ? 'uploads to the Meta library' : '', h.powers.propose_intake ? 'files intake drafts for a person to accept' : '', h.powers.link_drive ? 'links a Drive folder' : '', h.powers.ghl_job ? 'updates the GHL build queue' : '', h.powers.withdraw_proposals ? 'withdraws its own waiting proposals' : '', h.powers.pause_clients ? 'pauses clients in the CRM' : '', h.powers.set_google_ids ? 'saves Google and LSA customer ids' : '', h.powers.edit_landing_pages ? 'edits landing pages' : '', h.powers.read_full_ein ? 'the full EIN for A2P prep' : ''].filter(Boolean)
   return `Acts on its own: ${limits}${extras.length ? `. ${extras.join(', ')}` : ''}`
 }
 
@@ -257,6 +257,11 @@ export function undoOf(a) {
   // An id saved when the column was empty cannot be cleared from here, and
   // an extra Google Ads id is removed by a person on the client page.
   if (a.kind === 'set_google_customer_id') return null
+  // A landing page this Bot added or edited. There is no generic undo for a
+  // crm row, so the button stays off. Call update_landing_page with the
+  // previous name, url and primary. A person removes an added page on the
+  // client page. The hosted page is not touched.
+  if (a.kind === 'add_landing_page' || a.kind === 'update_landing_page') return null
   // An intake draft. Accept and Reject on the client page are the person's move.
   if (a.kind === 'propose_intake') return null
   // A Drive folder this Bot linked. Put the previous one back, or clear it

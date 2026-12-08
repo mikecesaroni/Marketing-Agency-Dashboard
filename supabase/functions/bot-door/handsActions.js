@@ -84,6 +84,7 @@ export const YOU_MAY = [
   ['withdraw_proposals', 'withdraw_proposals'],
   ['pause_clients', 'pause_clients'],
   ['set_google_ids', 'set_google_ids'],
+  ['edit_landing_pages', 'edit_landing_pages'],
   ['read_full_ein', 'read_full_ein'],
 ]
 const NOT_IN_FULL_ACCESS = new Set(['read_full_ein'])
