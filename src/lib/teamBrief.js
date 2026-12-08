@@ -456,6 +456,31 @@ const link = (model, href, text, kind = 'slack') => {
 }
 
 /**
+ * "To publish" in the brief: one line per client with how many are waiting
+ * in brackets (2026-12-08: "the morning brief cannot list each needs to
+ * publish file on 1 single line each. thats way too many words. make it say
+ * like (6) instead of listing 6 lines"). "🎬 Belk (6)", newest drop first.
+ * The only words kept are the ones that stop a publish: no Meta account to
+ * send it to. Each drop still gets its own line in the channel the moment it
+ * lands (alertKeys); this is the morning's count.
+ */
+export function toPublishLines(clips = []) {
+  const by = new Map()
+  for (const c of clips || []) {
+    const id = c?.client?.id || c?.client?.name || ''
+    if (!by.has(id)) by.set(id, { client: c.client, href: c.href || '/content', items: [] })
+    by.get(id).items.push(c)
+  }
+  return [...by.values()].map((g) => ({
+    emoji: g.items.some((c) => c.key === 'clip') ? EMOJI.clip : EMOJI.static,
+    client: g.client,
+    tag: String(g.items.length),
+    text: g.items.some((c) => /no Meta account/.test(String(c.label || ''))) ? 'no Meta account yet' : '',
+    href: g.href,
+  }))
+}
+
+/**
  * The brief as sections of lines: [{ key, title, lines: [{ emoji, client?, text, href? }] }].
  * Every rendering comes from this, so Slack, the email and the preview say
  * the same thing. Running clean and onboarding are ONE line each.
@@ -470,7 +495,7 @@ export function briefSections(model) {
     })
   }
   if (model.clips.length) {
-    out.push({ key: 'clips', title: `To publish (${model.clips.length})`, lines: model.clips.map((c) => ({ emoji: EMOJI[c.key] || EMOJI.clip, client: c.client, text: c.label, href: c.href })) })
+    out.push({ key: 'clips', title: `To publish (${model.clips.length})`, lines: toPublishLines(model.clips) })
   }
   if (model.green.length) {
     const names = model.green.map((g) => `${g.client.name} ${g.leads7}${g.leads7 > g.before ? '↑' : g.leads7 < g.before ? '↓' : ''}${g.isNew ? ' (new this week)' : ''}`).join(', ')
@@ -509,7 +534,7 @@ export function briefSections(model) {
 /** Plain text, for the email's text part and the CRM preview. */
 export function briefText(model) {
   const head = [`${model.weekly ? 'MONDAY BRIEF' : 'MORNING BRIEF'} · ${model.label}`, briefSubject(model).split(' · ').slice(2).join(' · ')]
-  const body = briefSections(model).map((s) => [s.title.toUpperCase(), ...s.lines.map((l) => `${l.emoji} ${l.client ? `${l.client.name}${l.tag ? ` (${l.tag})` : ''}: ` : ''}${l.text}`)].join('\n'))
+  const body = briefSections(model).map((s) => [s.title.toUpperCase(), ...s.lines.map((l) => `${l.emoji} ${l.client ? `${l.client.name}${l.tag ? ` (${l.tag})` : ''}${l.text ? ': ' : ''}` : ''}${l.text}`)].join('\n'))
   const weekly = model.weekly ? [weeklyTextShort(model.weekly)] : []
   return [head.join('\n'), ...body, ...weekly, model.appUrl ? `${model.appUrl}/status` : ''].filter(Boolean).join('\n\n')
 }
@@ -559,7 +584,7 @@ function slackSections(title, lines) {
 export function briefSlack(model) {
   const blocks = [{ type: 'header', text: { type: 'plain_text', text: `${model.weekly ? '📊 Monday brief' : '☀️ Morning brief'} · ${model.label}`, emoji: true } }]
   for (const s of briefSections(model)) {
-    const lines = s.lines.map((l) => `${l.emoji} ${l.client ? `${link(model, l.href || `/client/${l.client.id}`, slackEsc(l.client.name))}${l.tag ? ` (${slackEsc(l.tag)})` : ''}: ` : ''}${slackEsc(l.text)}`)
+    const lines = s.lines.map((l) => `${l.emoji} ${l.client ? `${link(model, l.href || `/client/${l.client.id}`, slackEsc(l.client.name))}${l.tag ? ` (${slackEsc(l.tag)})` : ''}${l.text ? ': ' : ''}` : ''}${slackEsc(l.text)}`)
     blocks.push(...slackSections(s.title, lines))
   }
   if (model.weekly) {
@@ -592,7 +617,7 @@ export function briefHtml(model, { agencyName = 'The Working Class Marketing' } 
   const section = (s) =>
     `<tr><td style="padding:14px 28px 4px;"><div style="font-size:12px;font-weight:700;color:${MUTED};text-transform:uppercase;letter-spacing:.4px;">${esc(s.title)}</div></td></tr>` +
     s.lines
-      .map((l) => `<tr><td style="padding:5px 28px;font-size:14px;line-height:1.45;color:${INK};">${l.emoji} ${l.client ? `${link(model, l.href || `/client/${l.client.id}`, l.client.name, 'html')}${l.tag ? ` <span style="color:${MUTED};">(${esc(l.tag)})</span>` : ''}: ` : ''}${esc(l.text)}</td></tr>`)
+      .map((l) => `<tr><td style="padding:5px 28px;font-size:14px;line-height:1.45;color:${INK};">${l.emoji} ${l.client ? `${link(model, l.href || `/client/${l.client.id}`, l.client.name, 'html')}${l.tag ? ` <span style="color:${MUTED};">(${esc(l.tag)})</span>` : ''}${l.text ? ': ' : ''}` : ''}${esc(l.text)}</td></tr>`)
       .join('')
   const weekly = model.weekly
     ? `<tr><td style="padding:18px 28px 4px;border-top:1px solid ${LINE};"><div style="font-size:12px;font-weight:700;color:${MUTED};text-transform:uppercase;letter-spacing:.4px;">Weekly status · ${esc(model.weekly.label)}</div></td></tr>` +

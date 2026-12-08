@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs'
 // WAITING COSTS MONEY OR A DAY. The morning brief is the whole picture in
 // one short message; the alerts are the changes that cannot wait.
 
-import { CLEAR_WORTHY, IMMEDIATE, accountConnectedSlack, adsPublishedSlack, alertKeys, alertsSlack, briefHtml, briefSections, briefSlack, briefSubject, briefText, buildBrief, clientAddedSlack, diffAlerts, driveLinkedSlack, firstName, MEDIA_NAMES_SHOWN, mediaUploadedSlack, formSubmittedSlack, liveClientIds, setupLine, setupNext, taskAssignedSlack, taskDoneSlack } from '../src/lib/teamBrief.js'
+import { CLEAR_WORTHY, IMMEDIATE, toPublishLines, accountConnectedSlack, adsPublishedSlack, alertKeys, alertsSlack, briefHtml, briefSections, briefSlack, briefSubject, briefText, buildBrief, clientAddedSlack, diffAlerts, driveLinkedSlack, firstName, MEDIA_NAMES_SHOWN, mediaUploadedSlack, formSubmittedSlack, liveClientIds, setupLine, setupNext, taskAssignedSlack, taskDoneSlack } from '../src/lib/teamBrief.js'
 import { buildWeeklyStatus, reportWeeks } from '../src/lib/weeklyStatus.js'
 import { nextSteps } from '../src/lib/nextSteps.js'
 import { addDays } from '../src/lib/dates.js'
@@ -79,7 +79,7 @@ check("a clip alert carries the editor's note too", alertKeys(rows).find((k) => 
 const staticRow = mk('s', 'Static Co', { statics: [{ stamp: '100', name: 'tuneup', files: [{ path: 'ads/s/100-feed.png', name: 'tuneup-feed.png', key: 'feed' }, { path: 'ads/s/100-story.png', name: 'tuneup-story.png', key: 'story' }], at: '2026-10-20T08:00:00Z', by: 'Kyle', note: 'run it Friday', dismissed: false }] })
 const staticBrief = buildBrief({ statusRows: [staticRow], day: TODAY })
 check('a dropped static sits under To publish with its sizes, who dropped it and the note', [staticBrief.clips.map((c) => [c.key, c.label]), staticBrief.counts.clips, staticBrief.counts.statics], [[['static', 'tuneup (2 sizes) from Kyle · ready to publish · “run it Friday”']], 1, 1])
-check('...the subject counts it without calling it a clip, and the line carries the picture', [briefSubject(staticBrief).includes('1 to publish'), briefText(staticBrief).includes('🖼️ Static Co: tuneup (2 sizes) from Kyle')], [true, true])
+check('...the subject counts it without calling it a clip, and the line carries the picture and the count', [briefSubject(staticBrief).includes('1 to publish'), briefText(staticBrief).includes('🖼️ Static Co (1)\n')], [true, true])
 // A static a Bot made (2026-12-04): the channel and the brief say whose it
 // is, and that it waits for a person before a Bot can publish it.
 {
@@ -193,8 +193,29 @@ check('no explanations: a flag line is the label alone', briefSections(brief)[0]
 check('the trailing slash on the app url is dropped', brief.appUrl, 'https://crm.example')
 
 const text = briefText(brief)
-check('plain text: the heading, a flag line, a clip line, a link', ['MORNING BRIEF · Tuesday, Oct 20', '🔴 Belk Plumbing: Meta ads stopped: 3 days without spend', '🎬 Drain Kings: clip2.mp4 from Kyle', 'https://crm.example/status'].every((s) => text.includes(s)), true)
+check('plain text: the heading, a flag line, a clip line, a link', ['MORNING BRIEF · Tuesday, Oct 20', '🔴 Belk Plumbing: Meta ads stopped: 3 days without spend', '🎬 Drain Kings (2)\n', 'https://crm.example/status'].every((s) => text.includes(s)), true)
 check('plain text is short: under twenty lines for four clients', text.split('\n').length <= 20, true)
+
+// "To publish" is a count per client, not a line per file (2026-12-08: "the
+// morning brief cannot list each needs to publish file on 1 single line each.
+// thats way too many words. make it say like (6) instead of listing 6 lines").
+{
+  const C = (id, name) => ({ id, name })
+  const lines = toPublishLines([
+    ...[1, 2, 3, 4].map((n) => ({ client: C('b', 'Belk'), key: 'clip', label: `clip${n}.mp4 from Kyle · ready to publish`, href: '/content' })),
+    ...[1, 2].map(() => ({ client: C('b', 'Belk'), key: 'static', label: 'tuneup (2 sizes) from Kyle · ready to publish', href: '/content' })),
+    ...[1, 2, 3].map((n) => ({ client: C('p', 'Plumbquick'), key: 'static', label: `drain ${n} · ready to publish`, href: '/content' })),
+    { client: C('n', 'New Co'), key: 'clip', label: 'x.mp4 · no Meta account to send it to', href: '/content' },
+  ])
+  check('TO PUBLISH IS ONE LINE PER CLIENT WITH THE COUNT: no file names, no who, the newest first, and only the one note that stops a publish', lines, [
+    { emoji: '🎬', client: C('b', 'Belk'), tag: '6', text: '', href: '/content' },
+    { emoji: '🖼️', client: C('p', 'Plumbquick'), tag: '3', text: '', href: '/content' },
+    { emoji: '🎬', client: C('n', 'New Co'), tag: '1', text: 'no Meta account yet', href: '/content' },
+  ])
+  const six = buildBrief({ statusRows: [mk('b', 'Belk', { drop: { hasMeta: true, state: 'ready', behind: false, daysSince: 1, waiting: [1, 2, 3, 4, 5, 6].map((n) => ({ path: `b/c${n}.mp4`, name: `c${n}.mp4`, at: `2026-10-1${n}T09:00:00Z`, by: 'Kyle', ready: true })) }, leads: { leads7: 6, leads14: 10, spend7: 100, spend14: 200 } })], day: TODAY, appUrl: 'https://crm.example' })
+  const part = briefSections(six).find((s) => s.key === 'clips')
+  check('six clips for one client are one line in every rendering: "Belk (6)", linked, no trailing colon', [part.title, part.lines.length, briefText(six).includes('🎬 Belk (6)\n'), briefSlack(six).blocks.some((b) => b.text?.text?.includes('🎬 <https://crm.example/content|Belk> (6)')), /c\d\.mp4/.test(briefText(six)), briefSubject(six).includes('6 clips to publish')], ['To publish (6)', 1, true, true, false, true])
+}
 
 const slack = briefSlack(brief)
 check('slack: a header block, a section per group, the links to the CRM', [slack.blocks[0].type, slack.blocks[0].text.text, slack.blocks.filter((b) => b.type === 'section').length, slack.blocks[slack.blocks.length - 1].type], ['header', '☀️ Morning brief · Tuesday, Oct 20', 4, 'context'])
@@ -205,7 +226,7 @@ const long = buildBrief({ statusRows: Array.from({ length: 60 }, (_, i) => mk(`k
 check('slack: sixty flags are chunked into several sections, none over the cap', [briefSlack(long).blocks.filter((b) => b.type === 'section').length > 1, briefSlack(long).blocks.every((b) => !b.text || b.text.text.length <= 3000)], [true, true])
 
 const html = briefHtml(brief)
-check('html: a document with the sections and a link to the client', ['<!doctype html>', 'Needs attention (1)', 'href="https://crm.example/client/b#meta"', 'clip2.mp4 from Kyle'].every((s) => html.includes(s)), true)
+check('html: a document with the sections and a link to the client', ['<!doctype html>', 'Needs attention (1)', 'href="https://crm.example/client/b#meta"', 'Drain Kings</a> <span style="color:#64748b;">(2)</span></td>'].every((s) => html.includes(s)), true)
 check('html escapes what it prints', briefHtml(buildBrief({ statusRows: [mk('x', 'Bad <script>', { flags: [{ key: 'payment', severity: 'red', label: 'Card failing & more' }], needsContact: true })], day: TODAY })).includes('&lt;script&gt;'), true)
 
 const empty = buildBrief({ statusRows: [mk('a', 'Acme', { client: { id: 'a', name: 'Acme', meta_ads_active: false, archived: false }, result: { launched: true } })], day: TODAY })
