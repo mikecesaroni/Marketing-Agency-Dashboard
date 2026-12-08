@@ -12,4 +12,4 @@
 // (../_shared/callerGuard.js): the CRM's own service key, somebody on the
 // team who is signed in, or a scheduled job with the jobs' own key.
 
-import 'https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@144be5b1c4ae55a479ed1deb5e55b8bb9c50c7d6/supabase/functions/team-digest/function.js'
+import 'https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@1ddcee34af2aaaafc9a997311418b006b0218d5e/supabase/functions/team-digest/function.js'
