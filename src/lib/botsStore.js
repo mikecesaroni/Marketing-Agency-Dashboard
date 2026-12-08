@@ -116,6 +116,17 @@ export async function setBotWithdrawProposals(id, on) {
 }
 
 /**
+ * Ticks or unticks pausing a client in the CRM, on a key whose hands are on
+ * (supabase/bot-pause-clients.sql). Only an admin; the database checks.
+ * Full access turns this on without the tick.
+ */
+export async function setBotPauseClients(id, on) {
+  const { data, error } = await supabase.rpc('bot_pause_clients_set', { p_id: id, p_on: Boolean(on) })
+  if (error) throw error
+  return data
+}
+
+/**
  * Ticks or unticks filing intake drafts, on a key whose hands are on
  * (supabase/intake-proposals.sql). Only an admin; the database checks.
  * Kept apart from bot_powers_set so a page that has not run that file can
