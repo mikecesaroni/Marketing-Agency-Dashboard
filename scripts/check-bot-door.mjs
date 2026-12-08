@@ -22,6 +22,10 @@ import { GROK, SYSTEM, askFor, createGrokHandOutHandler, gradeAssignments, pickM
 import { ADMIN_ONLY } from '../src/lib/access.js'
 import { CHECKUP_PROPOSAL_REASON, EIN_PROPOSAL_REASON, NOTE_PROPOSAL_REASON, SECRET_MESSAGE } from '../src/lib/callSheet.js'
 import { ACTION_STATUS, HANDS_USUAL as PAGE_HANDS_USUAL, KEY_SHAPE, PROPOSAL_KINDS, PROPOSAL_STATUS, botJobText, botLaunchJobText, botRoadmapJobText, doorUrl, handsLine, handsOf, handsProblem, keyNameProblem, keyStatus, powersProblem, proposalCounts, sortProposals, undoOf } from '../src/lib/bots.js'
+import { buildGbpSetupMessage } from '../src/lib/gbpSetupMessage.js'
+import { buildGoogleAdsAccessMessage, buildGoogleAdsLinkWalkthrough } from '../src/lib/googleAdsAccessMessage.js'
+import { buildLsaSetupMessage } from '../src/lib/lsaSetupMessage.js'
+import { META_ACCESS_WATCHOUTS, buildMetaSetupMessage } from '../src/lib/metaSetupMessage.js'
 
 let failures = 0
 const check = (name, got, want) => {
@@ -73,7 +77,7 @@ const doorCode = code(door)
 const doorShim = read('supabase/functions/bot-door/index.ts')
 check('the key is the credential: shaped, hashed, looked up, and not shut', [doorCode.includes('if (!/^wcb_[0-9a-f]{48}$/.test(key)) return json('), /\.eq\('key_hash', await sha256\(key\)\)\.is\('revoked_at', null\)/.test(doorCode), (doorCode.match(/, 401\)/g) || []).length], [true, true, 2])
 const actions = [...doorCode.matchAll(/if \(action === '([a-z_]+)'\)/g)].map((m) => m[1])
-check('what a Bot can ask the door itself for (the rest is handed to the files beside it)', actions, ['guide', 'clients', 'ads', 'propose', 'report', 'drop_static', 'onboarding_board'])
+check('what a Bot can ask the door itself for (the rest is handed to the files beside it)', actions, ['guide', 'clients', 'ads', 'propose', 'report', 'drop_static', 'onboarding_board', 'access_instructions'])
 check('and the guide it is handed lists the same five', (doorCode.match(/actions: \{\s*guide: \{\},\s*clients: \{\},\s*ads: \{[^}]*\},\s*propose: \{[\s\S]*?\},\s*report: \{/) || []).length, 1)
 // IT NEVER TALKS TO AN AD PLATFORM AND NEVER HOLDS ITS KEY. A change goes to
 // the CRM's own functions (a Bot's hands, further down), and the door itself
@@ -217,7 +221,7 @@ check('day one of their 90 days does not move from one run to the next: the day 
   const mod = code(read('supabase/functions/bot-door/roadmapActions.js'))
   check('handing out writes tasks and nothing else, and reaches no ad platform, no client and no other function', [[...mod.matchAll(/\.from\('([a-z_]+)'\)\s*\.(insert|update|upsert|delete)\(/g)].map((m) => `${m[1]}.${m[2]}`), /graph\.facebook\.com|googleads|meta-manage|functions\.invoke|\/functions\/v1\/|resend|fetch\(/.test(mod)], [['tasks.insert'], false])
   check('the task\'s title is the step\'s, never the Bot\'s', [mod.includes("insert({ title: step.title, description,"), /title: (a|raw|body)\./.test(mod)], [true, false])
-  check('the door hands the three new actions to that logic, and the guide lists them', [[...new Set([...doorCode.matchAll(/action === '([a-z_]+)'/g)].map((m) => m[1]))], /roadmap: \{ client_id: 'uuid from clients' \},\s*team: \{\},\s*delegate: \{ client_id: 'uuid', assignments:/.test(doorCode), doorCode.includes('const out = await roadmapActions({ supabase, action, body, bot, clientId: client?.id || \'\', post })'), doorCode.includes('roadmap: roadmaps.get(c.id) || { ready: false },')], [['guide', 'clients', 'ads', 'propose', 'my_proposals', 'withdraw_proposal', 'report', 'team', 'roadmap', 'delegate', 'drop_static', 'onboarding_board', 'ghl_queue', 'ghl_job', 'update_ghl_job', 'intake', 'launch_gate', 'propose_intake', 'ghl_setup', 'landing_pages', 'link_drive_folder', 'account', 'act', 'google_account', 'google_act', 'trial_adset'], true, true, true])
+  check('the door hands the three new actions to that logic, and the guide lists them', [[...new Set([...doorCode.matchAll(/action === '([a-z_]+)'/g)].map((m) => m[1]))], /roadmap: \{ client_id: 'uuid from clients' \},\s*team: \{\},\s*delegate: \{ client_id: 'uuid', assignments:/.test(doorCode), doorCode.includes('const out = await roadmapActions({ supabase, action, body, bot, clientId: client?.id || \'\', post })'), doorCode.includes('roadmap: roadmaps.get(c.id) || { ready: false },')], [['guide', 'clients', 'ads', 'propose', 'my_proposals', 'withdraw_proposal', 'report', 'team', 'roadmap', 'delegate', 'drop_static', 'onboarding_board', 'access_instructions', 'ghl_queue', 'ghl_job', 'update_ghl_job', 'intake', 'launch_gate', 'propose_intake', 'ghl_setup', 'landing_pages', 'link_drive_folder', 'account', 'act', 'google_account', 'google_act', 'trial_adset'], true, true, true])
   check('the function is only the hand-over: the door, bundled, from a pinned commit of this repo, given its library', [/import \{ createBotDoorHandler \} from 'https:\/\/cdn\.jsdelivr\.net\/gh\/mikecesaroni\/Marketing-Agency-Dashboard@[0-9a-f]{40}\/supabase\/functions\/bot-door\/model\.js'/.test(doorShim), code(doorShim).includes("Deno.serve(createBotDoorHandler({ createClient, env: (name: string) => Deno.env.get(name) || '' }))"), /\.from\(|action ===/.test(code(doorShim)), /Deno\./.test(doorCode)], [true, true, false, false])
   check('the guide tells a Bot the hand-out rule, and never to write to a client', [doorCode.includes('Only steps the roadmap gives you, each one once, never one marked outside their plan.'), doorCode.includes('Never write to a client, and never promise one anything.')], [true, true])
   const bundle = await rolldown({ input: new URL('../supabase/functions/bot-door/model.entry.js', import.meta.url).pathname, platform: 'neutral', logLevel: 'silent' })
@@ -1494,7 +1498,7 @@ const SOURCE_FORM = {
   const ghlQueueTopic = (await g.ask({ action: 'guide', topic: 'ghl' })).body
   const proposalsTopic = (await g.ask({ action: 'guide', topic: 'proposals' })).body
   lengths.push(JSON.stringify(intakeTopic).length, JSON.stringify(driveTopic).length, JSON.stringify(onboardingTopic).length, JSON.stringify(ghlQueueTopic).length, JSON.stringify(proposalsTopic).length)
-  check('the guide a Bot reads first, and the media, lead-form, publish, GoHighLevel, intake, drive and onboarding pages, each stay under 10,000 characters', [lengths.map((n) => n < 10000), plain.actions.upload_media, plain.you_may.upload_media, media.caps.files_per_call, /8 MB/.test(media.caps.image), /400 MB/.test(media.caps.video), Boolean(form.make_lead_form.questions), publishTopic.topic, /link/.test(JSON.stringify(publishTopic.publish)) && /landing page/.test(publishTopic.rules.join(' ')), plain.actions.landing_pages, /landing page/.test(plain.rules.join('\n')) && /topic "publish"/.test(plain.rules.join('\n')), ghlTopic.topic, Boolean(ghlTopic.returns.ein_last4), intakeTopic.topic, /propose_intake/.test(intakeTopic.rules.join(' ')), driveTopic.topic, /link_drive_folder/.test(driveTopic.rules.join(' ')), onboardingTopic.topic, /onboarding_board/.test(onboardingTopic.rules.join(' ')), ghlQueueTopic.topic, /update_ghl_job/.test(ghlQueueTopic.rules.join(' ')), badTopic.status, badTopic.body.error], [[true, true, true, true, true, true, true, true, true, true, true, true, true], { topic: 'media' }, false, 6, true, true, true, 'publish', true, { client_id: 'uuid from clients' }, true, 'ghl_setup', true, 'intake', true, 'drive', true, 'onboarding', true, 'ghl', true, 400, 'topic is "publish", "media", "lead_form", "ghl_setup", "ghl", "intake", "drive", "onboarding" or "proposals", or leave it off for the whole guide.'])
+  check('the guide a Bot reads first, and the media, lead-form, publish, GoHighLevel, intake, drive and onboarding pages, each stay under 10,000 characters', [lengths.map((n) => n < 10000), plain.actions.upload_media, plain.you_may.upload_media, media.caps.files_per_call, /8 MB/.test(media.caps.image), /400 MB/.test(media.caps.video), Boolean(form.make_lead_form.questions), publishTopic.topic, /link/.test(JSON.stringify(publishTopic.publish)) && /landing page/.test(publishTopic.rules.join(' ')), plain.actions.landing_pages, /landing page/.test(plain.rules.join('\n')) && /topic "publish"/.test(plain.rules.join('\n')), ghlTopic.topic, Boolean(ghlTopic.returns.ein_last4), intakeTopic.topic, /propose_intake/.test(intakeTopic.rules.join(' ')), driveTopic.topic, /link_drive_folder/.test(driveTopic.rules.join(' ')), onboardingTopic.topic, /onboarding_board/.test(onboardingTopic.rules.join(' ')), ghlQueueTopic.topic, /update_ghl_job/.test(ghlQueueTopic.rules.join(' ')), badTopic.status, badTopic.body.error], [[true, true, true, true, true, true, true, true, true, true, true, true, true], { topic: 'media' }, false, 6, true, true, true, 'publish', true, { client_id: 'uuid from clients' }, true, 'ghl_setup', true, 'intake', true, 'drive', true, 'onboarding', true, 'ghl', true, 400, 'topic is "publish", "media", "lead_form", "ghl_setup", "ghl", "intake", "drive", "onboarding", "proposals" or "access", or leave it off for the whole guide.'])
   if (lengths.some((n) => n >= 10000)) console.log('        guide lengths', lengths)
 
   const src = code(read('supabase/functions/bot-door/mediaActions.js'))
@@ -1950,6 +1954,88 @@ check('reading the full EIN does not spend one of the day’s changes', [spendsA
   const src = code(read('supabase/functions/bot-door/proposalActions.js'))
   check('the proposals topic stays under 10,000 characters and the tick is its own admin function', [topic.topic === 'proposals', /withdraw_proposal/.test(topic.rules.join(' ')), /my_proposals/.test(topic.rules.join(' ')), JSON.stringify(topic).length < 10000, /create or replace function public\.bot_withdraw_proposals_set/.test(tickSql), /if not public\.is_admin\(\)/.test(tickSql), /if not k\.can_act/.test(tickSql), /revoke all on function public\.bot_withdraw_proposals_set\(uuid, boolean\) from public, anon/.test(tickSql), panel.includes('data-bot-power-withdraw-proposals'), panel.includes('hands.full_access || hands.withdraw_proposals'), store.includes("supabase.rpc('bot_withdraw_proposals_set', { p_id: id, p_on: Boolean(on) })"), handsLine({ can_act: true, act_limits: { withdraw_proposals: true } }).endsWith('withdraws its own waiting proposals')], [true, true, true, true, true, true, true, true, true, true, true, true])
   check('WITHDRAWING WRITES THE PROPOSAL AND THE LOG, and reaches no ad platform', [[...src.matchAll(/\.from\('([a-z_]+)'\)\s*\.(insert|update|upsert|delete)\(/g)].map((m) => `${m[1]}.${m[2]}`).sort(), /\.eq\('bot', bot\)/.test(src) && /\.eq\('status', 'waiting'\)/.test(src), /graph\.facebook|googleads|meta-manage|functions\.invoke|\bfetch\(/.test(src)], [['bot_actions.insert', 'bot_proposals.update'], true, false])
+}
+
+// --------------------------------------- copy-paste access messages, read only
+// The words a person copies for a client. The door returns the CRM builders
+// unchanged. website and ghl have no saved client message.
+{
+  const NONE = 'No saved message in the CRM for this yet.'
+  const tables = doorTables()
+  const sent = []
+  const handler = createBotDoorHandler({ createClient: () => doorDb(tables), env: () => '', fetch: async (...a) => sent.push(a) })
+  const ask = (body) => askDoor(handler, body)
+  const src = read('supabase/functions/bot-door/accessActions.js')
+  check('the door imports the CRM builders and does not keep a copy of the ask', [
+    src.includes("from '../../../src/lib/gbpSetupMessage.js'"),
+    src.includes("from '../../../src/lib/googleAdsAccessMessage.js'"),
+    src.includes("from '../../../src/lib/lsaSetupMessage.js'"),
+    src.includes("from '../../../src/lib/metaSetupMessage.js'"),
+    /Quick setup so we can optimize/.test(src),
+    /\.(insert|update|upsert|delete)\(/.test(code(src)),
+  ], [true, true, true, true, false, false])
+
+  const listed = await ask({ action: 'access_instructions' })
+  const byPlatform = Object.fromEntries((listed.body.platforms || []).map((p) => [p.platform, p]))
+  check('no platform lists each one, with whether a message exists', [listed.status, listed.body.platforms.map((p) => [p.platform, p.has_message, Boolean(p.what)])], [200, [['gbp', true, true], ['lsa', true, true], ['google_ads', true, true], ['meta', true, true], ['website', false, true], ['ghl', false, true]]])
+  check('the list is each builder, word for word, and the two with no message say so', [
+    byPlatform.gbp.message,
+    byPlatform.gbp.source,
+    byPlatform.lsa.message,
+    byPlatform.google_ads.message,
+    byPlatform.google_ads.steps,
+    byPlatform.website.message,
+    byPlatform.website.note,
+    byPlatform.ghl.message,
+    byPlatform.ghl.note,
+    byPlatform.website.source,
+  ], [buildGbpSetupMessage(), 'src/lib/gbpSetupMessage.js', buildLsaSetupMessage(), buildGoogleAdsAccessMessage(), buildGoogleAdsLinkWalkthrough(), null, NONE, null, NONE, undefined])
+
+  const gbp = await ask({ action: 'access_instructions', platform: 'gbp' })
+  const lsa = await ask({ action: 'access_instructions', platform: 'lsa' })
+  const short = await ask({ action: 'access_instructions', platform: 'google_ads' })
+  const steps = await ask({ action: 'access_instructions', platform: 'google_ads', version: 'steps' })
+  const named = await ask({ action: 'access_instructions', platform: 'google_ads', version: 'short' })
+  check('each platform with a message returns that builder', [
+    gbp.body,
+    lsa.body,
+    short.body,
+    steps.body.message,
+    steps.body.source,
+    named.body.message,
+  ], [
+    { bot: 'Grok Bot 2.0', platform: 'gbp', message: buildGbpSetupMessage(), source: 'src/lib/gbpSetupMessage.js' },
+    { bot: 'Grok Bot 2.0', platform: 'lsa', message: buildLsaSetupMessage(), source: 'src/lib/lsaSetupMessage.js' },
+    { bot: 'Grok Bot 2.0', platform: 'google_ads', message: buildGoogleAdsAccessMessage(), source: 'src/lib/googleAdsAccessMessage.js' },
+    buildGoogleAdsLinkWalkthrough(),
+    'src/lib/googleAdsAccessMessage.js',
+    buildGoogleAdsAccessMessage(),
+  ])
+
+  const unknown = await ask({ action: 'access_instructions', platform: 'tiktok' })
+  const badVersion = await ask({ action: 'access_instructions', platform: 'gbp', version: 'steps' })
+  check('an unknown platform is refused, and version is only for google_ads', [unknown.status, unknown.body.error, badVersion.status, /google_ads/.test(badVersion.body.error)], [400, 'platform is gbp, lsa, google_ads, meta, website or ghl.', 400, true])
+
+  const metaNone = await ask({ action: 'access_instructions', platform: 'meta', client_id: GID })
+  check('meta with no portfolio id keeps the placeholder and says so', [metaNone.status, metaNone.body.message, metaNone.body.watchouts, metaNone.body.source, metaNone.body.note], [200, buildMetaSetupMessage(''), META_ACCESS_WATCHOUTS, 'src/lib/metaSetupMessage.js', 'No business portfolio ID saved (app_settings.meta_business_id). The message carries the placeholder.'])
+
+  tables.app_settings = [{ key: 'meta_business_id', value: '  998877665544332  ' }]
+  const metaId = await ask({ action: 'access_instructions', platform: 'meta', client_id: GID })
+  check('meta with a portfolio id uses the field the client page uses', [metaId.body.message, metaId.body.note, metaId.body.watchouts], [buildMetaSetupMessage('998877665544332'), undefined, META_ACCESS_WATCHOUTS])
+
+  const PAUSED = '44444444-5555-4666-8777-888888888888'
+  tables.clients.push({ id: PAUSED, name: 'Paused Heating', archived: false, paused_at: '2026-12-01T00:00:00Z' })
+  const runs = tables.bot_runs.length
+  const proposals = tables.bot_proposals.length
+  const paused = await ask({ action: 'access_instructions', platform: 'lsa', client_id: PAUSED })
+  const archived = await ask({ action: 'access_instructions', platform: 'gbp', client_id: '99999999-8888-4777-8666-555555555555' })
+  const web = await ask({ action: 'access_instructions', platform: 'website' })
+  const ghl = await ask({ action: 'access_instructions', platform: 'ghl' })
+  check('a paused client is readable, an unknown client is not, and nothing is written', [paused.status, paused.body.message, archived.status, web.body, ghl.body.message, ghl.body.note, tables.bot_actions, tables.bot_runs.length, tables.bot_proposals.length, sent.length], [200, buildLsaSetupMessage(), 400, { bot: 'Grok Bot 2.0', platform: 'website', message: null, note: NONE }, null, NONE, undefined, runs, proposals, 0])
+
+  const guide = (await ask({ action: 'guide' })).body
+  const access = (await ask({ action: 'guide', topic: 'access' })).body
+  check('the default guide points at topic access, and that page stays under 10,000 characters', [guide.rules.some((r) => r.includes('access_instructions returns the CRM copy-paste access messages. Topic "access".')), guide.actions.access_instructions, access.topic, /message is null/.test(access.rules.join(' ')), JSON.stringify(guide).length < 10000, JSON.stringify(access).length < 10000], [true, { topic: 'access' }, 'access', true, true, true])
 }
 
 console.log(failures === 0 ? '\nAll Bot door checks pass' : `\n${failures} FAILED`)
