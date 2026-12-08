@@ -40,6 +40,9 @@
 //   clients                       every active client, the last two weeks
 //   ads      { client_id }        every live Meta ad with its verdict, and their Google
 //   propose  { client_id, proposals: [{ kind, ad_id?, summary, why }] }
+//   my_proposals { status?, limit? }   this key's own proposals. Read only.
+//   withdraw_proposal { ids } or { all_waiting: true, why? }   take back its own waiting ones.
+//                                Needs you_may.withdraw_proposals. Fields: topic "proposals".
 //   report   { job, summary, numbers? }
 //   roadmap  { client_id }        their 90-day roadmap, step by step, and the team
 //   team                          who a step can be given to
@@ -87,6 +90,7 @@ import { onboardingBoardActions, stageForClient } from './onboardingBoardActions
 import { ghlQueueActions } from './ghlQueueActions.js'
 import { landingPagesAction, pagesByClient, readLandingPages } from './landingPages.js'
 import { leadFormActions } from './leadFormActions.js'
+import { proposalActions } from './proposalActions.js'
 import { publishActions } from './publishActions.js'
 import { roadmapActions, roadmapFlags } from './roadmapActions.js'
 
@@ -287,6 +291,25 @@ const GHL_QUEUE_GUIDE = {
   },
 }
 
+const PROPOSALS_GUIDE = {
+  what: 'Your own proposals. my_proposals reads them. withdraw_proposal takes waiting ones back. Nothing is sent to Meta or Google.',
+  rules: [
+    'my_proposals returns only proposals this key filed: id, created_at, kind, client and title. status defaults to waiting. Pass done, declined or failed to see those. 100 at most, newest first. Any open key may read. It changes nothing.',
+    'withdraw_proposal declines waiting proposals this key filed. Pass ids (1 to 50, from my_proposals), or all_waiting: true for every waiting proposal of yours. Do not pass both. why is optional, up to 500 characters, and is kept on the proposal.',
+    'A proposal that is not yours, not waiting, or not found is skipped and named with that reason. A decided row stays decided. Another bot’s rows are never changed.',
+    'It needs you_may.withdraw_proposals. Full access turns that on. The same key check as propose applies first: a valid open key. One activity-log row records the ids withdrawn. Nothing is applied.',
+  ],
+  my_proposals: {
+    status: 'optional: waiting (the usual), done, declined or failed',
+    limit: 'optional, a whole number from 1 to 100',
+  },
+  withdraw_proposal: {
+    ids: '1 to 50 proposal ids from my_proposals',
+    all_waiting: 'true to withdraw every waiting proposal of yours. Leave ids off',
+    why: 'optional, up to 500 characters, kept on the proposal',
+  },
+}
+
 const DRIVE_GUIDE = {
   what: 'Link a Google Drive folder the service account can already see. Reading a folder is drive_files and drive_file, which do not need this.',
   rules: [
@@ -314,12 +337,13 @@ const GUIDE = {
     'Use the verdict the CRM gives for each ad. Do not recompute it. kill: pause it (act when you can, else propose pausing it). scale: say so in a note, or raise its ad set’s budget inside your limits. watch and learning: leave alone unless you have a specific reason.',
     `The agency standard is at least ${LEADS_A_WEEK} leads a week per client. Call out any client under it.`,
     'One proposal per ad. Say why in plain words with the numbers you were given. No guesses.',
+    'my_proposals and withdraw_proposal: topic "proposals". Taking one back needs you_may.withdraw_proposals. Full access turns that on.',
     'A client on Google has a "google" part in the ads answer: a flag on any running campaign that is spending with nothing to show, the CRM’s verdict on each keyword (waste, expensive, winner) and the search terms to block. If you_may.change_google_ads is true, act on it with google_act: pause a flagged campaign or take its budget down, and block the search terms listed, each on the campaign given for it. Otherwise propose one note for that client naming what to block and pause, with the dollars.',
     'If you_may.start_trial_ad_sets is true you can start a trial ad set with trial_adset: a copy of an ad set the client already runs, in the same campaign, with ads they already have, at its own small budget. Use it when one ad takes nearly all of an ad set’s budget: put the starved ads in the trial. You cannot make a campaign or an audience, and a client gets only so many new ad sets a week. Otherwise propose it in a note.',
     'make_lead_form creates a new instant form. dry_run: true checks it and creates nothing, even when you_may.make_lead_forms is false. lead_forms only reads. Fields: topic "lead_form".',
     'upload_media puts PNG or JPEG pictures, or a video by an https address, into a client\'s Meta media library and makes no ad, ad set or campaign. It needs you_may.upload_media. media_uploads lists what was put there. The caps and the fields are in this guide with topic "media". A paused client is refused.',
     'publish sends each ad to the client’s landing page. Pass link (https) on an ad to override. No landing page and no link is refused. The website on the Meta card is never used. Details: topic "publish".',
-    'drive_files, drive_file and brand only read. drive_files lists one folder of the client’s linked Google Drive: folder_id opens a subfolder, page_token the next page, type is video or image. drive_file gives a short-lived download link for one file inside that folder, never a Google login. brand gives the saved logo and their two brand colours. A paused client is refused. link_drive_folder: topic "drive".',
+    'drive_files, drive_file and brand only read. drive_file gives a short-lived download link, never a Google login. A paused client is refused. link_drive_folder: topic "drive".',
     'ghl_setup reads the GoHighLevel setup form. submitted needs a saved row; a link stamp alone is not. EIN is the last 4 unless a2p_prep and you_may.read_full_ein. Full access does not turn that on. A paused client is still readable. Fields: topic "ghl_setup".',
     'GHL build queue: topic "ghl". update_ghl_job needs you_may.update_ghl_job. Full access turns it on.',
     'intake, launch_gate and propose_intake: topic "intake". propose_intake needs you_may.propose_intake and never writes the call sheet.',
@@ -334,6 +358,8 @@ const GUIDE = {
     clients: {},
     ads: { client_id: 'uuid from clients' },
     propose: { client_id: 'uuid', proposals: [{ kind: 'pause_ad | note', ad_id: 'needed for pause_ad, exactly as given by ads', summary: 'one line, up to 300 characters', why: 'the reason and the numbers, up to 1500 characters' }] },
+    my_proposals: { topic: 'proposals' },
+    withdraw_proposal: { topic: 'proposals' },
     report: { job: 'the name of the job, like "Morning ad check"', summary: 'what you checked and found, up to 1500 characters', numbers: { any: 'counts you want kept, like clients_checked or proposals_made' } },
     roadmap: { client_id: 'uuid from clients' },
     team: {},
@@ -418,9 +444,9 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
         const acting = powers.acting
         const limits = acting ? { ...handsLimits(holder), ...(powers.adsets ? { max_adset_budget: Math.min(powers.max_adset_budget, handsLimits(holder).max_budget), max_adsets_week: powers.max_adsets_week } : {}) } : null
         const topic = clip(body.topic, 20)
-        const topicGuide = topic === 'media' ? MEDIA_GUIDE : topic === 'lead_form' ? LEAD_FORM_GUIDE : topic === 'publish' ? PUBLISH_GUIDE : topic === 'ghl_setup' ? GHL_SETUP_GUIDE : topic === 'ghl' ? GHL_QUEUE_GUIDE : topic === 'intake' ? INTAKE_GUIDE : topic === 'drive' ? DRIVE_GUIDE : topic === 'onboarding' ? ONBOARDING_GUIDE : null
+        const topicGuide = topic === 'media' ? MEDIA_GUIDE : topic === 'lead_form' ? LEAD_FORM_GUIDE : topic === 'publish' ? PUBLISH_GUIDE : topic === 'ghl_setup' ? GHL_SETUP_GUIDE : topic === 'ghl' ? GHL_QUEUE_GUIDE : topic === 'intake' ? INTAKE_GUIDE : topic === 'drive' ? DRIVE_GUIDE : topic === 'onboarding' ? ONBOARDING_GUIDE : topic === 'proposals' ? PROPOSALS_GUIDE : null
         if (topicGuide) return json({ bot, topic, you_can_act: acting, full_access: powers.full_access, your_limits: limits, you_may: youMay(holder), ...topicGuide })
-        if (topic) return json({ error: 'topic is "publish", "media", "lead_form", "ghl_setup", "ghl", "intake", "drive" or "onboarding", or leave it off for the whole guide.' }, 400)
+        if (topic) return json({ error: 'topic is "publish", "media", "lead_form", "ghl_setup", "ghl", "intake", "drive", "onboarding" or "proposals", or leave it off for the whole guide.' }, 400)
         return json({ bot, you_can_act: acting, full_access: powers.full_access, your_limits: limits, you_may: youMay(holder), ...GUIDE })
       }
 
@@ -587,6 +613,14 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
           }
         }
         return json({ bot, saved: rows.length, refused, note: 'Saved proposals wait for a person in the CRM. Nothing has been changed.' })
+      }
+
+      // This key's own proposals. Reading is any open key. Withdrawing is
+      // refused in proposalActions unless this key may withdraw them.
+      // Same credential as propose: the key above. Nothing is applied.
+      if (action === 'my_proposals' || action === 'withdraw_proposal') {
+        const out = await proposalActions({ supabase, action, body, bot, key: holder })
+        return json({ bot, ...out.body }, out.status)
       }
 
       if (action === 'report') {

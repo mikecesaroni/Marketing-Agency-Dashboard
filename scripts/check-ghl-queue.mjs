@@ -164,5 +164,8 @@ check('the staff page and the door do not email or text a client', [
   /you_may\.update_ghl_job|powers\.ghl_job/.test(door),
 ], [true, true, false, true, true, true])
 
+const revoke = read('supabase/ghl-build-queue-revoke-writes.sql')
+check('signed-in users cannot write the build queue tables', /revoke insert, update, delete on public\.ghl_build_jobs, public\.ghl_build_events from authenticated;/.test(revoke), true)
+
 console.log(failures === 0 ? '\nAll GHL queue checks pass' : `\n${failures} FAILED`)
 process.exit(failures ? 1 : 0)
