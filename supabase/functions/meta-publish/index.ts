@@ -2060,7 +2060,7 @@ Deno.serve(async (req) => {
     // The pages the ads may open, read now. A page added a minute ago is
     // here. A failed read stops the publish: it must not guess the website.
     const pagesRes = await fetch(
-      `${supabaseUrl}/rest/v1/landing_pages?client_id=eq.${encodeURIComponent(clientId)}&select=id,url,label,purpose,created_at`,
+      `${supabaseUrl}/rest/v1/landing_pages?client_id=eq.${encodeURIComponent(clientId)}&select=id,url,label,purpose,is_primary,created_at`,
       { headers: dbHeaders }
     )
     if (!pagesRes.ok) {

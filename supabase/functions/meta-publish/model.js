@@ -59,7 +59,7 @@ const PRIMARY_KEYS = [
 	"primary",
 	"is_default"
 ];
-/** A row marked primary or default, when that flag is actually on it. The table has none today. */
+/** A row marked primary. is_primary is the column (supabase/bot-edit-landing-pages.sql). A row without the flag is not marked. */
 const isPrimaryPage = (page) => PRIMARY_KEYS.some((key) => page?.[key] === true);
 const byNewest = (rows) => [...rows].sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")) || String(b.id || "").localeCompare(String(a.id || "")));
 /**
@@ -1847,7 +1847,7 @@ Deno.serve(async (req) => {
 			video_id: a.video_id ?? body.video_id,
 			video_thumb_url: a.video_thumb_url ?? body.video_thumb_url
 		}));
-		const pagesRes = await fetch(`${supabaseUrl}/rest/v1/landing_pages?client_id=eq.${encodeURIComponent(clientId)}&select=id,url,label,purpose,created_at`, { headers: dbHeaders });
+		const pagesRes = await fetch(`${supabaseUrl}/rest/v1/landing_pages?client_id=eq.${encodeURIComponent(clientId)}&select=id,url,label,purpose,is_primary,created_at`, { headers: dbHeaders });
 		if (!pagesRes.ok) return json({ error: "Could not read this client’s landing pages. Nothing was published." }, 502);
 		const landingRows = await pagesRes.json().catch(() => null);
 		if (!Array.isArray(landingRows)) return json({ error: "Could not read this client’s landing pages. Nothing was published." }, 502);

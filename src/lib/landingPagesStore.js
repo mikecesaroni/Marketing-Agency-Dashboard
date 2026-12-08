@@ -3,7 +3,7 @@ import { normalizeUrl } from './landingPages'
 
 // Reads and writes for landing_pages. The arithmetic is in landingPages.js.
 
-const COLS = 'id,client_id,url,label,purpose,notes,added_by,created_at,updated_at'
+const COLS = 'id,client_id,url,label,purpose,notes,added_by,is_primary,created_at,updated_at'
 
 /** Every page for one client, oldest first (the page sorts by purpose). */
 export async function fetchLandingPages(clientId) {

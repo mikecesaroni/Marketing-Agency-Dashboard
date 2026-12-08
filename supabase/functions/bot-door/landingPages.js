@@ -7,7 +7,7 @@
 
 import { NO_LANDING_PAGE, landingPagesForBot } from '../../../src/lib/landingPages.js'
 
-const COLS = 'id, client_id, url, label, purpose, created_at'
+const COLS = 'id, client_id, url, label, purpose, is_primary, created_at'
 
 /** Every landing page, or one client's. Newest-first is the caller's job. */
 export async function readLandingPages(supabase, clientId) {
