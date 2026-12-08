@@ -10,7 +10,7 @@
 // both parts side by side, and when pay per lead is empty it says who is set
 // up, who is paused and who is still to connect rather than a row of zeros.
 
-import { pplNoBudget } from './lsaReport.js'
+import { isLsaCampaign, pplNoBudget } from './lsaReport.js'
 
 const clean = (v) => String(v ?? '').trim()
 
@@ -74,6 +74,27 @@ export function pplWho({ clients = [], campaignRows = [], handRows = [] } = {}) 
  * one per call, message or booking), else the campaigns' conversions.
  * Returns Map client_id -> { spend, leads, name }.
  */
+/**
+ * Search and Local Services from the same campaign days, kept apart.
+ * Adding the two spends back together is the whole Google account. A Local
+ * Services row is only in `lsa`, so a Google Search total that uses `search`
+ * does not count it again.
+ */
+export function splitCampaignTotals(rows = []) {
+  const search = { spend: 0, conversions: 0 }
+  const lsa = { spend: 0, conversions: 0 }
+  for (const r of rows || []) {
+    const bucket = isLsaCampaign(r?.campaign_type, r?.campaign_name) ? lsa : search
+    bucket.spend += Number(r?.cost) || 0
+    bucket.conversions += Number(r?.conversions) || 0
+  }
+  const money = (n) => Math.round(n * 100) / 100
+  return {
+    search: { spend: money(search.spend), conversions: search.conversions },
+    lsa: { spend: money(lsa.spend), conversions: lsa.conversions },
+  }
+}
+
 export function pplByClient({ campaignRows = [], leadRows = [] } = {}) {
   const out = new Map()
   const at = (id, name) => {

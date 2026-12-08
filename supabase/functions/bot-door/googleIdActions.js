@@ -131,7 +131,7 @@ export async function googleIdActions({ supabase, body, bot, key, client, now = 
     note = current
       ? 'Replaced the Local Services customer id. previous is the id that was saved. Nothing was asked of Google from here, and no sync was started. Put it back by calling this again with previous and replace: true.'
       : needsSearch
-        ? 'Saved as this client’s Local Services customer id. The nightly sync only reads that account when the client also has a Google Ads customer id, so set kind google_ads too or these leads are not pulled. Nothing was asked of Google from here, and no sync was started. This action cannot clear an id.'
+        ? 'Saved as this client’s Local Services customer id. The nightly sync reads that account on its own, including when there is no Google Ads customer id, and writes the weekly LSA line. Nothing was asked of Google from here, and no sync was started. This action cannot clear an id.'
         : 'Saved as this client’s Local Services customer id. The nightly sync reads it. Nothing was asked of Google from here, and no sync was started. A different id needs replace: true. This action cannot clear an id.'
   } else if (!ids.google_ads_customer_id) {
     patch = { google_ads_customer_id: customerId, google_ads_sync_error: null }

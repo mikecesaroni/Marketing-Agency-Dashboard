@@ -25,6 +25,10 @@ create unique index if not exists clients_dashboard_token_idx on clients (dashbo
 --    ads:   one row per ad (or Google campaign) per window (7, 30, 90 days).
 --    weeks: the weekly reports that were built, with the client's answers.
 --    lsa:   the LSA weeks logged by hand, when there are any.
+--           supabase/lsa-weekly-kpis.sql replaces this function: Google
+--           days leave Local Services out, and the LSA card prefers the
+--           synced weeks. Apply that file on a database that already ran
+--           this one. Re-running this file puts the old function back.
 --    months: every month over all time: what the ads cost and brought in,
 --           and what the client says the jobs from them were worth (their
 --           monthly entry; failing that, their weekly answers added up).

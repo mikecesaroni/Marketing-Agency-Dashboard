@@ -4,11 +4,13 @@
 // only one of them is safe to show a client:
 //
 //   campaign          -> the true daily totals. This is what becomes the
-//                        weekly_kpis roll-up, because it counts EVERY campaign
-//                        type. Keyword totals would quietly under-report the
-//                        moment anyone adds a Performance Max or display
-//                        campaign, and the client's report would be wrong in a
-//                        direction nobody would notice.
+//                        weekly_kpis roll-up. Keyword totals would quietly
+//                        under-report the moment anyone adds a Performance Max
+//                        or display campaign, and the client's report would be
+//                        wrong in a direction nobody would notice. Local
+//                        Services campaigns are their own weekly line (channel
+//                        'LSA Synced'); every other campaign type stays on
+//                        'Google Search', so the same spend is not counted twice.
 //   keyword_view      -> what we bid on, and what it cost.
 //   search_term_view  -> what people actually typed.
 //
@@ -607,6 +609,94 @@ export function isLsaCampaign(type: unknown, name: unknown): boolean {
   return t === 'PERFORMANCE_MAX' && /pay.?per.?lead|local services|\blsa\b/i.test(String(name || ''))
 }
 
+// The weekly line the sync writes. Hand-logged weeks stay on channel 'LSA'
+// (the unique key is client, week, channel), so this name is what keeps a
+// typed week from being overwritten. Readers show one LSA line per week and
+// prefer this one when both exist.
+export const LSA_SYNCED_CHANNEL = 'LSA Synced'
+export const SYNCED_KPI_NOTES = 'Synced from Google Ads'
+
+export type WeeklyKpiBucket = { week_of: string; ad_spend: number; leads: number }
+
+/** The Monday a YYYY-MM-DD belongs to, the same Monday the rest of the sync uses. */
+export function weekOfDay(date: string): string {
+  const [y, m, d] = String(date || '').slice(0, 10).split('-').map(Number)
+  if (!y || !m || !d) return ''
+  return toDateString(mondayOf(new Date(y, m - 1, d)))
+}
+
+/**
+ * Weekly rows from one client's campaign days and Local Services leads.
+ *
+ * Google Search is every campaign that is not Local Services. LSA spend is
+ * the Local Services campaigns (LOCAL_SERVICES, PAY_PER_LEAD, and the
+ * pay-per-lead Performance Max name). LSA leads are the lead rows when the
+ * lead read succeeded (`leads` is an array, possibly empty); when every lead
+ * read failed (`leads` is null) the campaigns' conversions stand in, the same
+ * fallback as the LSA report. The two channels share no campaign, so adding
+ * them back together is the old combined total for spend.
+ */
+export function rollWeeklyKpis(
+  campaigns: { date?: string; cost?: number; conversions?: number; campaign_type?: string | null; campaign_name?: string | null }[],
+  leads: { created_date?: string }[] | null,
+): { google: WeeklyKpiBucket[]; lsa: WeeklyKpiBucket[] } {
+  const search = new Map<string, { spend: number; conv: number }>()
+  const lsa = new Map<string, { spend: number; conv: number; leadCount: number }>()
+  const bucket = (map: Map<string, { spend: number; conv: number }>, week: string) => {
+    const b = map.get(week) || { spend: 0, conv: 0 }
+    map.set(week, b)
+    return b
+  }
+  for (const r of campaigns || []) {
+    const week = weekOfDay(String(r?.date || ''))
+    if (!week) continue
+    const lsaCampaign = isLsaCampaign(r.campaign_type, r.campaign_name)
+    const b = lsaCampaign
+      ? (lsa.get(week) || (lsa.set(week, { spend: 0, conv: 0, leadCount: 0 }), lsa.get(week)!))
+      : bucket(search, week)
+    b.spend += num(r.cost)
+    b.conv += num(r.conversions)
+  }
+  if (leads) {
+    for (const l of leads) {
+      const week = weekOfDay(String(l?.created_date || ''))
+      if (!week) continue
+      const b = lsa.get(week) || { spend: 0, conv: 0, leadCount: 0 }
+      b.leadCount += 1
+      lsa.set(week, b)
+    }
+  }
+  const money = (n: number) => Number(n.toFixed(2))
+  const google = [...search.entries()]
+    .map(([week_of, v]) => ({ week_of, ad_spend: money(v.spend), leads: Math.round(v.conv) }))
+    .sort((a, b) => a.week_of.localeCompare(b.week_of))
+  const lsaRows = [...lsa.entries()]
+    .map(([week_of, v]) => ({ week_of, ad_spend: money(v.spend), leads: leads ? v.leadCount : Math.round(v.conv) }))
+    .filter((r) => r.ad_spend !== 0 || r.leads !== 0)
+    .sort((a, b) => a.week_of.localeCompare(b.week_of))
+  return { google, lsa: lsaRows }
+}
+
+/**
+ * Mondays inside the window that the sync did not write. The first week is
+ * skipped when the window starts after Monday: that week is only partly in
+ * the read, and zeroing it would wipe days the read never saw. A week typed
+ * by hand is not in this list's target; the caller patches only rows whose
+ * notes are the sync's.
+ */
+export function syncedWeeksToZero(since: Date, untilStr: string, written: string[]): string[] {
+  const sinceStr = toDateString(since)
+  const have = new Set(written)
+  const out: string[] = []
+  const firstMonday = mondayOf(new Date(since))
+  if (toDateString(firstMonday) < sinceStr) firstMonday.setDate(firstMonday.getDate() + 7)
+  for (const d = new Date(firstMonday); toDateString(d) <= untilStr; d.setDate(d.getDate() + 7)) {
+    const week = toDateString(d)
+    if (!have.has(week)) out.push(week)
+  }
+  return out
+}
+
 // PAY PER LEAD, WHEREVER IT IS (2026-11-17: "we need to account for the pay
 // per lead being merged over to Google Ads"). Google moved Local Services into
 // Google Ads as a Performance Max campaign with pay-per-lead goals, and the
@@ -943,7 +1033,7 @@ async function serve(req: Request): Promise<Response> {
     const filter = body.client_id ? `&id=eq.${encodeURIComponent(String(body.client_id))}` : ''
     const clientsRes = await fetch(
       `${supabaseUrl}/rest/v1/clients?select=id,name,google_ads_customer_id,google_ads_extra_customer_ids,lsa_customer_id,lsa_active` +
-        `&google_ads_customer_id=not.is.null&archived=eq.false${filter}`,
+        `&or=(google_ads_customer_id.not.is.null,lsa_customer_id.not.is.null)&archived=eq.false${filter}`,
       { headers: db }
     )
     const clients = await clientsRes.json()
@@ -952,7 +1042,7 @@ async function serve(req: Request): Promise<Response> {
       return json({
         ok: true,
         note:
-          'No client has google_ads_customer_id set, so there was nothing to sync. Once a client account is linked under the manager the id is found and saved here by itself; or put the 10-digit customer id on the client.',
+          'No client has a Google Ads or Local Services customer id, so there was nothing to sync. Once a client account is linked under the manager the id is found and saved here by itself; or put the 10-digit customer id on the client.',
         window: { since: sinceStr, until: untilStr },
         ...(discovered ? { discovered } : {}),
         results: [],
@@ -985,15 +1075,21 @@ async function serve(req: Request): Promise<Response> {
 
     for (const client of clients) {
       const customerId = bareId(client.google_ads_customer_id)
-      if (!customerId) {
-        results.push({ client: client.name, error: 'google_ads_customer_id has no digits in it.' })
+      const lsaAccountId = bareId(client.lsa_customer_id)
+      // A client whose only Google account is Local Services has no Search
+      // id. They used to be skipped here, so their leads never landed.
+      if (!customerId && !lsaAccountId) {
+        results.push({ client: client.name, error: 'No Google Ads or Local Services customer id with digits in it.' })
         continue
       }
 
       // One client's revoked link must not stop the rest of the run.
       try {
         // Everything one account holds for the window. The main account and
-        // each of the client's other accounts are read the same way.
+        // each of the client's other accounts are read the same way. A
+        // Local-Services-only client has no Search account to ask for
+        // keywords, so that read is skipped and the LSA block below does
+        // the campaign and lead reads.
         const readAccount = (account: string) =>
           Promise.all([
             gaqlEither(account, KEYWORD_QUERY(sinceStr, untilStr), token),
@@ -1006,15 +1102,17 @@ async function serve(req: Request): Promise<Response> {
               (err) => ({ campaigns: [] as CampaignInfo[], flagRead: false, error: String(err instanceof Error ? err.message : err) })
             ),
           ])
-        const [keywords, terms, campaigns, inv] = await readAccount(customerId)
-
+        type Source = { account: string; keywords: any[]; terms: any[]; campaigns: any[]; inv: { campaigns: CampaignInfo[]; error: string } }
+        const sources: Source[] = []
+        const extraStatus: Record<string, Record<string, unknown>> = {}
+        if (customerId) {
+          const [keywords, terms, campaigns, inv] = await readAccount(customerId)
+          sources.push({ account: customerId, keywords, terms, campaigns, inv })
+        }
         // THE CLIENT'S OTHER ACCOUNTS (2026-11-25). Read one at a time, each
         // in its own try: an account we cannot reach is written down against
         // that account and the rest of the client still syncs. The main
         // account failing is still the client failing, as before.
-        type Source = { account: string; keywords: any[]; terms: any[]; campaigns: any[]; inv: { campaigns: CampaignInfo[]; error: string } }
-        const sources: Source[] = [{ account: customerId, keywords, terms, campaigns, inv }]
-        const extraStatus: Record<string, Record<string, unknown>> = {}
         for (const account of extraIdsOf(client)) {
           try {
             const [k, t, c, i] = await readAccount(account)
@@ -1154,7 +1252,6 @@ async function serve(req: Request): Promise<Response> {
         // its id in lsa_customer_id: that account is read for campaigns too,
         // into the same table under its own customer id. Then the leads,
         // from every account that showed a Local Services campaign.
-        let allCampaigns = sources.flatMap((s) => s.campaigns)
         let lsaRows = campaignRows.filter((r) => isLsaCampaign(r.campaign_type, r.campaign_name))
         const lsaAccounts = new Set<string>()
         // An account with a pay-per-lead campaign gets its leads read even
@@ -1169,6 +1266,10 @@ async function serve(req: Request): Promise<Response> {
           .join(' · ')
         const lsaAccount = bareId(client.lsa_customer_id)
         let lsaError = ''
+        // Campaign days from a Local Services account that is not already one
+        // of the Search accounts. The weekly roll-up reads these too, Search
+        // and Local Services split apart.
+        let separateCampaignRows: any[] = []
         if (lsaAccount && !sources.some((s) => s.account === lsaAccount)) {
           try {
             const moreInv = await inventory(lsaAccount, token).catch(() => ({ campaigns: [] as CampaignInfo[], flagRead: false }))
@@ -1176,8 +1277,8 @@ async function serve(req: Request): Promise<Response> {
             pplList = [...pplList, ...pplSummary(moreInv.campaigns, lsaAccount)]
             const more = await gaqlEither(lsaAccount, CAMPAIGN_QUERY(sinceStr, untilStr), token)
             const moreRows = dedupe(more.map((r: any) => campaignRow(r, lsaAccount)), (r) => `${r.date}|${r.campaign_id}`)
+            separateCampaignRows = moreRows
             await write('google_campaign_daily', moreRows, 'client_id,date,campaign_id')
-            allCampaigns = [...allCampaigns, ...more]
             const moreLsa = moreRows.filter((r) => isLsaCampaign(r.campaign_type, r.campaign_name))
             lsaRows = [...lsaRows, ...moreLsa]
             if (moreLsa.length || moreInv.campaigns.some((c) => c.ppl)) lsaAccounts.add(lsaAccount)
@@ -1186,9 +1287,14 @@ async function serve(req: Request): Promise<Response> {
           }
         }
         const leadRows: Record<string, unknown>[] = []
+        // True once any account's lead read answered, even with nothing in
+        // the window. All of them failing leaves this false so the weekly
+        // line falls back to the campaigns' conversions.
+        let leadsKnown = false
         for (const acct of lsaAccounts) {
           try {
             const found = await gaqlEither(acct, LEADS_QUERY, token)
+            leadsKnown = true
             for (const r of found) {
               const l = r.localServicesLead
               if (!l?.id) continue
@@ -1239,7 +1345,7 @@ async function serve(req: Request): Promise<Response> {
         // or not, so the reports can say "set up, paused in Google" instead
         // of "not connected". Only written when the list was read.
         if (!inventoryError) lsaPatch.lsa_campaigns = pplList.length ? pplList : null
-        if (lsaAccounts.size || lsaError) {
+        if (lsaAccounts.size || lsaError || !customerId) {
           // The switch goes ON by itself when Local Services is spending
           // (the Client tiers board and the brief read it); never off.
           lsaPatch.lsa_synced_at = new Date().toISOString()
@@ -1253,65 +1359,63 @@ async function serve(req: Request): Promise<Response> {
         await patchClient(client.id, { google_ads_extra_status: extras.length ? extraStatus : null })
         const extraErrors = extras.filter((id) => extraStatus[id]?.ok === false).map((id) => ({ account: id, error: String(extraStatus[id].error || '') }))
 
-        // THE ROLL-UP, from campaign grain so every campaign type is counted.
-        const weeks = new Map<string, { spend: number; leads: number }>()
-        for (const r of allCampaigns) {
-          const date = r.segments?.date
-          if (!date) continue
-          const [y, m, d] = String(date).split('-').map(Number)
-          const weekOf = toDateString(mondayOf(new Date(y, m - 1, d)))
-          const bucket = weeks.get(weekOf) || { spend: 0, leads: 0 }
-          bucket.spend += fromMicros(r.metrics?.costMicros)
-          bucket.leads += num(r.metrics?.conversions)
-          weeks.set(weekOf, bucket)
-        }
-
-        const kpiRows = [...weeks.entries()].map(([week_of, v]) => ({
+        // THE ROLL-UP. Google Search is every campaign that is not Local
+        // Services. Local Services spend and its leads are a second weekly
+        // row, channel 'LSA Synced', so a hand-logged 'LSA' week is never
+        // overwritten. Leads are the lead records when that read answered.
+        // Weeks outside this run's window are left as they are: the next
+        // run of this same window rewrites them again, and a wider sync
+        // (Sync Google, up to 90 days) backfills further. Both writes are
+        // upserts of the sync's own rows.
+        const rolled = rollWeeklyKpis(
+          [...campaignRows, ...separateCampaignRows],
+          leadsKnown ? leadRows.map((l) => ({ created_date: String(l.created_date || '') })) : null,
+        )
+        const kpiRow = (channel: string, v: WeeklyKpiBucket) => ({
           client_id: client.id,
-          week_of,
-          channel: 'Google Search',
-          ad_spend: Number(v.spend.toFixed(2)),
-          // weekly_kpis.leads is an integer; conversions are fractional when
-          // Google credits a partial conversion, and an unrounded value would
-          // be refused by the column.
-          leads: Math.round(v.leads),
-          notes: 'Synced from Google Ads',
-        }))
+          week_of: v.week_of,
+          channel,
+          ad_spend: v.ad_spend,
+          // weekly_kpis.leads is an integer; the roll-up already rounded.
+          leads: v.leads,
+          notes: SYNCED_KPI_NOTES,
+        })
+        const kpiRows = rolled.google.map((v) => kpiRow('Google Search', v))
+        const lsaKpiRows = rolled.lsa.map((v) => kpiRow(LSA_SYNCED_CHANNEL, v))
+        const weeklyRows = [...kpiRows, ...lsaKpiRows]
 
-        if (kpiRows.length) {
+        if (weeklyRows.length) {
           const res = await fetch(
             `${supabaseUrl}/rest/v1/weekly_kpis?on_conflict=client_id,week_of,channel`,
             {
               method: 'POST',
               headers: { ...db, Prefer: 'resolution=merge-duplicates,return=minimal' },
-              body: JSON.stringify(kpiRows),
+              body: JSON.stringify(weeklyRows),
             }
           )
           if (!res.ok) throw new Error(`weekly_kpis: ${await res.text()}`)
         }
         // A whole week inside the window with nothing synced keeps no number
         // from before (the shared-account case above): a SYNCED row for it
-        // goes to zero. A week typed by hand is never touched.
-        const stale: string[] = []
-        const firstMonday = mondayOf(new Date(since))
-        if (toDateString(firstMonday) < sinceStr) firstMonday.setDate(firstMonday.getDate() + 7)
-        for (const d = new Date(firstMonday); toDateString(d) <= untilStr; d.setDate(d.getDate() + 7)) {
-          if (!weeks.has(toDateString(d))) stale.push(toDateString(d))
-        }
-        if (stale.length) {
+        // goes to zero. A week typed by hand is never touched: the patch
+        // matches the sync's notes, and hand-logged LSA is a different channel.
+        const zeroSynced = async (channel: string, weeks: string[]) => {
+          if (!weeks.length) return
           await fetch(
-            `${supabaseUrl}/rest/v1/weekly_kpis?client_id=eq.${encodeURIComponent(client.id)}&channel=eq.${encodeURIComponent('Google Search')}&notes=eq.${encodeURIComponent('Synced from Google Ads')}&week_of=in.(${stale.join(',')})`,
+            `${supabaseUrl}/rest/v1/weekly_kpis?client_id=eq.${encodeURIComponent(client.id)}&channel=eq.${encodeURIComponent(channel)}&notes=eq.${encodeURIComponent('Synced from Google Ads')}&week_of=in.(${weeks.join(',')})`,
             { method: 'PATCH', headers: { ...db, Prefer: 'return=minimal' }, body: JSON.stringify({ ad_spend: 0, leads: 0 }) }
           ).catch(() => {})
         }
+        await zeroSynced('Google Search', syncedWeeksToZero(since, untilStr, rolled.google.map((r) => r.week_of)))
+        await zeroSynced(LSA_SYNCED_CHANNEL, syncedWeeksToZero(since, untilStr, rolled.lsa.map((r) => r.week_of)))
 
         results.push({
           client: client.name,
-          customer_id: customerId,
-          ...(extras.length ? { accounts: [customerId, ...extras], ...(extraErrors.length ? { extra_errors: extraErrors } : {}) } : {}),
+          customer_id: customerId || lsaAccountId,
+          ...(extras.length ? { accounts: [customerId, ...extras].filter(Boolean), ...(extraErrors.length ? { extra_errors: extraErrors } : {}) } : {}),
           keywords: keywordsOut.length,
           search_terms: termsOut.length,
-          campaign_days: campaignRows.length,
+          campaign_days: campaignRows.length + separateCampaignRows.length,
           weeks: kpiRows.length,
           spend: Number(kpiRows.reduce((s, r) => s + r.ad_spend, 0).toFixed(2)),
           leads: kpiRows.reduce((s, r) => s + r.leads, 0),
@@ -1325,6 +1429,7 @@ async function serve(req: Request): Promise<Response> {
                   spend: Number(lsaRows.reduce((s, r) => s + r.cost, 0).toFixed(2)),
                   leads: leadRows.length,
                   charged: leadRows.filter((l) => l.lead_charged).length,
+                  weeks: lsaKpiRows.length,
                   ...(lsaSpend7 > 0 && !client.lsa_active ? { marked_live: true } : {}),
                   ...(lsaError ? { error: lsaError } : {}),
                 },
@@ -1332,15 +1437,18 @@ async function serve(req: Request): Promise<Response> {
             : {}),
           ...(inventoryError ? { inventory_error: inventoryError } : {}),
         })
-        await stamp(client.id, null)
+        // A Local-Services-only client has no Search sync to stamp. The LSA
+        // stamp above is the one that says the read happened.
+        if (customerId) await stamp(client.id, null)
       } catch (err) {
         const message = String(err instanceof Error ? err.message : err)
         results.push({
           client: client.name,
-          customer_id: customerId,
+          customer_id: customerId || lsaAccountId,
           error: message,
         })
-        await stamp(client.id, message)
+        if (customerId) await stamp(client.id, message)
+        else await patchClient(client.id, { lsa_synced_at: new Date().toISOString(), lsa_sync_error: message.slice(0, 1000) })
       }
     }
 

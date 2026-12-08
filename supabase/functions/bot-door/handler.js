@@ -347,7 +347,7 @@ const GOOGLE_IDS_GUIDE = {
     'kind lsa writes clients.lsa_customer_id, one id, the column the nightly discovery writes. Empty: set it. The same id: changed is false. A different id is 409 and customer_id is the one already saved, unless replace is true, which replaces it and returns the old id as previous.',
     'An id already on another client is 409. One account on two clients counts its spend twice. replace does not take an id off someone else.',
     'It needs you_may.set_google_ids. Full access turns that on. The key’s hands have to be on. A real change writes one bot_actions row (kind set_google_customer_id, platform crm, level client) and counts as one of the day’s changes.',
-    'Nothing is asked of Google. Save & sync on the page also starts a 30-day sync; this action only saves the id. The nightly google-daily-sync reads it. That sync only includes a client who has a Google Ads customer id, so a Local Services id on a client with no Google Ads id is saved and not read until a Google Ads id is set. An LSA account that is the client’s only Google account should be saved as kind google_ads.',
+    'Nothing is asked of Google. Save & sync on the page also starts a 30-day sync; this action only saves the id. The nightly google-daily-sync reads a Google Ads id and a Local Services id, including a client who has only a Local Services id. It writes that client’s Local Services leads and a weekly LSA line, and it keeps that spend out of the Google Search weekly line.',
     'There is no Put back button. For Local Services, call this again with the previous id and replace: true. An id saved onto an empty column cannot be cleared from here. An extra Google Ads id is removed by a person on the client page.',
   ],
   set_google_customer_id: {

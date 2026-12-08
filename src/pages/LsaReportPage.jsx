@@ -12,6 +12,7 @@ import { buildDailySeries, daysAgo, pctChange } from '../lib/dailySeries'
 import { inRange } from '../lib/googleSearchReport'
 import { STATES, budgetText, leadsInRange, lsaClientReport, lsaConnection, lsaDailyRows, lsaKpis, lsaRows, recentLeads } from '../lib/lsaReport'
 import { buildLsaSetupMessage } from '../lib/lsaSetupMessage'
+import { handWeeksWithoutSync } from '../lib/lsaWeeks'
 import { AGENCY_EMAIL } from '../lib/agencyEmail'
 
 /**
@@ -82,6 +83,8 @@ export default function LsaReportPage() {
         supabase
           .from('weekly_kpis')
           .select('client_id, week_of, ad_spend, leads')
+          // Hand-logged weeks only. 'LSA Synced' is the same spend as the
+          // campaign days above, so reading it here would count it twice.
           .eq('channel', 'LSA')
           .gte('week_of', formatDate(getMonday(new Date(`${prevStart}T00:00:00`))))
           .then(({ data }) => data || [], () => []),
@@ -151,7 +154,23 @@ export default function LsaReportPage() {
   const metric = METRICS.find((m) => m.key === metricKey)
   const spark = (k) => daily.map((d) => d[k])
 
-  const rows = useMemo(() => lsaClientReport({ clients, campaignRows, leads, handRows, since: windowStart, today: daysAgo(0) }), [clients, campaignRows, leads, handRows, windowStart])
+  // A hand-logged week is kept only when that week has no synced campaign
+  // day and no lead record. The tiles add those weeks; they are not a
+  // second copy of the synced spend.
+  const handFallback = useMemo(() => {
+    const skip = new Set(clients.filter((c) => c.archived).map((c) => c.id))
+    return handWeeksWithoutSync(
+      handRows.filter((h) => !skip.has(h.client_id)),
+      lsaRows(campaignRows).filter((r) => !skip.has(r.client_id)),
+      leads.filter((l) => !skip.has(l.client_id)),
+    )
+  }, [clients, handRows, campaignRows, leads])
+  const windowMonday = formatDate(getMonday(new Date(`${windowStart}T00:00:00`)))
+  const prevMonday = formatDate(getMonday(new Date(`${prevStart}T00:00:00`)))
+  const handSum = (weeks) => weeks.reduce((s, r) => ({ spend: s.spend + Number(r.ad_spend || 0), leads: s.leads + Number(r.leads || 0) }), { spend: 0, leads: 0 })
+  const handNow = handSum(handFallback.filter((h) => String(h.week_of) >= windowMonday))
+  const handPrev = handSum(handFallback.filter((h) => String(h.week_of) >= prevMonday && String(h.week_of) < windowMonday))
+  const rows = useMemo(() => lsaClientReport({ clients, campaignRows, leads, handRows: handFallback, since: windowStart, today: daysAgo(0) }), [clients, campaignRows, leads, handFallback, windowStart])
   const link = useMemo(() => lsaConnection(rows), [rows])
   const latest = useMemo(() => recentLeads(nowLeads, clients, 30), [nowLeads, clients])
   const todo = rows.filter((r) => r.state === 'marked' || r.state === 'not-connected' || r.state === 'by-hand')
@@ -169,7 +188,7 @@ export default function LsaReportPage() {
     <Layout
       tone="dark"
       title="Google pay per lead"
-      subtitle={`Last ${days} days · ${link.live} ${link.live === 1 ? 'client' : 'clients'} live${link.stopped ? ` · ${link.stopped} stopped` : ''} · ${money(now.spend)} spend · ${now.leads} leads · ${now.charged} charged`}
+      subtitle={`Last ${days} days · ${link.live} ${link.live === 1 ? 'client' : 'clients'} live${link.stopped ? ` · ${link.stopped} stopped` : ''} · ${money(now.spend + handNow.spend)} spend · ${now.leads + handNow.leads} leads · ${now.charged} charged`}
       actions={actions}
     >
       <Link to="/reports" className="mb-4 inline-flex items-center gap-1.5 text-sm text-slate-400 hover:text-white">
@@ -189,8 +208,8 @@ export default function LsaReportPage() {
             {/* THE NUMBERS. Charged leads and cost per charged lead are what LSA is
                 judged on: Google bills per lead, and credits back the junk. */}
             <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
-              <KpiTile channel="lsa" label="Spend" value={money(now.spend)} delta={pctChange(now.spend, before.spend)} spark={spark('spend')} />
-              <KpiTile channel="lsa" label="Leads" value={now.leads} delta={pctChange(now.leads, before.leads)} spark={spark('leads')} sub={now.fromLeadRows ? undefined : 'From campaign conversions'} />
+              <KpiTile channel="lsa" label="Spend" value={money(now.spend + handNow.spend)} delta={pctChange(now.spend + handNow.spend, before.spend + handPrev.spend)} spark={spark('spend')} />
+              <KpiTile channel="lsa" label="Leads" value={now.leads + handNow.leads} delta={pctChange(now.leads + handNow.leads, before.leads + handPrev.leads)} spark={spark('leads')} sub={now.fromLeadRows ? undefined : 'From campaign conversions'} />
               <KpiTile channel="lsa" label="Charged leads" value={now.fromLeadRows ? now.charged : '—'} delta={now.fromLeadRows ? pctChange(now.charged, before.charged) : null} sub={now.fromLeadRows ? undefined : 'No lead rows synced yet'} />
               <KpiTile channel="lsa" label="Cost per charged lead" value={dash(now.cpcl, usd)} delta={pctChange(now.cpcl, before.cpcl)} lowerIsBetter sub={now.cpcl ? undefined : `Cost per lead ${dash(now.cpl, usd)}`} />
               <KpiTile channel="lsa" label="Booked" value={now.fromLeadRows ? now.booked : '—'} delta={now.fromLeadRows ? pctChange(now.booked, before.booked) : null} sub={now.fromLeadRows ? `${now.credited} credited back` : 'Needs the lead rows'} />
@@ -263,8 +282,8 @@ export default function LsaReportPage() {
                         <DTd className="whitespace-nowrap text-xs text-slate-400">
                           {r.account ? `${dashed(r.account)}${r.inSearchAccount ? ' · in their Google Ads' : ''}` : r.state === 'by-hand' ? 'weekly log' : '—'}
                         </DTd>
-                        <DTd numeric muted={!r.spend && !r.hand}>{r.spend ? money(r.spend) : r.hand ? `${money(r.hand.spend)} (by hand)` : '—'}</DTd>
-                        <DTd numeric muted={!r.leads && !r.hand}>{r.leads || (r.hand ? `${r.hand.leads} (by hand)` : '—')}</DTd>
+                        <DTd numeric muted={!r.spend && !r.hand?.spend}>{r.spend || r.hand?.spend ? `${money((r.spend || 0) + (r.hand?.spend || 0))}${!r.spend && r.hand?.spend ? ' (by hand)' : ''}` : '—'}</DTd>
+                        <DTd numeric muted={!r.leads && !r.hand?.leads}>{(r.leads || 0) + (r.hand?.leads || 0) || '—'}{!r.leads && r.hand?.leads ? ' (by hand)' : ''}</DTd>
                         <DTd numeric muted={!r.fromLeadRows}>{r.fromLeadRows ? r.charged : '—'}</DTd>
                         <DTd numeric muted={!r.fromLeadRows}>{r.fromLeadRows ? r.booked : '—'}</DTd>
                         <DTd numeric>{dash(r.cpcl, usd)}</DTd>
@@ -276,7 +295,7 @@ export default function LsaReportPage() {
               </DTable>
               {handOnly.length > 0 && (
                 <p className="mt-2 text-[11px] text-slate-500">
-                  Logged by hand in this range: {money(handTotals.spend)} and {handTotals.leads} {handTotals.leads === 1 ? 'lead' : 'leads'} across {handOnly.length} {handOnly.length === 1 ? 'client' : 'clients'}, not in the tiles above. Connect their Local Services account and the sync takes over.
+                  Logged by hand in this range, and included above: {money(handTotals.spend)} and {handTotals.leads} {handTotals.leads === 1 ? 'lead' : 'leads'} across {handOnly.length} {handOnly.length === 1 ? 'client' : 'clients'}. A week Google already synced is not in that. Connect their Local Services account and the sync takes over.
                 </p>
               )}
             </section>

@@ -139,7 +139,7 @@ check('the sync reads each extra account the way it reads the main one', /for \(
 check('an extra account that fails does not fail the client', /extraStatus\[account\] = \{ ok: false, error:/.test(sync), true)
 check('an extra account\'s rows are the client\'s own and are not cleaned away', /const own = \[\.\.\.new Set\(\[customerId, \.\.\.extraIdsOf\(client\), lsaAccount\]/.test(sync), true)
 check('every account\'s rows carry that account\'s own id', (sync.match(/customer_id: s\.account,/g) || []).length, 2)
-check('the weekly totals add every account up', /let allCampaigns = sources\.flatMap\(\(s\) => s\.campaigns\)/.test(sync), true)
+check('the weekly totals add every account up', /sources\.flatMap\(\(s\) => s\.campaigns\.map/.test(sync) && /\[\.\.\.campaignRows, \.\.\.separateCampaignRows\]/.test(sync), true)
 check('how each extra account read is saved apart from the main account\'s error', /google_ads_extra_status: extras\.length \? extraStatus : null/.test(sync), true)
 
 console.log(failures === 0 ? '\nAll checks passed' : `\n${failures} FAILED`)

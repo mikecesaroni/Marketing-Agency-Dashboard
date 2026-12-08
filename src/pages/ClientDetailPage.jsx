@@ -22,6 +22,7 @@ import ClientChatPanel from '../components/ClientChatPanel'
 import AdStudioPanel from '../components/AdStudioPanel'
 import { useHelpActions } from '../lib/useHelpActions'
 import LogKPIsForm from '../components/LogKPIsForm'
+import { weeklyKpiLines } from '../lib/lsaWeeks'
 import ClientFilesSection from '../components/ClientFilesSection'
 import PaymentTracker from '../components/PaymentTracker'
 import ClientFormsPanel from '../components/ClientFormsPanel'
@@ -117,6 +118,10 @@ export default function ClientDetailPage() {
   const [tasks, setTasks] = useState([])
   const [tasksKey, setTasksKey] = useState(0)
   const [weeklyKPIs, setWeeklyKPIs] = useState([])
+  // One LSA line per week: the sync's row when that week was read from
+  // Google, the hand-logged row when it was not. Leads, spend and cost per
+  // lead are the columns below.
+  const kpiLines = useMemo(() => weeklyKpiLines(weeklyKPIs), [weeklyKPIs])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [showKPIsModal, setShowKPIsModal] = useState(false)
@@ -702,7 +707,7 @@ export default function ClientDetailPage() {
               + Log KPIs
             </Button>
           </div>
-          {weeklyKPIs.length === 0 ? (
+          {kpiLines.length === 0 ? (
             <p className="text-slate-500">No KPI data logged yet.</p>
           ) : (
             <div className="overflow-x-auto">
@@ -718,7 +723,7 @@ export default function ClientDetailPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {weeklyKPIs.map((kpi) => (
+                  {kpiLines.map((kpi) => (
                     <tr key={kpi.id} className="border-b border-slate-200 hover:bg-slate-50">
                       <td className="px-3 py-2">{kpi.week_of}</td>
                       <td className="px-3 py-2">{kpi.channel}</td>

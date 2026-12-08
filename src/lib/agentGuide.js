@@ -133,7 +133,7 @@ export const ROUTES = [
       'Onboarding roadmap: "Create onboarding roadmap" makes the setup steps once.',
       '90-day roadmap: twelve parts of their marketing scored from the checkup, three phases (Catch every lead, Get found, Scale what works), and "Download PDF". "Fill in the checkup" answers for a client who has not (it needs 8 of 16 key answers). The client is emailed the PDF once, by itself, when their form comes in; "Email to client" sends it again. "Hand out the steps" has Grok pick who does each one; handed-out steps show who has them. A step outside their plan is marked Add-on. "Openings" (team only): where a new offer fits.',
       'Scorecard (a client on The Foundation only): pick a month, type the numbers we track for them (blank is not shown), add a note the client reads, Save; it is on their link at once.',
-      'Weekly KPI History (the weekly numbers logged by hand, which is where LSA comes from).',
+      'Weekly KPI History: Meta, Google Search and LSA each sync their own line. A week with no sync keeps the hand-logged LSA number.',
       'The Meta ad account connection: which ad account, Page and pixel this client advertises with.',
       'Ad performance, anchored at #ad-performance so it can be linked to directly.',
       'Ad Doctor Agent — kill, watch and scale verdicts on the last 30 days, with the arithmetic shown. "Full diagnosis" writes a plan into the client chat. It never pauses anything on its own.',
@@ -332,7 +332,7 @@ export const ROUTES = [
     contains: [
       'At the bottom: who is connected, N of M clients, how many have an ID Google refuses (No access yet), last synced when, both access messages to copy, and every client still to do with a Google Ads customer ID box beside their name. "Save & sync" saves the ID, syncs that client on the spot and says whether Google let us in.',
       'Eight tiles for the range, each against the previous range: spend, leads, cost per lead, conversion value, clicks, impressions, click-through rate, cost per click.',
-      'A daily chart switchable between spend, leads, clicks and cost per lead. Campaign grain, so every campaign type counts.',
+      'A daily chart of spend, leads, clicks and cost per lead. Local Services is on the pay-per-lead report, not in these totals.',
       '"Keywords not converting" and "Searches worth blocking" in dollars, never added together (they overlap), and where the spend goes by campaign type.',
       'Every client: status (Live, No access yet, Connected no spend, No ID yet), spend, leads, cost per lead, clicks, CTR, CPC, conversion rate, active/total campaigns, wasted, blockable. Name opens that client\'s ad page on Google Ads (below).',
       'Block these searches (top terms across clients, certain ones flagged) and Keywords to act on (losing first, then winners).',
