@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Badge, Button, Card } from './ui'
 import { ACTION_STATUS, PROPOSAL_KINDS, PROPOSAL_STATUS, botJobText, botLaunchJobText, botRoadmapJobText, doorUrl, handsLine, handsOf, handsProblem, keyNameProblem, keyStatus, powersProblem, proposalCounts, sortProposals, undoOf } from '../lib/bots'
-import { approveProposal, createBotKey, declineProposal, listBotActions, listBotKeys, listBotRuns, listProposals, revokeBotKey, setBotFullAccess, setBotGhlJob, setBotHands, setBotLeadForms, setBotLinkDrive, setBotPauseClients, setBotPowers, setBotProposeIntake, setBotReadFullEin, setBotUploadMedia, setBotWake, setBotWithdrawProposals, undoBotAction } from '../lib/botsStore'
+import { approveProposal, createBotKey, declineProposal, listBotActions, listBotKeys, listBotRuns, listProposals, revokeBotKey, setBotFullAccess, setBotGhlJob, setBotGoogleIds, setBotHands, setBotLeadForms, setBotLinkDrive, setBotPauseClients, setBotPowers, setBotProposeIntake, setBotReadFullEin, setBotUploadMedia, setBotWake, setBotWithdrawProposals, undoBotAction } from '../lib/botsStore'
 import { grokStatus } from '../lib/roadmapStore'
 import { copyText } from '../lib/intakeSummary'
 
@@ -113,13 +113,13 @@ export default function BotsPanel({ by = '' }) {
 
   // The extras on a key whose hands are on, and Full access, which turns every one on.
   const savePowers = async () => {
-    const powers = { google: Boolean(hands.google), adsets: Boolean(hands.adsets), lead_forms: Boolean(hands.lead_forms), upload_media: Boolean(hands.upload_media), propose_intake: Boolean(hands.propose_intake), link_drive: Boolean(hands.link_drive), ghl_job: Boolean(hands.ghl_job), withdraw_proposals: Boolean(hands.withdraw_proposals), pause_clients: Boolean(hands.pause_clients), read_full_ein: Boolean(hands.read_full_ein), full_access: Boolean(hands.full_access), max_adset_budget: Number(hands.max_adset_budget), max_adsets_week: Number(hands.max_adsets_week) }
+    const powers = { google: Boolean(hands.google), adsets: Boolean(hands.adsets), lead_forms: Boolean(hands.lead_forms), upload_media: Boolean(hands.upload_media), propose_intake: Boolean(hands.propose_intake), link_drive: Boolean(hands.link_drive), ghl_job: Boolean(hands.ghl_job), withdraw_proposals: Boolean(hands.withdraw_proposals), pause_clients: Boolean(hands.pause_clients), set_google_ids: Boolean(hands.set_google_ids), read_full_ein: Boolean(hands.read_full_ein), full_access: Boolean(hands.full_access), max_adset_budget: Number(hands.max_adset_budget), max_adsets_week: Number(hands.max_adsets_week) }
     const problem = powersProblem(powers)
     if (problem) return setError(problem)
     const k = (keys || []).find((x) => x.id === hands.id)
     const was = handsOf(k).powers
     if (powers.full_access && !was.full_access && !window.confirm(`Give ${k?.name || 'this Bot'} full access? It may act on its own, and every permission is on, including ones added later, except the full EIN, which stays off until it is ticked here. The limits above still apply. You can take this off here.`)) return
-    const adding = [!powers.full_access && powers.google && !was.google ? 'change Google Ads (pause and turn on campaigns and ad groups, move budgets, block search terms)' : '', !powers.full_access && powers.adsets && !was.adsets ? `start trial ad sets on Meta, up to $${powers.max_adset_budget} a day each` : '', !powers.full_access && powers.lead_forms && !was.lead_forms ? 'make new instant forms on a client’s Facebook Page' : '', !powers.full_access && powers.upload_media && !was.upload_media ? 'upload images and video into a client’s Meta media library, with no ad made' : '', !powers.full_access && powers.propose_intake && !was.propose_intake ? 'file intake drafts for a person to accept' : '', !powers.full_access && powers.link_drive && !was.link_drive ? 'link a Google Drive folder onto a client' : '', !powers.full_access && powers.ghl_job && !was.ghl_job ? 'claim, mark built or blocked, and save a location id on the GHL build queue' : '', !powers.full_access && powers.withdraw_proposals && !was.withdraw_proposals ? 'withdraw its own waiting proposals' : '', !powers.full_access && powers.pause_clients && !was.pause_clients ? 'pause and resume clients in the CRM' : '', powers.read_full_ein && !was.read_full_ein ? 'see the full EIN on a GoHighLevel setup form for A2P prep' : ''].filter(Boolean)
+    const adding = [!powers.full_access && powers.google && !was.google ? 'change Google Ads (pause and turn on campaigns and ad groups, move budgets, block search terms)' : '', !powers.full_access && powers.adsets && !was.adsets ? `start trial ad sets on Meta, up to $${powers.max_adset_budget} a day each` : '', !powers.full_access && powers.lead_forms && !was.lead_forms ? 'make new instant forms on a client’s Facebook Page' : '', !powers.full_access && powers.upload_media && !was.upload_media ? 'upload images and video into a client’s Meta media library, with no ad made' : '', !powers.full_access && powers.propose_intake && !was.propose_intake ? 'file intake drafts for a person to accept' : '', !powers.full_access && powers.link_drive && !was.link_drive ? 'link a Google Drive folder onto a client' : '', !powers.full_access && powers.ghl_job && !was.ghl_job ? 'claim, mark built or blocked, and save a location id on the GHL build queue' : '', !powers.full_access && powers.withdraw_proposals && !was.withdraw_proposals ? 'withdraw its own waiting proposals' : '', !powers.full_access && powers.pause_clients && !was.pause_clients ? 'pause and resume clients in the CRM' : '', !powers.full_access && powers.set_google_ids && !was.set_google_ids ? 'save a Google Ads or Local Services customer id on a client' : '', powers.read_full_ein && !was.read_full_ein ? 'see the full EIN on a GoHighLevel setup form for A2P prep' : ''].filter(Boolean)
     // Asked once, when something is added. Taking one away, or changing a number, is not asked.
     if (adding.length && !window.confirm(`Let ${k?.name || 'this Bot'} also ${adding.join(', and ')} on its own?`)) return
     setBusy(`powers-${hands.id}`)
@@ -135,6 +135,7 @@ export default function BotsPanel({ by = '' }) {
       await setBotGhlJob(hands.id, powers.ghl_job)
       await setBotWithdrawProposals(hands.id, powers.withdraw_proposals)
       await setBotPauseClients(hands.id, powers.pause_clients)
+      await setBotGoogleIds(hands.id, powers.set_google_ids)
       await setBotReadFullEin(hands.id, powers.read_full_ein)
       if (!powers.full_access && was.full_access) await setBotFullAccess(hands.id, false)
       setHands(null)
@@ -364,7 +365,7 @@ export default function BotsPanel({ by = '' }) {
                   <div className="flex items-center gap-2">
                     <Badge tone={st.tone}>{st.label}</Badge>
                     {!k.revoked_at && (
-                      <Button size="sm" variant="ghost" onClick={() => setHands(hands?.id === k.id ? null : { id: k.id, on: handsOf(k).on, ...handsOf(k).limits, google: k.act_limits?.google === true, adsets: k.act_limits?.adsets === true, lead_forms: k.act_limits?.lead_forms === true, upload_media: k.act_limits?.upload_media === true, propose_intake: k.act_limits?.propose_intake === true, link_drive: k.act_limits?.link_drive === true, ghl_job: k.act_limits?.ghl_job === true, withdraw_proposals: k.act_limits?.withdraw_proposals === true, pause_clients: k.act_limits?.pause_clients === true, read_full_ein: k.act_limits?.read_full_ein === true, full_access: k.act_limits?.full_access === true, max_adset_budget: handsOf(k).powers.max_adset_budget, max_adsets_week: handsOf(k).powers.max_adsets_week })} data-bot-hands-open>
+                      <Button size="sm" variant="ghost" onClick={() => setHands(hands?.id === k.id ? null : { id: k.id, on: handsOf(k).on, ...handsOf(k).limits, google: k.act_limits?.google === true, adsets: k.act_limits?.adsets === true, lead_forms: k.act_limits?.lead_forms === true, upload_media: k.act_limits?.upload_media === true, propose_intake: k.act_limits?.propose_intake === true, link_drive: k.act_limits?.link_drive === true, ghl_job: k.act_limits?.ghl_job === true, withdraw_proposals: k.act_limits?.withdraw_proposals === true, pause_clients: k.act_limits?.pause_clients === true, set_google_ids: k.act_limits?.set_google_ids === true, read_full_ein: k.act_limits?.read_full_ein === true, full_access: k.act_limits?.full_access === true, max_adset_budget: handsOf(k).powers.max_adset_budget, max_adsets_week: handsOf(k).powers.max_adsets_week })} data-bot-hands-open>
                         {handsOf(k).on ? 'Its limits' : 'Let it act on its own'}
                       </Button>
                     )}
@@ -472,6 +473,12 @@ export default function BotsPanel({ by = '' }) {
                             <input type="checkbox" checked={Boolean(hands.full_access || hands.pause_clients)} disabled={Boolean(hands.full_access)} onChange={(e) => setHands({ ...hands, pause_clients: e.target.checked })} className="mt-0.5" data-bot-power-pause-clients />
                             <span>
                               <span className="font-medium">Pause clients.</span> Marks a client paused or active in the CRM. It does not pause their ads and it sends nothing. Full access turns this on. Put it back by asking again with the opposite value.
+                            </span>
+                          </label>
+                          <label className="mt-2 flex items-start gap-2 text-xs text-slate-700">
+                            <input type="checkbox" checked={Boolean(hands.full_access || hands.set_google_ids)} disabled={Boolean(hands.full_access)} onChange={(e) => setHands({ ...hands, set_google_ids: e.target.checked })} className="mt-0.5" data-bot-power-set-google-ids />
+                            <span>
+                              <span className="font-medium">Save Google customer ids.</span> Saves a Google Ads or Local Services customer id on a client, the same columns the Google page writes. It does not call Google. Full access turns this on. A Local Services id is put back by asking again with the previous id.
                             </span>
                           </label>
                           <label className="mt-2 flex items-start gap-2 text-xs text-slate-700">
