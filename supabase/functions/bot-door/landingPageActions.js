@@ -1,18 +1,20 @@
 // The Bot door: add and edit a client's landing pages.
 //
-// add_landing_page { client_id, name, url, primary?, why }
-// update_landing_page { client_id, landing_page_id, name?, url?, primary?, why }
+// add_landing_page { client_id, name, url, purpose?, primary?, why }
+// update_landing_page { client_id, landing_page_id, name?, url?, purpose?, primary?, why }
 //
 // The rows are landing_pages, the same table Content > Landing pages writes.
 // name is the label. url is stored as an https address. purpose on a new
-// row is other, which is what the form saves when nobody picks one. notes
-// stays empty. added_by is the Bot. There is no delete.
+// row is other when nobody sends one, which is what the form saves when
+// nobody picks one. notes stays empty. added_by is the Bot. There is no delete.
 //
 // primary true sets is_primary. Publish uses a marked row ahead of the
 // newest Meta page (src/lib/landingPages.js). One client has one marked
 // row: the previous mark is cleared, and that clear is its own log row.
-// The list itself has no primary switch. A row with the flag off is still
-// the page publish uses when the usual order picks it.
+// When primary is not true and no row is marked, the page publish uses
+// right now is marked in this same change, before the write, so a newer
+// page or a purpose change cannot take its place. That pin is recorded
+// in this row's before and after. It is not a second change.
 //
 // Needs you_may.edit_landing_pages. Full access turns that on. The key's
 // hands have to be on. A real change is one bot_actions row and counts
@@ -25,7 +27,7 @@
 // Plain JavaScript with the database handed in, bundled into model.js
 // (`npm run bot-model`) and run in Node by scripts/check-bot-door.mjs.
 
-import { landingPagesForBot, pageTitle } from '../../../src/lib/landingPages.js'
+import { PURPOSES, landingPagesForBot, pageTitle, pickPublishPage } from '../../../src/lib/landingPages.js'
 import { handsLimits, handsPowers, spendsAChange } from './handsActions.js'
 import { readLandingPages } from './landingPages.js'
 
@@ -74,8 +76,24 @@ function cleanPrimary(raw) {
   return { primary: raw }
 }
 
+const PURPOSE_KEYS = new Set(PURPOSES.map((p) => p.key))
+
+/** A purpose the form offers, or an error. Blank counts as left off. */
+function cleanPurpose(raw) {
+  if (raw === undefined || raw === null) return { missing: true }
+  const purpose = String(raw).trim().toLowerCase()
+  if (!purpose) return { missing: true }
+  if (!PURPOSE_KEYS.has(purpose)) return { error: 'purpose has to be meta, google, booking, site or other.' }
+  return { purpose }
+}
+
 function snapshot(row, primary) {
   return { id: row.id, name: pageTitle(row), url: String(row.url || '').trim(), purpose: row.purpose || 'other', primary: primary === true }
+}
+
+/** The pin rides in the same before/after. It is not its own log row. */
+function withPin(base, pin) {
+  return pin ? { ...base, pinned: pin } : base
 }
 
 function samePage(row, url) {
@@ -109,6 +127,9 @@ export async function landingPageActions({ supabase, action, body, bot, key, cli
   if (primary.error) return { status: 400, body: { error: primary.error } }
   const wantPrimary = primary.missing ? (adding ? false : undefined) : primary.primary
 
+  const purpose = cleanPurpose(body.purpose)
+  if (purpose.error) return { status: 400, body: { error: purpose.error } }
+
   let url = null
   if (adding || body.url !== undefined) {
     const checked = httpsUrl(body.url)
@@ -121,7 +142,7 @@ export async function landingPageActions({ supabase, action, body, bot, key, cli
   const current = adding ? null : pages.find((p) => String(p.id) === pageId)
   if (!adding && !pageId) return { status: 400, body: { error: 'landing_page_id is needed: the id from the landing_pages action.' } }
   if (!adding && !current) return { status: 400, body: { error: 'That landing page is not on this client. Nothing was written.' } }
-  if (!adding && name.missing && url === null && wantPrimary === undefined) return { status: 400, body: { error: 'Say what to change: name, url or primary.' } }
+  if (!adding && name.missing && url === null && purpose.missing && wantPrimary === undefined) return { status: 400, body: { error: 'Say what to change: name, url, purpose or primary.' } }
 
   const duplicate = pages.find((p) => url && samePage(p, url) && String(p.id) !== String(current?.id || ''))
   if (duplicate) {
@@ -141,12 +162,14 @@ export async function landingPageActions({ supabase, action, body, bot, key, cli
   const storedName = current ? String(current.label || '').replace(/\s+/g, ' ').trim() : ''
   const nextName = name.missing ? pageTitle(current) : name.name
   const nextUrl = url || String(current.url)
-  const nextPrimary = wantPrimary === undefined ? current.is_primary === true : wantPrimary
+  const nextPurpose = purpose.missing ? (adding ? 'other' : current.purpose || 'other') : purpose.purpose
+  let nextPrimary = wantPrimary === undefined ? current.is_primary === true : wantPrimary
   const wasPrimary = current ? current.is_primary === true : false
   const nameChanged = !adding && !name.missing && name.name !== storedName
   const urlChanged = !adding && url !== null && addressKey(url) !== addressKey(current.url)
+  const purposeChanged = !adding && !purpose.missing && nextPurpose !== (current.purpose || 'other')
   const primaryChanged = adding ? nextPrimary : nextPrimary !== wasPrimary
-  if (!adding && !nameChanged && !urlChanged && !primaryChanged) {
+  if (!adding && !nameChanged && !urlChanged && !purposeChanged && !primaryChanged) {
     return {
       status: 200,
       body: {
@@ -158,6 +181,16 @@ export async function landingPageActions({ supabase, action, body, bot, key, cli
       },
     }
   }
+
+  // No row is marked, and this call is not making one on purpose. Mark the
+  // page publish uses right now, before the write, so the pick cannot move.
+  // A different page is pinned beside this change. The page being edited,
+  // when it is that pick, is marked by this write itself.
+  const hadMark = pages.some((p) => p.is_primary === true)
+  const picked = !nextPrimary && !hadMark ? pickPublishPage(pages) : null
+  const pinOther = picked && (adding || String(picked.id) !== String(current.id)) ? picked : null
+  const pinSelf = Boolean(picked && !adding && String(picked.id) === String(current.id))
+  if (pinSelf) nextPrimary = true
 
   const olds = nextPrimary ? pages.filter((p) => p.is_primary === true && String(p.id) !== String(current?.id || '')) : []
   const needed = 1 + olds.length
@@ -175,9 +208,35 @@ export async function landingPageActions({ supabase, action, body, bot, key, cli
   }
 
   const stamp = now.toISOString()
+  const pinBefore = pinOther ? snapshot(pinOther, false) : null
+  const pinAfter = pinOther ? snapshot(pinOther, true) : null
+  const pinnedName = pinOther ? pageTitle(pinOther) : pinSelf ? nextName : ''
+  const patchPage = (id, patch) => supabase.from('landing_pages').update(patch).eq('id', id)
+  if (pinOther) {
+    const saved = await patchPage(pinOther.id, { is_primary: true, updated_at: stamp })
+    if (saved.error) {
+      await writeLog(supabase, {
+        client_id: client.id,
+        bot,
+        kind: adding ? 'add_landing_page' : 'update_landing_page',
+        platform: 'crm',
+        level: 'landing_page',
+        object_id: pinOther.id,
+        object_name: pinnedName,
+        before: pinBefore,
+        after: pinAfter,
+        summary: `Could not pin the landing page "${pinnedName}" on ${client.name}`,
+        why,
+        status: 'failed',
+        result: clip(saved.error.message, 500),
+      })
+      return { status: 500, body: { error: 'The landing page could not be saved.' } }
+    }
+  }
+
   const cleared = []
   for (const old of olds) {
-    const saved = await supabase.from('landing_pages').update({ is_primary: false, updated_at: stamp }).eq('id', old.id)
+    const saved = await patchPage(old.id, { is_primary: false, updated_at: stamp })
     if (saved.error) {
       await writeLog(supabase, {
         client_id: client.id,
@@ -200,17 +259,37 @@ export async function landingPageActions({ supabase, action, body, bot, key, cli
   }
 
   const id = adding ? crypto.randomUUID() : current.id
-  const before = adding ? {} : snapshot(current, wasPrimary)
-  const after = { id, name: nextName, url: nextUrl, purpose: adding ? 'other' : current.purpose || 'other', primary: nextPrimary }
+  const before = withPin(adding ? {} : snapshot(current, wasPrimary), pinBefore)
+  const after = withPin({ id, name: nextName, url: nextUrl, purpose: nextPurpose, primary: nextPrimary }, pinAfter)
+  const pinClause = pinnedName ? ` and pinned "${pinnedName}"` : ''
   const patch = adding
-    ? { id, client_id: client.id, url: nextUrl, label: nextName, purpose: 'other', notes: '', added_by: bot, is_primary: nextPrimary, updated_at: stamp }
-    : { ...(nameChanged ? { label: nextName } : {}), ...(urlChanged ? { url: nextUrl } : {}), ...(primaryChanged ? { is_primary: nextPrimary } : {}), updated_at: stamp }
+    ? { id, client_id: client.id, url: nextUrl, label: nextName, purpose: nextPurpose, notes: '', added_by: bot, is_primary: nextPrimary, created_at: stamp, updated_at: stamp }
+    : { ...(nameChanged ? { label: nextName } : {}), ...(urlChanged ? { url: nextUrl } : {}), ...(purposeChanged ? { purpose: nextPurpose } : {}), ...((pinSelf || primaryChanged) && nextPrimary !== wasPrimary ? { is_primary: nextPrimary } : {}), updated_at: stamp }
   const saved = adding
     ? await supabase.from('landing_pages').insert(patch)
-    : await supabase.from('landing_pages').update(patch).eq('id', current.id)
+    : await patchPage(current.id, patch)
   if (saved.error) {
+    if (pinOther) {
+      const back = await patchPage(pinOther.id, { is_primary: false, updated_at: stamp })
+      if (back.error) {
+        await writeLog(supabase, {
+          client_id: client.id,
+          bot,
+          kind: 'update_landing_page',
+          platform: 'crm',
+          level: 'landing_page',
+          object_id: pinOther.id,
+          object_name: pinnedName,
+          before: pinBefore,
+          after: pinAfter,
+          summary: `Pinned the landing page "${pinnedName}" on ${client.name}`,
+          why,
+          status: 'done',
+        })
+      }
+    }
     for (const old of cleared) {
-      const back = await supabase.from('landing_pages').update({ is_primary: true, updated_at: stamp }).eq('id', old.id)
+      const back = await patchPage(old.id, { is_primary: true, updated_at: stamp })
       if (back.error) {
         await writeLog(supabase, {
           client_id: client.id,
@@ -273,7 +352,7 @@ export async function landingPageActions({ supabase, action, body, bot, key, cli
     object_name: nextName,
     before,
     after,
-    summary: adding ? `Added the landing page "${nextName}" on ${client.name}` : `Updated the landing page "${nextName}" on ${client.name}`,
+    summary: adding ? `Added the landing page "${nextName}" on ${client.name}${pinClause}` : `Updated the landing page "${nextName}" on ${client.name}${pinClause}`,
     why,
     status: 'done',
   })
@@ -281,13 +360,16 @@ export async function landingPageActions({ supabase, action, body, bot, key, cli
   const fresh = landingPagesForBot(await readLandingPages(supabase, client.id))
   const landing = fresh.find((p) => String(p.id) === String(id))
   const clearedOut = cleared.map((old) => fresh.find((p) => String(p.id) === String(old.id))).filter(Boolean)
+  const pinnedId = pinOther ? pinOther.id : pinSelf ? id : null
+  const pinnedOut = pinnedId ? fresh.find((p) => String(p.id) === String(pinnedId)) : null
+  const pinSentence = pinnedName ? ` Pinned "${pinnedName}" so publish still uses that page.` : ''
   const note = adding
     ? cleared.length
-      ? 'Added under Content > Landing pages. It is the primary page, and the previous primary was cleared. Both are in the activity log. There is no Put back button and no delete. Call update_landing_page with the previous values. A person removes an added page on the client page.'
-      : 'Added under Content > Landing pages, with purpose other. There is no Put back button and no delete. Call update_landing_page to change it. A person removes an added page on the client page.'
+      ? `Added under Content > Landing pages. It is the primary page, and the previous primary was cleared. Both are in the activity log.${pinSentence} There is no Put back button and no delete. Call update_landing_page with the previous values. A person removes an added page on the client page.`
+      : `Added under Content > Landing pages, with purpose ${nextPurpose}.${pinSentence} There is no Put back button and no delete. Call update_landing_page to change it. A person removes an added page on the client page.`
     : cleared.length
-      ? 'Updated. It is the primary page, and the previous primary was cleared. Both are in the activity log. Call update_landing_page with the previous values to put it back.'
-      : 'Updated. Call update_landing_page with the previous name, url and primary to put it back. There is no Put back button.'
+      ? `Updated. It is the primary page, and the previous primary was cleared. Both are in the activity log.${pinSentence} Call update_landing_page with the previous values to put it back.`
+      : `Updated.${pinSentence} Call update_landing_page with the previous name, url and primary to put it back. There is no Put back button.`
 
   return {
     status: 200,
@@ -296,6 +378,7 @@ export async function landingPageActions({ supabase, action, body, bot, key, cli
       name: client.name,
       changed: true,
       landing_page: landing,
+      ...(pinnedOut ? { pinned: pinnedOut } : {}),
       ...(clearedOut.length ? { cleared_primary: clearedOut } : {}),
       note,
     },
