@@ -17,6 +17,7 @@
 // team-digest Edge Function folds it into Monday's brief.
 
 import { googleAdDays } from './pplDays.js'
+import { handWeeksWithoutSync } from './lsaWeeks.js'
 import { addDays, weekRangeLabel } from './dates.js'
 import { tierLabel } from './clientTiers.js'
 
@@ -174,10 +175,11 @@ export function buildWeeklyStatus({ statusRows = [], metaRows = [], googleRows =
   }
   for (const r of metaRows) push(r.client_id, { date: r.date, leads: r.leads, spend: r.spend })
   for (const r of googleAdDays(googleRows, leadRows)) push(r.client_id, { date: r.date, leads: r.leads, spend: r.spend })
-  // LSA is logged by hand, one row a calendar week, dated by its Monday. It
+  // LSA logged by hand, one row a calendar week, dated by its Monday. It
   // lands in whichever 7-day window holds that Monday: close enough for a
-  // number that is typed in once a week.
-  for (const r of lsaRows) push(r.client_id, { date: r.week_of, leads: r.leads, spend: r.ad_spend })
+  // number that is typed in once a week. A week that already has synced
+  // Local Services (a campaign day or a lead record) is not added again.
+  for (const r of handWeeksWithoutSync(lsaRows, googleRows, leadRows)) push(r.client_id, { date: r.week_of, leads: r.leads, spend: r.ad_spend })
 
   const rows = statusRows
     // Whoever the roster holds: our own businesses too, since 2026-11-19.

@@ -371,7 +371,7 @@ export default function ClientDashboardPage() {
     data.channels?.google || now.google.spend > 0
       ? { key: 'google', spend: now.google.spend, leads: now.google.leads, cpl: now.google.cpl, delta: pctChange(now.google.spend, before.google.spend), spark: spendSeries.map((d) => d.google), note: 'Google Search' }
       : null,
-    (data.lsa || []).length > 0 ? { key: 'lsa', spend: lsa.spend, leads: lsa.leads, cpl: lsa.cpl, delta: pctChange(lsa.spend, lsaBefore.spend), spark: null, note: 'Logged by the week' } : null,
+    (data.lsa || []).length > 0 ? { key: 'lsa', spend: lsa.spend, leads: lsa.leads, cpl: lsa.cpl, delta: pctChange(lsa.spend, lsaBefore.spend), spark: null, note: (data.lsa || []).some((r) => r.source === 'synced') ? 'From Google' : 'Logged by the week' } : null,
   ].filter(Boolean)
 
   const dailyChannels = [

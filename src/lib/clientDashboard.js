@@ -3,6 +3,7 @@
 // import is plain too), so scripts/check-client-dashboard.mjs can load it
 // in Node.
 import { publicLink } from './publicSite.js'
+import { pickLsaWeeks } from './lsaWeeks.js'
 //
 // The page is for a business owner, not for us. Same rules as the weekly
 // report: short sentences, everyday words, no hype, and the same argument
@@ -183,10 +184,14 @@ export function mondayOf(iso) {
   return isoDay(new Date(d.getFullYear(), d.getMonth(), d.getDate() - back))
 }
 
-/** LSA is logged by the week, so a range takes the weeks it touches. */
+/**
+ * LSA is one number per week. A synced week (from the campaign days, or a
+ * weekly row the sync wrote) wins. A hand-logged week is used only when that
+ * week has no synced row. The range takes the weeks it touches.
+ */
 export function lsaFor(lsa, from, to) {
   const monday = mondayOf(from)
-  const rows = (lsa || []).filter((r) => r.week_of >= monday && r.week_of <= to)
+  const rows = pickLsaWeeks(lsa).filter((r) => r.week_of >= monday && r.week_of <= to)
   return rates({
     spend: rows.reduce((s, r) => s + num(r.spend), 0),
     leads: rows.reduce((s, r) => s + num(r.leads), 0),

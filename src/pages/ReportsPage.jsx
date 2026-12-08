@@ -16,6 +16,7 @@ import { CHANNELS, GOOGLE_PARTS, channelMix, compactMoney, mergeDaily, rangeLabe
 import { dailyRows as googleDailyRows, inRange, kpis as googleKpis } from '../lib/googleSearchReport'
 import { budgetText, isLsaCampaign, leadsInRange, lsaDailyRows, lsaKpis } from '../lib/lsaReport'
 import { pplByClient, pplWho } from '../lib/googleSplit'
+import { handWeeksWithoutSync } from '../lib/lsaWeeks'
 import { runMetaSync, summariseSync } from '../lib/metaSync'
 import { supabase } from '../lib/supabaseClient'
 
@@ -186,15 +187,18 @@ export default function ReportsPage() {
   const google = useMemo(() => googleKpis(googleNowRows), [googleNowRows])
   const googleBefore = useMemo(() => googleKpis(googlePrevRows), [googlePrevRows])
 
-  // ---- Google pay per lead: synced campaigns and their leads, plus the -----
-  // weeks logged by hand for clients whose pay per lead is not connected
-  // (never both for one client).
+  // ---- Google pay per lead: synced campaigns and their leads, plus a ------
+  // hand-logged week only when that week has no synced Local Services.
+  // Channel 'LSA Synced' is the weekly line for the client page. It is the
+  // same spend as these campaign days, so it is not added here.
   const windowMonday = formatDate(getMonday(new Date(`${windowStart}T00:00:00`)))
-  const syncedLsaClients = useMemo(() => new Set(clientLsaSynced.map((r) => r.client_id)), [clientLsaSynced])
-  const clientLsa = useMemo(() => lsaRows.filter((r) => !r.clients?.archived && !syncedLsaClients.has(r.client_id)), [lsaRows, syncedLsaClients])
+  const clientLeads = useMemo(() => pplLeads.filter((l) => !l.clients?.archived), [pplLeads])
+  const clientLsa = useMemo(
+    () => handWeeksWithoutSync(lsaRows.filter((r) => !r.clients?.archived), clientLsaSynced, clientLeads),
+    [lsaRows, clientLsaSynced, clientLeads],
+  )
   const lsaNowRows = useMemo(() => inRange(clientLsaSynced, windowStart), [clientLsaSynced, windowStart])
   const lsaPrevRows = useMemo(() => inRange(clientLsaSynced, prevStart, prevEnd), [clientLsaSynced, prevStart, prevEnd])
-  const clientLeads = useMemo(() => pplLeads.filter((l) => !l.clients?.archived), [pplLeads])
   const leadsNow = useMemo(() => leadsInRange(clientLeads, windowStart), [clientLeads, windowStart])
   const leadsPrev = useMemo(() => leadsInRange(clientLeads, prevStart, prevEnd), [clientLeads, prevStart, prevEnd])
   // Spend from the campaigns, leads from the lead rows: the pay-per-lead

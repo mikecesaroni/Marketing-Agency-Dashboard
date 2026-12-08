@@ -170,24 +170,24 @@ export default function GoogleSearchReportPage() {
     return campaignRows.filter((r) => !skip.has(r.client_id))
   }, [clients, campaignRows])
 
-  const nowRows = useMemo(() => inRange(clientOnly, windowStart), [clientOnly, windowStart])
-  const prevRows = useMemo(() => inRange(clientOnly, prevStart, prevEnd), [clientOnly, prevStart, prevEnd])
+  // Local Services is the pay-per-lead report, not these totals. Counting it
+  // here as well would put the same spend on two pages.
+  const searchOnly = useMemo(() => clientOnly.filter((r) => !isLsaCampaign(r.campaign_type, r.campaign_name)), [clientOnly])
+  const nowRows = useMemo(() => inRange(searchOnly, windowStart), [searchOnly, windowStart])
+  const prevRows = useMemo(() => inRange(searchOnly, prevStart, prevEnd), [searchOnly, prevStart, prevEnd])
   const now = useMemo(() => kpis(nowRows), [nowRows])
   const before = useMemo(() => kpis(prevRows), [prevRows])
-  // Google is one channel: this page counts every campaign, pay per lead
-  // (Local Services, inside Google Ads since late 2026) included, and says
-  // how much of it that is, with the way to its own report.
-  const ppl = useMemo(() => kpis(nowRows.filter((r) => isLsaCampaign(r.campaign_type, r.campaign_name))), [nowRows])
+  const ppl = useMemo(() => kpis(inRange(clientOnly.filter((r) => isLsaCampaign(r.campaign_type, r.campaign_name)), windowStart)), [clientOnly, windowStart])
 
   const daily = useMemo(() => buildDailySeries(dailyRows(nowRows), windowStart, daysAgo(0)), [nowRows, windowStart])
   const metric = METRICS.find((m) => m.key === metricKey)
 
   const rows = useMemo(
-    () => clientReport({ clients, campaignRows, keywordRows, termRows, since: windowStart }),
-    [clients, campaignRows, keywordRows, termRows, windowStart]
+    () => clientReport({ clients, campaignRows: searchOnly, keywordRows, termRows, since: windowStart }),
+    [clients, searchOnly, keywordRows, termRows, windowStart]
   )
-  const campaigns = useMemo(() => campaignReport(campaignRows, clients, windowStart), [campaignRows, clients, windowStart])
-  const types = useMemo(() => spendByType(campaignRows, clients, windowStart), [campaignRows, clients, windowStart])
+  const campaigns = useMemo(() => campaignReport(searchOnly, clients, windowStart), [searchOnly, clients, windowStart])
+  const types = useMemo(() => spendByType(searchOnly, clients, windowStart), [searchOnly, clients, windowStart])
   const keywords = useMemo(() => keywordsAcross(keywordRows, clients, windowStart), [keywordRows, clients, windowStart])
   const negatives = useMemo(() => negativesAcross(termRows, clients, windowStart), [termRows, clients, windowStart])
   const waste = keywords.filter((k) => k.verdict === 'waste')
@@ -220,7 +220,7 @@ export default function GoogleSearchReportPage() {
         </Link>
         {ppl.spend > 0 && (
           <span className="text-xs text-slate-400" data-ppl-share>
-            Includes pay per lead: {money(ppl.spend)} and {Math.round(ppl.leads)} {Math.round(ppl.leads) === 1 ? 'lead' : 'leads'} ·{' '}
+            Pay per lead is not in these totals: {money(ppl.spend)} and {Math.round(ppl.leads)} {Math.round(ppl.leads) === 1 ? 'lead' : 'leads'} ·{' '}
             <Link to="/reports/lsa" className="font-medium hover:underline" style={{ color: CHANNELS.lsa.color }}>
               Pay-per-lead report →
             </Link>
