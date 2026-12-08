@@ -81,18 +81,19 @@ export const YOU_MAY = [
   ['propose_intake', 'propose_intake'],
   ['link_drive', 'link_drive'],
   ['update_ghl_job', 'ghl_job'],
+  ['withdraw_proposals', 'withdraw_proposals'],
   ['read_full_ein', 'read_full_ein'],
 ]
 const NOT_IN_FULL_ACCESS = new Set(['read_full_ein'])
 /**
  * Whether a bot_actions row spends one of the day's changes.
  * A failed try does not. Asking the copy system does not. Reading a full
- * EIN does not: it is a read, written down, and it must not shrink how many
- * ad changes the key may still make.
+ * EIN does not. Taking back a waiting proposal does not. Those are written
+ * down, and they must not shrink how many ad changes the key may still make.
  */
 export function spendsAChange(row) {
   if (!row || row.status === 'failed') return false
-  if (row.kind === 'write_copy' || row.kind === 'read_ein') return false
+  if (row.kind === 'write_copy' || row.kind === 'read_ein' || row.kind === 'withdraw_proposal') return false
   return true
 }
 /**
