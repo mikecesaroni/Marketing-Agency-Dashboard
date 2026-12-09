@@ -5,7 +5,7 @@
 //
 // Pure on purpose: scripts/check-season.mjs imports it.
 
-import { VIDEO_HOOK_PLAYBOOK } from '../../supabase/functions/_shared/scriptStudio.js'
+import { SCRIPT_FRAMEWORK, WORDS_PER_SECOND } from '../../supabase/functions/_shared/scriptStudio.js'
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 
@@ -286,7 +286,7 @@ export const SCRIPT_ANGLES = [
     key: 'proof',
     label: 'Reviews & proof',
     count: 3,
-    ask: 'Every script is built on proof: their star rating and review count, years in business, a real review line or a real job they did. Make the owner sound like a neighbour telling a true story, not an ad. No invented reviews or numbers: use what is in the brief or leave it out.',
+    ask: 'Every script is built on proof: their star rating and review count, years in business, a real review line or a real job they did. Make the owner sound like a neighbour telling a true story, not an ad. No invented reviews or numbers: use what is in the brief or leave it out. It still says the offer by second ten: in our videos, review talk got clicks but dearer leads, so proof backs the offer and never replaces it.',
   },
   {
     key: 'emergency',
@@ -337,7 +337,7 @@ export function buildRefillPrompt({ client, intake, today, count, angle = 'seaso
 
   const headline = a.key === 'season' ? `${n} new owner video scripts for ${name}, ${ctx.seasonLabel}.` : `${n} new owner video scripts for ${name}: ${a.label.toLowerCase()}.`
   const angleAsk = a.key === 'season'
-    ? 'Mix the angles: the season right now, what is coming up, their proof, their offer, and their top objection. If an angle needs an offer they do not have, pick another angle rather than inventing one.'
+    ? 'Mix the angles: the season right now, what is coming up, their proof, their offer, and their top objection, each on a different hook pattern and every one with the offer by second ten. If an angle needs an offer they do not have, pick another angle rather than inventing one.'
     : a.ask
 
   return `${REFILL_MARKER} ${headline}
@@ -354,21 +354,22 @@ ${
 
 ${angleAsk}
 
-${VIDEO_HOOK_PLAYBOOK}
+${SCRIPT_FRAMEWORK}
 
-The script goes straight to the owner, who reads it into a phone.${owner ? ` The owner on camera is ${owner}.` : ''} So every spoken line (HOOK, INTRO, PROBLEM, PROOF, OFFER, CTA) is in the first person, the owner talking: "I", "we", "my crew", "our trucks". Never about the owner in the third person ("he", "his", "the owner", "${name} has"). Anything that is a direction rather than a line (Film it) speaks to the owner as "you" and "your". No on-screen text or caption line, even if scripts earlier in this chat had one: the owner just talks, and any words on the video are added in the edit. The layout below is the whole layout; add nothing to it.
+The script goes straight to the owner, who reads it into a phone.${owner ? ` The owner on camera is ${owner}.` : ''} So every spoken line (HOOK, OFFER, PROBLEM, PROOF, INTRO, CTA, OTHER OPENERS) is in the first person, the owner talking: "I", "we", "my crew", "our trucks". Never about the owner in the third person ("he", "his", "the owner", "${name} has"). Anything that is a direction rather than a line (Film it) speaks to the owner as "you" and "your". No on-screen text or caption line, even if scripts earlier in this chat had one: the owner just talks, and any words on the video are added in the edit. The layout below is the whole layout; add nothing to it.
 
 Write every script exactly like this, as plain text with no markdown, no asterisks and no brackets:
 
 SCRIPT 1: short title
-Angle: one line on why this one works now, and which hook pattern it uses
-Length: about 30 seconds
-HOOK (0-3s): the first line out of the owner's mouth, one of the hook patterns, no greeting and no company name
-INTRO: the owner's name and the company in one breath${owner ? ` ("I'm ${owner} from ${name}")` : ''}, so they land inside the first five seconds
-PROBLEM: one or two lines
-PROOF: one line
-OFFER: one line
-CTA: one line
+Angle: one line: the script type, the hook pattern, and why it works now
+Length: about 30 seconds (about ${30 * WORDS_PER_SECOND} spoken words)
+HOOK (0-3s): the first line out of the owner's mouth, one of the hook patterns, 14 words at most, no greeting and no name
+OFFER (by 10s): the offer in the owner's words with the company name riding in it ("Right now at ${name} we're ..."): the deal on file, a free visit or estimate, the monthly payment on a big job
+PROBLEM: why now and why it matters in their house, one or two lines, naming the season or the weather
+PROOF: one line: the years, the guarantee, the owner shows up, a real job
+INTRO: the owner's own name in one breath${owner ? ` ("I'm ${owner}, I own ${name}")` : ''}, right before the ask
+CTA: one line: tap the button under the video, or the phone number on file
+OTHER OPENERS: two more first lines on different hook patterns, separated by " | ", each able to run straight into the OFFER line
 Film it: where to stand (by the truck, by the system) and what to show, one line
 
 Put a line of dashes between scripts. Nothing before script 1 and nothing after the last one.`
@@ -444,8 +445,12 @@ export function outsideScripts(text) {
 // us, not for the person reading it into a phone. "On screen text" came off
 // the layout 2026-11-03 ("get rid of this in scripts"); it stays in the
 // notes list so a script written before then still copies clean.
-const SPOKEN = ['HOOK', 'INTRO', 'PROBLEM', 'PROOF', 'OFFER', 'CTA']
-const LABEL_WORD = { HOOK: 'Hook', INTRO: 'Intro', PROBLEM: 'Problem', PROOF: 'Proof', OFFER: 'Offer', CTA: 'CTA' }
+// OTHER OPENERS (2026-12-09): the two more first lines the owner films for
+// the hook test. They are copied with the labels, after the CTA, and left
+// out of the plain reading: they are not said in the run of the script.
+const SPOKEN = ['HOOK', 'INTRO', 'PROBLEM', 'PROOF', 'OFFER', 'CTA', 'OTHER OPENERS']
+const LABEL_WORD = { HOOK: 'Hook', INTRO: 'Intro', PROBLEM: 'Problem', PROOF: 'Proof', OFFER: 'Offer', CTA: 'CTA', 'OTHER OPENERS': 'Also film line 1 these ways' }
+const OPENERS_LABEL = LABEL_WORD['OTHER OPENERS']
 const NOTES = /^(angle|length|on screen text|film it)\b/i
 
 /**
@@ -482,7 +487,7 @@ const tipsBlock = (tips) => (tips.length ? ['', '----------', '', 'HOW TO RECORD
  */
 export function spokenScript(text, { labels = false, tips = [] } = {}) {
   const lines = spokenLines(text)
-  const body = labels ? lines.map((l) => (l.label ? `${l.label}: ${l.say}` : l.say)).join('\n\n') : lines.map((l) => l.say).join('\n')
+  const body = labels ? lines.map((l) => (l.label ? `${l.label}: ${l.say}` : l.say)).join('\n\n') : lines.filter((l) => l.label !== OPENERS_LABEL).map((l) => l.say).join('\n')
   return [body, ...tipsBlock(tips)].join('\n')
 }
 

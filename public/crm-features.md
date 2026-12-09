@@ -79,7 +79,7 @@ Everything about one client on a single page.
 - **Payments & billing:** their ledger and their billing page link.
 - **Make Static Ads** opens the ad builder for this client.
 - **Ask about this client:** a chat that can read their data and their website, and can read and change their Meta account through the CRM. Meeting notes pasted into it can be turned into tasks.
-- **Video scripts:** one click writes scripts for the season or by angle (offer, reviews, emergency and others).
+- **Video scripts:** one click writes scripts for the season or by angle (offer, reviews, emergency and others), on the same framework as the client's Script Studio: hook, offer by second ten, why now, proof, the owner's name and the ask, plus two other openers to film.
 
 ### Onboarding
 
@@ -178,7 +178,7 @@ A client never signs in and never sees the CRM. They get private links. Each lin
 ### One link with five tabs
 
 - **Live KPIs.** Leads, ad spend and cost per lead for 7, 30 or 90 days against the period before, split by channel. Six tiles that each explain what the number means. A chart by day. **Your ads:** every ad that ran, with its picture and a plain verdict (Working, Fair, Costly, No leads yet). A glossary.
-- **Video scripts.** Built for an owner on a phone: "here is what to film this week" with three picks. Each script has the hook, the lines to say, what to show, and the caption. A teleprompter, read-it-to-me, copy, share and print. One-tap changes (shorter, punchier, more like how I talk). "How I talk" saves their voice so every script sounds like them. "I filmed this" tracking and where to send the footage.
+- **Video scripts.** Built for an owner on a phone: "here is what to film this week" with three picks. Every script follows one framework: the hook, the offer by second ten with the company name in it, why now, one line of proof, then the owner's name and what to tap. Each comes with two other first lines to film, so three versions can be tested, and is checked before the owner sees it (no greeting first, the offer early, the monthly payment on a big job, no number that is not on file). Each script has the lines to say, what to show, and the caption. A teleprompter, read-it-to-me, copy, share and print. One-tap changes (shorter, punchier, more like how I talk). "How I talk" saves their voice so every script sounds like them. "I filmed this" tracking and where to send the footage.
 - **Content.** Every video ad and image ad published for them, to watch, download or share to their own pages, with the caption to copy.
 - **Billing.** Their plan and what it includes, whether the setup fee is paid, whether the subscription has started, a button to pay or subscribe through Stripe, and their payment history.
 - **Revenue Tracking.** Two things they log each month: what their whole business brought in (with growth since they started), and how many leads became jobs and what those were worth (shown as dollars back per dollar spent).

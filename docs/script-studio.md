@@ -28,6 +28,26 @@ It is one tab of the client's one link. The client portal (`src/lib/clientPortal
 
 **Why not build it into the dashboard?** Different job, different mood. The dashboard is numbers; this is "what do I say". One link family, two pages.
 
+## The framework (2026-12-09)
+
+"Come up with full encompassing logic for scripts and script writing for clients, with the framework and everything." Every script writer in the CRM (this page and the chat's Refill and angle buttons) now builds on one framework, `SCRIPT_FRAMEWORK` in `supabase/functions/_shared/scriptStudio.js`, and this page checks each script against it before the owner sees it.
+
+**Five beats, in order.** HOOK (0 to 3 seconds, one line, 14 words at most, no greeting and no name). OFFER (by second 10, with the company name riding in it: "Right now at Express Home Services we're taking $1,000 off any new furnace"). WHY (why now and why it matters in their house, naming the season or the weather). PROOF (one line: the years, the guarantee, the owner shows up, a real job). WHO + ASK (the owner's own name in one breath, then tap the button under the video or the phone on file). Each topic has its recipe of the beats (`TOPICS[].recipe`), sent with the ask: a tip teases the offer early and says it in full before the ask, an emergency sells speed and never a discount, a trust or review script still ends on the offer.
+
+**Why the offer moved up.** The layout used to be hook, name, problem, proof, offer, call to action. Read against our own results on 2026-12-09 (the 38 owner videos the CRM published with $50 or more behind them, $6,237, 91 leads, transcripts joined to cost per lead): the offer said inside the first 30 words ran $52 a lead against $81; financing or a monthly payment said, $49 against $84; "free" said, $59 against $91; the season or weather named, $59 against $78; a greeting first, $152; the owner's name early, no help ($106 against $64); reviews mentioned, more clicks (4.7% against 2.9%) but dearer leads ($97 against $57). Questions against statements and 80 against 130 words made no difference. The findings are in the brief as `VIDEO_RESULTS`, said to outrank general advice. Small groups: leanings, written down so the next read can argue with them.
+
+**Three openers.** Every script comes with the hook and two other first lines, each on a different hook pattern (`alt_hooks`). The page shows them under the script ("Film line 1 two more ways"), the copied text lists them, and the recording tips say to film all three in one go: we cut three versions and Meta tests which first line brings the cheapest leads. That is the playbook's fastest test (same body, swap the first three seconds), now built into every script.
+
+**The pace.** 3 words a second, not 2.5: the 38 videos ran 101 words in 29 seconds once edited (3.5 a second). 15 seconds is about 45 words, 30 about 90, 60 about 180.
+
+**The check** (`checkScript`), before a script is kept: a greeting or a name first; the owner or company leading line one; a hook over 14 words; no offer, or the offer after the first third of the words (when an offer or financing is on file); a replacement or install with financing on file and no monthly payment said; a dollar figure, percentage or review count that appears nowhere on file (the intake, the website fact sheet, or what the owner typed in the ask); a licence or policy number; a marketing word; the length more than a third off. Any of those gets ONE repair ask (`repairAsk`), and the version with fewer misses is kept. Fewer than two openers is noted, not repaired. A one-tap or typed change runs only the safety checks (greeting, invented numbers, ID numbers, marketing words), so an owner who asked for "no price" or "shorter" is not argued with. What the check found is kept on the row (`video_scripts.usage.checks`: the codes on the first draft and on the one kept), so which rules the writer breaks most can be read back.
+
+**On the page.** Each line carries its beat over it ("The offer", "Why now", "Why us", "What to do"; the hook keeps "The hook: first three seconds"). Scripts written before this have no beats or openers and show as they did.
+
+**In the chat.** The Refill layout follows the beats: HOOK (0-3s), OFFER (by 10s), PROBLEM, PROOF, INTRO (the owner's name, right before the ask), CTA, OTHER OPENERS, Film it. Copy carries the openers after the CTA ("Also film line 1 these ways: ..."); the plain reading leaves them out. The proof angle and the season mix both say the offer still comes by second ten.
+
+Pinned by `scripts/check-script-studio.mjs` and `scripts/check-season.mjs`.
+
 ## Where the code is
 
 - `supabase/functions/_shared/scriptStudio.js`: the pure half, shared by the function, the browser and the check: the menus (`TOPICS`, `LENGTHS`, `SPEAKERS`, `SETTINGS`, `TONES`, `CHANGES`), `workingLines` and `aggregateAds`, `ideasFor` (the three picks), `buildScriptBrief` (the system prompt), `scriptAsk` and `reviseAsk`, `parseScript`, `scriptToText`, `secondsFor`. Tested by `scripts/check-script-studio.mjs`.

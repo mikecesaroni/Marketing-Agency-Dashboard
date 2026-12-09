@@ -4,6 +4,10 @@ import Teleprompter from './Teleprompter'
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
 
+// What each beat of the framework is called over its line. The hook has
+// its own label; lines written before 2026-12-09 carry no beat and show none.
+const BEAT_LABEL = { offer: 'The offer', why: 'Why now', proof: 'Why us', ask: 'What to do' }
+
 /**
  * One script, ready to read: the hook first, every spoken line big with
  * what to show under it, the words for the screen, the caption to post,
@@ -13,6 +17,7 @@ const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
 export default function ScriptView({ row, clientName, busy, onBack, onChange, onStatus }) {
   const s = row?.script || {}
   const lines = Array.isArray(s.lines) ? s.lines : []
+  const altHooks = (Array.isArray(s.alt_hooks) ? s.alt_hooks : []).filter(Boolean).slice(0, 2)
   const [prompter, setPrompter] = useState(false)
   const [reading, setReading] = useState(false)
   const [copied, setCopied] = useState('')
@@ -112,13 +117,34 @@ export default function ScriptView({ row, clientName, busy, onBack, onChange, on
             <div className="flex items-start gap-3">
               <span className={`mt-1 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full text-sm font-bold ${i === 0 ? 'bg-orange-600 text-white' : 'bg-slate-900 text-white'}`}>{i + 1}</span>
               <div className="min-w-0">
-                {i === 0 && <p className="text-[12px] font-bold uppercase tracking-[0.18em] text-orange-700">The hook: first three seconds</p>}
+                {i === 0 ? (
+                  <p className="text-[12px] font-bold uppercase tracking-[0.18em] text-orange-700">The hook: first three seconds</p>
+                ) : (
+                  BEAT_LABEL[l.beat] && <p className="text-[12px] font-bold uppercase tracking-[0.18em] text-slate-500">{BEAT_LABEL[l.beat]}</p>
+                )}
                 <p className="text-[21px] font-semibold leading-snug text-slate-900">{l.say}</p>
               </div>
             </div>
           </li>
         ))}
       </ol>
+
+      {/* The two other openers (since 2026-12-09): filmed in the same go,
+          cut into three versions, and Meta tests which first line wins. */}
+      {altHooks.length > 0 && (
+        <section className="rounded-2xl border border-orange-200 bg-orange-50 p-4" data-alt-hooks>
+          <p className="text-[13px] font-bold uppercase tracking-[0.14em] text-orange-800">Film line 1 two more ways</p>
+          <p className="mt-1 text-[15px] text-slate-700">One take of each, then the rest of the script once. We run all three and keep the opener that brings the cheapest leads.</p>
+          <ol className="mt-3 space-y-2">
+            {altHooks.map((h, i) => (
+              <li key={i} className="flex items-start gap-3">
+                <span className="mt-0.5 flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full bg-orange-600 text-sm font-bold text-white">{'AB'[i]}</span>
+                <p className="text-[19px] font-semibold leading-snug text-slate-900">{h}</p>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
 
       {s.film_it && (
         <section className="rounded-2xl border border-slate-200 bg-slate-50 p-4">

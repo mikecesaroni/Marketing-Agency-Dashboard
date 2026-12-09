@@ -8,6 +8,11 @@
 // key never leaves the server. The brief, the ask and the parsing live in
 // ../_shared/scriptStudio.js, which the browser and the Node checks share.
 //
+// Every script is built on the framework in ../_shared/scriptStudio.js
+// (SCRIPT_FRAMEWORK: five beats, the offer by second ten, three openers)
+// and checked against it before it is kept (checkScript); a hard miss gets
+// one repair ask, and what the check found is kept on the row's usage.
+//
 // Deployed with verify_jwt = true; the browser calls it with the anon key.
 // Nothing here can reach another client: every read is by the client id the
 // token resolved to, and a script id has to belong to that client.
@@ -27,14 +32,22 @@ import {
   CHANGES,
   DAILY_LIMIT,
   STATUSES,
+  LENGTHS,
   aggregateAds,
   buildScriptBrief,
+  checkScript,
   hookFromAdName,
   parseScript,
+  repairAsk,
   reviseAsk,
   scriptAsk,
   workingLines,
 } from '../_shared/scriptStudio.js'
+
+// What a one-tap change or a typed change is still checked for: the
+// safety rules only. The owner who asked for "no price" or "shorter" is
+// not argued back into the offer or the length.
+const REVISE_CHECKS = ['greeting', 'invented_number', 'id_number', 'marketing_words']
 
 const MODEL = 'claude-opus-5'
 // One script is a few hundred words of JSON; this leaves room for thinking.
@@ -236,22 +249,56 @@ Deno.serve(async (req) => {
     }
 
     const anthropic = new Anthropic({ apiKey })
-    const stream = anthropic.messages.stream({
-      model: MODEL,
-      max_tokens: MAX_TOKENS,
-      thinking: { type: 'adaptive' },
-      // The brief is the same for every script a client writes today, so
-      // cache it rather than paying for it each time.
-      system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
-      messages: [{ role: 'user', content: message }],
-    } as never)
-    const reply = await stream.finalMessage()
-    const text = (reply.content as { type: string; text?: string }[])
-      .filter((b) => b.type === 'text')
-      .map((b) => b.text || '')
-      .join('\n')
-    const script = parseScript(text)
+    const tokens = { input: 0, output: 0, cache_read: 0, cache_write: 0 }
+    const writeOnce = async (content: string) => {
+      const stream = anthropic.messages.stream({
+        model: MODEL,
+        max_tokens: MAX_TOKENS,
+        thinking: { type: 'adaptive' },
+        // The brief is the same for every script a client writes today, so
+        // cache it rather than paying for it each time.
+        system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
+        messages: [{ role: 'user', content }],
+      } as never)
+      const reply = await stream.finalMessage()
+      tokens.input += reply.usage?.input_tokens || 0
+      tokens.output += reply.usage?.output_tokens || 0
+      tokens.cache_read += reply.usage?.cache_read_input_tokens || 0
+      tokens.cache_write += reply.usage?.cache_creation_input_tokens || 0
+      const text = (reply.content as { type: string; text?: string }[])
+        .filter((b) => b.type === 'text')
+        .map((b) => b.text || '')
+        .join('\n')
+      return parseScript(text)
+    }
+    let script = await writeOnce(message)
     if (!script) return json({ error: 'The script did not come back whole. Tap again and it usually does.' }, 502)
+
+    // THE CHECK (2026-12-09): the script against the framework before the
+    // owner sees it. A hard miss (a greeting first, no offer or a late one,
+    // a big job with no monthly payment, a number not on file, an ID
+    // number, a marketing word, the length well off) gets ONE repair ask;
+    // the version with fewer hard misses is kept.
+    const lengthSeconds = LENGTHS.find((l) => l.key === String(ask.length))?.seconds || 30
+    const checkOpts = {
+      intake,
+      website: facts.website,
+      extra: [ask.extra, (ask.idea as Row)?.title, (ask.idea as Row)?.why].filter(Boolean).join(' '),
+      topic: String(ask.topic || ''),
+      seconds: lengthSeconds,
+      only: action === 'revise' ? REVISE_CHECKS : undefined,
+    }
+    const hard = (s: unknown) => checkScript(s, checkOpts).filter((p: { hard: boolean }) => p.hard)
+    const firstMisses = checkScript(script, checkOpts)
+    let finalMisses = firstMisses
+    const firstHard = firstMisses.filter((p: { hard: boolean }) => p.hard)
+    if (firstHard.length) {
+      const fixed = await writeOnce(repairAsk(script, firstHard)).catch(() => null)
+      if (fixed && hard(fixed).length < firstHard.length) {
+        script = fixed
+        finalMisses = checkScript(fixed, checkOpts)
+      }
+    }
 
     const row = {
       client_id: client.id,
@@ -261,10 +308,14 @@ Deno.serve(async (req) => {
       script,
       status: 'new',
       usage: {
-        input: reply.usage?.input_tokens,
-        output: reply.usage?.output_tokens,
-        cache_read: reply.usage?.cache_read_input_tokens,
-        cache_write: reply.usage?.cache_creation_input_tokens,
+        ...tokens,
+        // What the check found, for reading back which rules the writer
+        // breaks most: the codes on the first draft and on the one kept.
+        checks: {
+          first: firstMisses.map((p: { code: string }) => p.code),
+          kept: finalMisses.map((p: { code: string }) => p.code),
+          repaired: finalMisses !== firstMisses,
+        },
       },
     }
     const ins = await fetch(`${supabaseUrl}/rest/v1/video_scripts`, {

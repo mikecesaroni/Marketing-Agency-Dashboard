@@ -10,6 +10,8 @@ import {
   aggregateAds,
   askLabel,
   buildScriptBrief,
+  checkScript,
+  repairAsk,
   hookFromAdName,
   ideasFor,
   parseScript,
@@ -92,7 +94,7 @@ check('what is working and the hooks to avoid are in', /Furnace tune-up” ad br
 check('how they talk is in, with their own words', /goes by Ethan/.test(brief) && /Stay warm out there/.test(brief) && /Ethan here from Prime/.test(brief), true)
 check('the season is in', /It is October/.test(brief), true)
 check('the website fact sheet is in', /Family-owned since 2011/.test(brief), true)
-check('the rules: no ID numbers, no brackets, no em dashes, the pace', [/Never a licence/.test(brief), /No brackets/.test(brief), /No em dashes/.test(brief), /2.5 words a second/.test(brief)], [true, true, true, true])
+check('the rules: no ID numbers, no brackets, no em dashes, the pace', [/Never a licence/.test(brief), /No brackets/.test(brief), /No em dashes/.test(brief), /3 words a second/.test(brief)], [true, true, true, true])
 check('the output is one JSON object with the fields the page reads', ['"title"', '"why_now"', '"seconds"', '"hook"', '"lines"', '"say"', '"caption"', '"cta"', '"film_it"'].every((k) => brief.includes(k)) && !brief.includes('"show"'), true)
 check('no on-screen words asked for: the owner just talks', !brief.includes('"on_screen"') && /No on-screen text/.test(brief), true)
 check('nothing the client should not see', /secret agency notes|meta_ad_budget|50\/day/.test(brief), false)
@@ -100,7 +102,7 @@ check('the voice block alone reads', /Tone: friendly neighbour/.test(voiceBlock(
 
 // ------------------------------------------------------------------ the ask
 const ask = scriptAsk({ topic: 'season', length: '30', speaker: 'owner', setting: 'truck', tone: 'straight', extra: 'mention we are open Saturdays', idea: ideas[0] })
-check('the ask names the length in seconds and words', /30-second video script \(about 75 spoken words\)/.test(ask), true)
+check('the ask names the length in seconds and words', /30-second video script \(about 90 spoken words\)/.test(ask), true)
 check('the pick, the topic, who, where, tone and the extra are in', [new RegExp(`It is this one: "${ideas[0].title}"`).test(ask), /this month’s offer/.test(ask), /just me, talking to the camera/.test(ask), /Filmed in the truck/.test(ask), /Tone: straight talk/.test(ask), /open Saturdays/.test(ask)], [true, true, true, true, true, true])
 check('a voiceover ask says the owner is heard, not seen', /heard, not seen/.test(scriptAsk({ speaker: 'voiceover' })), true)
 check('a two-person ask marks the tech’s lines', /"Tech: \.\.\."/.test(scriptAsk({ speaker: 'tech' })), true)
@@ -119,8 +121,8 @@ check('string lines are coerced and an old on_screen list is dropped', (() => {
   const p = parseScript('{"lines":["Hello there neighbours.","Call us."],"on_screen":["Call today"]}')
   return [p.lines.length, 'on_screen' in p]
 })(), [2, false])
-check('seconds are counted when missing', parseScript('{"lines":[{"say":"one two three four five"},{"say":"six seven eight nine ten"}]}').seconds, 4)
-check('the reading time adds the spoken words at 2.5 a second', secondsFor([{ say: 'one two three four five six seven eight nine ten' }, { say: 'eleven twelve thirteen fourteen fifteen' }]), 6)
+check('seconds are counted when missing', parseScript('{"lines":[{"say":"one two three four five"},{"say":"six seven eight nine ten"}]}').seconds, 3)
+check('the reading time adds the spoken words at 3 a second', secondsFor([{ say: 'one two three four five six seven eight nine ten' }, { say: 'eleven twelve thirteen fourteen fifteen' }]), 5)
 
 // ------------------------------------------------------------- the changes
 const rev = reviseAsk(script, 'shorter', 'keep the phone number')
@@ -130,11 +132,55 @@ check('an unknown change with words uses the words', /Rewrite it in Spanish/.tes
 // ---------------------------------------------------------------- the text
 const text = scriptToText(script, { name: 'Prime' })
 check('plain text for copy and share', text.startsWith('FURNACE TUNE-UP BEFORE THE FREEZE\nAbout 30 seconds · Prime') && /1\. Your furnace has not run since March\.\n2\. Eighty-nine dollars/.test(text) && !/Show:/.test(text) && /Caption to post:/.test(text) && !/On screen/.test(text), true)
-check('the copied text ends with how to record, the same nine lines the page shows', text.endsWith(['HOW TO RECORD', ...HOW_TO_RECORD.map((t) => `• ${t}`)].join('\n')) && HOW_TO_RECORD.length === 9, true)
-check('the tips say to hold the phone, to stand by the truck or the system, and to open with their name and company', [HOW_TO_RECORD[0].startsWith('Hold the phone yourself'), HOW_TO_RECORD[1].startsWith('Stand in front of your branded truck'), HOW_TO_RECORD.some((t) => t.startsWith('Say your name and your company right after the first line'))], [true, true, true])
+check('the copied text ends with how to record, the same ten lines the page shows', text.endsWith(['HOW TO RECORD', ...HOW_TO_RECORD.map((t) => `• ${t}`)].join('\n')) && HOW_TO_RECORD.length === 10, true)
+check('the tips say to hold the phone, to stand by the truck or the system, never to open on a name, and to film the three openers', [HOW_TO_RECORD[0].startsWith('Hold the phone yourself'), HOW_TO_RECORD[1].startsWith('Stand in front of your branded truck'), HOW_TO_RECORD.some((t) => t.startsWith('Never start with your name or a hello')), HOW_TO_RECORD.some((t) => t.startsWith('Film the first line three ways'))], [true, true, true, true])
 check('the tips come after the caption, so the script reads first', text.indexOf('Caption to post:') < text.indexOf('HOW TO RECORD'), true)
 check('the ask as a line', askLabel({ topic: 'season', length: '30', setting: 'truck' }), 'This month’s offer · 30 seconds · in the truck')
 check('the CRM summary', [scriptsSummary([]), scriptsSummary([{ status: 'filmed' }, { status: 'archived' }, { status: 'new' }])], ['No scripts yet. Send them the link and the first three picks are waiting.', '3 scripts · 1 filmed · 1 set aside'])
+
+// ------------------------------------------------- the framework (2026-12-09)
+// "come up with full encompassing logic for scripts and script writing for
+// clients, with the framework and everything". Five beats, the offer by
+// second ten, three openers, and a check before the owner sees a script.
+check('the brief carries the framework, the hook playbook and our own video results', [/THE SCRIPT FRAMEWORK: FIVE BEATS/.test(brief), /THE HOOK: THE FIRST THREE SECONDS/.test(brief), /WHAT OUR OWN VIDEOS SAY/.test(brief), /offer said inside the first 30 words: \$52/.test(brief)], [true, true, true, true])
+check('the lengths are worked out at 3 words a second', [/15 seconds, about 45 words/.test(brief), /30 seconds, about 90 words/.test(brief), /60 seconds, about 180 words/.test(brief)], [true, true, true])
+check('the brief no longer puts the owner\'s name in line two; the company rides in the offer', [/The second line is the owner's name/.test(brief), /with Prime Heating & Cooling riding in it/.test(brief), /\("I'm Ethan"\) with the ask at the end/.test(brief)], [false, true, true])
+check('the output asks for a beat on every line and two other openers', ['"beat"', '"alt_hooks"'].every((k) => brief.includes(k)), true)
+check('every topic has a recipe, and the ask carries the one tapped', [TOPICS.every((t) => /HOOK/.test(t.recipe) && /ASK/.test(t.recipe)), /Build it on these beats: HOOK \(a deadline/.test(ask), /only the HOOK, the OFFER and the ASK fit/.test(scriptAsk({ topic: 'tip', length: '15' }))], [true, true, true])
+check('no em dashes in any recipe', TOPICS.some((t) => /[—–]/.test(t.recipe)), false)
+
+const framed = parseScript(JSON.stringify({
+  title: 'Furnace before the freeze',
+  lines: [
+    { beat: 'hook', say: 'Manchester, the first hard freeze is ten days out.' },
+    { beat: 'offer', say: 'Right now at Prime we do an $89 furnace tune-up, top to bottom.' },
+    { beat: 'whatever', say: 'A furnace that sat since March is the one that quits on the first cold night.' },
+    { beat: 'ask', say: 'I\'m Ethan, I own Prime. Tap the button under this video.' },
+  ],
+  alt_hooks: ['Your furnace has not run since March.', 'Three weeks to Thanksgiving — that is the week it quits.', 'a third one is dropped'],
+}))
+check('a parsed script keeps its beats (an unknown one is dropped) and two openers, dashes cleaned', [framed.lines.map((l) => l.beat || ''), framed.alt_hooks], [['hook', 'offer', '', 'ask'], ['Your furnace has not run since March.', 'Three weeks to Thanksgiving, that is the week it quits.']])
+check('an older script with no beats or openers still parses as before', [parseScript('{"lines":[{"say":"One."},{"say":"Two."}]}').alt_hooks, 'beat' in parseScript('{"lines":[{"say":"One."},{"say":"Two."}]}').lines[0]], [[], false])
+check('the copied text lists the two openers to film', /Also film line 1 these ways \(one take each\):\nA\. Your furnace has not run since March\.\nB\. Three weeks/.test(scriptToText(framed)), true)
+
+const onFile = facts.intake
+const check30 = (s, extra = {}) => checkScript(s, { intake: onFile, seconds: 30, ...extra }).map((p) => p.code)
+const ninety = (first, rest) => ({ lines: [{ say: first }, ...rest.map((say) => ({ say }))], alt_hooks: ['a', 'b'] })
+const filler = 'and we will look at every part of it and tell you straight what it needs before any work starts so there are no surprises on the bill at the end of the day here in town'
+check('a script built on the framework passes clean', check30(ninety('Manchester, the first hard freeze is ten days out.', ['Right now at Prime we do an $89 furnace tune-up, top to bottom.', filler, 'If it needs replacing, it is low monthly payments, nothing down.', 'I\'m Ethan, I own Prime. Tap the button under this video.'])), [])
+check('a greeting first is caught', check30(ninety('Hey guys, Ethan here with Prime.', ['Right now we do an $89 furnace tune-up.', filler, filler, 'Tap the button.'])).includes('greeting'), true)
+check('the owner\'s name first is caught too', check30(ninety('I\'m Ethan from Prime and the freeze is coming.', ['Right now we do an $89 furnace tune-up.', filler, filler, 'Tap the button.'])).includes('name_first'), true)
+check('an offer after the first third is late; none at all is missing', [check30(ninety('The freeze is coming.', [filler, filler, 'Our $89 tune-up checks it all.', 'Tap the button.'])).includes('late_offer'), check30(ninety('The freeze is coming.', [filler, filler, filler, 'Tap the button.'])).includes('no_offer')], [true, true])
+check('a replacement with financing on file and no monthly payment said is caught', check30(ninety('Your furnace is fifteen years old.', ['Right now at Prime we will replace it for less than you think, with a free estimate.', filler, filler, 'Tap the button.'])).includes('no_financing'), true)
+check('a dollar figure or a review count not on file is caught, the real ones pass', [checkScript(ninety('Save $1,500 on a new system this month.', ['Free estimate.']), { intake: onFile, only: ['invented_number'] }).map((p) => p.text)[0], checkScript(ninety('An $89 tune-up and 312 reviews.', ['Free.']), { intake: onFile, only: ['invented_number'] }).length, checkScript(ninety('Over 500 reviews in Manchester.', ['Free.']), { intake: onFile, only: ['invented_number'] }).map((p) => p.code)], ['It says $1,500, which is not in anything on file. Use only the real figures, or leave the number out.', 0, ['invented_number']])
+check('a number the owner typed in the ask counts as on file', checkScript(ninety('Save $1,500 on a new system this month.', ['Free estimate.']), { intake: onFile, extra: 'we are doing $1,500 off this month', only: ['invented_number'] }).length, 0)
+check('an ID number, a marketing word and a long hook are caught', check30(ninety('Licensed under license number 12345 and the freeze is coming to Manchester this week for sure', ['Right now a seamless $89 tune-up.', filler, filler, 'Tap the button.'])).filter((c) => ['id_number', 'marketing_words', 'long_hook'].includes(c)), ['long_hook', 'id_number', 'marketing_words'])
+check('the length is judged against 3 words a second', [check30({ lines: [{ say: 'Free tune-up.' }, { say: 'Tap the button.' }], alt_hooks: ['a', 'b'] }).includes('length'), checkScript({ lines: [{ say: 'Free tune-up this week in Manchester.' }, { say: filler }, { say: 'Tap the button.' }], alt_hooks: ['a', 'b'] }, { intake: onFile, seconds: 15 }).some((p) => p.code === 'length')], [true, false])
+check('missing openers are noted but do not ask for a repair', checkScript({ lines: [{ say: 'Free tune-up.' }, { say: 'Tap.' }] }, { intake: onFile, only: ['openers'] }), [{ code: 'openers', text: 'It has fewer than two other openers to film.', hard: false }])
+check('no offer on file: the offer rules stay quiet', checkScript(ninety('The freeze is coming.', [filler, filler, filler, 'Tap the button.']), { intake: {}, seconds: 30 }).map((p) => p.code).filter((c) => /offer|financing/.test(c)), [])
+check('a one-tap change runs only what it is told to', checkScript(ninety('Hey there.', [filler]), { intake: onFile, only: ['greeting'] }).map((p) => p.code), ['greeting'])
+const repair = repairAsk(framed, [{ code: 'late_offer', text: 'The offer comes late.' }])
+check('the repair ask carries the script, the misses, and asks for JSON only', [repair.startsWith('Here is the script as it stands:\n{'), repair.includes('- The offer comes late.'), repair.endsWith('Return the JSON object only.')], [true, true, true])
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll script studio checks pass')
 process.exit(failures ? 1 : 0)
