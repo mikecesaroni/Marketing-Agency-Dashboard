@@ -303,11 +303,15 @@ export function waitingStatics({ files = [], ads = [], now = new Date(), resetAt
  * first. Nothing else is on it: statics carry no weekly promise, so a
  * client with none waiting has nothing to say here.
  *
- * clients: id, name, archived, is_internal, meta_ad_account_id, paused_at
+ * clients: id, name, archived, is_internal, meta_ad_account_id, paused_at,
+ *   bot_full_meta (full Meta reins: the Bot approves its own statics)
  * publishedAds: client_id, stamp
  * files: client_files rows with drop_kind 'static' (client_id, storage_path,
  *   file_name, date_uploaded, uploaded_by, drop_note, drop_dismissed_at,
  *   made_by_bot, bot_approved_at, bot_approved_by)
+ *
+ * fullReins on a row is that client's flag. It does not approve anything:
+ * needsOk stays true until an approval is written.
  */
 export function staticDrops(clients = [], publishedAds = [], files = [], now = new Date(), resetAt = '') {
   const adsBy = new Map()
@@ -330,10 +334,35 @@ export function staticDrops(clients = [], publishedAds = [], files = [], now = n
       internal: Boolean(c.is_internal),
       hasMeta: Boolean(c.meta_ad_account_id),
       paused: Boolean(c.paused_at),
+      fullReins: c.bot_full_meta === true,
       waiting: waitingStatics({ files: filesBy.get(c.id), ads: adsBy.get(c.id) || [], now, resetAt }),
     }))
     .filter((r) => r.waiting.length > 0)
     .sort((a, b) => (a.waiting[0].at < b.waiting[0].at ? 1 : -1))
+}
+
+/**
+ * Whether the Content board should ask a person to press "Approve for Bots"
+ * on this set. A person's own drop never asks. A Bot's drop asks until it is
+ * approved, unless the client has full Meta reins: then the Bot approves and
+ * publishes it, and the board does not ask, count it, or badge it. This
+ * reads the flag. It does not write an approval.
+ */
+export function botAsksYou(set, fullReins = false) {
+  return Boolean(set?.bot) && Boolean(set?.needsOk) && fullReins !== true
+}
+
+/**
+ * How many waiting sets on these board rows still ask a person to approve
+ * them. A Bot's static on a full-reins client is left out. A person's drop
+ * is never in it.
+ */
+export function botApprovalCount(rows = []) {
+  let n = 0
+  for (const r of rows || []) {
+    for (const w of r?.waiting || []) if (botAsksYou(w, r?.fullReins)) n += 1
+  }
+  return n
 }
 
 /** The publish page with these sets already ticked. */
