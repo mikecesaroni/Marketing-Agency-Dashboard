@@ -12,6 +12,7 @@ import {
   buildScriptBrief,
   checkScript,
   repairAsk,
+  spelledNumber,
   hookFromAdName,
   ideasFor,
   parseScript,
@@ -179,6 +180,16 @@ check('the length is judged against 3 words a second', [check30({ lines: [{ say:
 check('missing openers are noted but do not ask for a repair', checkScript({ lines: [{ say: 'Free tune-up.' }, { say: 'Tap.' }] }, { intake: onFile, only: ['openers'] }), [{ code: 'openers', text: 'It has fewer than two other openers to film.', hard: false }])
 check('no offer on file: the offer rules stay quiet', checkScript(ninety('The freeze is coming.', [filler, filler, filler, 'Tap the button.']), { intake: {}, seconds: 30 }).map((p) => p.code).filter((c) => /offer|financing/.test(c)), [])
 check('a one-tap change runs only what it is told to', checkScript(ninety('Hey there.', [filler]), { intake: onFile, only: ['greeting'] }).map((p) => p.code), ['greeting'])
+// Found by the first live script (2026-12-09): numbers are spelled out the
+// way an owner says them, and an offer can be on the website and not the intake.
+check('spelled numbers read as numbers', [spelledNumber('a hundred and forty nine'), spelledNumber('fifteen hundred'), spelledNumber('two thousand five hundred'), spelledNumber('eighty nine'), spelledNumber('twenty-five'), spelledNumber('a thousand'), spelledNumber('plenty')], [149, 1500, 2500, 89, 25, 1000, null])
+const site = 'OFFERS AND SPECIALS\n- "$149 Flat rate" Heating Tune-Up Special\nPROOF\n- "25+ Yrs Experience."'
+const said = (line, extra = {}) => checkScript(ninety('The freeze is here.', [line]), { intake: {}, website: site, only: ['invented_number'], ...extra }).map((p) => p.text)
+check('a spelled-out price is checked like a written one: on file passes, invented is caught', [said('It is a hundred and forty nine dollars flat.'), said('It is two hundred and forty nine dollars flat.')], [[], ['It says "two hundred and forty nine dollars", which is not in anything on file. Use only the real figures, or leave the number out.']])
+check('a monthly figure and years in business, spelled out, are checked too', [said('Twenty five years across Rhode Island.'), said('Thirty years in business.').length, said('A new furnace for eighty nine a month.').length], [[], 1, 1])
+check('the title and the caption are checked as well as the lines', checkScript({ title: '$99 Tune-Up', lines: [{ say: 'Free.' }, { say: 'Tap.' }], caption: 'Only $79 this week' }, { intake: {}, website: site, only: ['invented_number'] })[0]?.text, 'It says $99, $79, which is not in anything on file. Use only the real figures, or leave the number out.')
+check('an offer on the website fact sheet counts as on file', checkScript(ninety('The freeze is here.', [filler, filler, filler, 'Tap the button.']), { intake: {}, website: site, seconds: 30 }).map((p) => p.code).includes('no_offer'), true)
+
 const repair = repairAsk(framed, [{ code: 'late_offer', text: 'The offer comes late.' }])
 check('the repair ask carries the script, the misses, and asks for JSON only', [repair.startsWith('Here is the script as it stands:\n{'), repair.includes('- The offer comes late.'), repair.endsWith('Return the JSON object only.')], [true, true, true])
 

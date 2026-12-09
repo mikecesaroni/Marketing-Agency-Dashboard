@@ -360,6 +360,31 @@ const ID_RE = /\b(licen[cs]e|registration|policy|lic\.?)\s*(number|no\.?|#)\s*[\
 
 const digitsOnly = (s) => String(s).replace(/[,\s]/g, '').replace(/\.0+$/, '')
 
+// Numbers the way an owner says them, so "a hundred and forty nine dollars"
+// is checked like "$149". Scripts spell numbers out because they are read
+// aloud; a check that only read digits would wave an invented price through.
+const SMALL_NUMBERS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19 }
+const TENS = { twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 }
+const NUMBER_WORD = `(?:${[...Object.keys(SMALL_NUMBERS), ...Object.keys(TENS), 'hundred', 'thousand'].join('|')})`
+/** "a hundred and forty nine" is 149, "fifteen hundred" 1500, "two thousand five hundred" 2500; null when it is not a number. */
+export function spelledNumber(phrase) {
+  let total = 0
+  let cur = 0
+  let any = false
+  for (const w of String(phrase || '').toLowerCase().split(/[\s-]+/).filter(Boolean)) {
+    if (w === 'and') continue
+    if (w === 'a' && !any) { cur = 1; continue }
+    if (w in SMALL_NUMBERS) { cur += SMALL_NUMBERS[w]; any = true }
+    else if (w in TENS) { cur += TENS[w]; any = true }
+    else if (w === 'hundred') { cur = (cur || 1) * 100; any = true }
+    else if (w === 'thousand') { total += (cur || 1) * 1000; cur = 0; any = true }
+    else return null
+  }
+  return any ? total + cur : null
+}
+const SPELLED_MONEY_RE = new RegExp(`\\b((?:a\\s+)?${NUMBER_WORD}(?:[\\s-]+(?:and\\s+)?${NUMBER_WORD})*)\\s+(dollars|bucks|a month|off)\\b`, 'gi')
+const TENURE_RE = new RegExp(`\\b(\\d+|${NUMBER_WORD}(?:[\\s-]+${NUMBER_WORD})*)\\+?\\s+years?\\s+(in business|of experience|experience|serving|across|doing this|in the trade)`, 'gi')
+
 /**
  * A script against the framework, before the owner sees it. Returns
  * [{ code, text, hard }]; a hard one makes the Studio ask for one repair.
@@ -391,7 +416,8 @@ export function checkScript(script, opts = {}) {
   }
   if (wordCount(first) > 14) add('long_hook', `The hook is ${wordCount(first)} words. Keep it to 14 at most so it reads in three seconds.`)
 
-  const hasOffer = Boolean(i.cta_offering || i.current_offers_guarantees || i.offer_headline || i.financing_available === true)
+  // An offer on the intake or on their website fact sheet is on file.
+  const hasOffer = Boolean(i.cta_offering || i.current_offers_guarantees || i.offer_headline || i.financing_available === true || OFFER_RE.test(String(opts.website || '')))
   if (hasOffer) {
     if (!OFFER_RE.test(all)) add('no_offer', 'There is no offer in it. Every script carries one: the deal on file, a free visit, the monthly payment or the rebate.')
     else {
@@ -405,11 +431,16 @@ export function checkScript(script, opts = {}) {
 
   // Numbers must come from the facts: every dollar figure, percentage and
   // review count in the script has to appear somewhere in what is on file.
+  // Everything the owner would show or say counts: the lines, the openers,
+  // the title, the caption and the ask.
+  const shown = [s.title, ...said, ...(s.alt_hooks || []), s.caption, s.cta].join(' ')
   const facts = digitsOnly([JSON.stringify(i), opts.website || '', opts.extra || ''].join(' '))
   const figures = [
-    ...[...all.matchAll(/\$\s?([\d,]+(?:\.\d+)?)/g)].map((m) => ({ n: digitsOnly(m[1]), said: `$${m[1]}` })),
-    ...[...all.matchAll(/\b(\d+)\s?(%|percent)/gi)].map((m) => ({ n: m[1], said: `${m[1]}%` })),
-    ...[...all.matchAll(/\b(\d[\d,]+)\s+(?:five[- ]star\s+|5[- ]star\s+|google\s+)?reviews\b/gi)].map((m) => ({ n: digitsOnly(m[1]), said: `${m[1]} reviews` })),
+    ...[...shown.matchAll(/\$\s?([\d,]+(?:\.\d+)?)/g)].map((m) => ({ n: digitsOnly(m[1]), said: `$${m[1]}` })),
+    ...[...shown.matchAll(/\b(\d+)\s?(%|percent)/gi)].map((m) => ({ n: m[1], said: `${m[1]}%` })),
+    ...[...shown.matchAll(/\b(\d[\d,]+)\s+(?:five[- ]star\s+|5[- ]star\s+|google\s+)?reviews\b/gi)].map((m) => ({ n: digitsOnly(m[1]), said: `${m[1]} reviews` })),
+    ...[...shown.matchAll(SPELLED_MONEY_RE)].map((m) => ({ n: String(spelledNumber(m[1]) ?? ''), said: `"${m[0]}"` })),
+    ...[...shown.matchAll(TENURE_RE)].map((m) => ({ n: /^\d+$/.test(m[1]) ? m[1] : String(spelledNumber(m[1]) ?? ''), said: `"${m[0]}"` })),
   ]
   const invented = [...new Map(figures.filter((f) => f.n && !facts.includes(f.n)).map((f) => [f.said, f])).keys()]
   if (invented.length) add('invented_number', `It says ${invented.join(', ')}, which is not in anything on file. Use only the real figures, or leave the number out.`)

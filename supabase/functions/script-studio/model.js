@@ -330,6 +330,73 @@ const GREETING_RE = /^\W*(hey|hi|hello|howdy|what'?s up|good (morning|afternoon|
 const MARKETING_RE = /\b(unlock|elevate|seamless|premier|hassle[- ]free|top[- ]notch|state[- ]of[- ]the[- ]art|one[- ]stop)\b/i;
 const ID_RE = /\b(licen[cs]e|registration|policy|lic\.?)\s*(number|no\.?|#)\s*[\w-]*\d|#\s?\d{4,}/i;
 const digitsOnly = (s) => String(s).replace(/[,\s]/g, "").replace(/\.0+$/, "");
+const SMALL_NUMBERS = {
+	one: 1,
+	two: 2,
+	three: 3,
+	four: 4,
+	five: 5,
+	six: 6,
+	seven: 7,
+	eight: 8,
+	nine: 9,
+	ten: 10,
+	eleven: 11,
+	twelve: 12,
+	thirteen: 13,
+	fourteen: 14,
+	fifteen: 15,
+	sixteen: 16,
+	seventeen: 17,
+	eighteen: 18,
+	nineteen: 19
+};
+const TENS = {
+	twenty: 20,
+	thirty: 30,
+	forty: 40,
+	fifty: 50,
+	sixty: 60,
+	seventy: 70,
+	eighty: 80,
+	ninety: 90
+};
+const NUMBER_WORD = `(?:${[
+	...Object.keys(SMALL_NUMBERS),
+	...Object.keys(TENS),
+	"hundred",
+	"thousand"
+].join("|")})`;
+/** "a hundred and forty nine" is 149, "fifteen hundred" 1500, "two thousand five hundred" 2500; null when it is not a number. */
+function spelledNumber(phrase) {
+	let total = 0;
+	let cur = 0;
+	let any = false;
+	for (const w of String(phrase || "").toLowerCase().split(/[\s-]+/).filter(Boolean)) {
+		if (w === "and") continue;
+		if (w === "a" && !any) {
+			cur = 1;
+			continue;
+		}
+		if (w in SMALL_NUMBERS) {
+			cur += SMALL_NUMBERS[w];
+			any = true;
+		} else if (w in TENS) {
+			cur += TENS[w];
+			any = true;
+		} else if (w === "hundred") {
+			cur = (cur || 1) * 100;
+			any = true;
+		} else if (w === "thousand") {
+			total += (cur || 1) * 1e3;
+			cur = 0;
+			any = true;
+		} else return null;
+	}
+	return any ? total + cur : null;
+}
+const SPELLED_MONEY_RE = new RegExp(`\\b((?:a\\s+)?${NUMBER_WORD}(?:[\\s-]+(?:and\\s+)?${NUMBER_WORD})*)\\s+(dollars|bucks|a month|off)\\b`, "gi");
+const TENURE_RE = new RegExp(`\\b(\\d+|${NUMBER_WORD}(?:[\\s-]+${NUMBER_WORD})*)\\+?\\s+years?\\s+(in business|of experience|experience|serving|across|doing this|in the trade)`, "gi");
 /**
 * A script against the framework, before the owner sees it. Returns
 * [{ code, text, hard }]; a hard one makes the Studio ask for one repair.
@@ -361,29 +428,44 @@ function checkScript(script, opts = {}) {
 	const head = first.split(/\s+/).slice(0, 6).join(" ").toLowerCase();
 	if (owner && new RegExp(`\\b(i'?m|i am|this is)\\s+${owner}\\b`).test(head) || company.length >= 4 && head.includes(company)) add("name_first", "The first line leads with the owner or the company. The company name goes in the offer line and the owner's name with the ask.");
 	if (wordCount(first) > 14) add("long_hook", `The hook is ${wordCount(first)} words. Keep it to 14 at most so it reads in three seconds.`);
-	if (Boolean(i.cta_offering || i.current_offers_guarantees || i.offer_headline || i.financing_available === true)) if (!OFFER_RE.test(all)) add("no_offer", "There is no offer in it. Every script carries one: the deal on file, a free visit, the monthly payment or the rebate.");
+	if (Boolean(i.cta_offering || i.current_offers_guarantees || i.offer_headline || i.financing_available === true || OFFER_RE.test(String(opts.website || "")))) if (!OFFER_RE.test(all)) add("no_offer", "There is no offer in it. Every script carries one: the deal on file, a free visit, the monthly payment or the rebate.");
 	else {
 		const window = Math.max(30, Math.ceil(words.length * .35));
 		if (!OFFER_RE.test(words.slice(0, window).join(" "))) add("late_offer", `The offer comes after the first ${window} words. Say it by second ten, in line two or three: offers said in the first 30 words ran $52 a lead against $81.`);
 	}
 	if (i.financing_available === true && (BIG_JOB_RE.test(all) || ["before_after", "objection"].includes(opts.topic)) && !FINANCE_RE.test(all)) add("no_financing", "It sells a replacement or an install and never says the monthly payment. Financing is on file: say low monthly payments (and the real monthly number when one is on file).");
+	const shown = [
+		s.title,
+		...said,
+		...s.alt_hooks || [],
+		s.caption,
+		s.cta
+	].join(" ");
 	const facts = digitsOnly([
 		JSON.stringify(i),
 		opts.website || "",
 		opts.extra || ""
 	].join(" "));
 	const figures = [
-		...[...all.matchAll(/\$\s?([\d,]+(?:\.\d+)?)/g)].map((m) => ({
+		...[...shown.matchAll(/\$\s?([\d,]+(?:\.\d+)?)/g)].map((m) => ({
 			n: digitsOnly(m[1]),
 			said: `$${m[1]}`
 		})),
-		...[...all.matchAll(/\b(\d+)\s?(%|percent)/gi)].map((m) => ({
+		...[...shown.matchAll(/\b(\d+)\s?(%|percent)/gi)].map((m) => ({
 			n: m[1],
 			said: `${m[1]}%`
 		})),
-		...[...all.matchAll(/\b(\d[\d,]+)\s+(?:five[- ]star\s+|5[- ]star\s+|google\s+)?reviews\b/gi)].map((m) => ({
+		...[...shown.matchAll(/\b(\d[\d,]+)\s+(?:five[- ]star\s+|5[- ]star\s+|google\s+)?reviews\b/gi)].map((m) => ({
 			n: digitsOnly(m[1]),
 			said: `${m[1]} reviews`
+		})),
+		...[...shown.matchAll(SPELLED_MONEY_RE)].map((m) => ({
+			n: String(spelledNumber(m[1]) ?? ""),
+			said: `"${m[0]}"`
+		})),
+		...[...shown.matchAll(TENURE_RE)].map((m) => ({
+			n: /^\d+$/.test(m[1]) ? m[1] : String(spelledNumber(m[1]) ?? ""),
+			said: `"${m[0]}"`
 		}))
 	];
 	const invented = [...new Map(figures.filter((f) => f.n && !facts.includes(f.n)).map((f) => [f.said, f])).keys()];
