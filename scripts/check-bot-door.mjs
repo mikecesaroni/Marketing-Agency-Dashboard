@@ -481,7 +481,11 @@ function crm({ refuse = new Set(), meta = META, pictures = {}, formsByClient = {
     if (fn === 'meta-manage' && body.action === 'update') return refuse.has(body.object_id) ? answer({ error: 'update ad: (#100) This ad cannot be edited' }, 502) : answer({ ok: true, level: body.level, object_id: body.object_id, status: body.status })
     if (fn === 'meta-manage' && body.action === 'create_adset_copy') {
       if (refuse.has('create_adset_copy')) return answer({ error: 'create ad set: Meta refused' }, 502)
-      return answer({ ok: true, adset_id: 'new-set', name: `WC_${body.name}`, status: 'PAUSED', campaign_id: body.campaign_id, copy_of: body.copy_targeting_from_ad_set_id, lead_form_id: body.lead_form_id, daily_budget_cents: body.daily_budget_cents ?? null })
+      const fund = meta.adsets.find((x) => x.id === body.fund_from_ad_set_id)
+      const before = fund ? Number(fund.daily_budget) : null
+      const take = body.daily_budget_cents == null ? null : Number(body.daily_budget_cents)
+      const funded = fund && take != null ? { id: fund.id, name: fund.name, before_cents: before, after_cents: before - take } : null
+      return answer({ ok: true, adset_id: 'new-set', name: `WC_${body.name}`, status: 'PAUSED', campaign_id: body.campaign_id, copy_of: body.copy_targeting_from_ad_set_id, lead_form_id: body.lead_form_id, daily_budget_cents: body.daily_budget_cents ?? null, ...(funded ? { funded_from: funded } : {}) })
     }
     if (fn === 'meta-publish' && body.action === 'list_adsets') return answer({ adsets: [{ id: 's1', name: 'Homeowners', campaign_id: 'c0', daily_budget: '3000', objective: 'LEADS_FORM', live: true }, { id: 's2', name: 'Lookalike', campaign_id: 'c0', daily_budget: '5000', objective: 'LEADS_WEBSITE', live: true }, { id: 's4', name: 'Big and off', campaign_id: 'c0', daily_budget: '20000', objective: 'TRAFFIC', live: false }] })
     if (fn === 'meta-publish' && body.action === 'publish_batch') return body.dry_run ? answer({ ok: true, dry_run: true, checks: [] }) : answer({ ok: true, status: 'PAUSED', results: body.ads.map((a, i) => (refuse.has(a.video_id || a.stamp) ? { ok: false, error: 'creative: Meta refused the video' } : { ok: true, ad_id: `new${i + 1}`, ad_name: a.ad_name })) })
@@ -2267,12 +2271,12 @@ check('reading the full EIN does not spend one of the day’s changes', [spendsA
 // Full access does not turn the switch on. The door cannot set the flag.
 {
   const at = (n) => `$${(n / 100).toFixed(2)}`
-  const raised = judgeNewAdSet({ dailyBudget: 50, campaignDailyCents: 0, campaignLifetimeCents: 0, adSetDailyCents: [4000] })
-  const matched = judgeNewAdSet({ dailyBudget: 40, campaignDailyCents: 0, campaignLifetimeCents: 0, adSetDailyCents: [4000, 2000] })
-  const under = judgeNewAdSet({ dailyBudget: 20, campaignDailyCents: 0, campaignLifetimeCents: 0, adSetDailyCents: [4000] })
-  const cboBudget = judgeNewAdSet({ dailyBudget: 10, campaignDailyCents: 9000, campaignLifetimeCents: 0, adSetDailyCents: [] })
-  const cboNone = judgeNewAdSet({ campaignDailyCents: 9000, campaignLifetimeCents: 0, adSetDailyCents: [] })
-  check('A NEW AD SET STAYS AT OR BELOW AN EXISTING BUDGET, and a campaign that holds the budget gets no ad set budget', [Boolean(raised.refused) && raised.refused.includes(at(5000)) && raised.refused.includes(at(4000)), matched.daily_budget_cents, under.daily_budget_cents, Boolean(cboBudget.refused), cboNone.cbo, cboNone.daily_budget_cents], [true, 4000, 2000, true, true, null])
+  const over = judgeNewAdSet({ dailyBudget: 40, fundFromDailyCents: 4000, campaignDailyCents: 0, campaignLifetimeCents: 0 })
+  const room = judgeNewAdSet({ dailyBudget: 39, fundFromDailyCents: 4000, campaignDailyCents: 0, campaignLifetimeCents: 0 })
+  const moved = judgeNewAdSet({ dailyBudget: 20, fundFromDailyCents: 4000, campaignDailyCents: 0, campaignLifetimeCents: 0 })
+  const cboBudget = judgeNewAdSet({ dailyBudget: 10, campaignDailyCents: 9000, campaignLifetimeCents: 0 })
+  const cboNone = judgeNewAdSet({ campaignDailyCents: 9000, campaignLifetimeCents: 0 })
+  check('A NEW AD SET TAKES ITS BUDGET FROM ONE AD SET, which keeps at least $1, and a campaign that holds the budget gets no ad set budget', [Boolean(over.refused) && over.refused.includes(at(4000)) && over.refused.includes(at(3900)), room.daily_budget_cents, room.source_after_cents, moved.daily_budget_cents, moved.source_before_cents - moved.source_after_cents, Boolean(cboBudget.refused), cboNone.cbo, cboNone.daily_budget_cents], [true, 3900, 100, 2000, 2000, true, true, null])
 
   const FORM = '1185000000000001'
   const reinsMeta = {
@@ -2296,7 +2300,7 @@ check('reading the full EIN does not spend one of the day’s changes', [spendsA
     if (paused) client.paused_at = iso(0)
     return d
   }
-  const wantSet = { action: 'create_ad_set', client_id: GID, campaign_id: 'c9', name: 'Winter leads', lead_form_id: FORM, copy_targeting_from_ad_set_id: 's9', daily_budget: 40, why: 'A second lead ad set at the same budget.' }
+  const wantSet = { action: 'create_ad_set', client_id: GID, campaign_id: 'c9', name: 'Winter leads', lead_form_id: FORM, copy_targeting_from_ad_set_id: 's9', fund_from_ad_set_id: 's9', daily_budget: 20, why: 'A second lead ad set, funded by the one already running.' }
   const creates = (d) => d.calls.filter((c) => c.body?.action === 'create_adset_copy')
   const updates = (d) => d.calls.filter((c) => c.fn === 'meta-manage' && c.body?.action === 'update')
 
@@ -2320,17 +2324,22 @@ check('reading the full EIN does not spend one of the day’s changes', [spendsA
   check('ANOTHER CLIENT’S AD, AD SET, FORM OR CAMPAIGN IS REFUSED, and nothing is created or switched', [otherAd.status, /not an ad in this client/.test(otherAd.body.error), otherSet.status, /not an ad set in this client/.test(otherSet.body.error), otherForm.status, /not on this client’s Facebook Page/.test(otherForm.body.error), otherCamp.status, /not a campaign in this client/.test(otherCamp.body.error), creates(other).length, updates(other).length, other.tables.bot_actions.length], [400, true, 400, true, 400, true, 400, true, 0, 0, 0])
 
   const high = reinsDoor()
-  const tooHigh = await high.ask({ ...wantSet, daily_budget: 50 })
+  const { fund_from_ad_set_id: _fund, ...noFund } = wantSet
+  const missingFund = await high.ask(noFund)
+  const tooHigh = await high.ask({ ...wantSet, daily_budget: 40 })
+  const otherCampaign = await high.ask({ ...wantSet, fund_from_ad_set_id: 'sc' })
+  const otherAccount = await high.ask({ ...wantSet, fund_from_ad_set_id: 'not-in-this-account' })
   const cboHigh = await high.ask({ ...wantSet, campaign_id: 'cbo', copy_targeting_from_ad_set_id: 'sc', daily_budget: 10 })
-  check('A BUDGET RAISE IS REFUSED, and a budget on a campaign that already holds one is refused, with nothing created', [tooHigh.status, /cannot raise the budget/.test(tooHigh.body.error), cboHigh.status, /holds the budget/.test(cboHigh.body.error), creates(high).length, high.tables.bot_actions.length], [400, true, 400, true, 0, 0])
+  check('A BUDGET THE SOURCE CANNOT GIVE IS REFUSED, and so is a missing source, another campaign, another account, or a budget on a campaign that already holds one', [missingFund.status, /fund_from_ad_set_id is needed/.test(missingFund.body.error), tooHigh.status, /more than this ad set can give/.test(tooHigh.body.error), otherCampaign.status, /in that campaign/.test(otherCampaign.body.error), otherAccount.status, /not an ad set in this client/.test(otherAccount.body.error), cboHigh.status, /holds the budget/.test(cboHigh.body.error), creates(high).length, updates(high).length, high.tables.bot_actions.length], [400, true, 400, true, 400, true, 400, true, 400, true, 0, 0, 0])
 
   const made = reinsDoor()
   const yes = await made.ask(wantSet)
   const sent = creates(made)[0].body
+  const budgetRow = made.tables.bot_actions.find((a) => a.kind === 'set_budget')
   const row = made.tables.bot_actions.at(-1)
-  check('AT THE EXISTING BUDGET IT IS CREATED PAUSED, targeting copied, and the log can be read back', [yes.status, yes.body.ad_set, sent.action, sent.client_id, sent.campaign_id, sent.copy_targeting_from_ad_set_id, sent.lead_form_id, sent.daily_budget_cents, sent.status, sent.daily_budget, sent.lifetime_budget, row.kind, row.before, row.after.status, row.after.daily_budget, row.why, row.status, undoOf(row)], [200, { id: 'new-set', name: 'WC_Winter leads', status: 'paused', daily_budget: 40, campaign_id: 'c9', copy_of: 's9', lead_form_id: FORM }, 'create_adset_copy', GID, 'c9', 's9', FORM, 4000, 'PAUSED', undefined, undefined, 'create_ad_set', { status: null, daily_budget: null }, 'paused', 40, wantSet.why, 'done', null])
+  check('THE SOURCE IS LOWERED BY EXACTLY THE NEW AD SET’S BUDGET, and the new one is created paused', [yes.status, yes.body.ad_set, sent.action, sent.client_id, sent.campaign_id, sent.copy_targeting_from_ad_set_id, sent.fund_from_ad_set_id, sent.lead_form_id, sent.daily_budget_cents, sent.status, sent.daily_budget, sent.lifetime_budget, budgetRow.before, budgetRow.after, budgetRow.before.daily_budget - budgetRow.after.daily_budget, row.kind, row.before.funded_from, row.after.status, row.after.daily_budget, row.after.funded_from.daily_budget, row.why, row.status, updates(made).length, undoOf(row)], [200, { id: 'new-set', name: 'WC_Winter leads', status: 'paused', daily_budget: 20, campaign_id: 'c9', copy_of: 's9', lead_form_id: FORM, funded_from: { id: 's9', name: 'Homeowners', daily_budget: 20 } }, 'create_adset_copy', GID, 'c9', 's9', 's9', FORM, 2000, 'PAUSED', undefined, undefined, { daily_budget: 40 }, { daily_budget: 20 }, 20, 'create_ad_set', { id: 's9', name: 'Homeowners', daily_budget: 40 }, 'paused', 20, 20, wantSet.why, 'done', 0, { fn: 'meta-manage', label: 'Pause the new ad set and put the budget back to $40', body: { action: 'undo_funded_ad_set', client_id: GID, ad_set_id: 'new-set', source_ad_set_id: 's9', source_daily_budget_cents: 4000 }, done: 'Paused the new ad set and put the budget back to $40 a day.' }])
 
-  const { daily_budget: _drop, ...noBudget } = wantSet
+  const { daily_budget: _drop, fund_from_ad_set_id: _also, ...noBudget } = wantSet
   const cbo = reinsDoor()
   const shared = await cbo.ask({ ...noBudget, campaign_id: 'cbo', copy_targeting_from_ad_set_id: 'sc', name: 'Share of the campaign' })
   check('WHEN THE CAMPAIGN HOLDS THE BUDGET the new ad set is given none', [shared.status, shared.body.ad_set.daily_budget, creates(cbo)[0].body.daily_budget_cents, 'daily_budget_cents' in creates(cbo)[0].body], [200, null, undefined, false])

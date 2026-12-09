@@ -423,7 +423,7 @@ const META_FULL_GUIDE = {
   rules: [
     'publish with approve: true approves a static this same key dropped, then publishes it. why is required, 500 characters or fewer. Another key’s static still waits for a person. The new ad is paused unless status is ACTIVE. status PAUSED stays paused even when turn_on is true. lead_form_id is a form id from lead_forms on this client’s Page, and only counts while both gates are on. It is used when the ad set takes a form.',
     'create_ad_set makes one paused lead ad set in a campaign this client already has. It copies targeting from copy_targeting_from_ad_set_id, an ad set in that campaign. It does not copy that ad set’s ads and it does not make a campaign.',
-    'daily_budget is dollars a day. It may equal or sit below an ad set already in that campaign. Higher is refused. When the campaign holds the budget, leave daily_budget off. Sending one is refused. No call raises a campaign budget or an existing ad set’s budget.',
+    'When the ad set holds the budget, fund_from_ad_set_id is required: an ad set in that same campaign and in this client’s account. daily_budget is dollars a day, at least $1, and no more than that ad set’s budget minus $1. The source is lowered by exactly daily_budget first and keeps at least $1. The new ad set is then created paused at that budget. If the create fails, the source budget is put back. When the campaign holds the budget, leave daily_budget and fund_from_ad_set_id off. Sending either is refused. No call raises a budget.',
     'The lead form has to be on this client’s Facebook Page. The ad set is created for that Page. The form is attached when you publish.',
     'set_meta_status sets an ad or an ad set to ACTIVE or PAUSED. object_type is ad or ad_set. The id has to be in this client’s ad account. Campaigns and budgets are refused. Pausing an old ad turns related media off. Nothing is deleted.',
     'Each of these writes bot_actions, with what it was before, and counts toward the daily limit. A paused client is refused. why is required, 500 characters or fewer.',
@@ -443,7 +443,8 @@ const META_FULL_GUIDE = {
     name: 'the ad set name',
     lead_form_id: 'from lead_forms',
     copy_targeting_from_ad_set_id: 'an ad set in that campaign',
-    daily_budget: 'dollars, at or below an ad set in the campaign, or off when the campaign holds the budget',
+    fund_from_ad_set_id: 'an ad set in that campaign, required when the ad set holds the budget. It is lowered by daily_budget and keeps at least $1',
+    daily_budget: 'dollars taken from that ad set, at least $1 and no more than its budget minus $1. Off when the campaign holds the budget',
     why: 'required, 500 characters or fewer',
   },
   set_meta_status: {

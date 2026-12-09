@@ -5,9 +5,11 @@
 // (handsPowers, NOT_IN_FULL_ACCESS). The Bot door cannot set the client flag.
 //
 // create_ad_set makes one paused lead ad set. Targeting is copied from an
-// ad set already in that campaign. The budget, when the ad set holds it,
-// is at or below an ad set already there. When the campaign holds the
-// budget, no ad set budget is set and the campaign budget is not touched.
+// ad set already in that campaign. When the ad set holds the budget, the
+// new line is taken from fund_from_ad_set_id: that ad set is lowered by
+// the same amount first and keeps at least $1. If the new ad set is not
+// created, that budget is put back. When the campaign holds the budget,
+// no ad set budget is set and the campaign budget is not touched.
 // Nothing here raises a budget.
 //
 // set_meta_status pauses or turns on an ad or an ad set in this client's
@@ -55,30 +57,39 @@ export function whyOf(value) {
   return { why }
 }
 
+const MIN_CENTS = 100
+
 /**
  * The budget on a new ad set. dailyBudget is dollars, or left off.
  * Campaign cents come from Meta (daily or lifetime means the campaign
- * holds the budget). adSetDailyCents are the daily budgets already in
- * that campaign. A new line may match the highest of those, never go
- * above it, and never add a budget when the campaign holds it.
+ * holds the budget). fundFromDailyCents is the ad set the dollars come
+ * from. The new line is that amount, and the source keeps at least $1.
+ * Nothing is added when the campaign holds the budget.
  */
-export function judgeNewAdSet({ dailyBudget, campaignDailyCents, campaignLifetimeCents, adSetDailyCents }) {
+export function judgeNewAdSet({ dailyBudget, fundFromDailyCents, campaignDailyCents, campaignLifetimeCents }) {
   const cbo = Number(campaignDailyCents) > 0 || Number(campaignLifetimeCents) > 0
   const sent = dailyBudget !== undefined && dailyBudget !== null && String(dailyBudget).trim() !== ''
   if (cbo) {
     if (sent) return { refused: 'This campaign holds the budget. Leave daily_budget off. The campaign’s budget is not changed, and a new ad set does not get one of its own.' }
     return { cbo: true, daily_budget_cents: null }
   }
-  const ceilings = (adSetDailyCents || []).map(Number).filter((n) => Number.isFinite(n) && n >= 100)
-  const cap = ceilings.length ? Math.max(...ceilings) : 0
-  const capDollars = cap ? (cap / 100).toFixed(2) : ''
-  if (!sent) return { refused: cap ? `daily_budget is needed, in dollars a day, at or below $${capDollars} (an ad set already in this campaign).` : 'This campaign has no ad set budget to stay under, and it does not hold the budget itself. Nothing was created.' }
+  if (!sent) return { refused: 'daily_budget is needed, in dollars a day, taken from fund_from_ad_set_id. That ad set keeps at least $1.' }
   const n = Number(dailyBudget)
   if (!Number.isFinite(n)) return { refused: 'daily_budget has to be a number of dollars a day.' }
   const want = Math.round(n * 100)
-  if (want < 100) return { refused: 'daily_budget has to be at least $1.' }
-  if (!cap || want > cap) return { refused: cap ? `$${(want / 100).toFixed(2)} a day is above the $${capDollars} an ad set in this campaign already has. A new ad set cannot raise the budget.` : 'This campaign has no ad set budget to stay under. Nothing was created.' }
-  return { cbo: false, daily_budget_cents: want }
+  if (want < MIN_CENTS) return { refused: 'daily_budget has to be at least $1.' }
+  const source = Math.round(Number(fundFromDailyCents))
+  if (!Number.isFinite(source) || source < MIN_CENTS) return { refused: 'That ad set has no daily budget to give. Nothing was created.' }
+  const room = source - MIN_CENTS
+  if (want > room) {
+    const sourceDollars = (source / 100).toFixed(2)
+    return {
+      refused: room < MIN_CENTS
+        ? `That ad set is at $${sourceDollars} a day. It has to keep $1, so it cannot fund a new ad set. Nothing was created.`
+        : `$${(want / 100).toFixed(2)} a day is more than this ad set can give. It is at $${sourceDollars} a day and has to keep $1, so the most is $${(room / 100).toFixed(2)}. Nothing was created.`,
+    }
+  }
+  return { cbo: false, daily_budget_cents: want, source_before_cents: source, source_after_cents: source - want }
 }
 
 /** A form id from lead_forms, on this client's Page, not archived. */
@@ -230,13 +241,27 @@ export async function metaFullActions({ supabase, action, body, bot, key, client
   const source = (overview.adsets || []).find((s) => String(s.id) === sourceId)
   if (!source) return { status: 400, body: { error: 'copy_targeting_from_ad_set_id is not an ad set in this client’s ad account.' } }
   if (String(source.campaign_id || '') !== campaignId) return { status: 400, body: { error: 'copy_targeting_from_ad_set_id has to be an ad set in that campaign.' } }
+  const cbo = Number(campaign.daily_budget) > 0 || Number(campaign.lifetime_budget) > 0
+  const fundId = String(body.fund_from_ad_set_id || '').trim()
+  if (cbo && fundId) return { status: 400, body: { error: 'This campaign holds the budget. Leave fund_from_ad_set_id off. No ad set budget is moved.' } }
+  let fund = null
+  if (!cbo) {
+    if (!fundId) return { status: 400, body: { error: 'fund_from_ad_set_id is needed: an ad set in this campaign whose daily budget funds the new one. It keeps at least $1.' } }
+    fund = (overview.adsets || []).find((s) => String(s.id) === fundId)
+    if (!fund) return { status: 400, body: { error: 'fund_from_ad_set_id is not an ad set in this client’s ad account.' } }
+    if (String(fund.campaign_id || '') !== campaignId) return { status: 400, body: { error: 'fund_from_ad_set_id has to be an ad set in that campaign.' } }
+  }
   const judged = judgeNewAdSet({
     dailyBudget: body.daily_budget,
+    fundFromDailyCents: fund ? fund.daily_budget : null,
     campaignDailyCents: campaign.daily_budget,
     campaignLifetimeCents: campaign.lifetime_budget,
-    adSetDailyCents: (overview.adsets || []).filter((s) => String(s.campaign_id || '') === campaignId).map((s) => s.daily_budget),
   })
   if (judged.refused) return { status: 400, body: { error: judged.refused } }
+  const slots = judged.cbo ? 1 : 2
+  if (used + slots > limits.max_per_day) {
+    return { status: 400, body: { error: `This takes ${slots} changes and you have ${limits.max_per_day - used} left today. Propose it instead.`, changes_left_today: limits.max_per_day - used } }
+  }
   const form = await formOnPage({ ask, client, formId: body.lead_form_id })
   if (form.error) return { status: 400, body: { error: form.error } }
 
@@ -247,28 +272,54 @@ export async function metaFullActions({ supabase, action, body, bot, key, client
     copy_targeting_from_ad_set_id: sourceId,
     name,
     lead_form_id: form.form.id,
-    ...(judged.daily_budget_cents == null ? {} : { daily_budget_cents: judged.daily_budget_cents }),
+    ...(judged.cbo ? {} : { fund_from_ad_set_id: fundId, daily_budget_cents: judged.daily_budget_cents }),
     status: 'PAUSED',
   })
   const madeId = sent.ok ? String(sent.data?.adset_id || '') : ''
+  const moved = sent.data?.funded_from
+  const lowerStuck = !judged.cbo && ((sent.ok && madeId) || Boolean(sent.data?.budget_still_lowered))
+  const movedBefore = dollars(moved?.before_cents ?? judged.source_before_cents)
+  const movedAfter = dollars(moved?.after_cents ?? judged.source_after_cents)
+  const write = async (row) => {
+    const { error } = await supabase.from('bot_actions').insert(row)
+    if (error) throw new Error(error.message)
+  }
+  // A clean failure puts the source back inside meta-manage, so that row is not written.
+  if (lowerStuck) {
+    await write({
+      client_id: client.id,
+      bot,
+      kind: 'set_budget',
+      level: 'adset',
+      object_id: String(moved?.id || fundId),
+      object_name: clip(moved?.name || fund?.name || fundId, 200),
+      before: { daily_budget: movedBefore },
+      after: { daily_budget: movedAfter },
+      summary: `Lowered the ad set "${clip(moved?.name || fund?.name || fundId, 80)}" from $${Number(movedBefore).toFixed(2)} a day to $${Number(movedAfter).toFixed(2)} a day to fund a new one`,
+      why: why.why,
+      status: 'done',
+    })
+  }
+  const budgetNote = judged.cbo ? ', on the campaign’s budget' : `, at $${(judged.daily_budget_cents / 100).toFixed(2)} a day taken from "${clip(fund?.name || fundId, 80)}"`
   const summary = sent.ok
-    ? `Created the paused lead ad set "${clip(sent.data?.name || name, 120)}" in "${clip(campaign.name || campaignId, 80)}", targeting copied from "${clip(source.name || sourceId, 80)}"${judged.cbo ? ', on the campaign’s budget' : `, at $${(judged.daily_budget_cents / 100).toFixed(2)} a day`}`
+    ? `Created the paused lead ad set "${clip(sent.data?.name || name, 120)}" in "${clip(campaign.name || campaignId, 80)}", targeting copied from "${clip(source.name || sourceId, 80)}"${budgetNote}`
     : `Tried to create a lead ad set "${clip(name, 120)}" in "${clip(campaign.name || campaignId, 80)}"`
-  const { error } = await supabase.from('bot_actions').insert({
+  const fundedBefore = lowerStuck ? { id: String(moved?.id || fundId), name: moved?.name || fund?.name || fundId, daily_budget: movedBefore } : null
+  const fundedAfter = lowerStuck ? { id: String(moved?.id || fundId), name: moved?.name || fund?.name || fundId, daily_budget: movedAfter } : null
+  await write({
     client_id: client.id,
     bot,
     kind: 'create_ad_set',
     level: 'adset',
     object_id: madeId || null,
     object_name: clip(sent.data?.name || name, 200),
-    before: { status: null, daily_budget: null },
-    after: { status: 'paused', daily_budget: dollars(judged.daily_budget_cents), campaign_id: campaignId, copy_of: sourceId, lead_form_id: form.form.id },
+    before: judged.cbo ? { status: null, daily_budget: null } : { status: null, daily_budget: null, funded_from: fundedBefore },
+    after: { status: 'paused', daily_budget: dollars(judged.daily_budget_cents), campaign_id: campaignId, copy_of: sourceId, lead_form_id: form.form.id, ...(fundedAfter ? { funded_from: fundedAfter } : {}) },
     summary,
     why: why.why,
     status: sent.ok && madeId ? 'done' : 'failed',
     result: sent.ok && madeId ? null : clip(sent.error || 'Meta did not say which ad set it made.', 500),
   })
-  if (error) throw new Error(error.message)
   if (!sent.ok || !madeId) return { status: 502, body: { error: `Meta said no: ${clip(sent.error || 'no ad set id came back', 300)}` } }
   try {
     await post(`:robot_face: *${bot}* created a paused lead ad set for *${String(client.name).replace(/[<>&]/g, '')}*: *${String(sent.data?.name || name).replace(/[<>&]/g, '')}*.`)
@@ -286,9 +337,12 @@ export async function metaFullActions({ supabase, action, body, bot, key, client
         campaign_id: campaignId,
         copy_of: sourceId,
         lead_form_id: form.form.id,
+        ...(fundedAfter ? { funded_from: fundedAfter } : {}),
       },
-      changes_left_today: limits.max_per_day - used - 1,
-      note: 'Created paused. Turn it on with set_meta_status. Publish into it to attach the lead form. No budget was raised.',
+      changes_left_today: limits.max_per_day - used - slots,
+      note: judged.cbo
+        ? 'Created paused, on the campaign’s budget. No budget was changed.'
+        : 'Created paused. The source ad set was lowered by the same amount, and it kept at least $1. Turn the new one on with set_meta_status. Publish into it to attach the lead form.',
     },
   }
 }

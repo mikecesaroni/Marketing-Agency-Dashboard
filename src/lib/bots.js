@@ -244,9 +244,20 @@ export function undoOf(a) {
     const back = was === 'on' ? 'ACTIVE' : 'PAUSED'
     return { fn, label: was === 'on' ? 'Turn it back on' : 'Pause it again', body: { ...base, level, status: back }, done: was === 'on' ? 'Turned back on.' : 'Paused again.' }
   }
-  // A lead ad set this Bot created, paused. The log has the before and after.
-  // It is already off, so there is no switch to put back.
-  if (a.kind === 'create_ad_set') return null
+  // A lead ad set this Bot created, paused, funded by lowering another ad set.
+  // Put the source budget back and pause the new one. A campaign that holds
+  // the budget has nothing to put back: the new ad set is already paused.
+  if (a.kind === 'create_ad_set') {
+    const from = a.before?.funded_from
+    const was = Number(from?.daily_budget)
+    if (!from?.id || !Number.isFinite(was) || was < 1) return null
+    return {
+      fn,
+      label: `Pause the new ad set and put the budget back to ${usd(was)}`,
+      body: { action: 'undo_funded_ad_set', client_id: a.client_id, ad_set_id: a.object_id, source_ad_set_id: String(from.id), source_daily_budget_cents: Math.round(was * 100) },
+      done: `Paused the new ad set and put the budget back to ${usd(was)} a day.`,
+    }
+  }
   // A static this Bot approved. The log names the key. There is no generic
   // undo for that mark.
   if (a.kind === 'approve_static') return null

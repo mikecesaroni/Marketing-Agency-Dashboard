@@ -129,25 +129,31 @@ const want = { adset_id: 's1', ad_ids: ['a2', 'a3'], daily_budget_cents: 2500 }
   check('in the source: whose ad set it is gets checked before the copy, the copy is always made paused, and the switch-on comes after the ads', [part.indexOf('!== account') > 0 && part.indexOf('!== account') < part.indexOf('/copies`'), /status_option: 'PAUSED'/.test(part), /status_option: (status|'ACTIVE')/.test(part), part.indexOf('`${account}/ads`') < part.indexOf("{ status: 'ACTIVE' }, token, 'turn on the new ad set'"), read('supabase/functions/meta-manage/model.js').includes('duplicate_adset')], [true, true, false, true, true])
 }
 
-const callCopy = async (body) => {
+const callCopy = async (body, no = []) => {
   sent.length = 0
-  refuse = new Set()
+  refuse = new Set(no)
   const res = await handler(new Request(`${URL_}/functions/v1/meta-manage`, { method: 'POST', headers: { authorization: `Bearer ${SERVICE}`, 'content-type': 'application/json' }, body: JSON.stringify({ action: 'create_adset_copy', client_id: 'c1', ...body }) }))
   return { status: res.status, body: await res.json().catch(() => null), posts: sent.filter((s) => s.post).map((s) => ({ ...s })) }
 }
 {
-  const base = { campaign_id: 'c0', copy_targeting_from_ad_set_id: 's1', name: 'Winter leads', lead_form_id: '111111111111111', daily_budget_cents: 5000 }
-  const raised = await callCopy({ ...base, daily_budget_cents: 6000 })
+  const base = { campaign_id: 'c0', copy_targeting_from_ad_set_id: 's1', name: 'Winter leads', lead_form_id: '111111111111111', fund_from_ad_set_id: 's1', daily_budget_cents: 1000 }
+  const missing = await callCopy({ ...base, fund_from_ad_set_id: undefined, daily_budget_cents: 1000 })
+  const raised = await callCopy({ ...base, daily_budget_cents: 5000 })
   const matched = await callCopy(base)
-  const targeting = JSON.parse(matched.posts[0].form.targeting)
+  const created = matched.posts.find((p) => p.post === 'act_111/adsets')
+  const targeting = JSON.parse(created.form.targeting)
+  const otherCampaign = await callCopy({ ...base, fund_from_ad_set_id: 's2' })
   const cbo = await callCopy({ campaign_id: 'c1', copy_targeting_from_ad_set_id: 's2', name: 'Share', lead_form_id: '111111111111111', daily_budget_cents: 1000 })
+  const cboFund = await callCopy({ campaign_id: 'c1', copy_targeting_from_ad_set_id: 's2', name: 'Share', lead_form_id: '111111111111111', fund_from_ad_set_id: 's1' })
   const cboNone = await callCopy({ campaign_id: 'c1', copy_targeting_from_ad_set_id: 's2', name: 'Share', lead_form_id: '111111111111111' })
-  const other = await callCopy({ ...base, copy_targeting_from_ad_set_id: 's9' })
+  const other = await callCopy({ ...base, fund_from_ad_set_id: 's9' })
   const wrongForm = await callCopy({ ...base, lead_form_id: '999999999999999' })
   const active = await callCopy({ ...base, status: 'ACTIVE' })
-  check('A HIGHER BUDGET IS REFUSED BEFORE ANYTHING IS MADE', [raised.status, /cannot raise the budget/.test(raised.body.error), raised.posts.length], [400, true, 0])
-  check('AT THE EXISTING BUDGET THE AD SET IS PAUSED, location_types is dropped, and no campaign budget is sent', [matched.status, matched.body.status, matched.body.adset_id, matched.posts.map((p) => p.post), matched.posts[0].form.status, matched.posts[0].form.daily_budget, targeting.geo_locations.location_types, targeting.geo_locations.countries, targeting.age_min, JSON.parse(matched.posts[0].form.promoted_object).page_id, matched.posts[0].form.campaign_id], [200, 'PAUSED', 'new-set', ['act_111/adsets'], 'PAUSED', '5000', undefined, ['US'], 30, 'p1', 'c0'])
-  check('A CAMPAIGN THAT HOLDS THE BUDGET TAKES NO AD SET BUDGET, and another account or another Page’s form is refused', [cbo.status, cbo.posts.length, cboNone.status, cboNone.posts[0].form.daily_budget, other.status, other.posts.length, wrongForm.status, wrongForm.posts.length, active.status, active.posts.length], [400, 0, 200, undefined, 400, 0, 400, 0, 400, 0])
+  const rolled = await callCopy(base, ['create_adset'])
+  check('WITHOUT A SOURCE, OR FOR MORE THAN IT CAN GIVE, NOTHING IS POSTED', [missing.status, /fund_from_ad_set_id is required/.test(missing.body.error), missing.posts.length, raised.status, /more than this ad set can give/.test(raised.body.error), raised.posts.length, otherCampaign.status, /in campaign_id/.test(otherCampaign.body.error), otherCampaign.posts.length], [400, true, 0, 400, true, 0, 400, true, 0])
+  check('THE SOURCE IS LOWERED BY EXACTLY THE NEW BUDGET, location_types is dropped, and no campaign budget is sent', [matched.status, matched.body.status, matched.body.adset_id, matched.body.funded_from, matched.posts.map((p) => [p.post, p.form.daily_budget, p.form.status]), created.form.daily_budget, targeting.geo_locations.location_types, targeting.geo_locations.countries, targeting.age_min, JSON.parse(created.form.promoted_object).page_id, created.form.campaign_id, Number(matched.posts[0].form.daily_budget) + Number(created.form.daily_budget)], [200, 'PAUSED', 'new-set', { id: 's1', name: 'Homeowners', before_cents: 5000, after_cents: 4000 }, [['s1', '4000', undefined], ['act_111/adsets', '1000', 'PAUSED']], '1000', undefined, ['US'], 30, 'p1', 'c0', 5000])
+  check('IF THE NEW AD SET IS NOT CREATED THE SOURCE BUDGET IS PUT BACK', [rolled.status, /was not created/.test(rolled.body.error) === false, rolled.posts.map((p) => [p.post, p.form.daily_budget]), rolled.body.budget_still_lowered], [502, true, [['s1', '4000'], ['act_111/adsets', '1000'], ['s1', '5000']], undefined])
+  check('A CAMPAIGN THAT HOLDS THE BUDGET TAKES NO AD SET BUDGET, and another account or another Page’s form is refused', [cbo.status, cbo.posts.length, cboFund.status, cboFund.posts.length, cboNone.status, cboNone.posts[0].form.daily_budget, other.status, other.posts.length, wrongForm.status, wrongForm.posts.length, active.status, active.posts.length], [400, 0, 400, 0, 200, undefined, 400, 0, 400, 0, 400, 0])
 }
 
 console.log(failures ? `\n${failures} FAILED` : '\nAll ad set copy checks pass')

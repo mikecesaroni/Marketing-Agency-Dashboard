@@ -725,6 +725,26 @@ Deno.serve(async (req) => {
 				...turnOnError ? { turn_on_error: turnOnError } : {}
 			});
 		}
+		if (action === "undo_funded_ad_set") {
+			const adSetId = String(body.ad_set_id || "").trim();
+			const sourceId = String(body.source_ad_set_id || "").trim();
+			const back = Math.round(Number(body.source_daily_budget_cents));
+			if (!adSetId || !sourceId) return json({ error: "ad_set_id and source_ad_set_id are required." }, 400);
+			if (!Number.isFinite(back) || back < 100) return json({ error: "source_daily_budget_cents has to be at least 100." }, 400);
+			const [madeSet, sourceSet] = await Promise.all([graphGet(encodeURIComponent(adSetId), { fields: "id,account_id,daily_budget" }, token), graphGet(encodeURIComponent(sourceId), { fields: "id,account_id,daily_budget" }, token)]);
+			if (actId(String(madeSet?.account_id || "")) !== account || actId(String(sourceSet?.account_id || "")) !== account) return json({ error: `That ad set does not belong to ${client.name}'s ad account.` }, 400);
+			const now = Math.round(Number(sourceSet?.daily_budget) || 0);
+			if (back > now + Math.round(Number(madeSet?.daily_budget) || 0)) return json({ error: "Putting that budget back would raise the total. Nothing was changed." }, 400);
+			await graphPost(encodeURIComponent(adSetId), { status: "PAUSED" }, token, "pause the new ad set");
+			if (back !== now) await graphPost(encodeURIComponent(sourceId), { daily_budget: back }, token, "put the ad set’s budget back");
+			return json({
+				ok: true,
+				ad_set_id: adSetId,
+				status: "PAUSED",
+				source_ad_set_id: sourceId,
+				source_daily_budget_cents: back
+			});
+		}
 		if (action === "create_adset_copy") {
 			const campaignId = String(body.campaign_id || "").trim();
 			const sourceId = String(body.copy_targeting_from_ad_set_id || "").trim();
@@ -746,18 +766,22 @@ Deno.serve(async (req) => {
 			const cbo = campaignDaily > 0 || campaignLife > 0;
 			const asked = body.daily_budget_cents;
 			const askedSet = asked !== void 0 && asked !== null && asked !== "";
+			const fundId = String(body.fund_from_ad_set_id || "").trim();
 			let dailyBudget = null;
+			let fundSet = null;
+			let fundBefore = 0;
 			if (cbo) {
-				if (askedSet) return json({ error: "This campaign holds the budget. Leave daily_budget_cents off. The campaign’s budget is not changed." }, 400);
+				if (askedSet || fundId) return json({ error: "This campaign holds the budget. Leave daily_budget_cents and fund_from_ad_set_id off. The campaign’s budget is not changed." }, 400);
 			} else {
 				const want = Math.round(Number(asked));
-				if (!Number.isFinite(want) || want < 100) return json({ error: "daily_budget_cents has to be at least 100 ($1), and at or below an ad set already in this campaign." }, 400);
-				const ceilings = ((await graphGet(`${account}/adsets`, {
-					fields: "id,campaign_id,daily_budget",
-					limit: "200"
-				}, token))?.data || []).filter((s) => String(s.campaign_id || "") === campaignId).map((s) => Number(s.daily_budget) || 0).filter((n) => n >= 100);
-				const cap = ceilings.length ? Math.max(...ceilings) : 0;
-				if (!cap || want > cap) return json({ error: cap ? `That budget is above the $${(cap / 100).toFixed(2)} an ad set in this campaign already has. A new ad set cannot raise the budget.` : "This campaign has no ad set budget to stay under, and it does not hold the budget itself." }, 400);
+				if (!fundId) return json({ error: "fund_from_ad_set_id is required. The new ad set’s budget is taken from an ad set in this campaign, which keeps at least $1." }, 400);
+				if (!Number.isFinite(want) || want < 100) return json({ error: "daily_budget_cents has to be at least 100 ($1), and no more than the source ad set can give while keeping $1." }, 400);
+				fundSet = fundId === sourceId ? source : await graphGet(encodeURIComponent(fundId), { fields: "id,name,account_id,campaign_id,daily_budget" }, token);
+				if (actId(String(fundSet?.account_id || "")) !== account) return json({ error: `That ad set does not belong to ${client.name}'s ad account.` }, 400);
+				if (String(fundSet?.campaign_id || "") !== campaignId) return json({ error: "fund_from_ad_set_id has to be an ad set in campaign_id." }, 400);
+				fundBefore = Math.round(Number(fundSet?.daily_budget) || 0);
+				const room = fundBefore - 100;
+				if (room < 100 || want > room) return json({ error: room < 100 ? "That ad set cannot give $1 and still keep $1 a day. Nothing was created." : `That budget is more than this ad set can give. It has $${(fundBefore / 100).toFixed(2)} a day and has to keep $1, so the most is $${(room / 100).toFixed(2)}. Nothing was created.` }, 400);
 				dailyBudget = want;
 			}
 			const page = await graphGet(encodeURIComponent(pageId), { fields: "id,access_token" }, token);
@@ -769,18 +793,39 @@ Deno.serve(async (req) => {
 			const targeting = JSON.parse(JSON.stringify(source.targeting));
 			for (const key of ["geo_locations", "excluded_geo_locations"]) if (targeting[key] && typeof targeting[key] === "object") delete targeting[key].location_types;
 			const name = wcName(rawName).slice(0, 200);
-			const made = await graphPost(`${account}/adsets`, {
-				name,
-				campaign_id: campaignId,
-				billing_event: "IMPRESSIONS",
-				optimization_goal: "LEAD_GENERATION",
-				bid_strategy: "LOWEST_COST_WITHOUT_CAP",
-				destination_type: "ON_AD",
-				promoted_object: { page_id: pageId },
-				targeting,
-				status: "PAUSED",
-				...dailyBudget == null ? {} : { daily_budget: dailyBudget }
-			}, token, "create ad set");
+			const fundAfter = dailyBudget == null ? null : fundBefore - dailyBudget;
+			if (fundSet && fundAfter != null) await graphPost(encodeURIComponent(fundId), { daily_budget: fundAfter }, token, "lower the ad set the budget comes from");
+			let made;
+			try {
+				made = await graphPost(`${account}/adsets`, {
+					name,
+					campaign_id: campaignId,
+					billing_event: "IMPRESSIONS",
+					optimization_goal: "LEAD_GENERATION",
+					bid_strategy: "LOWEST_COST_WITHOUT_CAP",
+					destination_type: "ON_AD",
+					promoted_object: { page_id: pageId },
+					targeting,
+					status: "PAUSED",
+					...dailyBudget == null ? {} : { daily_budget: dailyBudget }
+				}, token, "create ad set");
+			} catch (err) {
+				if (fundSet && fundAfter != null) try {
+					await graphPost(encodeURIComponent(fundId), { daily_budget: fundBefore }, token, "put the ad set’s budget back");
+				} catch (back) {
+					return json({
+						error: `The new ad set was not created (${err instanceof Error ? err.message : String(err)}), and the source budget could not be put back (${back instanceof Error ? back.message : String(back)}).`,
+						budget_still_lowered: true,
+						funded_from: {
+							id: fundId,
+							name: String(fundSet.name || fundId),
+							before_cents: fundBefore,
+							after_cents: fundAfter
+						}
+					}, 502);
+				}
+				throw err;
+			}
 			return json({
 				ok: true,
 				adset_id: String(made?.id || ""),
@@ -789,7 +834,13 @@ Deno.serve(async (req) => {
 				campaign_id: campaignId,
 				copy_of: sourceId,
 				lead_form_id: formId,
-				daily_budget_cents: dailyBudget
+				daily_budget_cents: dailyBudget,
+				...fundSet && fundAfter != null ? { funded_from: {
+					id: fundId,
+					name: String(fundSet.name || fundId),
+					before_cents: fundBefore,
+					after_cents: fundAfter
+				} } : {}
 			});
 		}
 		return json({ error: `Unknown action "${action}".` }, 400);
