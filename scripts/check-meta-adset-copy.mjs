@@ -26,8 +26,11 @@ const answer = (data, status = 200) => new Response(JSON.stringify(data), { stat
 
 // The client's account is 111. 999 is somebody else's.
 const THINGS = {
-  s1: { id: 's1', name: 'Homeowners', account_id: '111', campaign_id: 'c0', daily_budget: '5000', destination_type: 'ON_AD', campaign: { id: 'c0', name: 'WC_Leads' } },
-  s2: { id: 's2', name: 'In the campaign budget', account_id: '111', campaign_id: 'c1', destination_type: 'ON_AD', campaign: { id: 'c1', name: 'WC_CBO', daily_budget: '9000' } },
+  s1: { id: 's1', name: 'Homeowners', account_id: '111', campaign_id: 'c0', daily_budget: '5000', destination_type: 'ON_AD', campaign: { id: 'c0', name: 'WC_Leads' }, targeting: { geo_locations: { countries: ['US'], location_types: ['home', 'recent'] }, age_min: 30, age_max: 65 } },
+  s2: { id: 's2', name: 'In the campaign budget', account_id: '111', campaign_id: 'c1', destination_type: 'ON_AD', campaign: { id: 'c1', name: 'WC_CBO', daily_budget: '9000' }, targeting: { geo_locations: { countries: ['US'], location_types: ['home'] }, age_min: 25 } },
+  p1: { id: 'p1', access_token: 'page-token' },
+  '111111111111111': { id: '111111111111111', status: 'ACTIVE', page: { id: 'p1' } },
+  '999999999999999': { id: '999999999999999', status: 'ACTIVE', page: { id: 'p9' } },
   s3: { id: 's3', name: 'Runs to a date', account_id: '111', campaign_id: 'c0', lifetime_budget: '90000', destination_type: 'ON_AD', campaign: { id: 'c0', name: 'WC_Leads' } },
   s9: { id: 's9', name: 'Somebody else’s', account_id: '999', campaign_id: 'c9', daily_budget: '5000', destination_type: 'ON_AD', campaign: { id: 'c9', name: 'Theirs' } },
   a1: { id: 'a1', name: 'WC_Video | hog', account_id: '111', adset_id: 's1', creative: { id: 'cr1' }, adset: { id: 's1', destination_type: 'ON_AD' } },
@@ -48,15 +51,17 @@ globalThis.fetch = async (url, init = {}) => {
   const path = u.pathname.replace(/^\/v[0-9.]+\//, '')
   if ((init.method || 'GET') === 'GET') {
     sent.push({ get: path, fields: u.searchParams.get('fields') })
+    if (path === 'act_111/adsets') return answer({ data: [{ id: 's1', campaign_id: 'c0', daily_budget: '5000' }, { id: 's2', campaign_id: 'c0', daily_budget: '3000' }] })
     return THINGS[path] ? answer(THINGS[path]) : answer({ error: { message: 'Unsupported get request.', code: 100 } }, 400)
   }
   const form = Object.fromEntries(new URLSearchParams(String(init.body)))
   const token = form.access_token
   delete form.access_token
   sent.push({ post: path, form, token })
-  const key = path.endsWith('/copies') ? 'copy' : path === 'act_111/ads' ? `ad:${JSON.parse(form.creative).creative_id}` : form.status && Object.keys(form).length === 1 ? 'turn_on' : 'daily_min_spend_target' in form ? 'share' : 'budget'
+  const key = path.endsWith('/copies') ? 'copy' : path === 'act_111/adsets' ? 'create_adset' : path === 'act_111/ads' ? `ad:${JSON.parse(form.creative).creative_id}` : form.status && Object.keys(form).length === 1 ? 'turn_on' : 'daily_min_spend_target' in form ? 'share' : 'budget'
   if (refuse.has(key)) return answer({ error: { message: `Meta refused (${key})`, code: 100 } }, 400)
   if (key === 'copy') return answer({ copied_adset_id: 'new1', ad_object_ids: [] })
+  if (key === 'create_adset') return answer({ id: 'new-set' })
   if (key.startsWith('ad:')) return answer({ id: `new-${key.slice(3)}` })
   return answer({ success: true })
 }
@@ -122,6 +127,33 @@ const want = { adset_id: 's1', ad_ids: ['a2', 'a3'], daily_budget_cents: 2500 }
   const at = src.indexOf("if (action === 'duplicate_adset')")
   const part = src.slice(at, src.indexOf("return json({ error: `Unknown action", at))
   check('in the source: whose ad set it is gets checked before the copy, the copy is always made paused, and the switch-on comes after the ads', [part.indexOf('!== account') > 0 && part.indexOf('!== account') < part.indexOf('/copies`'), /status_option: 'PAUSED'/.test(part), /status_option: (status|'ACTIVE')/.test(part), part.indexOf('`${account}/ads`') < part.indexOf("{ status: 'ACTIVE' }, token, 'turn on the new ad set'"), read('supabase/functions/meta-manage/model.js').includes('duplicate_adset')], [true, true, false, true, true])
+}
+
+const callCopy = async (body, no = []) => {
+  sent.length = 0
+  refuse = new Set(no)
+  const res = await handler(new Request(`${URL_}/functions/v1/meta-manage`, { method: 'POST', headers: { authorization: `Bearer ${SERVICE}`, 'content-type': 'application/json' }, body: JSON.stringify({ action: 'create_adset_copy', client_id: 'c1', ...body }) }))
+  return { status: res.status, body: await res.json().catch(() => null), posts: sent.filter((s) => s.post).map((s) => ({ ...s })) }
+}
+{
+  const base = { campaign_id: 'c0', copy_targeting_from_ad_set_id: 's1', name: 'Winter leads', lead_form_id: '111111111111111', fund_from_ad_set_id: 's1', daily_budget_cents: 1000 }
+  const missing = await callCopy({ ...base, fund_from_ad_set_id: undefined, daily_budget_cents: 1000 })
+  const raised = await callCopy({ ...base, daily_budget_cents: 5000 })
+  const matched = await callCopy(base)
+  const created = matched.posts.find((p) => p.post === 'act_111/adsets')
+  const targeting = JSON.parse(created.form.targeting)
+  const otherCampaign = await callCopy({ ...base, fund_from_ad_set_id: 's2' })
+  const cbo = await callCopy({ campaign_id: 'c1', copy_targeting_from_ad_set_id: 's2', name: 'Share', lead_form_id: '111111111111111', daily_budget_cents: 1000 })
+  const cboFund = await callCopy({ campaign_id: 'c1', copy_targeting_from_ad_set_id: 's2', name: 'Share', lead_form_id: '111111111111111', fund_from_ad_set_id: 's1' })
+  const cboNone = await callCopy({ campaign_id: 'c1', copy_targeting_from_ad_set_id: 's2', name: 'Share', lead_form_id: '111111111111111' })
+  const other = await callCopy({ ...base, fund_from_ad_set_id: 's9' })
+  const wrongForm = await callCopy({ ...base, lead_form_id: '999999999999999' })
+  const active = await callCopy({ ...base, status: 'ACTIVE' })
+  const rolled = await callCopy(base, ['create_adset'])
+  check('WITHOUT A SOURCE, OR FOR MORE THAN IT CAN GIVE, NOTHING IS POSTED', [missing.status, /fund_from_ad_set_id is required/.test(missing.body.error), missing.posts.length, raised.status, /more than this ad set can give/.test(raised.body.error), raised.posts.length, otherCampaign.status, /in campaign_id/.test(otherCampaign.body.error), otherCampaign.posts.length], [400, true, 0, 400, true, 0, 400, true, 0])
+  check('THE SOURCE IS LOWERED BY EXACTLY THE NEW BUDGET, location_types is dropped, and no campaign budget is sent', [matched.status, matched.body.status, matched.body.adset_id, matched.body.funded_from, matched.posts.map((p) => [p.post, p.form.daily_budget, p.form.status]), created.form.daily_budget, targeting.geo_locations.location_types, targeting.geo_locations.countries, targeting.age_min, JSON.parse(created.form.promoted_object).page_id, created.form.campaign_id, Number(matched.posts[0].form.daily_budget) + Number(created.form.daily_budget)], [200, 'PAUSED', 'new-set', { id: 's1', name: 'Homeowners', before_cents: 5000, after_cents: 4000 }, [['s1', '4000', undefined], ['act_111/adsets', '1000', 'PAUSED']], '1000', undefined, ['US'], 30, 'p1', 'c0', 5000])
+  check('IF THE NEW AD SET IS NOT CREATED THE SOURCE BUDGET IS PUT BACK', [rolled.status, /was not created/.test(rolled.body.error) === false, rolled.posts.map((p) => [p.post, p.form.daily_budget]), rolled.body.budget_still_lowered], [502, true, [['s1', '4000'], ['act_111/adsets', '1000'], ['s1', '5000']], undefined])
+  check('A CAMPAIGN THAT HOLDS THE BUDGET TAKES NO AD SET BUDGET, and another account or another Page’s form is refused', [cbo.status, cbo.posts.length, cboFund.status, cboFund.posts.length, cboNone.status, cboNone.posts[0].form.daily_budget, other.status, other.posts.length, wrongForm.status, wrongForm.posts.length, active.status, active.posts.length], [400, 0, 400, 0, 200, undefined, 400, 0, 400, 0, 400, 0])
 }
 
 console.log(failures ? `\n${failures} FAILED` : '\nAll ad set copy checks pass')

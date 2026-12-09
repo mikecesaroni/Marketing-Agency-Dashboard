@@ -196,7 +196,9 @@ export async function dropActions({ supabase, body, bot, client, call, now = new
   if (!list.length || list.length > 3) return { status: 400, body: { error: 'images is needed: one to three pictures, one per shape. Each is a web address (https) or { "data": "<base64>" }.' } }
 
   // What Bots already handed in: this key's for the last day, and what is
-  // still waiting for a person for this client.
+  // still waiting for a person for this client. Waiting means not approved,
+  // not cleared, and not already published. There is no separate archive
+  // flag on a static. Cleared is the reject. The cap stays at 6.
   const dayAgo = new Date(now.getTime() - 86400000).toISOString()
   const monthAgo = new Date(now.getTime() - WAITING_DAYS * 86400000).toISOString()
   const [mine, open, published] = await Promise.all([
