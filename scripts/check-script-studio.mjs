@@ -182,5 +182,10 @@ check('a one-tap change runs only what it is told to', checkScript(ninety('Hey t
 const repair = repairAsk(framed, [{ code: 'late_offer', text: 'The offer comes late.' }])
 check('the repair ask carries the script, the misses, and asks for JSON only', [repair.startsWith('Here is the script as it stands:\n{'), repair.includes('- The offer comes late.'), repair.endsWith('Return the JSON object only.')], [true, true, true])
 
+// What is deployed is the build (deploy.ts loads model.js at a pinned commit).
+const { buildFunction } = await import('./build-function-model.mjs')
+const { readFileSync } = await import('node:fs')
+check('model.js is the build of the function and the shared script code as they stand (npm run function-model -- script-studio)', readFileSync(new URL('../supabase/functions/script-studio/model.js', import.meta.url), 'utf8') === (await buildFunction('script-studio')), true)
+
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll script studio checks pass')
 process.exit(failures ? 1 : 0)
