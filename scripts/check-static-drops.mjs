@@ -18,6 +18,8 @@ import {
   slotsMissing,
   staticAdName,
   staticAdPlan,
+  botApprovalCount,
+  botAsksYou,
   staticDrops,
   staticExt,
   staticGapLine,
@@ -138,6 +140,18 @@ check('rows only for clients with a static waiting, newest drop first, archived 
   const page = readFileSync(new URL('../src/pages/ContentPage.jsx', import.meta.url), 'utf8')
   const board = readFileSync(new URL('../src/components/StaticDropBoard.jsx', import.meta.url), 'utf8')
   check('THE YES IS A PERSON\'S CLICK: it is written from the signed-in page with who gave it, only on files a Bot made that nobody approved', [/update\(\{ bot_approved_at: new Date\(\)\.toISOString\(\), bot_approved_by: [^}]+\}\)\s*\.eq\('client_id', clientId\)\s*\.in\('storage_path', paths\)\s*\.not\('made_by_bot', 'is', null\)\s*\.is\('bot_approved_at', null\)/.test(store), page.includes('made_by_bot,bot_approved_at,bot_approved_by'), board.includes('data-bot-approve') && board.includes('Approve for Bots') && board.includes('by: readMe()'), board.includes('data-bot-approved')], [true, true, true, true])
+  const reinsClient = { id: 'c1', name: 'Acme', meta_ad_account_id: 'act_1', archived: false, bot_full_meta: true }
+  const plainClient = { id: 'c1', name: 'Acme', meta_ad_account_id: 'act_1', archived: false }
+  const botFiles = [botFile('300', 'feed'), botFile('300', 'story')]
+  const editorFiles = [file('700', 'feed', { name: 'tuneup' })]
+  const reinsRows = staticDrops([reinsClient], [], botFiles, NOW)
+  const plainRows = staticDrops([plainClient], [], botFiles, NOW)
+  const editorOnReins = staticDrops([reinsClient], [], editorFiles, NOW)
+  const botSet = reinsRows[0].waiting[0]
+  check('FULL REINS is on the row and does not approve the static', [reinsRows[0].fullReins, botSet.needsOk, botSet.bot, plainRows[0].fullReins, editorOnReins[0].fullReins, editorOnReins[0].waiting[0].bot], [true, true, 'Grok Bot 3.0', false, true, ''])
+  check('the board asks only when a Bot\'s static still needs a yes and the client does not have full reins', [botAsksYou(botSet, true), botAsksYou(plainRows[0].waiting[0], false), botAsksYou(editorOnReins[0].waiting[0], true), botAsksYou({ bot: 'Grok Bot 3.0', needsOk: false }, true)], [false, true, false, false])
+  check('the approval count leaves a full-reins Bot static out, and still counts one that asks', [botApprovalCount(reinsRows), botApprovalCount(plainRows), botApprovalCount(editorOnReins), botApprovalCount([...reinsRows, ...plainRows])], [0, 1, 0, 1])
+  check('the page loads the flag, and the board shows the note instead of the button for that case', [page.includes('paused_at,bot_full_meta'), board.includes('botAsksYou(set, fullReins)') && board.includes('data-full-reins') && board.includes('Full reins: the bot approves and publishes this itself.') && board.includes('botApprovalCount(rows)') && board.includes('data-bot-approval-count'), board.includes('data-bot-approve')], [true, true, true])
 }
 check('click to publish lands on the publish page with the sets ticked', publishStaticHref('c1', ['100', '200']), '/publish/c1?static=100,200')
 check('...and with nothing asked for, just the page', publishStaticHref('c1', []), '/publish/c1')

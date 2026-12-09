@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ago } from '../lib/contentHub'
 import { personName } from '../lib/videoLaunch'
-import { SLOTS, assignSlots, isStaticFile, publishStaticHref, slotFit, slotsMissing, staticAdName, staticSizeGap, validateStatic } from '../lib/staticDrops'
+import { SLOTS, assignSlots, botApprovalCount, botAsksYou, isStaticFile, publishStaticHref, slotFit, slotsMissing, staticAdName, staticSizeGap, validateStatic } from '../lib/staticDrops'
 import { addStaticSize, approveBotStatics, dismissStatics, measureImage, uploadStaticAd } from '../lib/staticDropStore'
 import { writeCopyAhead } from '../lib/copyAhead'
 import { downloadUrl, setDropNote } from '../lib/adVideoStore'
@@ -100,10 +100,16 @@ function MissingSize({ clientId, set, onAdded, onError }) {
  * A static a Bot made (2026-12-04): who made it, and the one click that
  * lets a Bot publish it. Until that click the Bot door leaves it out; a
  * person can publish it either way, which is a person deciding.
+ *
+ * A client with full Meta reins is the exception: the Bot approves and
+ * publishes its own static, so the button, the amber "needs your approval"
+ * chip, and the approval count all leave it out. A note says so. Nothing
+ * here writes an approval.
  */
-function BotMade({ clientId, set, onAdded, onError }) {
+function BotMade({ clientId, set, fullReins, onAdded, onError }) {
   const [busy, setBusy] = useState(false)
   if (!set.bot) return null
+  const asksYou = botAsksYou(set, fullReins)
   const approve = async () => {
     setBusy(true)
     onError?.('')
@@ -116,10 +122,18 @@ function BotMade({ clientId, set, onAdded, onError }) {
       setBusy(false)
     }
   }
+  if (!asksYou && set.needsOk) {
+    return (
+      <span className="inline-flex flex-wrap items-center gap-1.5 text-slate-500" data-bot-made={set.stamp} data-full-reins>
+        <span title={`${set.name} was made by ${set.bot}, a Bot. This client has full Meta reins, so the Bot approves and publishes this one.`}>🤖 {set.name}: made by {set.bot}</span>
+        <span data-full-reins-note>Full reins: the bot approves and publishes this itself.</span>
+      </span>
+    )
+  }
   return (
     <span className={`inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 ring-1 ${set.needsOk ? 'bg-amber-50 text-amber-900 ring-amber-200' : 'bg-emerald-50 text-emerald-800 ring-emerald-200'}`} data-bot-made={set.stamp}>
       <span title={`${set.name} was made by ${set.bot}, a Bot, and handed in through the Bot door.`}>🤖 {set.name}: made by {set.bot}</span>
-      {set.needsOk ? (
+      {asksYou ? (
         <button type="button" disabled={busy} onClick={approve} className="rounded bg-amber-600 px-1.5 py-0.5 font-semibold text-white hover:bg-amber-700 disabled:opacity-50" title="Look at the picture first. This lets a Bot publish this one static. You can publish it yourself without approving it." data-bot-approve>
           {busy ? 'Approving…' : 'Approve for Bots'}
         </button>
@@ -170,7 +184,7 @@ function Row({ row, onDismiss, onNote, onAdded, onError }) {
           <MissingSize key={`gap-${w.stamp}`} clientId={row.id} set={w} onAdded={onAdded} onError={onError} />
         ))}
         {row.waiting.map((w) => (
-          <BotMade key={`bot-${w.stamp}`} clientId={row.id} set={w} onAdded={onAdded} onError={onError} />
+          <BotMade key={`bot-${w.stamp}`} clientId={row.id} set={w} fullReins={row.fullReins} onAdded={onAdded} onError={onError} />
         ))}
         {onNote && (
           <button
@@ -599,10 +613,13 @@ export default function StaticDropBoard({ rows, clients, onDropped, className = 
     }
   }
   const waiting = (rows || []).reduce((n, r) => n + r.waiting.length, 0)
+  // Bot statics on a full-reins client are not in this. There is no nav dot
+  // for it; the amber chip on a row is the badge, and that chip is hidden too.
+  const needApproval = botApprovalCount(rows)
 
   return (
     // min-w-0: never wider than its column (see VideoDropBoard, 2026-11-17).
-    <section className={`min-w-0 max-w-full rounded-3xl border border-slate-200 bg-white p-4 shadow-sm md:p-5 ${className}`} data-static-board>
+    <section className={`min-w-0 max-w-full rounded-3xl border border-slate-200 bg-white p-4 shadow-sm md:p-5 ${className}`} data-static-board data-bot-approval-count={needApproval}>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 className="text-lg font-bold tracking-tight text-slate-900">Dropped statics</h2>
