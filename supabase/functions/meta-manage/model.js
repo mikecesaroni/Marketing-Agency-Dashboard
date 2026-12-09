@@ -725,6 +725,73 @@ Deno.serve(async (req) => {
 				...turnOnError ? { turn_on_error: turnOnError } : {}
 			});
 		}
+		if (action === "create_adset_copy") {
+			const campaignId = String(body.campaign_id || "").trim();
+			const sourceId = String(body.copy_targeting_from_ad_set_id || "").trim();
+			const formId = String(body.lead_form_id || "").trim();
+			const rawName = String(body.name || "").trim();
+			if (!campaignId) return json({ error: "campaign_id is required." }, 400);
+			if (!sourceId) return json({ error: "copy_targeting_from_ad_set_id is required." }, 400);
+			if (!rawName) return json({ error: "name is required." }, 400);
+			if (!/^\d{5,30}$/.test(formId)) return json({ error: "lead_form_id has to be the form’s id." }, 400);
+			if (String(body.status || "PAUSED").toUpperCase() !== "PAUSED") return json({ error: "A new ad set is created paused. Turn it on afterwards." }, 400);
+			const pageId = String(client.meta_page_id || "");
+			if (!pageId) return json({ error: `${client.name} has no Facebook Page set in the CRM.` }, 400);
+			const source = await graphGet(encodeURIComponent(sourceId), { fields: "id,name,account_id,campaign_id,daily_budget,lifetime_budget,targeting,campaign{id,daily_budget,lifetime_budget}" }, token);
+			if (actId(String(source?.account_id || "")) !== account) return json({ error: `That ad set does not belong to ${client.name}'s ad account.` }, 400);
+			if (String(source?.campaign_id || "") !== campaignId) return json({ error: "copy_targeting_from_ad_set_id has to be an ad set in campaign_id." }, 400);
+			if (!source?.targeting || typeof source.targeting !== "object") return json({ error: "That ad set has no targeting to copy." }, 400);
+			const campaignDaily = Number(source?.campaign?.daily_budget) || 0;
+			const campaignLife = Number(source?.campaign?.lifetime_budget) || 0;
+			const cbo = campaignDaily > 0 || campaignLife > 0;
+			const asked = body.daily_budget_cents;
+			const askedSet = asked !== void 0 && asked !== null && asked !== "";
+			let dailyBudget = null;
+			if (cbo) {
+				if (askedSet) return json({ error: "This campaign holds the budget. Leave daily_budget_cents off. The campaign’s budget is not changed." }, 400);
+			} else {
+				const want = Math.round(Number(asked));
+				if (!Number.isFinite(want) || want < 100) return json({ error: "daily_budget_cents has to be at least 100 ($1), and at or below an ad set already in this campaign." }, 400);
+				const ceilings = ((await graphGet(`${account}/adsets`, {
+					fields: "id,campaign_id,daily_budget",
+					limit: "200"
+				}, token))?.data || []).filter((s) => String(s.campaign_id || "") === campaignId).map((s) => Number(s.daily_budget) || 0).filter((n) => n >= 100);
+				const cap = ceilings.length ? Math.max(...ceilings) : 0;
+				if (!cap || want > cap) return json({ error: cap ? `That budget is above the $${(cap / 100).toFixed(2)} an ad set in this campaign already has. A new ad set cannot raise the budget.` : "This campaign has no ad set budget to stay under, and it does not hold the budget itself." }, 400);
+				dailyBudget = want;
+			}
+			const page = await graphGet(encodeURIComponent(pageId), { fields: "id,access_token" }, token);
+			const pageToken = String(page?.access_token || "");
+			if (!pageToken) return json({ error: `${client.name}'s Page could not be read, so the form was not checked. Nothing was created.` }, 502);
+			const form = await graphGet(encodeURIComponent(formId), { fields: "id,status,page" }, pageToken);
+			if (form?.page?.id && String(form.page.id) !== pageId) return json({ error: `That lead form is not on ${client.name}'s Facebook Page.` }, 400);
+			if (String(form?.status || "").toUpperCase() === "ARCHIVED") return json({ error: "That lead form is archived." }, 400);
+			const targeting = JSON.parse(JSON.stringify(source.targeting));
+			for (const key of ["geo_locations", "excluded_geo_locations"]) if (targeting[key] && typeof targeting[key] === "object") delete targeting[key].location_types;
+			const name = wcName(rawName).slice(0, 200);
+			const made = await graphPost(`${account}/adsets`, {
+				name,
+				campaign_id: campaignId,
+				billing_event: "IMPRESSIONS",
+				optimization_goal: "LEAD_GENERATION",
+				bid_strategy: "LOWEST_COST_WITHOUT_CAP",
+				destination_type: "ON_AD",
+				promoted_object: { page_id: pageId },
+				targeting,
+				status: "PAUSED",
+				...dailyBudget == null ? {} : { daily_budget: dailyBudget }
+			}, token, "create ad set");
+			return json({
+				ok: true,
+				adset_id: String(made?.id || ""),
+				name,
+				status: "PAUSED",
+				campaign_id: campaignId,
+				copy_of: sourceId,
+				lead_form_id: formId,
+				daily_budget_cents: dailyBudget
+			});
+		}
 		return json({ error: `Unknown action "${action}".` }, 400);
 	} catch (err) {
 		if (err instanceof GraphError) return json({

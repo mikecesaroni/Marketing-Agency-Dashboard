@@ -20,6 +20,10 @@
 //   create_adset    {client_id, campaign_id, name, daily_budget_cents, ...}
 //   duplicate_ad    {client_id, ad_id, adset_id, name?}
 //   duplicate_adset {client_id, adset_id, ad_ids, daily_budget_cents, name?, status?, validate_only?}
+//   create_adset_copy {client_id, campaign_id, copy_targeting_from_ad_set_id, name, lead_form_id, daily_budget_cents?}
+//                                              -> a new paused lead ad set. Targeting copied.
+//                                                 Budget at or below an existing ad set, or none
+//                                                 when the campaign holds the budget. Never raised.
 //                                              -> a copy of an ad set in its own campaign,
 //                                                 with some existing ads, at its own budget
 //   ad_preview      {client_id, ad_id}         -> the creative and rendered previews
@@ -935,6 +939,127 @@ Deno.serve(async (req) => {
         failed_ads: failedAds,
         status: finalStatus,
         ...(turnOnError ? { turn_on_error: turnOnError } : {}),
+      })
+    }
+
+    // -----------------------------------------------------------------------
+    // CREATE AD SET COPY — a new paused lead ad set in a campaign that
+    // already exists. Targeting is copied off an ad set in that campaign
+    // (location_types stripped: Meta retired the field). The lead form is
+    // checked on this client's Page. The ad set is always created PAUSED.
+    //
+    // Budget: when the campaign holds it, no ad set budget is sent and the
+    // campaign budget is not changed. Otherwise the daily budget has to be
+    // at or below an ad set already in the campaign. Nothing here raises
+    // spend on a campaign or on an existing ad set.
+    // -----------------------------------------------------------------------
+    if (action === 'create_adset_copy') {
+      const campaignId = String(body.campaign_id || '').trim()
+      const sourceId = String(body.copy_targeting_from_ad_set_id || '').trim()
+      const formId = String(body.lead_form_id || '').trim()
+      const rawName = String(body.name || '').trim()
+      if (!campaignId) return json({ error: 'campaign_id is required.' }, 400)
+      if (!sourceId) return json({ error: 'copy_targeting_from_ad_set_id is required.' }, 400)
+      if (!rawName) return json({ error: 'name is required.' }, 400)
+      if (!/^\d{5,30}$/.test(formId)) return json({ error: 'lead_form_id has to be the form’s id.' }, 400)
+      if (String(body.status || 'PAUSED').toUpperCase() !== 'PAUSED') {
+        return json({ error: 'A new ad set is created paused. Turn it on afterwards.' }, 400)
+      }
+      const pageId = String(client.meta_page_id || '')
+      if (!pageId) return json({ error: `${client.name} has no Facebook Page set in the CRM.` }, 400)
+
+      const source = await graphGet(
+        encodeURIComponent(sourceId),
+        { fields: 'id,name,account_id,campaign_id,daily_budget,lifetime_budget,targeting,campaign{id,daily_budget,lifetime_budget}' },
+        token
+      )
+      if (actId(String(source?.account_id || '')) !== account) {
+        return json({ error: `That ad set does not belong to ${client.name}'s ad account.` }, 400)
+      }
+      if (String(source?.campaign_id || '') !== campaignId) {
+        return json({ error: 'copy_targeting_from_ad_set_id has to be an ad set in campaign_id.' }, 400)
+      }
+      if (!source?.targeting || typeof source.targeting !== 'object') {
+        return json({ error: 'That ad set has no targeting to copy.' }, 400)
+      }
+
+      const campaignDaily = Number(source?.campaign?.daily_budget) || 0
+      const campaignLife = Number(source?.campaign?.lifetime_budget) || 0
+      const cbo = campaignDaily > 0 || campaignLife > 0
+      const asked = body.daily_budget_cents
+      const askedSet = asked !== undefined && asked !== null && asked !== ''
+      let dailyBudget: number | null = null
+      if (cbo) {
+        if (askedSet) {
+          return json({ error: 'This campaign holds the budget. Leave daily_budget_cents off. The campaign’s budget is not changed.' }, 400)
+        }
+      } else {
+        const want = Math.round(Number(asked))
+        if (!Number.isFinite(want) || want < 100) {
+          return json({ error: 'daily_budget_cents has to be at least 100 ($1), and at or below an ad set already in this campaign.' }, 400)
+        }
+        const siblings = await graphGet(
+          `${account}/adsets`,
+          { fields: 'id,campaign_id,daily_budget', limit: '200' },
+          token
+        )
+        const ceilings = ((siblings?.data || []) as Array<{ campaign_id?: string; daily_budget?: string }>)
+          .filter((s) => String(s.campaign_id || '') === campaignId)
+          .map((s) => Number(s.daily_budget) || 0)
+          .filter((n) => n >= 100)
+        const cap = ceilings.length ? Math.max(...ceilings) : 0
+        if (!cap || want > cap) {
+          return json({
+            error: cap
+              ? `That budget is above the $${(cap / 100).toFixed(2)} an ad set in this campaign already has. A new ad set cannot raise the budget.`
+              : 'This campaign has no ad set budget to stay under, and it does not hold the budget itself.',
+          }, 400)
+        }
+        dailyBudget = want
+      }
+
+      const page = await graphGet(encodeURIComponent(pageId), { fields: 'id,access_token' }, token)
+      const pageToken = String(page?.access_token || '')
+      if (!pageToken) return json({ error: `${client.name}'s Page could not be read, so the form was not checked. Nothing was created.` }, 502)
+      const form = await graphGet(encodeURIComponent(formId), { fields: 'id,status,page' }, pageToken)
+      if (form?.page?.id && String(form.page.id) !== pageId) {
+        return json({ error: `That lead form is not on ${client.name}'s Facebook Page.` }, 400)
+      }
+      if (String(form?.status || '').toUpperCase() === 'ARCHIVED') {
+        return json({ error: 'That lead form is archived.' }, 400)
+      }
+
+      const targeting = JSON.parse(JSON.stringify(source.targeting))
+      for (const key of ['geo_locations', 'excluded_geo_locations']) {
+        if (targeting[key] && typeof targeting[key] === 'object') delete targeting[key].location_types
+      }
+      const name = wcName(rawName).slice(0, 200)
+      const made = await graphPost(
+        `${account}/adsets`,
+        {
+          name,
+          campaign_id: campaignId,
+          billing_event: 'IMPRESSIONS',
+          optimization_goal: 'LEAD_GENERATION',
+          bid_strategy: 'LOWEST_COST_WITHOUT_CAP',
+          destination_type: 'ON_AD',
+          promoted_object: { page_id: pageId },
+          targeting,
+          status: 'PAUSED',
+          ...(dailyBudget == null ? {} : { daily_budget: dailyBudget }),
+        },
+        token,
+        'create ad set'
+      )
+      return json({
+        ok: true,
+        adset_id: String(made?.id || ''),
+        name,
+        status: 'PAUSED',
+        campaign_id: campaignId,
+        copy_of: sourceId,
+        lead_form_id: formId,
+        daily_budget_cents: dailyBudget,
       })
     }
 

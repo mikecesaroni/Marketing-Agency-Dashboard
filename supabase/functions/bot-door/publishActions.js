@@ -16,8 +16,13 @@
 //
 // IT GOES INTO AN AD SET THAT ALREADY EXISTS in that client's account. So
 // publishing never adds a budget: the ad set spends what it was already
-// spending, across one more ad. Building a new campaign or ad set is still a
-// person's job (a Bot proposes it).
+// spending, across one more ad. A new ad set is a separate action, and only
+// on a client with full Meta reins.
+//
+// A static this same key dropped can be approved in the same publish when
+// the caller passes approve: true, and only when that client has full Meta
+// reins and this key has run_meta_ads. The approval is written down with
+// why. Anyone else's static still waits for a person.
 //
 // THE WORDS are the ones the CRM already wrote for that creative (copy-ahead
 // writes them when it is dropped). A Bot can ask the copy system for fresh
@@ -28,6 +33,7 @@
 // (`npm run bot-model`) and run in Node by scripts/check-bot-door.mjs.
 
 import { AD_KINDS, adKindName, metaAdName } from '../../../src/lib/adNaming.js'
+import { approveOwnStatics, formOnPage, metaReinsBlock, whyOf } from './metaFullActions.js'
 import { NO_LANDING_PAGE, resolveAdLink } from '../../../src/lib/landingPages.js'
 import { textOptionsForPublish } from '../../../src/lib/textOptions.js'
 import { handsLimits, mayAct } from './handsActions.js'
@@ -258,6 +264,18 @@ export async function publishActions({ supabase, action, body, bot, key, client,
   const adsetId = clean(body.adset_id)
   const list = Array.isArray(body.ads) ? body.ads.slice(0, MAX_PUBLISH) : []
   const dry = body.dry_run === true
+  const approving = body.approve === true
+  const statusAsked = clean(body.status).toUpperCase()
+  if (statusAsked && statusAsked !== 'ACTIVE' && statusAsked !== 'PAUSED') return { status: 400, body: { error: 'status has to be ACTIVE or PAUSED. Leave it off to keep turn_on.' } }
+  // ACTIVE turns the new ad on. PAUSED leaves it paused even if turn_on was
+  // also sent. With status left off, turn_on is the old switch.
+  const turnOn = statusAsked === 'ACTIVE' ? true : statusAsked === 'PAUSED' ? false : body.turn_on === true
+  let approveWhy = null
+  if (approving) {
+    const why = whyOf(body.why)
+    if (why.error) return { status: 400, body: { error: 'why is needed when approve is true, in 500 characters or fewer.' } }
+    approveWhy = why.why
+  }
   if (!adsetId) return { status: 400, body: { error: 'adset_id is needed: an ad set from the ready action.' } }
   if (!list.length) return { status: 400, body: { error: 'ads is needed: a list of { creative }, up to four.' } }
 
@@ -266,13 +284,25 @@ export async function publishActions({ supabase, action, body, bot, key, client,
   const adset = (sets.data?.adsets || []).find((a) => String(a.id) === adsetId)
   if (!adset) return { status: 400, body: { error: 'adset_id is not an ad set in this client’s ad account. Use one from the ready action.' } }
 
-  // A form ad needs its form. The CRM uses the one this ad set, or else this
-  // client, last published with.
+  // A form the caller named is used only when both Meta gates are on.
+  // Otherwise it is ignored, so a publish cannot sneak a form onto an ad.
+  let chosenForm = null
+  if (clean(body.lead_form_id) && !metaReinsBlock(key, client)) {
+    const found = await formOnPage({ ask, client, formId: clean(body.lead_form_id) })
+    if (found.error) return { status: 400, body: { error: found.error } }
+    if (adset.objective !== 'LEADS_FORM') return { status: 400, body: { error: 'That ad set does not take a lead form.' } }
+    chosenForm = found.form
+  }
+
+  // A form ad needs its form. The CRM uses the one the caller named, else
+  // the one this ad set, or else this client, last published with.
   let form = null
   if (adset.objective === 'LEADS_FORM') {
     const { data: past, error } = await supabase.from('published_ads').select('adset_id, lead_form_id, lead_form_name, created_at').eq('client_id', client.id).not('lead_form_id', 'is', null).order('created_at', { ascending: false }).limit(40)
     if (error) throw new Error(error.message)
-    form = (past || []).find((p) => String(p.adset_id) === adsetId) || (past || [])[0] || null
+    form = chosenForm
+      ? { lead_form_id: chosenForm.id, lead_form_name: chosenForm.name }
+      : (past || []).find((p) => String(p.adset_id) === adsetId) || (past || [])[0] || null
     if (!form) return { status: 400, body: { error: 'That ad set takes leads on a Meta form, and the CRM has no form on record for this client. Propose it, and a person publishes the first one.' } }
   }
 
@@ -289,11 +319,24 @@ export async function publishActions({ supabase, action, body, bot, key, client,
   const picked = new Set()
   for (const raw of list) {
     const id = clean(raw?.creative)
-    const r = ready.find((x) => x.creative === id)
-    if (!r && heldBack.some((x) => x.creative === id)) { refused.push({ creative: id, reason: HELD }); continue }
+    const open = ready.find((x) => x.creative === id)
+    const held = heldBack.find((x) => x.creative === id)
+    let r = open
+    let approvingThis = false
+    if (!r && held) {
+      if (!approving) { refused.push({ creative: id, reason: HELD }); continue }
+      const gate = metaReinsBlock(key, client)
+      if (gate) { refused.push({ creative: id, reason: gate.body.error }); continue }
+      if (held.held_for_a_person !== bot) { refused.push({ creative: id, reason: `${held.held_for_a_person} dropped that static. This key can approve only a static it dropped.` }); continue }
+      r = held
+      approvingThis = true
+    }
     if (!r) { refused.push({ creative: id, reason: 'Not something still waiting on the drop boards. Use a creative from the ready action.' }); continue }
     if (picked.has(id)) { refused.push({ creative: id, reason: 'Given twice in one call.' }); continue }
-    if (!dry && room <= 0) { refused.push({ creative: id, reason: `You have made ${plural(limits.max_per_day, 'change')} in the last day, which is your limit. Propose the rest.` }); continue }
+    // Approving writes its own row, then publishing writes another. Both
+    // count, so a creative that still needs a yes takes two of the day's changes.
+    const cost = approvingThis ? 2 : 1
+    if (!dry && room < cost) { refused.push({ creative: id, reason: `You have made ${plural(limits.max_per_day, 'change')} in the last day, which is your limit. Propose the rest.` }); continue }
     const own = clip(raw?.primary_text, 2000)
     // Its own words, or else the CRM's, with every option the CRM wrote.
     const copy = own ? { primary_text: own, headline: clip(raw?.headline, 200) || clean(r.copy.headline), description: clip(raw?.description, 200) || clean(r.copy.description) } : r.copy
@@ -306,17 +349,26 @@ export async function publishActions({ supabase, action, body, bot, key, client,
     const resolved = clean(raw?.link) ? resolveAdLink(raw.link, pages) : fallback
     if (resolved.error) { refused.push({ creative: id, reason: resolved.error }); continue }
     picked.add(id)
-    room -= 1
-    ads.push({ r, landing: resolved.landing_page, source: resolved.source, ad: { ...r.ad, primary_text: clean(copy.primary_text), headline: clean(copy.headline), description: clean(copy.description), ...(textOptionsForPublish(copy) || {}), ad_name: r.ad_name, cta, link_url: resolved.link, ...(form ? { lead_form_id: form.lead_form_id, lead_form_name: form.lead_form_name } : {}) } })
+    room -= cost
+    ads.push({ r, approvingThis, landing: resolved.landing_page, source: resolved.source, ad: { ...r.ad, primary_text: clean(copy.primary_text), headline: clean(copy.headline), description: clean(copy.description), ...(textOptionsForPublish(copy) || {}), ad_name: r.ad_name, cta, link_url: resolved.link, ...(form ? { lead_form_id: form.lead_form_id, lead_form_name: form.lead_form_name } : {}) } })
   }
   if (!ads.length) {
     if (refused.length && refused.every((r) => r.reason === NO_LANDING_PAGE)) return { status: 400, body: { error: NO_LANDING_PAGE, refused } }
+    if (approving) {
+      const gate = metaReinsBlock(key, client)
+      if (gate && refused.length && refused.every((r) => r.reason === gate.body.error)) return { status: gate.status, body: { ...gate.body, refused } }
+    }
     return { status: 200, body: { published: 0, ads: [], refused, failed: [] } }
   }
   const wentTo = (a) => (a.landing ? `${a.landing.name} (${a.landing.url})` : a.ad.link_url)
+  const wouldApprove = ads.filter((a) => a.approvingThis).map((a) => a.r.creative)
+
+  if (!dry && wouldApprove.length) {
+    await approveOwnStatics({ supabase, client, bot, stamps: wouldApprove.map((id) => id.replace(/^static:/, '')), why: approveWhy })
+  }
 
   const sent = await ask('meta-publish', { action: 'publish_batch', client_id: client.id, adset_id: adsetId, campaign_id: adset.campaign_id, published_by: bot, ads: ads.map((a) => a.ad), ...(dry ? { dry_run: true } : {}) })
-  if (dry) return { status: sent.ok ? 200 : 502, body: sent.ok ? { dry_run: true, ok: true, would_publish: ads.map((a) => ({ creative: a.r.creative, ad_name: a.ad.ad_name, link: a.ad.link_url, landing_page: a.landing })), landing_page: fallback.landing_page || null, into: String(adset.name || adsetId), refused, note: `Meta checked it and nothing was saved. ${ads.map((a) => `${a.r.creative} would go to ${wentTo(a)}`).join(' ')}` } : { dry_run: true, ok: false, error: `It would not publish: ${clip(sent.error, 400)}`, refused } }
+  if (dry) return { status: sent.ok ? 200 : 502, body: sent.ok ? { dry_run: true, ok: true, would_publish: ads.map((a) => ({ creative: a.r.creative, ad_name: a.ad.ad_name, link: a.ad.link_url, landing_page: a.landing })), ...(wouldApprove.length ? { would_approve: wouldApprove } : {}), landing_page: fallback.landing_page || null, into: String(adset.name || adsetId), refused, note: `Meta checked it and nothing was saved. ${ads.map((a) => `${a.r.creative} would go to ${wentTo(a)}`).join(' ')}` } : { dry_run: true, ok: false, error: `It would not publish: ${clip(sent.error, 400)}`, refused } }
 
   const results = Array.isArray(sent.data?.results) ? sent.data.results : []
   const into = `the ad set "${clip(adset.name || adsetId, 120)}"`
@@ -335,7 +387,7 @@ export async function publishActions({ supabase, action, body, bot, key, client,
     // Created paused. Turned on only when asked.
     let on = false
     let onNote = null
-    if (body.turn_on === true) {
+    if (turnOn) {
       const t = await ask('meta-manage', { action: 'update', client_id: client.id, level: 'ad', object_id: adId, status: 'ACTIVE' })
       on = t.ok
       if (!t.ok) onNote = `Published, but Meta would not turn it on: ${clip(t.error, 300)}`

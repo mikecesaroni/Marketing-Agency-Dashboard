@@ -161,6 +161,28 @@ export async function setBotProposeIntake(id, on) {
 }
 
 /**
+ * Ticks or unticks running Meta ads end to end, on a key whose hands are on
+ * (supabase/bot-full-meta.sql). Only an admin; the database checks.
+ * Full access does not turn this on. The client flag is separate
+ * (setBotFullMeta).
+ */
+export async function setBotRunMetaAds(id, on) {
+  const { data, error } = await supabase.rpc('bot_run_meta_ads_set', { p_id: id, p_on: Boolean(on) })
+  if (error) throw error
+  return data
+}
+
+/**
+ * Turns full Meta reins on or off for one client (supabase/bot-full-meta.sql).
+ * Only an admin; the database checks. The Bot door cannot set this.
+ */
+export async function setBotFullMeta(clientId, on) {
+  const { data, error } = await supabase.rpc('bot_full_meta_set', { p_client_id: clientId, p_on: Boolean(on) })
+  if (error) throw error
+  return data
+}
+
+/**
  * Ticks or unticks reading a client's full EIN, on a key whose hands are on
  * (supabase/bot-read-full-ein.sql). Only an admin; the database checks.
  * Kept apart from bot_powers_set so a page that has not run that file can
