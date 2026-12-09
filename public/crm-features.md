@@ -138,7 +138,7 @@ Also on the page:
 
 - **Client tiers:** who is on which plan, with each client's live status on Meta and Google.
 - **Weekly status:** every client's last 7 days against the 7 before, worst first, with a four-week trend and what each needs (new ad, a call, ads off). Copies out as a plain-text report.
-- **Morning brief:** one message to Slack every morning (and by email for those who opt in) with what needs attention, what is waiting to publish, who is running clean and who is onboarding.
+- **Morning brief:** one message to Slack every morning (and by email for those who opt in) with what needs attention, what is waiting to publish, who is running clean, the revenue clients logged on their Revenue Tracking tab (with a count of who has not logged last month) and who is onboarding.
 - **Alerts to Slack**, most within 15 minutes: an ad account problem, a new clip or static dropped, a client form in, a new client, an ad account connected, a payment, a task assigned or done, ads published, statics or videos put in a client's Meta library.
 - **Reminders:** a one-line post to Slack on a chosen day and time.
 

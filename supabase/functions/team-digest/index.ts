@@ -87,6 +87,7 @@ import {
   mediaUploadedSlack,
   onboardingTasksSlack,
   payPerLeadFromRows,
+  revenueSince,
   statusFromRows,
   taskAssignedSlack,
   taskDoneSlack,
@@ -628,7 +629,16 @@ Deno.serve(async (req) => {
     const weekly = wantWeekly ? buildWeeklyStatus({ statusRows, ...(await fetchWeeklyRows(supabase, { day, weeksBack: body.weeks_back || 0 })) }) : null
     // Google pay per lead (Local Services) gets a section of its own: the
     // week's leads per business, our own businesses marked.
-    const model = buildBrief({ statusRows, weekly, day, appUrl, payPerLead: payPerLeadFromRows(statusRaw) })
+    // What the clients logged on their Revenue Tracking tab, for the
+    // revenue section. A read that fails leaves the section out; the rest
+    // of the brief still goes.
+    const since = revenueSince(day)
+    const [bizRead, leadRead] = await Promise.all([
+      supabase.from('client_business_revenue').select('client_id, month, revenue').gte('month', since),
+      supabase.from('client_revenue_months').select('client_id, month, jobs, revenue').gte('month', since),
+    ])
+    const revenue = { business: bizRead.error ? [] : bizRead.data || [], leads: leadRead.error ? [] : leadRead.data || [] }
+    const model = buildBrief({ statusRows, weekly, day, appUrl, payPerLead: payPerLeadFromRows(statusRaw), revenue })
     const subject = briefSubject(model)
     const text = briefText(model)
     const html = briefHtml(model, { agencyName })

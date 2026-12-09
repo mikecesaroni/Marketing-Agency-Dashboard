@@ -119,6 +119,8 @@ const EMOJI = {
   paused: '⏸️',
   cleared: '✅',
   ppl: '📞',
+  revenue: '💰',
+  unlogged: '📝',
 }
 
 const pick = (c) => ({ id: c.id, name: c.name })
@@ -318,13 +320,101 @@ export function payPerLeadWords(p) {
     .join(' · ')
 }
 
+// --- client revenue, from the revenue tracker ---------------------------------
+// 2026-12-09: "lets have morning brief show clients revenue from revenue
+// tracker". The clients log two numbers on the Revenue Tracking tab of their
+// dashboard: the whole business's revenue for a month
+// (client_business_revenue) and what their leads turned into that month
+// (client_revenue_months: jobs and revenue). The brief shows each client's
+// newest logged month out of the last three finished ones, one line each,
+// and how many clients running ads have not logged last month yet.
+
+export const REVENUE_MONTHS_SHOWN = 3
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+const monthName = (m) => MONTH_NAMES[Number(String(m).slice(5, 7)) - 1] || ''
+const monthShort = (m) => monthName(m).slice(0, 3)
+
+/** The first day of the month `back` months before day's month, as 'YYYY-MM-01'. */
+export function monthStart(day, back = 0) {
+  const [y, m] = String(day).slice(0, 7).split('-').map(Number)
+  const i = y * 12 + (m - 1) - back
+  return `${Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, '0')}-01`
+}
+
+/** Where team-digest starts reading: one month before the oldest shown, for its change. */
+export const revenueSince = (day) => monthStart(day, REVENUE_MONTHS_SHOWN + 1)
+
+/**
+ * clients:  [{ id, name, expected }], expected when the client should have
+ *           logged last month (running ads, not paused, not ours)
+ * business: client_business_revenue rows { client_id, month, revenue }
+ * leads:    client_revenue_months rows { client_id, month, jobs, revenue }
+ *
+ * Returns { month, rows, missing }: last month, one row per client with
+ * anything logged in the window (its newest month, that month's total and
+ * the month before's, and its lead jobs), and how many expected clients
+ * have nothing for last month. The month in progress is never shown: a
+ * business total can only be logged once a month is over.
+ */
+export function revenueFromRows({ clients = [], business = [], leads = [], day } = {}) {
+  const last = monthStart(day, 1)
+  const first = monthStart(day, REVENUE_MONTHS_SHOWN)
+  const mon = (r) => String(r?.month || '').slice(0, 10)
+  const at = (id, m) => `${id}|${m}`
+  const biz = new Map((business || []).map((r) => [at(r.client_id, mon(r)), Number(r.revenue) || 0]))
+  const led = new Map((leads || []).map((r) => [at(r.client_id, mon(r)), { jobs: Number(r.jobs) || 0, revenue: Number(r.revenue) || 0 }]))
+  const rows = []
+  let missing = 0
+  for (const c of clients || []) {
+    const months = [...business, ...leads]
+      .filter((r) => r.client_id === c.id)
+      .map(mon)
+      .filter((m) => m >= first && m <= last)
+      .sort()
+    const month = months.pop()
+    if (c.expected && month !== last) missing++
+    if (!month) continue
+    const before = monthStart(month, 1)
+    rows.push({
+      client: { id: c.id, name: c.name },
+      month,
+      business: biz.has(at(c.id, month)) ? biz.get(at(c.id, month)) : null,
+      before: biz.has(at(c.id, before)) ? biz.get(at(c.id, before)) : null,
+      beforeMonth: before,
+      leads: led.get(at(c.id, month)) || null,
+    })
+  }
+  // Last month first, then the biggest business.
+  rows.sort((a, b) => (a.month < b.month ? 1 : a.month > b.month ? -1 : 0) || (b.business ?? -1) - (a.business ?? -1) || a.client.name.localeCompare(b.client.name))
+  return { month: last, rows, missing }
+}
+
+/**
+ * One client's line: "Nov $80,100 total (up 10% on Oct) · $10,300 from
+ * leads (5 jobs)". Either half is left out when it was not logged.
+ */
+export function revenueWords(r) {
+  const bits = []
+  if (r.business !== null && r.business !== undefined) {
+    const change = r.before > 0 ? ((r.business - r.before) / r.before) * 100 : null
+    const said = change === null ? '' : Math.abs(change) < 0.5 ? ` (same as ${monthShort(r.beforeMonth)})` : ` (${change > 0 ? 'up' : 'down'} ${Math.round(Math.abs(change))}% on ${monthShort(r.beforeMonth)})`
+    bits.push(`${money(r.business)} total${said}`)
+  }
+  if (r.leads) {
+    const { jobs, revenue } = r.leads
+    bits.push(jobs === 0 && revenue === 0 ? 'no jobs from leads' : `${money(revenue)} from leads (${jobs} job${jobs === 1 ? '' : 's'})`)
+  }
+  return `${monthShort(r.month)} ${bits.join(' · ')}`
+}
+
+// revenue: { business, leads }, the rows team-digest read for revenueSince().
 // payPerLead: payPerLeadFromRows() (src/lib/statusRows.js), the week's Google
 // pay per lead per business, our own businesses among them. Since 2026-11-19
 // ("is the CRM able to track leads from Google LSA / pay per lead? and
 // include that in numbers from the morning brief") the clients' leads in this
 // brief count their pay-per-lead leads too, and this is the section that
 // shows them on their own.
-export function buildBrief({ statusRows = [], weekly = null, day, appUrl = '', payPerLead = [] }) {
+export function buildBrief({ statusRows = [], weekly = null, day, appUrl = '', payPerLead = [], revenue = null }) {
   const rows = statusRows.filter(active)
   const attention = []
   const clips = []
@@ -411,6 +501,14 @@ export function buildBrief({ statusRows = [], weekly = null, day, appUrl = '', p
     onboarding,
     paused,
     payPerLead: (payPerLead || []).map((p) => ({ ...p, client: { id: p.id, name: p.name } })),
+    // Expected to log last month: running ads (the tracker's months start
+    // with the first month of ads), not paused, not one of ours.
+    revenue: revenueFromRows({
+      clients: rows.map((r) => ({ ...pick(r.client), expected: Boolean(r.result?.launched ?? r.client.meta_ads_active) && !r.client.paused_at && !r.client.is_internal })),
+      business: revenue?.business || [],
+      leads: revenue?.leads || [],
+      day,
+    }),
     counts: {
       clients: rows.length,
       red,
@@ -510,6 +608,16 @@ export function briefSections(model) {
       title: 'Google pay per lead (LSA), last 7 days',
       lines: model.payPerLead.map((p) => ({ emoji: EMOJI.ppl, client: p.client, tag: p.ours ? 'ours' : undefined, text: payPerLeadWords(p), href: '/reports/lsa' })),
     })
+  }
+  // What the clients logged on their Revenue Tracking tab. Only once
+  // somebody has logged something: a section that is only "nobody logged"
+  // every morning is noise. The team reads the months on Reports, Client
+  // dashboards.
+  if (model.revenue?.rows?.length) {
+    const { rows, missing, month } = model.revenue
+    const lines = rows.map((r) => ({ emoji: EMOJI.revenue, client: r.client, text: revenueWords(r), href: '/reports' }))
+    if (missing) lines.push({ emoji: EMOJI.unlogged, text: `${monthName(month)} not logged yet (${missing})`, href: '/reports' })
+    out.push({ key: 'revenue', title: `Client revenue, from the revenue tracker (${rows.length})`, lines })
   }
   // Onboarding is two lists, so "what do we do today" is one glance: our
   // moves, then the clients we are waiting on.

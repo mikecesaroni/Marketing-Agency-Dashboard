@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { accountConnectedSlack, adsPublishedSlack, alertKeys, alertsSlack, briefHtml, briefSlack, briefSubject, briefText, buildBrief, buildWeeklyStatus, clientAddedSlack, diffAlerts, driveLinkedSlack, fetchStatusRows, fetchWeeklyRows, formSubmittedSlack, liveClientIds, mediaUploadedSlack, onboardingTasksSlack, payPerLeadFromRows, statusFromRows, taskAssignedSlack, taskDoneSlack, weeklyText } from "https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@d324978fc690be70ec3b4e4949b2b6c99c937b2d/supabase/functions/team-digest/model.js";
+import { accountConnectedSlack, adsPublishedSlack, alertKeys, alertsSlack, briefHtml, briefSlack, briefSubject, briefText, buildBrief, buildWeeklyStatus, clientAddedSlack, diffAlerts, driveLinkedSlack, fetchStatusRows, fetchWeeklyRows, formSubmittedSlack, liveClientIds, mediaUploadedSlack, onboardingTasksSlack, payPerLeadFromRows, revenueSince, statusFromRows, taskAssignedSlack, taskDoneSlack, weeklyText } from "https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@d324978fc690be70ec3b4e4949b2b6c99c937b2d/supabase/functions/team-digest/model.js";
 //#region supabase/functions/_shared/callerGuard.js
 const same = (a, b) => {
 	if (a.length !== b.length) return false;
@@ -882,12 +882,19 @@ Deno.serve(async (req) => {
 				weeksBack: body.weeks_back || 0
 			})
 		}) : null;
+		const since = revenueSince(day);
+		const [bizRead, leadRead] = await Promise.all([supabase.from("client_business_revenue").select("client_id, month, revenue").gte("month", since), supabase.from("client_revenue_months").select("client_id, month, jobs, revenue").gte("month", since)]);
+		const revenue = {
+			business: bizRead.error ? [] : bizRead.data || [],
+			leads: leadRead.error ? [] : leadRead.data || []
+		};
 		const model = buildBrief({
 			statusRows,
 			weekly,
 			day,
 			appUrl,
-			payPerLead: payPerLeadFromRows(statusRaw)
+			payPerLead: payPerLeadFromRows(statusRaw),
+			revenue
 		});
 		const subject = briefSubject(model);
 		const text = briefText(model);

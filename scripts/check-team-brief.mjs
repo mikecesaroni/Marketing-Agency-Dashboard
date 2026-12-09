@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs'
 // WAITING COSTS MONEY OR A DAY. The morning brief is the whole picture in
 // one short message; the alerts are the changes that cannot wait.
 
-import { CLEAR_WORTHY, IMMEDIATE, toPublishLines, accountConnectedSlack, adsPublishedSlack, alertKeys, alertsSlack, briefHtml, briefSections, briefSlack, briefSubject, briefText, buildBrief, clientAddedSlack, diffAlerts, driveLinkedSlack, firstName, MEDIA_NAMES_SHOWN, mediaUploadedSlack, formSubmittedSlack, liveClientIds, setupLine, setupNext, taskAssignedSlack, taskDoneSlack } from '../src/lib/teamBrief.js'
+import { CLEAR_WORTHY, IMMEDIATE, toPublishLines, accountConnectedSlack, adsPublishedSlack, alertKeys, alertsSlack, briefHtml, briefSections, briefSlack, briefSubject, briefText, buildBrief, clientAddedSlack, diffAlerts, driveLinkedSlack, firstName, MEDIA_NAMES_SHOWN, mediaUploadedSlack, formSubmittedSlack, liveClientIds, monthStart, revenueFromRows, revenueSince, revenueWords, setupLine, setupNext, taskAssignedSlack, taskDoneSlack } from '../src/lib/teamBrief.js'
 import { buildWeeklyStatus, reportWeeks } from '../src/lib/weeklyStatus.js'
 import { nextSteps } from '../src/lib/nextSteps.js'
 import { addDays } from '../src/lib/dates.js'
@@ -367,6 +367,53 @@ check('no ads, no message', adsPublishedSlack({ client: { id: 'c1', name: 'Acme'
 
 check('new client: the top tier carries its setup fee', clientAddedSlack({ id: 'n2', name: 'Top Co', tier: 3, monthly_fee: 3500, setup_fee: 500 }).blocks[0].text.text.includes('Runs Without You Marketing ($3,500/mo, $500 setup)'), true)
 check('new client: no tier picked still posts, with the fee', clientAddedSlack({ id: 'n3', name: 'Odd Co', tier: null, monthly_fee: 1200 }).text, 'New client: Odd Co, $1,200/mo')
+
+// --- client revenue, from the revenue tracker -------------------------------------------
+// ("lets have morning brief show clients revenue from revenue tracker")
+check('month starts: last month, across a new year, and where the read begins', [monthStart('2026-12-09', 1), monthStart('2027-01-05', 1), monthStart('2026-12-09'), revenueSince('2026-12-09')], ['2026-11-01', '2026-12-01', '2026-12-01', '2026-08-01'])
+{
+  const day = '2026-12-09'
+  const clients = [
+    { id: 'a', name: 'Alpha Air', expected: true },
+    { id: 'b', name: 'Beta Plumbing', expected: true },
+    { id: 'c', name: 'Gamma Roofing', expected: true },
+    { id: 'd', name: 'Delta Paused', expected: false },
+    { id: 'e', name: 'Echo Old', expected: true },
+  ]
+  const business = [
+    { client_id: 'a', month: '2026-10-01', revenue: '73000.00' },
+    { client_id: 'a', month: '2026-11-01', revenue: '80100.00' },
+    { client_id: 'b', month: '2026-09-01', revenue: '16276.59' },
+    { client_id: 'b', month: '2026-10-01', revenue: '21707.60' },
+    { client_id: 'e', month: '2026-06-01', revenue: '16600.00' },
+  ]
+  const leads = [
+    { client_id: 'a', month: '2026-11-01', jobs: 5, revenue: '10300.00' },
+    // This month so far: never the one shown.
+    { client_id: 'a', month: '2026-12-01', jobs: 1, revenue: '900.00' },
+  ]
+  const r = revenueFromRows({ clients, business, leads, day })
+  check('revenue: newest logged month per client in the last three, last month first', r.rows.map((x) => [x.client.name, x.month]), [['Alpha Air', '2026-11-01'], ['Beta Plumbing', '2026-10-01']])
+  check('revenue: not logged last month counts the ones running ads (Oct only, nothing, too old), not the paused', [r.month, r.missing], ['2026-11-01', 3])
+  check('revenue line: the total, its change on the month before, and what leads brought', revenueWords(r.rows[0]), 'Nov $80,100 total (up 10% on Oct) · $10,300 from leads (5 jobs)')
+  check('revenue line: a total alone', revenueWords(r.rows[1]), 'Oct $21,708 total (up 33% on Sep)')
+  check('revenue line: leads alone, none booked', revenueWords({ month: '2026-11-01', business: null, leads: { jobs: 0, revenue: 0 } }), 'Nov no jobs from leads')
+  check('revenue line: one job, no month before to compare', revenueWords({ month: '2026-11-01', business: 5000, before: null, beforeMonth: '2026-10-01', leads: { jobs: 1, revenue: 2400 } }), 'Nov $5,000 total · $2,400 from leads (1 job)')
+  check('revenue line: a drop says down', revenueWords({ month: '2026-11-01', business: 9000, before: 10000, beforeMonth: '2026-10-01', leads: null }), 'Nov $9,000 total (down 10% on Oct)')
+
+  const statusRows = [mk('a', 'Alpha Air'), mk('b', 'Beta Plumbing'), mk('c', 'Gamma Roofing'), mk('d', 'Delta Paused', { client: { id: 'd', name: 'Delta Paused', meta_ads_active: true, paused_at: '2026-11-20', archived: false, is_internal: false } })]
+  const model = buildBrief({ statusRows, day, appUrl: 'https://crm.example', revenue: { business, leads } })
+  const sec = briefSections(model).find((s) => s.key === 'revenue')
+  check('brief: a revenue section with a line per client and the count still to log', [sec?.title, sec?.lines.map((l) => `${l.emoji} ${l.client ? `${l.client.name}: ` : ''}${l.text}`)], [
+    'Client revenue, from the revenue tracker (2)',
+    ['💰 Alpha Air: Nov $80,100 total (up 10% on Oct) · $10,300 from leads (5 jobs)', '💰 Beta Plumbing: Oct $21,708 total (up 33% on Sep)', '📝 November not logged yet (2)'],
+  ])
+  check('brief: the lines go to Reports, where the client dashboards are', sec?.lines.every((l) => l.href === '/reports'), true)
+  check('brief: plain text carries it', briefText(model).includes('💰 Alpha Air: Nov $80,100 total (up 10% on Oct) · $10,300 from leads (5 jobs)'), true)
+  check('brief: Slack links the client to Reports', JSON.stringify(briefSlack(model).blocks).includes('<https://crm.example/reports|Alpha Air>: Nov $80,100 total'), true)
+  check('brief: nothing logged, no revenue section', briefSections(buildBrief({ statusRows, day, revenue: { business: [], leads: [] } })).some((s) => s.key === 'revenue'), false)
+  check('brief: no revenue read at all, no section', briefSections(buildBrief({ statusRows, day })).some((s) => s.key === 'revenue'), false)
+}
 
 console.log(failures === 0 ? '\nAll team brief checks pass' : `\n${failures} FAILED`)
 process.exit(failures ? 1 : 0)
