@@ -80,6 +80,12 @@
 //   set_google_customer_id { client_id, customer_id, kind, why, replace? }   save a Google Ads or LSA customer id. Needs you_may.set_google_ids. Topic "google_ids".
 //   add_landing_page { client_id, name, url, primary?, why }   add a landing page. Needs you_may.edit_landing_pages. Topic "landing_pages".
 //   update_landing_page { client_id, landing_page_id, name?, url?, primary?, why }   edit one. Same tick. No delete.
+//   create_ad_set { client_id, campaign_id, name, lead_form_id, copy_targeting_from_ad_set_id, fund_from_ad_set_id?, daily_budget?, location?, why }
+//                                one paused lead ad set. Needs full Meta reins and you_may.run_meta_ads.
+//                                location is optional: { include: [{ city: 'Meridian, MS', radius_miles: 20 } | { zip: '39301' }], exclude: [...] }.
+//                                It replaces only the places. Age and interests still come from the copied ad set. Topic "meta_full_reins".
+//   ad_set_targeting { client_id, ad_set_id }   that ad set’s places, radius and age. Read only. Any open key. Does not count toward the day.
+//   set_meta_status { client_id, object_type, object_id, status, why }   pause or turn on an ad or an ad set. Needs full Meta reins and you_may.run_meta_ads.
 
 import { diagnoseAds } from '../../../src/lib/adDoctorRules.js'
 import { landingPagesForBot } from '../../../src/lib/landingPages.js'
@@ -424,11 +430,14 @@ const META_FULL_GUIDE = {
   what: 'Meta end to end, on a client an admin has given full reins. Needs you_may.run_meta_ads as well. Full access does not turn that switch on. full_meta_reins on the clients list is the client flag. The Bot door cannot set it.',
   rules: [
     'publish with approve: true approves a static this same key dropped, then publishes it. why is required, 500 characters or fewer. Another key’s static still waits for a person. The new ad is paused unless status is ACTIVE. status PAUSED stays paused even when turn_on is true. lead_form_id is a form id from lead_forms on this client’s Page, and only counts while both gates are on. It is used when the ad set takes a form.',
-    'create_ad_set makes one paused lead ad set in a campaign this client already has. It copies targeting from copy_targeting_from_ad_set_id, an ad set in that campaign. It does not copy that ad set’s ads and it does not make a campaign.',
-    'When the ad set holds the budget, fund_from_ad_set_id is required: an ad set in that same campaign and in this client’s account. daily_budget is dollars a day, at least $1, and no more than that ad set’s budget minus $1. The source is lowered by exactly daily_budget first and keeps at least $1. The new ad set is then created paused at that budget. If the create fails, the source budget is put back. When the campaign holds the budget, leave daily_budget and fund_from_ad_set_id off. Sending either is refused. No call raises a budget.',
+    'create_ad_set makes one paused lead ad set in a campaign this client already has. It copies targeting from copy_targeting_from_ad_set_id, an ad set in that campaign. It does not copy that ad set’s ads and it does not make a campaign. location is optional. It does not replace age, gender or interests, so copy_targeting_from_ad_set_id is still required. A location with no copy source is refused.',
+    'location is { include: [...], exclude: [...] }. Each place is { city: "Meridian, MS", radius_miles: 20 } or { zip: "39301" }. include needs at least one. exclude can be left off, and leaving it off clears exclusions that were on the copied ad set. A city radius is 10 to 50 miles, or 0 or left off for the city itself. Anything else is refused and nothing is created. A ZIP has no radius. Cities and ZIPs are resolved to Meta’s own keys. An ambiguous or unknown place is refused, and the answer lists the candidates. The new places replace geo_locations and excluded_geo_locations only. The answer and the bot_actions row echo the resolved places.',
+    'Example: { city: "Meridian, MS", radius_miles: 20 } aims at Meridian, Mississippi, 20 miles. { zip: "39301" } aims at that ZIP, with no radius. { city: "Jackson, MS" } in exclude leaves Jackson itself out.',
+    'When the ad set holds the budget, fund_from_ad_set_id is required: an ad set in that same campaign and in this client’s account. daily_budget is dollars a day, at least $1, and no more than that ad set’s budget minus $1. The source is lowered by exactly daily_budget first and keeps at least $1. The new ad set is then created paused at that budget. If the create fails, the source budget is put back. When the campaign holds the budget, leave daily_budget and fund_from_ad_set_id off. Sending either is refused. No call raises a budget. location does not change that.',
+    'ad_set_targeting reads one ad set in this client’s ad account: geo_locations and excluded_geo_locations (names, radius, distance unit, location_types) and an age and gender summary. Any open key, the same as account. A paused client can still be read. It does not need full Meta reins or you_may.run_meta_ads. It writes nothing and does not count toward the daily limit.',
     'The lead form has to be on this client’s Facebook Page. The ad set is created for that Page. The form is attached when you publish.',
     'set_meta_status sets an ad or an ad set to ACTIVE or PAUSED. object_type is ad or ad_set. The id has to be in this client’s ad account. Campaigns and budgets are refused. Pausing an old ad turns related media off. Nothing is deleted.',
-    'Each of these writes bot_actions, with what it was before, and counts toward the daily limit. A paused client is refused. why is required, 500 characters or fewer.',
+    'A change writes bot_actions, with what it was before, and counts toward the daily limit. ad_set_targeting only reads, so it does neither. A paused client is refused for a change. why is required on a change, 500 characters or fewer.',
     'save_static_copy writes the house 3/3/3 onto one static this client already has. primary_texts is 1 to 3, headlines is 1 to 3, descriptions is 0 to 3 or []. The first of each is saved in primary_text, headline and description. The rest go in more_copy, the same columns the publish page uses. It does not publish and it does not approve. The previous words are in bot_actions, and the Team page can put them back. The same words again write nothing and do not count.',
     'write_copy can ask for words on a static a Bot dropped before a person approves it, only while both gates are on. It still saves nothing. Without both gates that static is refused, the same as before.',
     'publish with the copy fields left off sends the saved 3/3/3. Pass primary_texts, headlines and descriptions on an ad to replace a part. A list left off keeps the saved one. The old primary_text, headline and description fields, with no lists, send one of each and drop the saved extras.',
@@ -455,10 +464,18 @@ const META_FULL_GUIDE = {
     campaign_id: 'from account',
     name: 'the ad set name',
     lead_form_id: 'from lead_forms',
-    copy_targeting_from_ad_set_id: 'an ad set in that campaign',
+    copy_targeting_from_ad_set_id: 'an ad set in that campaign. Required even when location is set: age, gender and interests are copied from it',
     fund_from_ad_set_id: 'an ad set in that campaign, required when the ad set holds the budget. It is lowered by daily_budget and keeps at least $1',
     daily_budget: 'dollars taken from that ad set, at least $1 and no more than its budget minus $1. Off when the campaign holds the budget',
+    location: {
+      include: [{ city: 'Meridian, MS', radius_miles: 20 }, { zip: '39301' }],
+      exclude: [{ city: 'Jackson, MS' }, { zip: '39201' }],
+    },
     why: 'required, 500 characters or fewer',
+  },
+  ad_set_targeting: {
+    client_id: 'uuid',
+    ad_set_id: 'an ad set from account, in this client’s ad account',
   },
   set_meta_status: {
     client_id: 'uuid',
@@ -470,7 +487,7 @@ const META_FULL_GUIDE = {
 }
 
 const GUIDE = {
-  what: 'The Bot door of The Working Class Marketing CRM. You read what the CRM knows, propose changes, hand out roadmap steps, and report what you did. Every change to an ad account is made by the CRM, through this door, and nowhere else.',
+  what: 'The Bot door of The Working Class Marketing CRM. You read, propose, hand out roadmap steps, and report. Every change to an ad account is made by the CRM, through this door.',
   rules: [
     'Never sign in to Meta, Google Ads or any ad account. Every change is made by the CRM, through this door.',
     'you_can_act says what your key may do. false: you propose, and a person decides. true: an admin has let you make changes yourself with act and publish, inside your_limits. full_access true means every you_may is true, including ones added later, except read_full_ein and run_meta_ads, which stay off until each is ticked on this key, and you_can_act is true. Say why on every change. What is over a limit, propose instead.',
@@ -541,6 +558,7 @@ const GUIDE = {
     add_landing_page: { topic: 'landing_pages' },
     update_landing_page: { topic: 'landing_pages' },
     create_ad_set: { topic: 'meta_full_reins' },
+    ad_set_targeting: { topic: 'meta_full_reins' },
     set_meta_status: { topic: 'meta_full_reins' },
   },
   launch_what_is_waiting: ['clients', 'for each client on Meta that is not paused: ready', 'for anything waiting: publish it into the running ad set it fits (write_copy first if it has no words, or you want better ones)', 'report'],
@@ -871,7 +889,7 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
       // publishing what is waiting (handsActions.js, googleHands.js,
       // adsetActions.js, publishActions.js). Changing and publishing are
       // refused there unless an admin turned this key's hands on.
-      if (['account', 'act', 'ready', 'write_copy', 'save_static_copy', 'publish', 'landing_pages', 'google_account', 'google_act', 'trial_adset', 'lead_forms', 'intake', 'launch_gate', 'propose_intake', 'make_lead_form', 'drive_files', 'drive_file', 'link_drive_folder', 'brand', 'upload_media', 'media_uploads', 'ghl_setup', 'create_ad_set', 'set_meta_status'].includes(action)) {
+      if (['account', 'act', 'ready', 'write_copy', 'save_static_copy', 'publish', 'landing_pages', 'google_account', 'google_act', 'trial_adset', 'lead_forms', 'intake', 'launch_gate', 'propose_intake', 'make_lead_form', 'drive_files', 'drive_file', 'link_drive_folder', 'brand', 'upload_media', 'media_uploads', 'ghl_setup', 'create_ad_set', 'set_meta_status', 'ad_set_targeting'].includes(action)) {
         const client = await clientFor()
         if (!client) return json({ error: 'client_id is needed: the id of an active client, from the clients action.' }, 400)
         // One of the CRM's own functions, called the way the CRM's own
@@ -919,7 +937,7 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
           }
         }
         const given = { supabase, supabaseUrl: env('SUPABASE_URL'), action, body, bot, key: holder, client, ask, post }
-        const out = action === 'create_ad_set' || action === 'set_meta_status' ? await metaFullActions(given) : action === 'intake' || action === 'launch_gate' || action === 'propose_intake' ? await intakeActions(given) : action === 'ghl_setup' ? await ghlSetupActions(given) : action === 'landing_pages' ? await landingPagesAction({ supabase, client }) : ['upload_media', 'media_uploads'].includes(action) ? await mediaActions({ ...given, call }) : action === 'link_drive_folder' ? await driveLinkActions(given) : ['drive_files', 'drive_file', 'brand'].includes(action) ? await driveActions({ ...given, supabaseUrl: env('SUPABASE_URL') }) : ['lead_forms', 'make_lead_form'].includes(action) ? await leadFormActions(given) : action === 'account' || action === 'act' ? await handsActions(given) : action === 'google_account' || action === 'google_act' ? await googleHands(given) : action === 'trial_adset' ? await adsetActions(given) : await publishActions({ ...given, supabaseUrl: env('SUPABASE_URL') })
+        const out = action === 'create_ad_set' || action === 'set_meta_status' || action === 'ad_set_targeting' ? await metaFullActions(given) : action === 'intake' || action === 'launch_gate' || action === 'propose_intake' ? await intakeActions(given) : action === 'ghl_setup' ? await ghlSetupActions(given) : action === 'landing_pages' ? await landingPagesAction({ supabase, client }) : ['upload_media', 'media_uploads'].includes(action) ? await mediaActions({ ...given, call }) : action === 'link_drive_folder' ? await driveLinkActions(given) : ['drive_files', 'drive_file', 'brand'].includes(action) ? await driveActions({ ...given, supabaseUrl: env('SUPABASE_URL') }) : ['lead_forms', 'make_lead_form'].includes(action) ? await leadFormActions(given) : action === 'account' || action === 'act' ? await handsActions(given) : action === 'google_account' || action === 'google_act' ? await googleHands(given) : action === 'trial_adset' ? await adsetActions(given) : await publishActions({ ...given, supabaseUrl: env('SUPABASE_URL') })
         return json({ bot, ...out.body }, out.status)
       }
 

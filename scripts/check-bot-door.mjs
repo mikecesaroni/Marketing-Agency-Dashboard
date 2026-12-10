@@ -222,7 +222,7 @@ check('day one of their 90 days does not move from one run to the next: the day 
   const mod = code(read('supabase/functions/bot-door/roadmapActions.js'))
   check('handing out writes tasks and nothing else, and reaches no ad platform, no client and no other function', [[...mod.matchAll(/\.from\('([a-z_]+)'\)\s*\.(insert|update|upsert|delete)\(/g)].map((m) => `${m[1]}.${m[2]}`), /graph\.facebook\.com|googleads|meta-manage|functions\.invoke|\/functions\/v1\/|resend|fetch\(/.test(mod)], [['tasks.insert'], false])
   check('the task\'s title is the step\'s, never the Bot\'s', [mod.includes("insert({ title: step.title, description,"), /title: (a|raw|body)\./.test(mod)], [true, false])
-  check('the door hands the three new actions to that logic, and the guide lists them', [[...new Set([...doorCode.matchAll(/action === '([a-z_]+)'/g)].map((m) => m[1]))], /roadmap: \{ client_id: 'uuid from clients' \},\s*team: \{\},\s*delegate: \{ client_id: 'uuid', assignments:/.test(doorCode), doorCode.includes('const out = await roadmapActions({ supabase, action, body, bot, clientId: client?.id || \'\', post })'), doorCode.includes('roadmap: roadmaps.get(c.id) || { ready: false },')], [['guide', 'clients', 'ads', 'propose', 'my_proposals', 'withdraw_proposal', 'report', 'team', 'roadmap', 'delegate', 'drop_static', 'onboarding_board', 'access_instructions', 'ghl_queue', 'ghl_job', 'update_ghl_job', 'set_client_paused', 'set_google_customer_id', 'add_landing_page', 'update_landing_page', 'create_ad_set', 'set_meta_status', 'intake', 'launch_gate', 'propose_intake', 'ghl_setup', 'landing_pages', 'link_drive_folder', 'account', 'act', 'google_account', 'google_act', 'trial_adset'], true, true, true])
+  check('the door hands the three new actions to that logic, and the guide lists them', [[...new Set([...doorCode.matchAll(/action === '([a-z_]+)'/g)].map((m) => m[1]))], /roadmap: \{ client_id: 'uuid from clients' \},\s*team: \{\},\s*delegate: \{ client_id: 'uuid', assignments:/.test(doorCode), doorCode.includes('const out = await roadmapActions({ supabase, action, body, bot, clientId: client?.id || \'\', post })'), doorCode.includes('roadmap: roadmaps.get(c.id) || { ready: false },')], [['guide', 'clients', 'ads', 'propose', 'my_proposals', 'withdraw_proposal', 'report', 'team', 'roadmap', 'delegate', 'drop_static', 'onboarding_board', 'access_instructions', 'ghl_queue', 'ghl_job', 'update_ghl_job', 'set_client_paused', 'set_google_customer_id', 'add_landing_page', 'update_landing_page', 'create_ad_set', 'set_meta_status', 'ad_set_targeting', 'intake', 'launch_gate', 'propose_intake', 'ghl_setup', 'landing_pages', 'link_drive_folder', 'account', 'act', 'google_account', 'google_act', 'trial_adset'], true, true, true])
   check('the function is only the hand-over: the door, bundled, from a pinned commit of this repo, given its library', [/import \{ createBotDoorHandler \} from 'https:\/\/cdn\.jsdelivr\.net\/gh\/mikecesaroni\/Marketing-Agency-Dashboard@[0-9a-f]{40}\/supabase\/functions\/bot-door\/model\.js'/.test(doorShim), code(doorShim).includes("Deno.serve(createBotDoorHandler({ createClient, env: (name: string) => Deno.env.get(name) || '' }))"), /\.from\(|action ===/.test(code(doorShim)), /Deno\./.test(doorCode)], [true, true, false, false])
   check('the guide tells a Bot the hand-out rule, and never to write to a client', [doorCode.includes('Only steps the roadmap gives you, each one once, never one marked outside their plan.'), doorCode.includes('Never write to a client, and never promise one anything.')], [true, true])
   const bundle = await rolldown({ input: new URL('../supabase/functions/bot-door/model.entry.js', import.meta.url).pathname, platform: 'neutral', logLevel: 'silent' })
@@ -487,6 +487,47 @@ function crm({ refuse = new Set(), meta = META, pictures = {}, formsByClient = {
       const funded = fund && take != null ? { id: fund.id, name: fund.name, before_cents: before, after_cents: before - take } : null
       return answer({ ok: true, adset_id: 'new-set', name: `WC_${body.name}`, status: 'PAUSED', campaign_id: body.campaign_id, copy_of: body.copy_targeting_from_ad_set_id, lead_form_id: body.lead_form_id, daily_budget_cents: body.daily_budget_cents ?? null, ...(funded ? { funded_from: funded } : {}) })
     }
+    // Meta's place search, as meta-manage answers it. The door decides which hit is the one.
+    if (fn === 'meta-manage' && body.action === 'search_geolocation') {
+      const q = String(body.q || '').trim().toLowerCase()
+      const cities = {
+        meridian: [
+          { key: '2420605', name: 'Meridian', type: 'city', region: 'Mississippi', country_code: 'US' },
+          { key: '2440397', name: 'Meridian', type: 'city', region: 'Idaho', country_code: 'US' },
+        ],
+        jackson: [{ key: '2421836', name: 'Jackson', type: 'city', region: 'Mississippi', country_code: 'US' }],
+        clinton: [
+          { key: '301', name: 'Clinton', type: 'city', region: 'Mississippi', country_code: 'US' },
+          { key: '302', name: 'Clinton', type: 'city', region: 'Mississippi', country_code: 'US' },
+        ],
+      }
+      const zips = {
+        39301: [{ key: 'US:39301', name: '39301', type: 'zip', region: 'Mississippi', country_code: 'US', primary_city: 'Meridian' }],
+        39201: [{ key: 'US:39201', name: '39201', type: 'zip', region: 'Mississippi', country_code: 'US', primary_city: 'Jackson' }],
+      }
+      const locations = body.location_type === 'zip' ? zips[q] || [] : cities[q] || []
+      return answer({ locations })
+    }
+    if (fn === 'meta-manage' && body.action === 'adset_targeting') {
+      const known = meta.adsets.find((x) => x.id === body.ad_set_id)
+      if (!known) return answer({ error: 'That ad set does not belong to this client’s ad account.' }, 400)
+      return answer({
+        ok: true,
+        id: known.id,
+        name: known.name,
+        campaign_id: known.campaign_id,
+        status: known.effective_status || known.status,
+        geo_locations: {
+          location_types: ['home', 'recent'],
+          cities: [{ key: '2420605', name: 'Meridian', region: 'Mississippi', radius: 20, distance_unit: 'mile' }],
+          countries: ['US'],
+        },
+        excluded_geo_locations: { zips: [{ key: 'US:39201', name: '39201', region: 'Mississippi' }] },
+        age_min: 25,
+        age_max: 65,
+        genders: [2],
+      })
+    }
     if (fn === 'meta-publish' && body.action === 'list_adsets') return answer({ adsets: [{ id: 's1', name: 'Homeowners', campaign_id: 'c0', daily_budget: '3000', objective: 'LEADS_FORM', live: true }, { id: 's2', name: 'Lookalike', campaign_id: 'c0', daily_budget: '5000', objective: 'LEADS_WEBSITE', live: true }, { id: 's4', name: 'Big and off', campaign_id: 'c0', daily_budget: '20000', objective: 'TRAFFIC', live: false }] })
     if (fn === 'meta-publish' && body.action === 'publish_batch') return body.dry_run ? answer({ ok: true, dry_run: true, checks: [] }) : answer({ ok: true, status: 'PAUSED', results: body.ads.map((a, i) => (refuse.has(a.video_id || a.stamp) ? { ok: false, error: 'creative: Meta refused the video' } : { ok: true, ad_id: `new${i + 1}`, ad_name: a.ad_name })) })
     if (fn === 'google-manage' && body.action === 'overview') return answer(GOOGLE_NOW)
@@ -625,7 +666,7 @@ function handDoor(opts = {}, crmOpts = {}) {
   // ---- hands on
   const on = handDoor({}, { refuse: new Set(['a3']) })
   const g2 = (await on.ask({ action: 'guide' })).body
-  check('hands on, the guide says so, with the limits and the rule', [g2.you_can_act, g2.full_access, g2.your_limits, g2.rules.some((r) => /you_can_act says what your key may do/.test(r) && /full_access true means every you_may is true/.test(r) && /What is over a limit, propose instead\./.test(r)), Object.keys(g2.actions).slice(-12), g2.launch_what_is_waiting.length, g2.you_may], [true, false, LIMITS, true, ['launch_gate', 'propose_intake', 'onboarding_board', 'ghl_queue', 'ghl_job', 'update_ghl_job', 'set_client_paused', 'set_google_customer_id', 'add_landing_page', 'update_landing_page', 'create_ad_set', 'set_meta_status'], 4, { change_google_ads: false, start_trial_ad_sets: false, make_lead_forms: false, upload_media: false, propose_intake: false, link_drive: false, update_ghl_job: false, withdraw_proposals: false, pause_clients: false, set_google_ids: false, edit_landing_pages: false, read_full_ein: false, run_meta_ads: false }])
+  check('hands on, the guide says so, with the limits and the rule', [g2.you_can_act, g2.full_access, g2.your_limits, g2.rules.some((r) => /you_can_act says what your key may do/.test(r) && /full_access true means every you_may is true/.test(r) && /What is over a limit, propose instead\./.test(r)), Object.keys(g2.actions).slice(-12), g2.launch_what_is_waiting.length, g2.you_may], [true, false, LIMITS, true, ['propose_intake', 'onboarding_board', 'ghl_queue', 'ghl_job', 'update_ghl_job', 'set_client_paused', 'set_google_customer_id', 'add_landing_page', 'update_landing_page', 'create_ad_set', 'ad_set_targeting', 'set_meta_status'], 4, { change_google_ads: false, start_trial_ad_sets: false, make_lead_forms: false, upload_media: false, propose_intake: false, link_drive: false, update_ghl_job: false, withdraw_proposals: false, pause_clients: false, set_google_ids: false, edit_landing_pages: false, read_full_ein: false, run_meta_ads: false }])
   const did = await on.ask({
     action: 'act',
     client_id: GID,
@@ -2355,6 +2396,66 @@ check('reading the full EIN does not spend one of the day’s changes', [spendsA
   const shared = await cbo.ask({ ...noBudget, campaign_id: 'cbo', copy_targeting_from_ad_set_id: 'sc', name: 'Share of the campaign' })
   check('WHEN THE CAMPAIGN HOLDS THE BUDGET the new ad set is given none', [shared.status, shared.body.ad_set.daily_budget, creates(cbo)[0].body.daily_budget_cents, 'daily_budget_cents' in creates(cbo)[0].body], [200, null, undefined, false])
 
+  const searches = (d) => d.calls.filter((c) => c.body?.action === 'search_geolocation')
+  const meridian = { key: '2420605', name: 'Meridian', type: 'city', region: 'Mississippi', country_code: 'US' }
+  const meridianId = { key: '2440397', name: 'Meridian', type: 'city', region: 'Idaho', country_code: 'US' }
+  const placed = reinsDoor()
+  const where = {
+    include: [{ city: 'Meridian, MS', radius_miles: 20 }, { zip: '39301' }],
+    exclude: [{ city: 'Jackson, MS' }, { zip: '39201' }],
+  }
+  const withPlaces = await placed.ask({ ...wantSet, location: where })
+  const placeSent = creates(placed)[0].body
+  const placeRow = placed.tables.bot_actions.find((a) => a.kind === 'create_ad_set')
+  const placeBudget = placed.tables.bot_actions.find((a) => a.kind === 'set_budget')
+  check('A CITY AND A RADIUS, A ZIP, AND AN EXCLUDE LIST replace only the places, and the source is still lowered by exactly that budget', [withPlaces.status, withPlaces.body.ad_set.location, placeSent.replace_geo, placeSent.geo_locations, placeSent.excluded_geo_locations, placeSent.daily_budget_cents, placeSent.fund_from_ad_set_id, placeSent.copy_targeting_from_ad_set_id, placeBudget.before.daily_budget - placeBudget.after.daily_budget, placeRow.after.location.geo_locations, placeRow.after.location.excluded_geo_locations, placeRow.after.daily_budget, placeRow.after.funded_from.daily_budget, searches(placed).map((c) => [c.body.location_type, c.body.q])], [200, {
+    geo_locations: { cities: [{ key: '2420605', radius: 20, distance_unit: 'mile' }], zips: [{ key: 'US:39301' }] },
+    excluded_geo_locations: { cities: [{ key: '2421836' }], zips: [{ key: 'US:39201' }] },
+    include: [{ type: 'city', key: '2420605', name: 'Meridian', region: 'Mississippi', radius_miles: 20, distance_unit: 'mile' }, { type: 'zip', key: 'US:39301', name: '39301', region: 'Mississippi' }],
+    exclude: [{ type: 'city', key: '2421836', name: 'Jackson', region: 'Mississippi', radius_miles: 0 }, { type: 'zip', key: 'US:39201', name: '39201', region: 'Mississippi' }],
+  }, true, { cities: [{ key: '2420605', radius: 20, distance_unit: 'mile' }], zips: [{ key: 'US:39301' }] }, { cities: [{ key: '2421836' }], zips: [{ key: 'US:39201' }] }, 2000, 's9', 's9', 20, { cities: [{ key: '2420605', radius: 20, distance_unit: 'mile' }], zips: [{ key: 'US:39301' }] }, { cities: [{ key: '2421836' }], zips: [{ key: 'US:39201' }] }, 20, 20, [['city', 'Meridian'], ['zip', '39301'], ['city', 'Jackson'], ['zip', '39201']]])
+
+  const exact = reinsDoor()
+  const cityItself = await exact.ask({ ...wantSet, name: 'The city itself', location: { include: [{ city: 'Meridian, MS', radius_miles: 0 }] } })
+  const omitted = reinsDoor()
+  const noRadius = await omitted.ask({ ...wantSet, name: 'No radius', location: { include: [{ city: 'Meridian, Mississippi' }] } })
+  check('0 OR NO RADIUS MEANS THE CITY ITSELF, and the state can be the full name', [cityItself.status, creates(exact)[0].body.geo_locations, cityItself.body.ad_set.location.include[0].radius_miles, noRadius.status, creates(omitted)[0].body.geo_locations.cities[0], noRadius.body.ad_set.daily_budget], [200, { cities: [{ key: '2420605' }] }, 0, 200, { key: '2420605' }, 20])
+
+  const vague = reinsDoor()
+  const manyCities = await vague.ask({ ...wantSet, location: { include: [{ city: 'Meridian', radius_miles: 15 }] } })
+  const twoInState = await vague.ask({ ...wantSet, location: { include: [{ city: 'Clinton, MS', radius_miles: 10 }] } })
+  const missingPlace = await vague.ask({ ...wantSet, location: { include: [{ city: 'Nowhere, MS' }] } })
+  const missingZip = await vague.ask({ ...wantSet, location: { include: [{ zip: '00000' }] } })
+  check('AN AMBIGUOUS OR UNKNOWN PLACE IS REFUSED WITH THE CANDIDATES, and nothing is created', [manyCities.status, manyCities.body.error, manyCities.body.candidates, twoInState.status, twoInState.body.candidates.map((c) => c.key), missingPlace.status, missingPlace.body.candidates, missingZip.status, /No ZIP 00000/.test(missingZip.body.error), creates(vague).length, vague.tables.bot_actions.length], [400, '“Meridian” matches more than one city. Name the state, like “Meridian, MS”.', [meridian, meridianId], 400, ['301', '302'], 400, [], 400, true, 0, 0])
+
+  const miles = reinsDoor()
+  const tooSmall = await miles.ask({ ...wantSet, location: { include: [{ city: 'Meridian, MS', radius_miles: 5 }] } })
+  const tooBig = await miles.ask({ ...wantSet, location: { include: [{ city: 'Meridian, MS', radius_miles: 51 }] } })
+  const zipRadius = await miles.ask({ ...wantSet, location: { include: [{ zip: '39301', radius_miles: 10 }] } })
+  const { copy_targeting_from_ad_set_id: _source, ...noSource } = wantSet
+  const noCopy = await miles.ask({ ...noSource, location: { include: [{ city: 'Meridian, MS', radius_miles: 20 }] } })
+  check('A RADIUS OUT OF RANGE, A RADIUS ON A ZIP, OR NO COPY SOURCE IS REFUSED BEFORE ANY SEARCH OR CREATE', [tooSmall.status, /10 to 50 miles/.test(tooSmall.body.error) && /5 miles is outside/.test(tooSmall.body.error), tooBig.status, /51 miles is outside/.test(tooBig.body.error), zipRadius.status, /A ZIP has no radius/.test(zipRadius.body.error), noCopy.status, /copy_targeting_from_ad_set_id is needed/.test(noCopy.body.error), searches(miles).length, creates(miles).length, miles.tables.bot_actions.length], [400, true, 400, true, 400, true, 400, true, 0, 0, 0])
+
+  const gated = reinsDoor({ flag: false })
+  const gatedAsk = await gated.ask({ ...wantSet, location: where })
+  const gatedSwitch = reinsDoor({ limits: { ...LIMITS } })
+  const gatedSwitchAsk = await gatedSwitch.ask({ ...wantSet, location: where })
+  const sharedPlaces = reinsDoor()
+  const cboPlaces = await sharedPlaces.ask({ ...noBudget, campaign_id: 'cbo', copy_targeting_from_ad_set_id: 'sc', name: 'Share with a place', location: { include: [{ city: 'Meridian, MS', radius_miles: 20 }] } })
+  check('THE GATES AND THE SPEND STAY AS THEY WERE: a flag or a switch off still creates nothing, and a campaign that holds the budget still moves none', [gatedAsk.status, searches(gated).length, creates(gated).length, gatedSwitchAsk.status, gatedSwitchAsk.body.you_may.run_meta_ads, creates(gatedSwitch).length, cboPlaces.status, cboPlaces.body.ad_set.daily_budget, 'daily_budget_cents' in creates(sharedPlaces)[0].body, 'fund_from_ad_set_id' in creates(sharedPlaces)[0].body, creates(sharedPlaces)[0].body.geo_locations.cities[0].radius], [403, 0, 0, 403, false, 0, 200, null, false, false, 20])
+
+  const reader = handDoor()
+  const looked = await reader.ask({ action: 'ad_set_targeting', client_id: GID, ad_set_id: 's1' })
+  const strangerSet = await reader.ask({ action: 'ad_set_targeting', client_id: GID, ad_set_id: 'not-in-this-account' })
+  const readCalls = reader.calls.filter((c) => c.fn === 'meta-manage').map((c) => c.body.action)
+  const pausedRead = reinsDoor({ paused: true, flag: false })
+  const pausedLook = await pausedRead.ask({ action: 'ad_set_targeting', client_id: GID, ad_set_id: 's9' })
+  const fullDay = reinsDoor({ limits: { ...LIMITS, run_meta_ads: true, max_per_day: 1 } })
+  fullDay.tables.bot_actions.push({ bot: 'Grok Bot 2.0', kind: 'pause', status: 'done', created_at: iso(0.1) })
+  const overRead = await fullDay.ask({ action: 'ad_set_targeting', client_id: GID, ad_set_id: 's9' })
+  const blockedCreate = await fullDay.ask(wantSet)
+  check('ad_set_targeting READS THIS CLIENT’S AD SET AND NOTHING ELSE: any open key, a paused client, and a full day still reads, and it does not count', [looked.status, looked.body.ad_set, looked.body.geo_locations.cities[0], looked.body.geo_locations.location_types, looked.body.excluded_geo_locations.zips[0].key, looked.body.age, looked.body.gender, readCalls, strangerSet.status, /not an ad set in this client/.test(strangerSet.body.error), reader.calls.filter((c) => c.body?.action === 'adset_targeting').length, reader.tables.bot_actions.length, pausedLook.status, pausedLook.body.ad_set.id, overRead.status, overRead.body.age.summary, fullDay.tables.bot_actions.length, blockedCreate.status], [200, { id: 's1', name: 'Homeowners', campaign_id: 'c0', status: 'on' }, { key: '2420605', name: 'Meridian', region: 'Mississippi', radius: 20, distance_unit: 'mile' }, ['home', 'recent'], 'US:39201', { min: 25, max: 65, summary: '25 to 65+' }, { summary: 'women' }, ['overview', 'adset_targeting', 'overview'], 400, true, 1, 0, 200, 's9', 200, '25 to 65+', 1, 400])
+
   const live = reinsDoor()
   const on = await live.ask({ ...wantSet, status: 'ACTIVE' })
   const camp = await live.ask({ action: 'set_meta_status', client_id: GID, object_type: 'campaign', object_id: 'c9', status: 'PAUSED', why: 'Pause the whole campaign.' })
@@ -2473,7 +2574,7 @@ check('reading the full EIN does not spend one of the day’s changes', [spendsA
   const plain = handDoor({ can_act: true })
   const topic = await plain.ask({ action: 'guide', topic: 'meta_full_reins' })
   const whole = await plain.ask({ action: 'guide' })
-  check('THE GUIDE TOPIC NAMES THE CALLS, the default guide stays under 10,000 characters, and the waiting cap is still 6', [topic.body.topic, Boolean(topic.body.create_ad_set.lead_form_id) && Boolean(topic.body.set_meta_status.object_type) && /approve/.test(topic.body.rules.join(' ')), JSON.stringify(topic.body).length < 10000, JSON.stringify(whole.body).length < 10000, whole.body.you_may.run_meta_ads, MAX_BOT_WAITING], ['meta_full_reins', true, true, true, false, 6])
+  check('THE GUIDE TOPIC NAMES THE CALLS, the default guide stays under 10,000 characters, and the waiting cap is still 6', [topic.body.topic, Boolean(topic.body.create_ad_set.lead_form_id) && Boolean(topic.body.set_meta_status.object_type) && Boolean(topic.body.ad_set_targeting.ad_set_id) && /approve/.test(topic.body.rules.join(' ')) && /Meridian, MS/.test(JSON.stringify(topic.body.create_ad_set.location)) && /radius_miles.:20|radius_miles": 20|radius_miles: 20/.test(JSON.stringify(topic.body.create_ad_set.location)) && /10 to 50/.test(topic.body.rules.join(' ')) && /ad_set_targeting/.test(topic.body.rules.join(' ')), JSON.stringify(topic.body).length < 10000, JSON.stringify(whole.body).length < 10000, whole.body.actions.ad_set_targeting, whole.body.you_may.run_meta_ads, MAX_BOT_WAITING], ['meta_full_reins', true, true, true, { topic: 'meta_full_reins' }, false, 6])
   check('THE FLAG AND THE SWITCH ARE ADMIN-ONLY, off by default, and this file turns neither on', [/bot_full_meta boolean not null default false/.test(sql), /set search_path = ''/.test(sql), (sql.match(/if not public\.is_admin\(\)/g) || []).length >= 2, /revoke all on function public\.bot_full_meta_set\(uuid, boolean\) from public, anon, service_role/.test(sql), /revoke all on function public\.bot_run_meta_ads_set\(uuid, boolean\) from public, anon, service_role/.test(sql), /current_user in \('postgres', 'supabase_admin'\)/.test(sql), /^\s*update public\.clients[\s\S]*bot_full_meta = true/i.test(sql), panel.includes('data-bot-power-run-meta-ads'), panel.includes('checked={Boolean(hands.run_meta_ads)}'), panel.includes('hands.full_access || hands.run_meta_ads'), store.includes("supabase.rpc('bot_run_meta_ads_set', { p_id: id, p_on: Boolean(on) })"), store.includes("supabase.rpc('bot_full_meta_set', { p_client_id: clientId, p_on: Boolean(on) })"), /graph\.facebook|META_ACCESS_TOKEN/.test(metaSrc), metaSrc.indexOf('metaReinsBlock') < metaSrc.indexOf('bot_approved_at:'), metaSrc.includes('bot_approved_by: bot')], [true, true, true, true, true, true, false, true, true, false, true, true, false, true, true])
 }
 

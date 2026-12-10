@@ -20,11 +20,17 @@
 //   create_adset    {client_id, campaign_id, name, daily_budget_cents, ...}
 //   duplicate_ad    {client_id, ad_id, adset_id, name?}
 //   duplicate_adset {client_id, adset_id, ad_ids, daily_budget_cents, name?, status?, validate_only?}
-//   create_adset_copy {client_id, campaign_id, copy_targeting_from_ad_set_id, name, lead_form_id, fund_from_ad_set_id?, daily_budget_cents?}
+//   create_adset_copy {client_id, campaign_id, copy_targeting_from_ad_set_id, name, lead_form_id, fund_from_ad_set_id?, daily_budget_cents?, replace_geo?, geo_locations?, excluded_geo_locations?}
 //                                              -> a new paused lead ad set. Targeting copied.
+//                                                 replace_geo swaps only geo_locations and
+//                                                 excluded_geo_locations. Age and interests stay.
 //                                                 When the ad set holds the budget, that amount is
 //                                                 taken from fund_from_ad_set_id first (it keeps $1).
 //                                                 None when the campaign holds the budget. Never raised.
+//   search_geolocation {client_id, q, location_type: 'city' | 'zip'}
+//                                              -> Meta Targeting Search, US only. Read only.
+//   adset_targeting {client_id, ad_set_id}     -> one ad set's geo, age and gender. Read only.
+//                                                 The ad set has to be in this client's account.
 //   undo_funded_ad_set {client_id, ad_set_id, source_ad_set_id, source_daily_budget_cents}
 //                                              -> pause the new ad set and put the source budget back.
 //                                              -> a copy of an ad set in its own campaign,
@@ -188,6 +194,60 @@ function clampRadius(miles: unknown): number {
   const n = Number(miles)
   if (!Number.isFinite(n) || n <= 0) return DEFAULT_RADIUS_MILES
   return Math.min(Math.max(Math.round(n), MIN_RADIUS_MILES), MAX_RADIUS_MILES)
+}
+
+/**
+ * The places create_adset_copy may write over a copied ad set.
+ * Cities are a Meta key plus an optional radius of 10 to 50 miles
+ * (left off, or 0, means the city itself). ZIPs are a key and nothing else.
+ * A radius outside that band is refused. Nothing is clamped into range.
+ * Returns { off: true } when the caller is not replacing places.
+ */
+function replacementGeo(body: Record<string, any>): { off?: boolean; error?: string; geo_locations?: Record<string, unknown>; excluded_geo_locations?: Record<string, unknown> | null } {
+  if (body.replace_geo !== true) return { off: true }
+  const include = normalizeGeoSide(body.geo_locations, 'geo_locations')
+  if (include.error) return include
+  if (!include.geo || !Object.keys(include.geo).length) return { error: 'geo_locations needs at least one city or ZIP.' }
+  const exclude = normalizeGeoSide(body.excluded_geo_locations || {}, 'excluded_geo_locations')
+  if (exclude.error) return exclude
+  return { geo_locations: include.geo, excluded_geo_locations: exclude.geo && Object.keys(exclude.geo).length ? exclude.geo : null }
+}
+
+function normalizeGeoSide(raw: unknown, label: string): { error?: string; geo?: Record<string, unknown> } {
+  if (raw == null || typeof raw !== 'object' || Array.isArray(raw)) return { error: `${label} has to be cities and ZIPs.` }
+  const spec = raw as Record<string, unknown>
+  for (const key of Object.keys(spec)) {
+    if (key !== 'cities' && key !== 'zips') return { error: `${label} can only carry cities and zips.` }
+  }
+  const cities: Array<Record<string, unknown>> = []
+  for (const item of Array.isArray(spec.cities) ? spec.cities : []) {
+    const row = item as Record<string, unknown>
+    const key = String(row?.key || '').trim()
+    if (!/^[0-9]{1,20}$/.test(key)) return { error: 'A city needs the key Meta issued for it.' }
+    const sent = row?.radius !== undefined && row?.radius !== null && row?.radius !== ''
+    if (!sent || Number(row.radius) === 0) {
+      cities.push({ key })
+      continue
+    }
+    const miles = Number(row.radius)
+    if (!Number.isInteger(miles) || miles < MIN_RADIUS_MILES || miles > MAX_RADIUS_MILES) {
+      return { error: `A city radius has to be 10 to 50 miles, or 0 for the city itself. ${label} has ${String(row.radius)}.` }
+    }
+    if (row.distance_unit != null && row.distance_unit !== 'mile') return { error: 'distance_unit has to be mile.' }
+    cities.push({ key, radius: miles, distance_unit: 'mile' })
+  }
+  const zips: Array<Record<string, unknown>> = []
+  for (const item of Array.isArray(spec.zips) ? spec.zips : []) {
+    const row = item as Record<string, unknown>
+    const key = String(row?.key || '').trim()
+    if (!/^(?:[A-Z]{2}:)?\d{5}$/.test(key)) return { error: 'A ZIP needs the key Meta issued for it.' }
+    if (row?.radius !== undefined && row?.radius !== null && row?.radius !== '') return { error: 'A ZIP has no radius.' }
+    zips.push({ key })
+  }
+  const geo: Record<string, unknown> = {}
+  if (cities.length) geo.cities = cities
+  if (zips.length) geo.zips = zips
+  return { geo }
 }
 
 // Who may call this: the CRM itself, or somebody on the team who is signed
@@ -461,6 +521,71 @@ Deno.serve(async (req) => {
         }
       })
       return json({ client: client.name, ad_account: client.meta_ad_account_id, adsets })
+    }
+
+    // -----------------------------------------------------------------------
+    // ONE AD SET'S TARGETING — the places, age and gender on a single ad set
+    // in this client's account. Read only. location_types is returned as Meta
+    // stores it; this call does not write.
+    // -----------------------------------------------------------------------
+    if (action === 'adset_targeting') {
+      const adSetId = String(body.ad_set_id || '').trim()
+      if (!adSetId) return json({ error: 'ad_set_id is required.' }, 400)
+      const found = await graphGet(
+        encodeURIComponent(adSetId),
+        { fields: 'id,name,account_id,campaign_id,effective_status,status,targeting' },
+        token
+      )
+      if (actId(String(found?.account_id || '')) !== account) {
+        return json({ error: `That ad set does not belong to ${client.name}'s ad account.` }, 400)
+      }
+      const t = found?.targeting || {}
+      return json({
+        ok: true,
+        id: String(found.id),
+        name: String(found.name || found.id),
+        campaign_id: String(found.campaign_id || ''),
+        status: String(found.effective_status || found.status || ''),
+        geo_locations: t.geo_locations || {},
+        excluded_geo_locations: t.excluded_geo_locations || {},
+        age_min: t.age_min ?? null,
+        age_max: t.age_max ?? null,
+        genders: Array.isArray(t.genders) ? t.genders : [],
+      })
+    }
+
+    // -----------------------------------------------------------------------
+    // PLACE SEARCH — Meta's Targeting Search, US cities or US ZIPs only.
+    // The Bot door uses this to turn "Meridian, MS" into a location key.
+    // Read only. The same token as every other call here.
+    // -----------------------------------------------------------------------
+    if (action === 'search_geolocation') {
+      const q = String(body.q || '').replace(/\s+/g, ' ').trim()
+      const kind = String(body.location_type || '').trim()
+      if (kind !== 'city' && kind !== 'zip') return json({ error: 'location_type has to be city or zip.' }, 400)
+      if (q.length < 2) return json({ error: 'q is needed: a city or a ZIP.' }, 400)
+      const found = await graphGet(
+        'search',
+        {
+          type: 'adgeolocation',
+          location_types: JSON.stringify([kind]),
+          q,
+          country_code: 'US',
+          limit: '25',
+        },
+        token
+      )
+      const locations = (found.data || [])
+        .map((row: any) => ({
+          key: String(row.key || ''),
+          name: String(row.name || ''),
+          type: String(row.type || kind),
+          region: String(row.region || ''),
+          country_code: String(row.country_code || ''),
+          primary_city: String(row.primary_city || ''),
+        }))
+        .filter((row: { key: string; type: string; country_code: string }) => row.key && row.type === kind && row.country_code === 'US')
+      return json({ locations })
     }
 
     // -----------------------------------------------------------------------
@@ -1000,6 +1125,9 @@ Deno.serve(async (req) => {
       if (String(body.status || 'PAUSED').toUpperCase() !== 'PAUSED') {
         return json({ error: 'A new ad set is created paused. Turn it on afterwards.' }, 400)
       }
+      // Checked before any read or any budget move. A bad radius creates nothing.
+      const places = replacementGeo(body)
+      if (places.error) return json({ error: places.error }, 400)
       const pageId = String(client.meta_page_id || '')
       if (!pageId) return json({ error: `${client.name} has no Facebook Page set in the CRM.` }, 400)
 
@@ -1074,6 +1202,12 @@ Deno.serve(async (req) => {
       const targeting = JSON.parse(JSON.stringify(source.targeting))
       for (const key of ['geo_locations', 'excluded_geo_locations']) {
         if (targeting[key] && typeof targeting[key] === 'object') delete targeting[key].location_types
+      }
+      // Places only. Age, gender and interests stay on the copied ad set.
+      if (!places.off && places.geo_locations) {
+        targeting.geo_locations = places.geo_locations
+        if (places.excluded_geo_locations) targeting.excluded_geo_locations = places.excluded_geo_locations
+        else delete targeting.excluded_geo_locations
       }
       const name = wcName(rawName).slice(0, 200)
       const fundAfter = dailyBudget == null ? null : fundBefore - dailyBudget

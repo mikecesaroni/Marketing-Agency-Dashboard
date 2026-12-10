@@ -50,7 +50,16 @@ globalThis.fetch = async (url, init = {}) => {
   if (u.origin !== 'https://graph.facebook.com') return answer({}, 404)
   const path = u.pathname.replace(/^\/v[0-9.]+\//, '')
   if ((init.method || 'GET') === 'GET') {
-    sent.push({ get: path, fields: u.searchParams.get('fields') })
+    sent.push({ get: path, fields: u.searchParams.get('fields'), type: u.searchParams.get('type'), location_types: u.searchParams.get('location_types'), q: u.searchParams.get('q'), country_code: u.searchParams.get('country_code') })
+    if (path === 'search') {
+      return answer({
+        data: [
+          { key: '2420605', name: 'Meridian', type: 'city', region: 'Mississippi', country_code: 'US' },
+          { key: '2440397', name: 'Meridian', type: 'city', region: 'Idaho', country_code: 'CA' },
+          { key: 'US:39301', name: '39301', type: 'zip', region: 'Mississippi', country_code: 'US', primary_city: 'Meridian' },
+        ],
+      })
+    }
     if (path === 'act_111/adsets') return answer({ data: [{ id: 's1', campaign_id: 'c0', daily_budget: '5000' }, { id: 's2', campaign_id: 'c0', daily_budget: '3000' }] })
     return THINGS[path] ? answer(THINGS[path]) : answer({ error: { message: 'Unsupported get request.', code: 100 } }, 400)
   }
@@ -154,6 +163,34 @@ const callCopy = async (body, no = []) => {
   check('THE SOURCE IS LOWERED BY EXACTLY THE NEW BUDGET, location_types is dropped, and no campaign budget is sent', [matched.status, matched.body.status, matched.body.adset_id, matched.body.funded_from, matched.posts.map((p) => [p.post, p.form.daily_budget, p.form.status]), created.form.daily_budget, targeting.geo_locations.location_types, targeting.geo_locations.countries, targeting.age_min, JSON.parse(created.form.promoted_object).page_id, created.form.campaign_id, Number(matched.posts[0].form.daily_budget) + Number(created.form.daily_budget)], [200, 'PAUSED', 'new-set', { id: 's1', name: 'Homeowners', before_cents: 5000, after_cents: 4000 }, [['s1', '4000', undefined], ['act_111/adsets', '1000', 'PAUSED']], '1000', undefined, ['US'], 30, 'p1', 'c0', 5000])
   check('IF THE NEW AD SET IS NOT CREATED THE SOURCE BUDGET IS PUT BACK', [rolled.status, /was not created/.test(rolled.body.error) === false, rolled.posts.map((p) => [p.post, p.form.daily_budget]), rolled.body.budget_still_lowered], [502, true, [['s1', '4000'], ['act_111/adsets', '1000'], ['s1', '5000']], undefined])
   check('A CAMPAIGN THAT HOLDS THE BUDGET TAKES NO AD SET BUDGET, and another account or another Page’s form is refused', [cbo.status, cbo.posts.length, cboFund.status, cboFund.posts.length, cboNone.status, cboNone.posts[0].form.daily_budget, other.status, other.posts.length, wrongForm.status, wrongForm.posts.length, active.status, active.posts.length], [400, 0, 400, 0, 200, undefined, 400, 0, 400, 0, 400, 0])
+
+  const geo = { cities: [{ key: '2420605', radius: 20, distance_unit: 'mile' }], zips: [{ key: 'US:39301' }] }
+  const excluded = { zips: [{ key: 'US:39201' }] }
+  const located = await callCopy({ ...base, replace_geo: true, geo_locations: geo, excluded_geo_locations: excluded })
+  const placed = JSON.parse(located.posts.find((p) => p.post === 'act_111/adsets').form.targeting)
+  const exact = await callCopy({ ...base, replace_geo: true, geo_locations: { cities: [{ key: '2420605', radius: 0 }] } })
+  const exactTargeting = JSON.parse(exact.posts.find((p) => p.post === 'act_111/adsets').form.targeting)
+  const short = await callCopy({ ...base, replace_geo: true, geo_locations: { cities: [{ key: '2420605', radius: 5, distance_unit: 'mile' }] } })
+  const wide = await callCopy({ ...base, replace_geo: true, geo_locations: { cities: [{ key: '2420605', radius: 51 }] } })
+  const zipRadius = await callCopy({ ...base, replace_geo: true, geo_locations: { zips: [{ key: 'US:39301', radius: 10 }] } })
+  check('A NEW PLACE LIST REPLACES ONLY THE PLACES, and the budget move is unchanged', [located.status, placed.geo_locations, placed.excluded_geo_locations, placed.geo_locations.location_types, placed.age_min, placed.age_max, located.posts.map((p) => [p.post, p.form.daily_budget]), Number(located.posts[0].form.daily_budget) + Number(located.posts[1].form.daily_budget)], [200, geo, excluded, undefined, 30, 65, [['s1', '4000'], ['act_111/adsets', '1000']], 5000])
+  check('A RADIUS OF 0 IS THE CITY ITSELF, and a radius out of range or a radius on a ZIP is refused before anything is posted', [exact.status, exactTargeting.cities || exactTargeting.geo_locations.cities, exactTargeting.excluded_geo_locations, exactTargeting.age_min, short.status, short.posts.length, /10 to 50/.test(short.body.error), wide.status, wide.posts.length, zipRadius.status, /ZIP has no radius/.test(zipRadius.body.error), zipRadius.posts.length], [200, [{ key: '2420605' }], undefined, 30, 400, 0, true, 400, 0, 400, true, 0])
+}
+
+{
+  sent.length = 0
+  const res = await handler(new Request(`${URL_}/functions/v1/meta-manage`, { method: 'POST', headers: { authorization: `Bearer ${SERVICE}`, 'content-type': 'application/json' }, body: JSON.stringify({ action: 'search_geolocation', client_id: 'c1', location_type: 'city', q: 'Meridian' }) }))
+  const body = await res.json()
+  const get = sent.find((s) => s.get === 'search')
+  const zipRes = await handler(new Request(`${URL_}/functions/v1/meta-manage`, { method: 'POST', headers: { authorization: `Bearer ${SERVICE}`, 'content-type': 'application/json' }, body: JSON.stringify({ action: 'search_geolocation', client_id: 'c1', location_type: 'zip', q: '39301' }) }))
+  const zipBody = await zipRes.json()
+  const zipGet = sent.filter((s) => s.get === 'search').at(-1)
+  const one = await handler(new Request(`${URL_}/functions/v1/meta-manage`, { method: 'POST', headers: { authorization: `Bearer ${SERVICE}`, 'content-type': 'application/json' }, body: JSON.stringify({ action: 'adset_targeting', client_id: 'c1', ad_set_id: 's1' }) }))
+  const oneBody = await one.json()
+  const otherSet = await handler(new Request(`${URL_}/functions/v1/meta-manage`, { method: 'POST', headers: { authorization: `Bearer ${SERVICE}`, 'content-type': 'application/json' }, body: JSON.stringify({ action: 'adset_targeting', client_id: 'c1', ad_set_id: 's9' }) }))
+  const otherBody = await otherSet.json()
+  check('PLACE SEARCH ASKS META FOR A US CITY OR A US ZIP AND DROPS ANYTHING ELSE', [res.status, get.type, get.location_types, get.q, get.country_code, body.locations, zipRes.status, zipGet.location_types, zipBody.locations], [200, 'adgeolocation', '["city"]', 'Meridian', 'US', [{ key: '2420605', name: 'Meridian', type: 'city', region: 'Mississippi', country_code: 'US', primary_city: '' }], 200, '["zip"]', [{ key: 'US:39301', name: '39301', type: 'zip', region: 'Mississippi', country_code: 'US', primary_city: 'Meridian' }]])
+  check('ONE AD SET’S PLACES ARE READ ONLY WHEN IT IS IN THIS CLIENT’S ACCOUNT', [one.status, oneBody.geo_locations.location_types, oneBody.geo_locations.countries, oneBody.age_min, oneBody.age_max, oneBody.genders, otherSet.status, /does not belong/.test(otherBody.error)], [200, ['home', 'recent'], ['US'], 30, 65, [], 400, true])
 }
 
 console.log(failures ? `\n${failures} FAILED` : '\nAll ad set copy checks pass')
