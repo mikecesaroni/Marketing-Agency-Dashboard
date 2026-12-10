@@ -184,7 +184,7 @@ and a JSON body.
 | `google_account` with `client_id` | Their Google Ads campaigns as they stand, read off Google at that moment: on or paused, daily budget, ad groups. |
 | `google_act` with `client_id`, `changes` | **Only a key ticked for Google Ads.** Up to 20 changes: `do` (`pause`, `turn_on`, `set_budget`, `add_negative`), `level`, `id`, `daily_budget`, `keyword`, `why`. `dry_run: true` has Google check them and change nothing. |
 | `trial_adset` with `client_id`, `adset_id`, `ad_ids`, `daily_budget` | **Only a key ticked for trial ad sets.** Starts one ad set: a copy of `adset_id` in its own campaign, holding copies of up to 6 ads from that campaign, at `daily_budget` dollars a day. Made paused; `turn_on: true` switches it on. `dry_run: true` has the CRM check it and makes nothing. |
-| `drop_static` with `client_id`, `name`, `about`, `images` | **Any open key.** Hands in a static the Bot made: one to three pictures, one per shape (a web address or `{ "data": "<base64>" }`). It lands on the Content page's static board marked as made by that Bot, and **waits for a person**. The same key can approve and publish it only when that client has full Meta reins and the key has `you_may.run_meta_ads`. Six waiting statics per client. Published, cleared, and approved ones do not count. |
+| `drop_static` with `client_id`, `name`, `about`, `images` | **Any open key.** Hands in a static the Bot made: one to three pictures, one per shape (a web address or `{ "data": "<base64>" }`). It lands on the Content page's static board marked as made by that Bot, and **waits for a person**. The same key can approve and publish it only when that client has full Meta reins and the key has `you_may.run_meta_ads`. How many a day is this key's own `max_per_day` (40 when none is set). Six waiting statics per client. Published, cleared, and approved ones do not count. Handing one in does not count as one of the day's changes. |
 | `landing_pages` with `client_id` | **Any open key.** That client's landing pages, read live: name, url, purpose, and `primary` on the one publish uses. | 
 | `create_ad_set` with `client_id`, `campaign_id`, `name`, `lead_form_id`, `copy_targeting_from_ad_set_id`, `why` | **Needs full Meta reins and `you_may.run_meta_ads`.** One paused lead ad set. When the ad set holds the budget, `fund_from_ad_set_id` is required and `daily_budget` (dollars) is taken from that ad set first. The source keeps at least $1. If the new ad set is not created, the source budget is put back. When the campaign holds the budget, leave both off. `{"action":"guide","topic":"meta_full_reins"}` has the fields. |
 | `set_meta_status` with `client_id`, `object_type`, `object_id`, `status`, `why` | **Needs full Meta reins and `you_may.run_meta_ads`.** `object_type` is `ad` or `ad_set`. `status` is `ACTIVE` or `PAUSED`. The before and after are written down. Campaigns and budgets are refused. |
@@ -459,8 +459,11 @@ What holds it:
   shapes an ad is made in (4:5, 9:16, 1:1), one per shape.
 - **A web address is fetched carefully**: https, a named public host,
   redirects followed by hand with each step checked.
-- **12 a day from one key, and 6 waiting for one client** across every Bot,
-  so a Bot stuck in a loop cannot fill the board.
+- **As many a day as this key's daily limit, and 6 waiting for one client.**
+  The daily cap is that key's own `max_per_day` (the same number the other
+  actions use; 40 when the key has none). Six Bot-made statics may wait for
+  one client, across every Bot, so a Bot stuck in a loop cannot fill the
+  board. Handing one in does not count as one of the day's changes.
 
 It changes no ad account and spends nothing, which is why it needs no hands:
 like a proposal, it is something for a person to look at.
