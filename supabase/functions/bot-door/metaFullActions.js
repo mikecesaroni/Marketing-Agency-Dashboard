@@ -26,6 +26,7 @@
 // Plain JavaScript with what it needs handed in, bundled into model.js
 // (`npm run bot-model`) and run in Node by scripts/check-bot-door.mjs.
 
+import { adCreativeSlack, adsForStatus, storedCreatives } from '../../../src/lib/adSlack.js'
 import { handsLimits, handsPowers, spendsAChange } from './handsActions.js'
 
 const NOT_ON = 'This key can only propose. An admin turns on "Let it act on its own" for it on the Team page. Until then, use propose.'
@@ -161,7 +162,7 @@ const stateOf = (o) => {
 /**
  * create_ad_set and set_meta_status. Refused unless both gates are on.
  */
-export async function metaFullActions({ supabase, action, body, bot, key, client, ask, post, now = new Date() }) {
+export async function metaFullActions({ supabase, supabaseUrl = '', action, body, bot, key, client, ask, post, now = new Date() }) {
   const blocked = metaReinsBlock(key, client)
   if (blocked) return blocked
   const why = whyOf(body.why)
@@ -213,7 +214,14 @@ export async function metaFullActions({ supabase, action, body, bot, key, client
     if (error) throw new Error(error.message)
     if (!sent.ok) return { status: 502, body: { error: `Meta said no: ${clip(sent.error, 300)}` } }
     try {
-      await post(`:robot_face: *${bot}* ${after === 'on' ? 'turned on' : 'paused'} the ${level === 'ad' ? 'ad' : 'ad set'} *${name.replace(/[<>&]/g, '')}* for *${String(client.name).replace(/[<>&]/g, '')}*.`)
+      const summary = `:robot_face: *${bot}* ${after === 'on' ? 'turned on' : 'paused'} the ${level === 'ad' ? 'ad' : 'ad set'} *${name.replace(/[<>&]/g, '')}* for *${String(client.name).replace(/[<>&]/g, '')}*.`
+      let cards = adsForStatus({ level, id, name, ads: overview.ads, adsets: overview.adsets, clientName: client.name, accountId: client.meta_ad_account_id })
+      try {
+        cards = await storedCreatives({ supabase, supabaseUrl, clientId: client.id, clientName: client.name, accountId: client.meta_ad_account_id, ads: cards })
+      } catch {
+        // the names from the account read are enough when the CRM rows cannot be read
+      }
+      await post(cards.length ? adCreativeSlack({ summary, ads: cards }) : summary)
     } catch {
       // written down either way
     }

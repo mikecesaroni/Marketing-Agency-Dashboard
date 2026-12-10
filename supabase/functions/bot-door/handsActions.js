@@ -32,6 +32,7 @@
 // (`npm run bot-model`) and run in Node by scripts/check-bot-door.mjs.
 
 import { landingPagesForBot } from '../../../src/lib/landingPages.js'
+import { adCreativeSlack, adsForStatus, storedCreatives } from '../../../src/lib/adSlack.js'
 import { readLandingPages } from './landingPages.js'
 
 /** The limits a key gets when an admin turns its hands on without choosing any. */
@@ -228,7 +229,7 @@ const NOT_ON = 'This key can only propose. An admin turns on "Let it act on its 
  * key is the bot_keys row; ask(fn, body) calls one of the CRM's own
  * functions and answers { ok, data, error }; post(text) tells the channel.
  */
-export async function handsActions({ supabase, action, body, bot, key, client, ask, post, now = new Date() }) {
+export async function handsActions({ supabase, supabaseUrl = '', action, body, bot, key, client, ask, post, now = new Date() }) {
   const limits = handsLimits(key)
   if (!client.meta_ad_account_id) return { status: 400, body: { error: `${client.name} has no Meta ad account connected.` } }
 
@@ -296,7 +297,19 @@ export async function handsActions({ supabase, action, body, bot, key, client, a
 
   if (done.length) {
     try {
-      await post(`:robot_face: *${bot}* made ${plural(done.length, 'change')} for *${String(client.name).replace(/[<>&]/g, '')}* on its own: ${changesInWords(done)}.`)
+      const summary = `:robot_face: *${bot}* made ${plural(done.length, 'change')} for *${String(client.name).replace(/[<>&]/g, '')}* on its own: ${changesInWords(done)}.`
+      const cards = done
+        .filter((change) => (change.kind === 'pause' || change.kind === 'turn_on') && (change.level === 'ad' || change.level === 'adset'))
+        .flatMap((change) => adsForStatus({ level: change.level, id: change.id, ads: account.ads, adsets: account.ad_sets, clientName: client.name, accountId: client.meta_ad_account_id }))
+      let shown = cards
+      if (cards.length) {
+        try {
+          shown = await storedCreatives({ supabase, supabaseUrl, clientId: client.id, clientName: client.name, accountId: client.meta_ad_account_id, ads: cards })
+        } catch {
+          shown = cards
+        }
+      }
+      await post(shown.length ? adCreativeSlack({ summary, ads: shown }) : summary)
     } catch {
       // the changes are made and written down either way
     }

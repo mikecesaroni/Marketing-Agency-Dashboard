@@ -24,6 +24,7 @@
 //     night. The brief marks everything it carried as posted, so the first
 //     alert run of the day does not say it all again.
 
+import { adCreativeBlocks } from './adSlack.js'
 import { TIER_BY_NUMBER } from './clientTiers.js'
 import { daysBetween, longDay, shortDay } from './dates.js'
 import { dashedId } from './googleAdsId.js'
@@ -970,7 +971,10 @@ export function onboardingTasksSlack({ client = null, tasks = [], by = '', appUr
  * client, named, the campaign, and that they land paused. One post per
  * publish; the function announces each ad once.
  *
- * ads: published_ads rows { ad_id, ad_name, video_id, campaign_name }
+ * ads: published_ads rows { ad_id, ad_name, video_id, campaign_name } plus,
+ * when the CRM still has them, image_url, video_url, primary_text, headline,
+ * adset_name and ad_account_id. The sentence above stays the first line.
+ * Each ad follows in the same post.
  */
 export function adsPublishedSlack({ client = null, ads = [], by = '', appUrl = '' } = {}) {
   const list = (Array.isArray(ads) ? ads : []).filter(Boolean)
@@ -985,12 +989,15 @@ export function adsPublishedSlack({ client = null, ads = [], by = '', appUrl = '
   const campaigns = [...new Set(list.map((a) => String(a.campaign_name || '').trim()).filter(Boolean))]
   const tail = [campaigns.length ? `campaign ${campaigns.join(', ')}` : '', 'paused until switched on in Ads Manager'].filter(Boolean).join(' · ')
   const href = `/client/${client?.id || ''}#meta`
+  const summary = `🚀 *${slackEsc(who)}* published *${slackEsc(what)}* to Meta for ${link(model, href, slackEsc(name))}: ${slackEsc(names.join(', '))} · ${slackEsc(tail)}`
+  const creatives = adCreativeBlocks(list.map((a) => ({ ...a, client: name, video: Boolean(a.video_id) })), { room: 47 })
   return {
     text: `${who} published ${what} to Meta for ${name}: ${names.join(', ')} (${tail})`,
     blocks: [
-      { type: 'section', text: { type: 'mrkdwn', text: `🚀 *${slackEsc(who)}* published *${slackEsc(what)}* to Meta for ${link(model, href, slackEsc(name))}: ${slackEsc(names.join(', '))} · ${slackEsc(tail)}` } },
+      { type: 'section', text: { type: 'mrkdwn', text: summary } },
+      ...creatives,
       { type: 'context', elements: [{ type: 'mrkdwn', text: `${link(model, href, 'Their Meta panel')} · ${link(model, '/content', 'Video board')}` }] },
-    ],
+    ].slice(0, 50),
   }
 }
 

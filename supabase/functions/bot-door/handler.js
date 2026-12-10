@@ -873,11 +873,38 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
             return { ok: false, data: null, error: err instanceof Error ? err.message : String(err) }
           }
         }
-        const post = async (text) => {
+        // A string is the sentence alone, as every post has been. A message
+        // { text, blocks } is that same sentence plus each ad. One post,
+        // top level, never a thread. If Slack refuses the pictures, the
+        // sentence still goes out. A miss here never undoes the change.
+        const post = async (message) => {
           const { data: hook } = await supabase.rpc('slack_webhook')
-          if (typeof hook === 'string' && hook) await call(hook, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: `${text} · <${appUrl}/team|Open Bots>` }) })
+          if (typeof hook !== 'string' || !hook) return
+          const sentence = typeof message === 'string' ? message : String(message?.text || '')
+          const text = `${sentence} · <${appUrl}/team|Open Bots>`
+          const extra = message && typeof message === 'object' && Array.isArray(message.blocks) ? message.blocks : null
+          const send = (payload) => call(hook, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+          if (!extra) {
+            await send({ text })
+            return
+          }
+          const first = extra[0]
+          const blocks = (first?.type === 'section' && first.text?.type === 'mrkdwn'
+            ? [{ ...first, text: { type: 'mrkdwn', text: text.slice(0, 3000) } }, ...extra.slice(1)]
+            : [{ type: 'section', text: { type: 'mrkdwn', text: text.slice(0, 3000) } }, ...extra]
+          ).slice(0, 50)
+          let res
+          try {
+            res = await send({ text, blocks })
+          } catch {
+            try { await send({ text }) } catch { /* the change is already made */ }
+            return
+          }
+          if (res && res.ok === false) {
+            try { await send({ text }) } catch { /* the sentence is enough when the pictures are refused */ }
+          }
         }
-        const given = { supabase, action, body, bot, key: holder, client, ask, post }
+        const given = { supabase, supabaseUrl: env('SUPABASE_URL'), action, body, bot, key: holder, client, ask, post }
         const out = action === 'create_ad_set' || action === 'set_meta_status' ? await metaFullActions(given) : action === 'intake' || action === 'launch_gate' || action === 'propose_intake' ? await intakeActions(given) : action === 'ghl_setup' ? await ghlSetupActions(given) : action === 'landing_pages' ? await landingPagesAction({ supabase, client }) : ['upload_media', 'media_uploads'].includes(action) ? await mediaActions({ ...given, call }) : action === 'link_drive_folder' ? await driveLinkActions(given) : ['drive_files', 'drive_file', 'brand'].includes(action) ? await driveActions({ ...given, supabaseUrl: env('SUPABASE_URL') }) : ['lead_forms', 'make_lead_form'].includes(action) ? await leadFormActions(given) : action === 'account' || action === 'act' ? await handsActions(given) : action === 'google_account' || action === 'google_act' ? await googleHands(given) : action === 'trial_adset' ? await adsetActions(given) : await publishActions({ ...given, supabaseUrl: env('SUPABASE_URL') })
         return json({ bot, ...out.body }, out.status)
       }
