@@ -1,5 +1,151 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { accountConnectedSlack, adsPublishedSlack, alertKeys, alertsSlack, briefHtml, briefSlack, briefSubject, briefText, buildBrief, buildWeeklyStatus, clientAddedSlack, diffAlerts, driveLinkedSlack, fetchStatusRows, fetchWeeklyRows, formSubmittedSlack, liveClientIds, mediaUploadedSlack, onboardingTasksSlack, payPerLeadFromRows, revenueSince, statusFromRows, taskAssignedSlack, taskDoneSlack, weeklyText } from "https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@398588a1cf1695c7dc4e6a60d8622681272350cb/supabase/functions/team-digest/model.js";
+//#region src/lib/adSlack.js
+/** An https address Slack can fetch. Anything else is left out of the post. */
+function slackHttps(url) {
+	const u = String(url || "").trim();
+	if (!u.startsWith("https://") || u.length > 3e3 || /[\s<>|]/.test(u)) return "";
+	try {
+		return new URL(u).protocol === "https:" ? u : "";
+	} catch {
+		return "";
+	}
+}
+/** A picture Slack's image block will accept: https, and a png, jpeg or gif when the address says. */
+function slackImageUrl(url) {
+	const u = slackHttps(url);
+	if (!u) return "";
+	const ext = u.split("?")[0].split("#")[0].match(/\.([a-z0-9]{1,5})$/i);
+	if (!ext || /^(png|jpe?g|gif|webp)$/i.test(ext[1]) || /^\d+$/.test(ext[1])) return u;
+	return "";
+}
+/** The public address of a file in the client-files bucket. */
+function publicFileUrl(supabaseUrl, path) {
+	const base = String(supabaseUrl || "").replace(/\/$/, "");
+	const file = String(path || "").trim();
+	if (!base.startsWith("https://") || !file || file.startsWith("drive:") || file.includes("..")) return "";
+	return slackHttps(`${base}/storage/v1/object/public/client-files/${file.split("/").map(encodeURIComponent).join("/")}`);
+}
+/** Prefer a png or jpeg. A webp is kept only when it is the only picture. */
+function bestImage(images) {
+	if (!images) return "";
+	if (typeof images === "string") return slackImageUrl(images);
+	const urls = [
+		"feed",
+		"square",
+		"story"
+	].map((key) => slackImageUrl(images[key])).filter(Boolean);
+	return urls.find((url) => /\.(png|jpe?g|gif)(\?|#|$)/i.test(url)) || urls[0] || "";
+}
+const by = (rows, key) => {
+	const map = /* @__PURE__ */ new Map();
+	for (const row of rows || []) {
+		const id = String(row?.[key] ?? "").trim();
+		if (id && !map.has(id)) map.set(id, row);
+	}
+	return map;
+};
+/**
+* Fills picture and copy from rows the CRM already stored. Nothing here
+* calls Meta. A field the caller already has is kept.
+*
+* published: published_ads rows. saved: saved_ads. files: client_files.
+* videos: ad_videos rows, with thumb_url, storage_path and copy.
+*/
+function decorateAds(ads, { published = [], saved = [], files = [], videos = [], supabaseUrl = "", clientName = "", accountId = "" } = {}) {
+	const publishedById = by(published, "ad_id");
+	const savedByStamp = by(saved, "stamp");
+	const videoById = by(videos, "meta_video_id");
+	const pictures = /* @__PURE__ */ new Map();
+	for (const file of files || []) {
+		const path = String(file?.storage_path || "");
+		const match = path.match(/\/(\d+)-(\w+)\.(png|jpe?g|gif|webp)$/i);
+		if (!match) continue;
+		const url = publicFileUrl(supabaseUrl, path);
+		if (!url) continue;
+		if (!pictures.has(match[1])) pictures.set(match[1], {});
+		pictures.get(match[1])[match[2].toLowerCase()] = url;
+	}
+	return (Array.isArray(ads) ? ads : []).filter(Boolean).map((ad) => {
+		const pub = publishedById.get(String(ad.adId || ad.ad_id || "")) || {};
+		const stamp = String(pub.stamp || ad.stamp || "");
+		const video = videoById.get(String(pub.video_id || ad.video_id || "")) || {};
+		const copy = video.copy && typeof video.copy === "object" ? video.copy : {};
+		const row = stamp ? savedByStamp.get(stamp) || {} : {};
+		const image = slackImageUrl(ad.imageUrl || ad.image_url) || bestImage(pictures.get(stamp)) || slackImageUrl(video.thumb_url);
+		const file = video.storage_path ? publicFileUrl(supabaseUrl, video.storage_path) : "";
+		const videoUrl = slackHttps(ad.videoUrl || ad.video_url) || file;
+		const isVideo = Boolean(ad.video || ad.kind === "video" || pub.video_id || ad.video_id || video.meta_video_id);
+		return {
+			...ad,
+			name: ad.name || ad.ad_name || pub.ad_name || ad.adId || ad.ad_id || "an ad",
+			ad_name: ad.ad_name || ad.name || pub.ad_name || null,
+			client: ad.client || clientName,
+			adset: ad.adset || ad.adset_name || pub.adset_name || "",
+			adset_name: ad.adset_name || ad.adset || pub.adset_name || "",
+			primary_text: ad.primary_text || ad.primaryText || row.primary_text || copy.primary_text || "",
+			primaryText: ad.primaryText || ad.primary_text || row.primary_text || copy.primary_text || "",
+			headline: ad.headline || row.headline || copy.headline || "",
+			image_url: image,
+			imageUrl: image,
+			video_url: isVideo ? videoUrl : "",
+			videoUrl: isVideo ? videoUrl : "",
+			video_id: ad.video_id || pub.video_id || video.meta_video_id || null,
+			ad_id: ad.ad_id || ad.adId || pub.ad_id || "",
+			adId: ad.adId || ad.ad_id || pub.ad_id || "",
+			ad_account_id: ad.ad_account_id || ad.accountId || pub.ad_account_id || accountId || "",
+			accountId: ad.accountId || ad.ad_account_id || pub.ad_account_id || accountId || "",
+			campaign_name: ad.campaign_name
+		};
+	});
+}
+/**
+* The same fill, read from the CRM. A failure throws so the caller can post
+* the names it already has. No Meta call.
+*/
+async function storedCreatives({ supabase, supabaseUrl = "", clientId, clientName = "", accountId = "", ads = [] }) {
+	const list = (Array.isArray(ads) ? ads : []).filter(Boolean);
+	const ids = [...new Set(list.map((ad) => String(ad.adId || ad.ad_id || "").trim()).filter(Boolean))];
+	if (!ids.length) return decorateAds(list, {
+		supabaseUrl,
+		clientName,
+		accountId
+	});
+	const published = await supabase.from("published_ads").select("ad_id, ad_name, stamp, video_id, adset_name, ad_account_id").eq("client_id", clientId).in("ad_id", ids);
+	if (published.error) throw new Error(published.error.message);
+	const rows = published.data || [];
+	const stamps = [...new Set(rows.map((row) => String(row.stamp || "").trim()).filter(Boolean))];
+	const videoIds = [...new Set(rows.map((row) => String(row.video_id || "").trim()).filter(Boolean))];
+	const [saved, files, clips] = await Promise.all([
+		stamps.length ? supabase.from("saved_ads").select("stamp, primary_text, headline").eq("client_id", clientId).in("stamp", stamps) : Promise.resolve({
+			data: [],
+			error: null
+		}),
+		stamps.length ? supabase.from("client_files").select("storage_path").eq("client_id", clientId) : Promise.resolve({
+			data: [],
+			error: null
+		}),
+		videoIds.length ? supabase.from("ad_videos").select("meta_video_id, thumb_url, storage_path, copy").eq("client_id", clientId).in("meta_video_id", videoIds) : Promise.resolve({
+			data: [],
+			error: null
+		})
+	]);
+	for (const result of [
+		saved,
+		files,
+		clips
+	]) if (result.error) throw new Error(result.error.message);
+	return decorateAds(list, {
+		published: rows,
+		saved: saved.data || [],
+		files: files.data || [],
+		videos: clips.data || [],
+		supabaseUrl,
+		clientName,
+		accountId
+	});
+}
+//#endregion
 //#region supabase/functions/_shared/callerGuard.js
 const same = (a, b) => {
 	if (a.length !== b.length) return false;
@@ -170,7 +316,8 @@ const callerCheck = createCallerGuard({
 Deno.serve(async (req) => {
 	if (req.method === "OPTIONS") return json({}, 200);
 	if (req.method !== "POST") return json({ error: "POST only" }, 405);
-	const supabase = createClient(Deno.env.get("SUPABASE_URL"), Deno.env.get("SUPABASE_SERVICE_ROLE_KEY"), { auth: {
+	const supabaseUrl = Deno.env.get("SUPABASE_URL");
+	const supabase = createClient(supabaseUrl, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY"), { auth: {
 		persistSession: false,
 		autoRefreshToken: false
 	} });
@@ -533,13 +680,26 @@ Deno.serve(async (req) => {
 				day,
 				skipped: "already announced"
 			});
-			const [{ data: client }, { data: rows }] = await Promise.all([supabase.from("clients").select("id, name").eq("id", id).maybeSingle(), supabase.from("published_ads").select("ad_id, ad_name, video_id, campaign_name, published_by, created_at").eq("client_id", id).in("ad_id", freshIds).order("created_at")]);
+			const [{ data: client }, { data: rows }] = await Promise.all([supabase.from("clients").select("id, name, meta_ad_account_id").eq("id", id).maybeSingle(), supabase.from("published_ads").select("ad_id, ad_name, video_id, campaign_name, adset_name, ad_account_id, stamp, published_by, created_at").eq("client_id", id).in("ad_id", freshIds).order("created_at")]);
 			if (!client) return json({ error: "No such client." }, 404);
-			const ads = rows || [];
-			if (!ads.length) return json({
+			const recorded = rows || [];
+			if (!recorded.length) return json({
 				day,
 				skipped: "no recorded ads for those ids"
 			});
+			let ads = recorded;
+			try {
+				ads = await storedCreatives({
+					supabase,
+					supabaseUrl,
+					clientId: id,
+					clientName: client.name,
+					accountId: client.meta_ad_account_id || "",
+					ads: recorded
+				});
+			} catch {
+				ads = recorded;
+			}
 			const by = String(body.by || "").trim() || String(ads.find((a) => a.published_by)?.published_by || "").trim() || await caller();
 			const message = adsPublishedSlack({
 				client,

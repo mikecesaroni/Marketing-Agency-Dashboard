@@ -33,6 +33,7 @@
 // (`npm run bot-model`) and run in Node by scripts/check-bot-door.mjs.
 
 import { AD_KINDS, adKindName, metaAdName } from '../../../src/lib/adNaming.js'
+import { adCreativeSlack, bestImage } from '../../../src/lib/adSlack.js'
 import { approveOwnStatics, formOnPage, metaReinsBlock, whyOf } from './metaFullActions.js'
 import { NO_LANDING_PAGE, resolveAdLink } from '../../../src/lib/landingPages.js'
 import { textOptionsForPublish } from '../../../src/lib/textOptions.js'
@@ -143,7 +144,7 @@ export async function readyCreatives({ supabase, client, supabaseUrl, now = new 
     if (v.meta_account_id !== account || !dropped.has(v.storage_path) || cleared.has(`v:${v.storage_path}`)) continue
     if (v.status !== 'ready' || !v.meta_video_id || !v.thumb_url || doneVideos.has(clean(v.meta_video_id))) continue
     const copy = v.copy || {}
-    out.push({ creative: `video:${v.id}`, kind: 'video', name: clean(v.file_name) || 'video', about: clean(v.about), dropped: String(v.created_at).slice(0, 10), copy, transcript: clean(v.transcript), ad: { video_id: v.meta_video_id, video_thumb_url: v.thumb_url }, ad_name: adKindName(clean(copy.ad_name) || metaAdName({ hook: clean(copy.headline) || clean(v.file_name).replace(/\.[a-z0-9]+$/i, ''), date: now, kind: AD_KINDS.video }), AD_KINDS.video) })
+    out.push({ creative: `video:${v.id}`, kind: 'video', name: clean(v.file_name) || 'video', about: clean(v.about), dropped: String(v.created_at).slice(0, 10), copy, transcript: clean(v.transcript), ad: { video_id: v.meta_video_id, video_thumb_url: v.thumb_url }, file_url: v.storage_path && !String(v.storage_path).startsWith('drive:') ? bucketUrl(supabaseUrl, v.storage_path) : '', ad_name: adKindName(clean(copy.ad_name) || metaAdName({ hook: clean(copy.headline) || clean(v.file_name).replace(/\.[a-z0-9]+$/i, ''), date: now, kind: AD_KINDS.video }), AD_KINDS.video) })
   }
   for (const s of statics.data || []) {
     const stamp = clean(s.stamp)
@@ -200,6 +201,8 @@ export const adSetsForBot = (list) =>
  *
  * key is the bot_keys row; ask(fn, body) calls one of the CRM's own
  * functions and answers { ok, data, error }; post(text) tells the channel.
+ * A publish may hand post { text, blocks } so the same one message can
+ * show each ad. The sentence stays the text.
  */
 export async function publishActions({ supabase, action, body, bot, key, client, ask, post, supabaseUrl, now = new Date() }) {
   if (!client.meta_ad_account_id) return { status: 400, body: { error: `${client.name} has no Meta ad account connected.` } }
@@ -401,7 +404,13 @@ export async function publishActions({ supabase, action, body, bot, key, client,
   if (published.length) {
     try {
       const on = published.filter((p) => p.status === 'on').length
-      await post(`:robot_face: *${bot}* published ${plural(published.length, 'ad')} for *${String(client.name).replace(/[<>&]/g, '')}* on its own: ${on === published.length ? 'on' : on ? `${on} on, ${published.length - on} paused` : 'paused, waiting to be turned on'}.`)
+      const summary = `:robot_face: *${bot}* published ${plural(published.length, 'ad')} for *${String(client.name).replace(/[<>&]/g, '')}* on its own: ${on === published.length ? 'on' : on ? `${on} on, ${published.length - on} paused` : 'paused, waiting to be turned on'}.`
+      const shown = published.map((p) => {
+        const a = ads.find((item) => item.r.creative === p.creative)
+        const video = a?.r.kind === 'video'
+        return { name: p.ad_name, client: client.name, adset: String(adset.name || adsetId), primaryText: a?.ad.primary_text, headline: a?.ad.headline, imageUrl: video ? a?.r.ad.video_thumb_url : bestImage(a?.r.ad.images) || a?.r.picture, videoUrl: video ? a?.r.file_url : '', video: video, adId: p.ad_id, accountId: client.meta_ad_account_id }
+      })
+      await post(adCreativeSlack({ summary, ads: shown }))
     } catch {
       // published and written down either way
     }

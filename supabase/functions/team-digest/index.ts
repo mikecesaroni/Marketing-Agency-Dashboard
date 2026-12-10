@@ -59,6 +59,7 @@
 //                      client and person; each upload once. The alerts run
 //                      sweeps the last three days too.
 
+import { storedCreatives } from '../../../src/lib/adSlack.js'
 import { createCallerGuard } from '../_shared/callerGuard.js'
 import { createClient } from 'npm:@supabase/supabase-js@2'
 // model.js is the bundle in this folder (`npm run brief`), served here from
@@ -390,12 +391,20 @@ Deno.serve(async (req) => {
       const freshIds = ids.filter((_: string, i: number) => !seen.has(subjects[i]))
       if (!freshIds.length) return json({ day, skipped: 'already announced' })
       const [{ data: client }, { data: rows }] = await Promise.all([
-        supabase.from('clients').select('id, name').eq('id', id).maybeSingle(),
-        supabase.from('published_ads').select('ad_id, ad_name, video_id, campaign_name, published_by, created_at').eq('client_id', id).in('ad_id', freshIds).order('created_at'),
+        supabase.from('clients').select('id, name, meta_ad_account_id').eq('id', id).maybeSingle(),
+        supabase.from('published_ads').select('ad_id, ad_name, video_id, campaign_name, adset_name, ad_account_id, stamp, published_by, created_at').eq('client_id', id).in('ad_id', freshIds).order('created_at'),
       ])
       if (!client) return json({ error: 'No such client.' }, 404)
-      const ads = (rows || []) as { ad_id: string; ad_name: string | null; video_id: string | null; campaign_name: string | null; published_by: string | null }[]
-      if (!ads.length) return json({ day, skipped: 'no recorded ads for those ids' })
+      const recorded = (rows || []) as { ad_id: string; ad_name: string | null; video_id: string | null; campaign_name: string | null; adset_name?: string | null; ad_account_id?: string | null; stamp?: string | null; published_by: string | null }[]
+      if (!recorded.length) return json({ day, skipped: 'no recorded ads for those ids' })
+      // Picture and copy from the drop and the clip already stored. A miss
+      // leaves the sentence, which is what the channel had before.
+      let ads: typeof recorded = recorded
+      try {
+        ads = await storedCreatives({ supabase, supabaseUrl, clientId: id, clientName: client.name, accountId: client.meta_ad_account_id || '', ads: recorded })
+      } catch {
+        ads = recorded
+      }
       const by = String(body.by || '').trim() || String(ads.find((a) => a.published_by)?.published_by || '').trim() || (await caller())
       const message = adsPublishedSlack({ client, ads, by, appUrl })
       if (!message) return json({ day, skipped: 'nothing to say' })
