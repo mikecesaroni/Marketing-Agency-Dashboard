@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { accountConnectedSlack, adsPublishedSlack, alertKeys, alertsSlack, briefHtml, briefSlack, briefSubject, briefText, buildBrief, buildWeeklyStatus, clientAddedSlack, diffAlerts, driveLinkedSlack, fetchStatusRows, fetchWeeklyRows, formSubmittedSlack, liveClientIds, mediaUploadedSlack, onboardingTasksSlack, payPerLeadFromRows, revenueSince, statusFromRows, taskAssignedSlack, taskDoneSlack, weeklyText } from "https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@398588a1cf1695c7dc4e6a60d8622681272350cb/supabase/functions/team-digest/model.js";
+import { accountConnectedSlack, adsPublishedSlack, alertKeys, alertsSlack, briefHtml, briefSlack, briefSubject, briefText, buildBrief, buildWeeklyStatus, clientAddedSlack, diffAlerts, driveLinkedSlack, fetchStatusRows, fetchWeeklyRows, formSubmittedSlack, liveClientIds, mediaUploadedSlack, onboardingTasksSlack, payPerLeadFromRows, revenueSince, statusFromRows, taskAssignedSlack, taskDoneSlack, weeklyText } from "https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@bec139ef1f09e86c0f6d406734a671878939bceb/supabase/functions/team-digest/model.js";
 //#region src/lib/adSlack.js
 /** An https address Slack can fetch. Anything else is left out of the post. */
 function slackHttps(url) {
