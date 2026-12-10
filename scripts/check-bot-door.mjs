@@ -9,7 +9,7 @@ import { rolldown } from 'rolldown'
 import { GOOGLE_DAYS, GOOGLE_LISTED, campaignFlag, campaignTotals, googleAds, googleForBot } from '../supabase/functions/bot-door/googleActions.js'
 import { ADSET_WEEK_DAYS, MAX_TRIAL_ADS, judgeTrial } from '../supabase/functions/bot-door/adsetActions.js'
 import { applyEdits, buildPayload, formForBot, specFromForm } from '../supabase/functions/bot-door/leadFormActions.js'
-import { MAX_BOT_WAITING, MAX_DROPS_A_DAY, MAX_IMAGE_BYTES, MIN_IMAGE_WIDTH, safeImageUrl, shapeOf, sniffImage } from '../supabase/functions/bot-door/dropActions.js'
+import { MAX_BOT_WAITING, MAX_IMAGE_BYTES, MIN_IMAGE_WIDTH, safeImageUrl, shapeOf, sniffImage } from '../supabase/functions/bot-door/dropActions.js'
 import { MAX_FILES, judgeImage, prepareFiles, prepareOne } from '../supabase/functions/_shared/mediaLibrary.js'
 import { createBotDoorHandler } from '../supabase/functions/bot-door/handler.js'
 import { MAX_GOOGLE_CHANGES, googleAccountForBot, googleChangesInWords, judgeGoogleChange } from '../supabase/functions/bot-door/googleHands.js'
@@ -849,10 +849,18 @@ function handDoor(opts = {}, crmOpts = {}) {
   for (let n = 0; n < MAX_BOT_WAITING; n += 1) room.tables.client_files.push(fileRow(n, n === 0 ? { bot_approved_at: iso(0.1) } : n === 1 ? { drop_dismissed_at: iso(0.1) } : {}))
   room.tables.published_ads.push({ client_id: GID, stamp: '1765000100002', video_id: null })
   check('SO MANY WAITING FOR ONE CLIENT AND NO MORE, whichever Bot made them; what a person approved, cleared or published no longer counts', [tooMany.status, tooMany.body.error, Object.keys(full.tables.bucket).length, (await room.ask(want)).status, MAX_BOT_WAITING], [429, 'Northside Heating & Air already has 6 Bot-made statics waiting for a person, which is the limit. Wait until the team has been through them.', 0, 200, 6])
-  const busy = drop()
-  for (let n = 0; n < MAX_DROPS_A_DAY; n += 1) busy.tables.client_files.push(fileRow(n, { client_id: 'someone-else', made_by_bot: 'Grok Bot 2.0', bot_approved_at: iso(0.1) }))
-  const spent = await busy.ask(want)
-  check('SO MANY A DAY FROM ONE KEY, across every client', [spent.status, spent.body.error, MAX_DROPS_A_DAY], [429, 'You have handed in 12 statics in the last day, which is the limit.', 12])
+  // The daily cap is the key's own max_per_day. 15 allows the 15th and
+  // refuses the 16th. A key with no limits uses the usual 40. Neither
+  // spends a change: bot_actions stays empty.
+  const dayCap = async (limits, cap) => {
+    const door = drop({ door: { limits } })
+    for (let n = 0; n < cap - 1; n += 1) door.tables.client_files.push(fileRow(n, { client_id: 'someone-else', made_by_bot: 'Grok Bot 2.0', bot_approved_at: iso(0.1) }))
+    const allowed = await door.ask(want)
+    const refused = await door.ask(want)
+    return [allowed.status, allowed.body.handed_in_today, refused.status, refused.body.error, Object.keys(door.tables.bucket).length, door.tables.bot_actions.length]
+  }
+  check('SO MANY A DAY FROM ONE KEY follows that key’s max_per_day, across every client', await dayCap({ ...LIMITS, max_per_day: 15 }, 15), [200, 15, 429, 'You have handed in 15 statics in the last day. This key’s daily limit is 15.', 2, 0])
+  check('a key with no limits uses the usual daily limit', await dayCap({}, HANDS_USUAL.max_per_day), [200, HANDS_USUAL.max_per_day, 429, 'You have handed in 40 statics in the last day. This key’s daily limit is 40.', 2, 0])
 
   // ---- half an ad is never left on the board
   const broken = drop()

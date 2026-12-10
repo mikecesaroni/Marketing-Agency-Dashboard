@@ -25,8 +25,11 @@
 //     in, one per shape. Whatever a Bot calls it, nothing else is stored.
 //   - A WEB ADDRESS IS FETCHED CAREFULLY: https only, a public host, so many
 //     bytes and no more.
-//   - SO MANY A DAY from one key, and so many waiting for one client, so a
-//     Bot stuck in a loop cannot fill the board.
+//   - SO MANY A DAY from one key: that key's own daily limit
+//     (act_limits.max_per_day, read by handsLimits, the same helper the
+//     other actions use; the usual 40 when the key has none). And 6
+//     waiting for one client. A Bot stuck in a loop cannot fill the board.
+//     Handing one in does not count as one of the day's changes.
 //
 // It changes no ad account and spends nothing, so any open key may do it:
 // like a proposal, it is something for a person to look at.
@@ -35,9 +38,8 @@
 // (`npm run bot-model`) and run in Node by scripts/check-bot-door.mjs.
 
 import { sizeKeyFor, staticGapLine, staticPath } from '../../../src/lib/staticDrops.js'
+import { handsLimits } from './handsActions.js'
 
-/** How many statics one key may hand in in a day. */
-export const MAX_DROPS_A_DAY = 12
 /** How many Bot-made statics may wait for a person, for one client. */
 export const MAX_BOT_WAITING = 6
 /** The most one picture may weigh. */
@@ -188,9 +190,10 @@ const stampsOf = (rows) => new Set((rows || []).map((f) => (String(f.storage_pat
  *
  *   drop_static { client_id, name, about, images: [url | { url } | { data }], note? }
  *
- * call is fetch; any open key may use it.
+ * call is fetch; any open key may use it. key is the bot_keys row, so the
+ * daily cap is that key's max_per_day.
  */
-export async function dropActions({ supabase, body, bot, client, call, now = new Date() }) {
+export async function dropActions({ supabase, body, bot, key, client, call, now = new Date() }) {
   const name = clip(body.name, 80)
   const about = clip(body.about, 600)
   const list = Array.isArray(body.images) ? body.images : []
@@ -201,7 +204,8 @@ export async function dropActions({ supabase, body, bot, client, call, now = new
   // What Bots already handed in: this key's for the last day, and what is
   // still waiting for a person for this client. Waiting means not approved,
   // not cleared, and not already published. There is no separate archive
-  // flag on a static. Cleared is the reject. The cap stays at 6.
+  // flag on a static. Cleared is the reject. The waiting cap stays at 6.
+  // The daily cap is this key's own max_per_day. It is not a second change.
   const dayAgo = new Date(now.getTime() - 86400000).toISOString()
   const monthAgo = new Date(now.getTime() - WAITING_DAYS * 86400000).toISOString()
   const [mine, open, published] = await Promise.all([
@@ -210,8 +214,12 @@ export async function dropActions({ supabase, body, bot, client, call, now = new
     supabase.from('published_ads').select('stamp').eq('client_id', client.id),
   ])
   for (const r of [mine, open, published]) if (r.error) throw new Error(r.error.message)
+  const cap = handsLimits(key).max_per_day
   const today = stampsOf(mine.data).size
-  if (today >= MAX_DROPS_A_DAY) return { status: 429, body: { error: `You have handed in ${MAX_DROPS_A_DAY} statics in the last day, which is the limit.` } }
+  if (today >= cap) {
+    const handed = `${today} ${today === 1 ? 'static' : 'statics'}`
+    return { status: 429, body: { error: `You have handed in ${handed} in the last day. This key’s daily limit is ${cap}.` } }
+  }
   const out = new Set((published.data || []).map((p) => String(p.stamp || '')).filter(Boolean))
   const cleared = stampsOf((open.data || []).filter((f) => f.drop_dismissed_at))
   const waiting = [...stampsOf(open.data)].filter((s) => !out.has(s) && !cleared.has(s)).length
