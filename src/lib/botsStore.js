@@ -226,7 +226,11 @@ export async function undoBotAction(a, by = '') {
   const undo = undoOf(a)
   if (!undo) throw new Error('There is nothing to put back on that one.')
   let data
-  if (undo.rpc) {
+  if (undo.restore_copy) {
+    const { error } = await supabase.from('saved_ads').update(undo.patch).eq('client_id', a.client_id).eq('stamp', String(a.object_id))
+    if (error) throw error
+    data = { ok: true }
+  } else if (undo.rpc) {
     const { data: restored, error } = await supabase.rpc(undo.rpc, undo.args || {})
     if (error) throw error
     data = restored
