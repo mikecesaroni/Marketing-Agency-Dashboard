@@ -248,6 +248,60 @@ function clampRadius(miles) {
 	if (!Number.isFinite(n) || n <= 0) return DEFAULT_RADIUS_MILES;
 	return Math.min(Math.max(Math.round(n), MIN_RADIUS_MILES), MAX_RADIUS_MILES);
 }
+/**
+* The places create_adset_copy may write over a copied ad set.
+* Cities are a Meta key plus an optional radius of 10 to 50 miles
+* (left off, or 0, means the city itself). ZIPs are a key and nothing else.
+* A radius outside that band is refused. Nothing is clamped into range.
+* Returns { off: true } when the caller is not replacing places.
+*/
+function replacementGeo(body) {
+	if (body.replace_geo !== true) return { off: true };
+	const include = normalizeGeoSide(body.geo_locations, "geo_locations");
+	if (include.error) return include;
+	if (!include.geo || !Object.keys(include.geo).length) return { error: "geo_locations needs at least one city or ZIP." };
+	const exclude = normalizeGeoSide(body.excluded_geo_locations || {}, "excluded_geo_locations");
+	if (exclude.error) return exclude;
+	return {
+		geo_locations: include.geo,
+		excluded_geo_locations: exclude.geo && Object.keys(exclude.geo).length ? exclude.geo : null
+	};
+}
+function normalizeGeoSide(raw, label) {
+	if (raw == null || typeof raw !== "object" || Array.isArray(raw)) return { error: `${label} has to be cities and ZIPs.` };
+	const spec = raw;
+	for (const key of Object.keys(spec)) if (key !== "cities" && key !== "zips") return { error: `${label} can only carry cities and zips.` };
+	const cities = [];
+	for (const item of Array.isArray(spec.cities) ? spec.cities : []) {
+		const row = item;
+		const key = String(row?.key || "").trim();
+		if (!/^[0-9]{1,20}$/.test(key)) return { error: "A city needs the key Meta issued for it." };
+		if (!(row?.radius !== void 0 && row?.radius !== null && row?.radius !== "") || Number(row.radius) === 0) {
+			cities.push({ key });
+			continue;
+		}
+		const miles = Number(row.radius);
+		if (!Number.isInteger(miles) || miles < MIN_RADIUS_MILES || miles > MAX_RADIUS_MILES) return { error: `A city radius has to be 10 to 50 miles, or 0 for the city itself. ${label} has ${String(row.radius)}.` };
+		if (row.distance_unit != null && row.distance_unit !== "mile") return { error: "distance_unit has to be mile." };
+		cities.push({
+			key,
+			radius: miles,
+			distance_unit: "mile"
+		});
+	}
+	const zips = [];
+	for (const item of Array.isArray(spec.zips) ? spec.zips : []) {
+		const row = item;
+		const key = String(row?.key || "").trim();
+		if (!/^(?:[A-Z]{2}:)?\d{5}$/.test(key)) return { error: "A ZIP needs the key Meta issued for it." };
+		if (row?.radius !== void 0 && row?.radius !== null && row?.radius !== "") return { error: "A ZIP has no radius." };
+		zips.push({ key });
+	}
+	const geo = {};
+	if (cities.length) geo.cities = cities;
+	if (zips.length) geo.zips = zips;
+	return { geo };
+}
 const callerCheck = createCallerGuard({ env: (name) => Deno.env.get(name) || "" });
 Deno.serve(async (req) => {
 	if (req.method === "OPTIONS") return json({}, 200);
@@ -436,6 +490,45 @@ Deno.serve(async (req) => {
 				ad_account: client.meta_ad_account_id,
 				adsets
 			});
+		}
+		if (action === "adset_targeting") {
+			const adSetId = String(body.ad_set_id || "").trim();
+			if (!adSetId) return json({ error: "ad_set_id is required." }, 400);
+			const found = await graphGet(encodeURIComponent(adSetId), { fields: "id,name,account_id,campaign_id,effective_status,status,targeting" }, token);
+			if (actId(String(found?.account_id || "")) !== account) return json({ error: `That ad set does not belong to ${client.name}'s ad account.` }, 400);
+			const t = found?.targeting || {};
+			return json({
+				ok: true,
+				id: String(found.id),
+				name: String(found.name || found.id),
+				campaign_id: String(found.campaign_id || ""),
+				status: String(found.effective_status || found.status || ""),
+				geo_locations: t.geo_locations || {},
+				excluded_geo_locations: t.excluded_geo_locations || {},
+				age_min: t.age_min ?? null,
+				age_max: t.age_max ?? null,
+				genders: Array.isArray(t.genders) ? t.genders : []
+			});
+		}
+		if (action === "search_geolocation") {
+			const q = String(body.q || "").replace(/\s+/g, " ").trim();
+			const kind = String(body.location_type || "").trim();
+			if (kind !== "city" && kind !== "zip") return json({ error: "location_type has to be city or zip." }, 400);
+			if (q.length < 2) return json({ error: "q is needed: a city or a ZIP." }, 400);
+			return json({ locations: ((await graphGet("search", {
+				type: "adgeolocation",
+				location_types: JSON.stringify([kind]),
+				q,
+				country_code: "US",
+				limit: "25"
+			}, token)).data || []).map((row) => ({
+				key: String(row.key || ""),
+				name: String(row.name || ""),
+				type: String(row.type || kind),
+				region: String(row.region || ""),
+				country_code: String(row.country_code || ""),
+				primary_city: String(row.primary_city || "")
+			})).filter((row) => row.key && row.type === kind && row.country_code === "US") });
 		}
 		if (action === "insights") {
 			const level = String(body.level || "campaign");
@@ -755,6 +848,8 @@ Deno.serve(async (req) => {
 			if (!rawName) return json({ error: "name is required." }, 400);
 			if (!/^\d{5,30}$/.test(formId)) return json({ error: "lead_form_id has to be the form’s id." }, 400);
 			if (String(body.status || "PAUSED").toUpperCase() !== "PAUSED") return json({ error: "A new ad set is created paused. Turn it on afterwards." }, 400);
+			const places = replacementGeo(body);
+			if (places.error) return json({ error: places.error }, 400);
 			const pageId = String(client.meta_page_id || "");
 			if (!pageId) return json({ error: `${client.name} has no Facebook Page set in the CRM.` }, 400);
 			const source = await graphGet(encodeURIComponent(sourceId), { fields: "id,name,account_id,campaign_id,daily_budget,lifetime_budget,targeting,campaign{id,daily_budget,lifetime_budget}" }, token);
@@ -792,6 +887,11 @@ Deno.serve(async (req) => {
 			if (String(form?.status || "").toUpperCase() === "ARCHIVED") return json({ error: "That lead form is archived." }, 400);
 			const targeting = JSON.parse(JSON.stringify(source.targeting));
 			for (const key of ["geo_locations", "excluded_geo_locations"]) if (targeting[key] && typeof targeting[key] === "object") delete targeting[key].location_types;
+			if (!places.off && places.geo_locations) {
+				targeting.geo_locations = places.geo_locations;
+				if (places.excluded_geo_locations) targeting.excluded_geo_locations = places.excluded_geo_locations;
+				else delete targeting.excluded_geo_locations;
+			}
 			const name = wcName(rawName).slice(0, 200);
 			const fundAfter = dailyBudget == null ? null : fundBefore - dailyBudget;
 			if (fundSet && fundAfter != null) await graphPost(encodeURIComponent(fundId), { daily_budget: fundAfter }, token, "lower the ad set the budget comes from");
