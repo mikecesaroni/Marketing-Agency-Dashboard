@@ -25,9 +25,13 @@
 // why. Anyone else's static still waits for a person.
 //
 // THE WORDS are the ones the CRM already wrote for that creative (copy-ahead
-// writes them when it is dropped). A Bot can ask the copy system for fresh
-// ones with write_copy, the same call the publish page makes, and send the
-// ones it picks.
+// writes them when it is dropped). A static keeps the house 3/3/3 the way
+// the publish page does: the first of each in primary_text, headline and
+// description, the rest in more_copy. publish sends every saved option
+// unless the ad sends its own lists. A Bot can ask the copy system for
+// fresh ones with write_copy, the same call the publish page makes.
+// save_static_copy writes those lists onto a static, and only when the
+// client has full Meta reins and this key has run_meta_ads.
 //
 // Plain JavaScript with what it needs handed in, bundled into model.js
 // (`npm run bot-model`) and run in Node by scripts/check-bot-door.mjs.
@@ -36,7 +40,7 @@ import { AD_KINDS, adKindName, metaAdName } from '../../../src/lib/adNaming.js'
 import { adCreativeSlack, bestImage } from '../../../src/lib/adSlack.js'
 import { approveOwnStatics, formOnPage, metaReinsBlock, whyOf } from './metaFullActions.js'
 import { NO_LANDING_PAGE, resolveAdLink } from '../../../src/lib/landingPages.js'
-import { textOptionsForPublish } from '../../../src/lib/textOptions.js'
+import { moreCopyToSave, optionLists, textOptionsForPublish } from '../../../src/lib/textOptions.js'
 import { handsLimits, mayAct } from './handsActions.js'
 import { readLandingPages } from './landingPages.js'
 
@@ -58,6 +62,98 @@ const NOT_ON = 'This key can only propose. An admin turns on "Let it act on its 
 const clean = (v) => String(v ?? '').trim()
 const clip = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n)
 const three = (list) => (Array.isArray(list) ? list.map(clean).filter(Boolean).slice(0, 3) : [])
+
+// The house 3/3/3, and the same caps the old single fields were clipped to.
+const COPY_PARTS = [
+  { list: 'primary_texts', label: 'primary text', min: 1, max: 3, limit: 2000 },
+  { list: 'headlines', label: 'headline', min: 1, max: 3, limit: 200 },
+  { list: 'descriptions', label: 'description', min: 0, max: 3, limit: 200 },
+]
+
+/** One list of ad text: blanks and repeats dropped, order kept. { list } or { error }. */
+function readCopyList(raw, part) {
+  if (!Array.isArray(raw)) return { error: `${part.list} is needed: ${part.min} to ${part.max}${part.min === 0 ? ', or [] for none' : ''}.` }
+  const out = []
+  for (const v of raw) {
+    if (v != null && typeof v !== 'string' && typeof v !== 'number') return { error: `${part.list} has to be a list of text.` }
+    const s = String(v ?? '').trim()
+    if (!s || out.includes(s)) continue
+    if (s.length > part.limit) return { error: `A ${part.label} is ${s.length} characters. ${part.limit} is the most.` }
+    out.push(s)
+  }
+  if (out.length < part.min || out.length > part.max) return { error: `${part.list} takes ${part.min} to ${part.max}. You sent ${out.length}.` }
+  return { list: out }
+}
+
+/**
+ * The copy record a publish sends.
+ * Lists (primary_texts, headlines, descriptions) replace that part. A list
+ * left off keeps what is saved. With no lists, one primary_text still means
+ * one of each: the saved extras are dropped, which is the old shape.
+ * No copy fields at all keeps the saved record, extras included.
+ */
+export function copyForPublish(raw, saved = {}) {
+  const body = raw || {}
+  if (COPY_PARTS.some((p) => Array.isArray(body[p.list]))) {
+    const savedLists = optionLists(saved)
+    const lists = {}
+    for (const part of COPY_PARTS) {
+      if (!Array.isArray(body[part.list])) {
+        lists[part.list] = savedLists[part.list]
+        continue
+      }
+      const read = readCopyList(body[part.list], part)
+      if (read.error) return { error: read.error }
+      lists[part.list] = read.list
+    }
+    if (!lists.primary_texts.length) return { error: 'primary_texts takes 1 to 3. You sent 0.' }
+    return {
+      copy: {
+        primary_text: lists.primary_texts[0],
+        headline: lists.headlines[0] || '',
+        description: lists.descriptions[0] || '',
+        more_primary_texts: lists.primary_texts.slice(1),
+        more_headlines: lists.headlines.slice(1),
+        more_descriptions: lists.descriptions.slice(1),
+      },
+    }
+  }
+  const own = clip(body.primary_text, 2000)
+  if (!own) return { copy: saved }
+  return { copy: { primary_text: own, headline: clip(body.headline, 200) || clean(saved.headline), description: clip(body.description, 200) || clean(saved.description) } }
+}
+
+/** The saved_ads columns for a 3/3/3. All three lists are required. { lists, row } or { error }. */
+export function staticCopyToSave(body) {
+  const lists = {}
+  for (const part of COPY_PARTS) {
+    const read = readCopyList(body?.[part.list], part)
+    if (read.error) return { error: read.error }
+    lists[part.list] = read.list
+  }
+  const copy = {
+    primary_text: lists.primary_texts[0],
+    headline: lists.headlines[0] || '',
+    description: lists.descriptions[0] || '',
+    more_primary_texts: lists.primary_texts.slice(1),
+    more_headlines: lists.headlines.slice(1),
+    more_descriptions: lists.descriptions.slice(1),
+  }
+  return {
+    lists,
+    row: { primary_text: copy.primary_text, headline: copy.headline || null, description: copy.description || null, more_copy: moreCopyToSave(copy) },
+  }
+}
+
+/** The four columns a save puts back, so a blank reads the same as an empty column. */
+export function staticCopySnapshot(row) {
+  const text = (v) => {
+    const s = String(v ?? '').trim()
+    return s || null
+  }
+  const more = row?.more_copy && typeof row.more_copy === 'object' ? row.more_copy : null
+  return { primary_text: text(row?.primary_text), headline: text(row?.headline), description: text(row?.description), more_copy: more }
+}
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 const actId = (raw) => {
   const bare = clean(raw).replace(/^act_/i, '')
@@ -191,13 +287,22 @@ export const adSetsForBot = (list) =>
  *   write_copy { client_id, creative, angle? }
  *                              asks the CRM's copy system for three primary
  *                              texts, headlines and descriptions. Changes
- *                              nothing. So many a day.
+ *                              nothing. So many a day. On a static a Bot
+ *                              dropped, only when the client has full Meta
+ *                              reins and this key has run_meta_ads.
+ *   save_static_copy { client_id, static_id, primary_texts, headlines,
+ *                descriptions, why }
+ *                              writes the 3/3/3 onto a static. Both gates.
  *   publish    { client_id, adset_id, ads: [{ creative, link?, primary_text?,
- *                headline?, description?, cta? }], turn_on?, dry_run? }
+ *                headline?, description?, primary_texts?, headlines?,
+ *                descriptions?, cta? }], turn_on?, dry_run? }
  *                              only a key whose hands are on.
  *                              link is an optional https address. Without it
  *                              the ad goes to the client's landing page,
  *                              read live. Never the website on the Meta card.
+ *                              No copy fields: the saved 3/3/3 is sent.
+ *                              Lists replace that part. One primary_text is
+ *                              the old shape and drops the saved extras.
  *
  * key is the bot_keys row; ask(fn, body) calls one of the CRM's own
  * functions and answers { ok, data, error }; post(text) tells the channel.
@@ -205,6 +310,7 @@ export const adSetsForBot = (list) =>
  * show each ad. The sentence stays the text.
  */
 export async function publishActions({ supabase, action, body, bot, key, client, ask, post, supabaseUrl, now = new Date() }) {
+  if (action === 'save_static_copy') return saveStaticCopy({ supabase, body, bot, key, client, now })
   if (!client.meta_ad_account_id) return { status: 400, body: { error: `${client.name} has no Meta ad account connected.` } }
   // What a Bot may work with, and what a Bot made that still waits for a
   // person's yes. The second list is only ever named, never used.
@@ -226,19 +332,25 @@ export async function publishActions({ supabase, action, body, bot, key, client,
       body: {
         client: { id: client.id, name: client.name },
         waiting: ready.map(readyForBot),
-        ...(heldBack.length ? { waiting_for_a_person: heldBack.map((r) => ({ creative: r.creative, name: r.name, made_by: r.held_for_a_person, dropped: r.dropped, sizes: Object.keys(r.ad.images) })), waiting_for_a_person_note: HELD } : {}),
+        ...(heldBack.length ? { waiting_for_a_person: heldBack.map((r) => ({ creative: r.creative, name: r.name, made_by: r.held_for_a_person, dropped: r.dropped, sizes: Object.keys(r.ad.images) })), waiting_for_a_person_note: metaReinsBlock(key, client) ? HELD : 'A Bot made these and no person has approved them. This key has full Meta reins, so write_copy and save_static_copy can use them. publish still needs approve: true, and only on a static this key dropped.' } : {}),
         ad_sets: adSetsForBot(sets.data?.adsets),
         you_can_act: mayAct(key),
         how: mayAct(key)
-          ? 'Publish a waiting creative into a running ad set with publish. It keeps the words shown unless you send your own. It is created paused; send turn_on: true to switch it on. Publishing never adds a budget.'
+          ? 'Publish a waiting creative into a running ad set with publish. It sends the saved words, including every text option, unless you send primary_texts, headlines and descriptions. One primary_text still sends a single primary text. It is created paused; send turn_on: true to switch it on. Publishing never adds a budget.'
           : 'This key can only propose. Propose a note naming the creative and the ad set it should go into.',
       },
     }
   }
 
   if (action === 'write_copy') {
-    const r = ready.find((x) => x.creative === clean(body.creative))
-    if (!r && heldBack.some((x) => x.creative === clean(body.creative))) return { status: 400, body: { error: HELD } }
+    let r = ready.find((x) => x.creative === clean(body.creative))
+    if (!r) {
+      const held = heldBack.find((x) => x.creative === clean(body.creative))
+      // Full reins may ask for words before a person approves the static.
+      // Every other key still gets the same refusal as before.
+      if (held && !metaReinsBlock(key, client)) r = held
+      else if (held) return { status: 400, body: { error: HELD } }
+    }
     if (!r) return { status: 400, body: { error: 'creative has to be one from the ready action: something still waiting on the drop boards.' } }
     const used = (await today()).filter((a) => a.kind === 'write_copy').length
     if (used >= MAX_COPY_A_DAY) return { status: 429, body: { error: `You have asked the copy system ${MAX_COPY_A_DAY} times in the last day, which is the limit.` } }
@@ -258,7 +370,7 @@ export async function publishActions({ supabase, action, body, bot, key, client,
     if (!words.primary_texts.length) return { status: 502, body: { error: clip(out.data?.note, 300) || 'The copy system did not return a primary text.' } }
     const { error } = await supabase.from('bot_actions').insert({ client_id: client.id, bot, kind: 'write_copy', level: r.kind, object_id: r.creative, object_name: clip(r.name, 200), summary: `Asked the copy system for words for the ${r.kind} "${clip(r.name, 120)}"`, why: angle || null, status: 'done' })
     if (error) throw new Error(error.message)
-    return { status: 200, body: { creative: r.creative, ...words, note: clip(out.data?.note, 500) || null, asks_left_today: MAX_COPY_A_DAY - used - 1, how: 'Nothing is saved or published. Send the ones you pick with publish.' } }
+    return { status: 200, body: { creative: r.creative, ...words, note: clip(out.data?.note, 500) || null, asks_left_today: MAX_COPY_A_DAY - used - 1, how: 'Nothing is saved or published. Send the lists with publish as primary_texts, headlines and descriptions. On a static, save_static_copy keeps them when this client has full Meta reins.' } }
   }
 
   // publish
@@ -340,9 +452,9 @@ export async function publishActions({ supabase, action, body, bot, key, client,
     // count, so a creative that still needs a yes takes two of the day's changes.
     const cost = approvingThis ? 2 : 1
     if (!dry && room < cost) { refused.push({ creative: id, reason: `You have made ${plural(limits.max_per_day, 'change')} in the last day, which is your limit. Propose the rest.` }); continue }
-    const own = clip(raw?.primary_text, 2000)
-    // Its own words, or else the CRM's, with every option the CRM wrote.
-    const copy = own ? { primary_text: own, headline: clip(raw?.headline, 200) || clean(r.copy.headline), description: clip(raw?.description, 200) || clean(r.copy.description) } : r.copy
+    const pickedCopy = copyForPublish(raw, r.copy)
+    if (pickedCopy.error) { refused.push({ creative: id, reason: pickedCopy.error }); continue }
+    const copy = pickedCopy.copy
     if (!clean(copy.primary_text)) { refused.push({ creative: id, reason: 'It has no words yet. Ask for some with write_copy and send the ones you pick.' }); continue }
     const cta = clean(raw?.cta).toUpperCase() || 'LEARN_MORE'
     if (!CTAS.has(cta)) { refused.push({ creative: id, reason: `cta has to be one of ${[...CTAS].join(', ')}.` }); continue }
@@ -419,4 +531,56 @@ export async function publishActions({ supabase, action, body, bot, key, client,
     ? `Each ad goes to ${wentTo(ads[0])}, this client’s landing page.`
     : `Each ad’s link is named on it.${fallback.landing_page ? ` The landing page is ${fallback.landing_page.name} (${fallback.landing_page.url}).` : ''}`
   return { status: 200, body: { published: published.length, ads: published, refused, failed, into: String(adset.name || adsetId), landing_page: fallback.landing_page || null, note: `${where} Each ad is in Meta and written down in the CRM, where a person can pause it.` } }
+}
+
+const copyCount = (n, one, many) => `${n} ${n === 1 ? one : many}`
+
+/**
+ * save_static_copy. Both Meta gates, why, the day's limit, and a log row
+ * with the previous words so the Team page can put them back. The columns
+ * are the ones the publish page writes (saveSavedAdCopy).
+ */
+async function saveStaticCopy({ supabase, body, bot, key, client, now = new Date() }) {
+  const blocked = metaReinsBlock(key, client)
+  if (blocked) return blocked
+  if (!client.meta_ad_account_id) return { status: 400, body: { error: `${client.name} has no Meta ad account connected.` } }
+  const why = whyOf(body.why)
+  if (why.error) return { status: 400, body: { error: why.error } }
+  const judged = staticCopyToSave(body)
+  if (judged.error) return { status: 400, body: { error: judged.error } }
+  const wanted = clean(body.static_id).replace(/^static:/, '')
+  if (!wanted) return { status: 400, body: { error: 'static_id is needed: the saved ad id, the stamp, or static:<stamp> from ready.' } }
+  const { data, error } = await supabase.from('saved_ads').select('id, client_id, stamp, hook, primary_text, headline, description, more_copy').eq('client_id', client.id)
+  if (error) throw new Error(error.message)
+  const found = (data || []).find((r) => String(r.id) === wanted || String(r.stamp) === wanted)
+  if (!found) return { status: 400, body: { error: 'static_id is not a static for this client. Use the id, the stamp, or static:<stamp> from ready.' } }
+  const before = staticCopySnapshot(found)
+  const after = staticCopySnapshot(judged.row)
+  const lists = judged.lists
+  const shown = { static_id: found.id, creative: `static:${found.stamp}`, primary_texts: lists.primary_texts, headlines: lists.headlines, descriptions: lists.descriptions }
+  if (JSON.stringify(before) === JSON.stringify(after)) return { status: 200, body: { ...shown, unchanged: true, note: 'Those words are already on the static. Nothing was written.' } }
+  const since = new Date(now.getTime() - 86400000).toISOString()
+  const { data: acts, error: actErr } = await supabase.from('bot_actions').select('kind, status').eq('bot', bot).gte('created_at', since)
+  if (actErr) throw new Error(actErr.message)
+  const limits = handsLimits(key)
+  const used = (acts || []).filter((a) => a.status !== 'failed' && a.kind !== 'write_copy' && a.kind !== 'read_ein' && a.kind !== 'withdraw_proposal').length
+  if (used >= limits.max_per_day) return { status: 400, body: { error: `You have made ${plural(limits.max_per_day, 'change')} in the last day, which is your limit. Propose the rest.` } }
+  const upd = await supabase.from('saved_ads').update(judged.row).eq('client_id', client.id).eq('id', found.id)
+  if (upd.error) throw new Error(upd.error.message)
+  const summary = `Saved ${copyCount(lists.primary_texts.length, 'primary text', 'primary texts')}, ${copyCount(lists.headlines.length, 'headline', 'headlines')} and ${copyCount(lists.descriptions.length, 'description', 'descriptions')} on the static "${clip(found.hook || found.stamp, 120)}"`
+  const { error: logErr } = await supabase.from('bot_actions').insert({
+    client_id: client.id,
+    bot,
+    kind: 'save_static_copy',
+    level: 'ad',
+    object_id: String(found.stamp),
+    object_name: clip(found.hook || found.stamp, 200),
+    before,
+    after: { ...judged.row, static_id: found.id, stamp: String(found.stamp) },
+    summary,
+    why: why.why,
+    status: 'done',
+  })
+  if (logErr) throw new Error(logErr.message)
+  return { status: 200, body: { ...shown, saved: true, changes_left_today: limits.max_per_day - used - 1, note: 'Saved on the static. publish sends these lists when that ad leaves its copy fields off. Nothing was published.' } }
 }

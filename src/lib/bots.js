@@ -141,7 +141,7 @@ export function botLaunchJobText({ url = '', keyName = 'WC_CRM_KEY' } = {}) {
     '   "waiting" is what the team dropped in that is not published yet, each with the words the CRM wrote for it. "ad_sets" is where it can go.',
     '4. Publish what is waiting into the running ad set it fits, one call per ad set, up to four ads a call:',
     '   {"action":"publish","client_id":"<id>","adset_id":"<adset_id>","turn_on":true,"why":"<why this ad set>","ads":[{"creative":"<creative>"}]}',
-    '   It keeps the words shown. If it has none (needs_words), or you want better ones, ask first: {"action":"write_copy","client_id":"<id>","creative":"<creative>"} and send the primary_text, headline and description you pick with the ad.',
+    '   It keeps the words saved on it, including every text option. To send your own, pass primary_texts, headlines and descriptions (1 to 3, 1 to 3, 0 to 3). One primary_text still sends a single primary text. If it has none (needs_words), or you want better ones, ask first: {"action":"write_copy","client_id":"<id>","creative":"<creative>"}. With full Meta reins, save_static_copy stores those lists on a static. {"action":"guide","topic":"meta_full_reins"}.',
     '   If you_can_act is false, do not publish: propose a note per client naming each creative and the ad set it should go into.',
     '5. {"action":"report","job":"Launch","summary":"<what was waiting, what you published and where>","numbers":{"clients_checked":0,"ads_published":0}}',
     '',
@@ -261,6 +261,18 @@ export function undoOf(a) {
   // A static this Bot approved. The log names the key. There is no generic
   // undo for that mark.
   if (a.kind === 'approve_static') return null
+  // The 3/3/3 this Bot saved on a static. Put the previous columns back.
+  // The picture is not touched. before is the four columns the publish page uses.
+  if (a.kind === 'save_static_copy') {
+    const before = a.before
+    if (!before || typeof before !== 'object' || !Object.prototype.hasOwnProperty.call(before, 'primary_text')) return null
+    return {
+      restore_copy: true,
+      label: 'Put the ad copy back',
+      patch: { primary_text: before.primary_text ?? null, headline: before.headline ?? null, description: before.description ?? null, more_copy: before.more_copy ?? null },
+      done: 'The copy on the static was put back.',
+    }
+  }
   // A trial ad set a Bot started: switched off. Meta keeps it, paused.
   if (a.kind === 'new_adset' && a.after?.status === 'on') return { fn, label: 'Pause this ad set', body: { ...base, level: 'adset', status: 'PAUSED' }, done: 'Paused.' }
   // A form this Bot just created. Meta does not delete one, so putting it

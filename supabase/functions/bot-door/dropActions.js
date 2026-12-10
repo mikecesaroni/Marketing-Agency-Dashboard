@@ -14,8 +14,11 @@
 //
 //   - IT WAITS FOR A PERSON. The files are marked made_by_bot and carry no
 //     approval. Until a person presses "Approve for Bots" on the Content
-//     page, the door's ready, write_copy and publish leave it out, so no
-//     Bot can launch it. Nothing in this door writes the approval
+//     page, ready leaves it out of what can be published, and publish
+//     refuses it unless this client has full Meta reins, this key has
+//     run_meta_ads, and the call passes approve: true for a static this
+//     key dropped. write_copy and save_static_copy can use it only under
+//     those same two gates. Nothing in this file writes the approval
 //     (supabase/bot-static-drops.sql).
 //   - A PICTURE IS CHECKED AS A PICTURE: a real PNG, JPEG or WebP by its own
 //     bytes, big enough for Meta, in one of the three shapes an ad is made

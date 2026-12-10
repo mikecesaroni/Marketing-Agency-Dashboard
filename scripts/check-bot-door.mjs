@@ -17,7 +17,7 @@ import { einLast4, ghlSetupFlag, setupForBot } from '../supabase/functions/bot-d
 import { HANDS_USUAL, MAX_CHANGES, POWERS_USUAL, RAISE_EVERY_DAYS, YOU_MAY, accountForBot, changesInWords, handsLimits, handsPowers, judgeChange, spendsAChange, youMay } from '../supabase/functions/bot-door/handsActions.js'
 import { judgeNewAdSet } from '../supabase/functions/bot-door/metaFullActions.js'
 import { NO_LANDING_PAGE, pickPublishPage } from '../src/lib/landingPages.js'
-import { MAX_COPY_A_DAY, MAX_PUBLISH, READY_DAYS, adSetsForBot, copyFacts } from '../supabase/functions/bot-door/publishActions.js'
+import { MAX_COPY_A_DAY, MAX_PUBLISH, READY_DAYS, adSetsForBot, copyFacts, copyForPublish, staticCopySnapshot, staticCopyToSave } from '../supabase/functions/bot-door/publishActions.js'
 import { MAX_ASSIGNMENTS, dayOne, roadmapActions, roadmapFlags } from '../supabase/functions/bot-door/roadmapActions.js'
 import { GROK, SYSTEM, askFor, createGrokHandOutHandler, gradeAssignments, pickModel, readAssignments } from '../supabase/functions/grok-hand-out/handler.js'
 import { ADMIN_ONLY } from '../src/lib/access.js'
@@ -1073,7 +1073,7 @@ function handDoor(opts = {}, crmOpts = {}) {
   const asks = (src) => [...new Set([...src.matchAll(/ask\('([a-z-]+)'/g)].map((m) => m[1]))].sort()
   const writesOf = (src) => [...new Set([...src.matchAll(/\.from\('([a-z_]+)'\)\s*\.(insert|update|upsert|delete)\(/g)].map((m) => `${m[1]}.${m[2]}`))]
   check('A BOT\'S HANDS REACH ONLY THE CRM\'S OWN FUNCTIONS: the one that changes an ad, the one that publishes, the one that writes copy', [asks(hands), asks(pub), /fetch\(/.test(hands + pub)], [['meta-manage'], ['ad-copy', 'meta-manage', 'meta-publish'], false])
-  check('and write down what they did, and nothing else', [writesOf(hands), writesOf(pub)], [['bot_actions.insert'], ['bot_actions.insert']])
+  check('and write down what they did, and nothing else', [writesOf(hands), writesOf(pub)], [['bot_actions.insert'], ['bot_actions.insert', 'saved_ads.update']])
   check('acting and publishing stop at the switch, before anything is read into a change', [hands.indexOf("if (!mayAct(key)) return { status: 403") > 0 && hands.indexOf("if (!mayAct(key)) return { status: 403") < hands.indexOf("ask('meta-manage', { action: 'update'"), pub.indexOf("if (!mayAct(key)) return { status: 403") > 0 && pub.indexOf("if (!mayAct(key)) return { status: 403") < pub.indexOf("action: 'publish_batch'")], [true, true])
   check('the door cannot turn its own hands on: the switch is read off the key and never written', [doorCode.includes("select('id, name, can_act, act_limits')"), /can_act\s*[:=][^=]/.test(doorParts.replace(/you_can_act: [^,]+,/g, '')), [...doorParts.matchAll(/\.from\('bot_keys'\)\s*\.(insert|update|upsert|delete)\(\{ ([a-z_]+)/g)].map((m) => `${m[1]} ${m[2]}`)], [true, false, ['update last_used_at']])
   check('publishing only ever goes into an ad set that exists: no campaign, ad set or budget is made here', [/create_campaign|create_adset|daily_budget_cents|campaign_name|adset_name|locations/.test(pub), /create_campaign|create_adset|duplicate_ad/.test(hands)], [false, false])
@@ -2398,6 +2398,67 @@ check('reading the full EIN does not spend one of the day’s changes', [spendsA
   const usedForm = await picked.ask({ action: 'publish', client_id: GID, adset_id: 's1', ads: [{ creative: 'video:v1' }], lead_form_id: FORM, why: 'Use the form we picked.' })
   const batch = (d) => d.calls.find((c) => c.body?.action === 'publish_batch')
   check('A LEAD FORM IS USED ONLY WHEN BOTH GATES ARE ON, otherwise the one already on record', [batch(sneak).body.ads[0].lead_form_id, batch(picked).body.ads[0].lead_form_id], ['form9', FORM])
+
+  const three = {
+    primary_texts: ['Furnace down?\nWE COME TODAY', 'Same-day heat, booked online', 'The $79 tune-up is on'],
+    headlines: ['Same-day repair', 'Book the tune-up', 'Heat back today'],
+    descriptions: ['Call now', 'Free estimate', 'Fixed right'],
+  }
+  const savedShape = staticCopyToSave(three)
+  check('3/3/3 lands in the columns the publish page already uses', [savedShape.row, staticCopyToSave({ primary_texts: ['Only one'], headlines: ['H'], descriptions: [] }).row.more_copy, staticCopyToSave({ primary_texts: ['a', 'b', 'c', 'd'], headlines: ['H'], descriptions: [] }).error, staticCopyToSave({ primary_texts: ['a'], headlines: [], descriptions: [] }).error, staticCopyToSave({ headlines: ['H'], descriptions: [] }).error, staticCopyToSave({ primary_texts: ['a'], headlines: ['H'], descriptions: 'nope' }).error, staticCopyToSave({ primary_texts: [{ not: 'text' }], headlines: ['H'], descriptions: [] }).error, staticCopyToSave({ primary_texts: [`${'p'.repeat(2001)}`], headlines: ['H'], descriptions: [] }).error], [{ primary_text: three.primary_texts[0], headline: 'Same-day repair', description: 'Call now', more_copy: { primary_texts: three.primary_texts.slice(1), headlines: three.headlines.slice(1), descriptions: three.descriptions.slice(1) } }, null, 'primary_texts takes 1 to 3. You sent 4.', 'headlines takes 1 to 3. You sent 0.', 'primary_texts is needed: 1 to 3.', 'descriptions is needed: 0 to 3, or [] for none.', 'primary_texts has to be a list of text.', 'A primary text is 2001 characters. 2000 is the most.'])
+  const savedCopy = { primary_text: 'No heat? We come today.', headline: 'AC died? Same-day repair', description: 'Call now', more_primary_texts: ['Cold house?'], more_headlines: [], more_descriptions: [] }
+  check('publish keeps the saved 3/3/3 unless a list replaces that part, and one primary_text still drops the extras', [copyForPublish({}, savedCopy).copy, copyForPublish({ primary_texts: ['A', 'B', 'C'] }, savedCopy).copy, copyForPublish({ primary_text: 'Heat out? We are there today.', headline: 'Same-day repair' }, savedCopy).copy], [savedCopy, { primary_text: 'A', headline: 'AC died? Same-day repair', description: 'Call now', more_primary_texts: ['B', 'C'], more_headlines: [], more_descriptions: [] }, { primary_text: 'Heat out? We are there today.', headline: 'Same-day repair', description: 'Call now' }])
+
+  const plainSave = handDoor()
+  const refusedSave = await plainSave.ask({ action: 'save_static_copy', client_id: GID, static_id: 'sa1', ...three, why: 'Better words.' })
+  check('WITHOUT FULL REINS the copy is not saved, even on a static a person dropped', [refusedSave.status, /full Meta reins/.test(refusedSave.body.error), plainSave.tables.saved_ads.find((s) => s.id === 'sa1').primary_text, plainSave.tables.bot_actions.length], [403, true, 'No heat? We come today.', 0])
+
+  const copyDoor = reinsDoor()
+  const savedOut = await copyDoor.ask({ action: 'save_static_copy', client_id: GID, static_id: 'static:1765000000001', ...three, why: 'The house 3/3/3, with the line break.' })
+  const copyRow = copyDoor.tables.saved_ads.find((s) => s.id === 'sa1')
+  const copyLog = copyDoor.tables.bot_actions[0]
+  check('FULL REINS SAVES THE 3/3/3 on the static, and the log has the words from before', [savedOut.status, savedOut.body.saved, savedOut.body.creative, savedOut.body.primary_texts[0], copyRow.primary_text, copyRow.headline, copyRow.description, copyRow.more_copy, copyLog.kind, copyLog.object_id, copyLog.before, copyLog.after.more_copy, copyLog.why, copyLog.status, savedOut.body.changes_left_today], [200, true, 'static:1765000000001', three.primary_texts[0], three.primary_texts[0], 'Same-day repair', 'Call now', savedShape.row.more_copy, 'save_static_copy', '1765000000001', staticCopySnapshot({ primary_text: 'No heat? We come today.', headline: '', description: 'Call now', more_copy: { primary_texts: ['Cold house?'], headlines: [], descriptions: [] } }), savedShape.row.more_copy, 'The house 3/3/3, with the line break.', 'done', 39])
+  const sameWords = await copyDoor.ask({ action: 'save_static_copy', client_id: GID, static_id: 'sa1', ...three, why: 'The same words again.' })
+  check('the same words again write nothing and do not spend a change', [sameWords.body.unchanged, copyDoor.tables.bot_actions.length], [true, 1])
+  const byStamp = await copyDoor.ask({ action: 'save_static_copy', client_id: GID, static_id: '1765000000001', primary_texts: ['Only the first'], headlines: ['One headline'], descriptions: [], why: 'One of each is allowed.' })
+  check('one of each clears more_copy, and the stamp works as static_id', [byStamp.status, copyDoor.tables.saved_ads.find((s) => s.id === 'sa1').more_copy, copyDoor.tables.bot_actions.at(-1).after.more_copy], [200, null, null])
+  const badCopy = reinsDoor()
+  const missingWhy = await badCopy.ask({ action: 'save_static_copy', client_id: GID, static_id: 'sa1', ...three, why: '   ' })
+  const longWhyCopy = await badCopy.ask({ action: 'save_static_copy', client_id: GID, static_id: 'sa1', ...three, why: 'x'.repeat(501) })
+  const tooManyLines = await badCopy.ask({ action: 'save_static_copy', client_id: GID, static_id: 'sa1', ...three, primary_texts: ['a', 'b', 'c', 'd'], why: 'Four is too many.' })
+  const notTheirs = await badCopy.ask({ action: 'save_static_copy', client_id: GID, static_id: 'somebody-elses-static', ...three, why: 'Not this client.' })
+  check('a bad why, a fourth line, or another client’s static changes nothing', [missingWhy.status, longWhyCopy.status, tooManyLines.status, tooManyLines.body.error, notTheirs.status, badCopy.tables.saved_ads.find((s) => s.id === 'sa1').primary_text, badCopy.tables.bot_actions.length], [400, 400, 400, 'primary_texts takes 1 to 3. You sent 4.', 400, 'No heat? We come today.', 0])
+  const pausedCopy = reinsDoor({ paused: true })
+  const pausedOut = await pausedCopy.ask({ action: 'save_static_copy', client_id: GID, static_id: 'sa1', ...three, why: 'They are paused.' })
+  const noSwitchCopy = reinsDoor({ limits: { ...LIMITS, full_access: true } })
+  const switchOut = await noSwitchCopy.ask({ action: 'save_static_copy', client_id: GID, static_id: 'sa1', ...three, why: 'Full access is not the switch.' })
+  check('a paused client and a key without the switch are refused before anything is written', [pausedOut.status, /paused/.test(pausedOut.body.error), switchOut.status, switchOut.body.you_may.run_meta_ads, pausedCopy.tables.bot_actions.length, noSwitchCopy.tables.bot_actions.length], [400, true, 403, false, 0, 0])
+  const capped = reinsDoor({ limits: { ...LIMITS, run_meta_ads: true, max_per_day: 1 } })
+  capped.tables.bot_actions.push({ bot: 'Grok Bot 2.0', kind: 'pause', status: 'done', created_at: iso(0.1) })
+  const overCopy = await capped.ask({ action: 'save_static_copy', client_id: GID, static_id: 'sa1', ...three, why: 'Over the day’s changes.' })
+  check('saving copy counts as one of the day’s changes', [overCopy.status, /your limit/.test(overCopy.body.error), capped.tables.saved_ads.find((s) => s.id === 'sa1').more_copy.primary_texts, spendsAChange({ kind: 'save_static_copy', status: 'done' }), spendsAChange({ kind: 'save_static_copy', status: 'failed' })], [400, true, ['Cold house?'], true, false])
+  check('putting the copy back writes the four columns and nothing else', undoOf({ status: 'done', client_id: GID, object_id: '1765000000001', kind: 'save_static_copy', before: copyLog.before }), { restore_copy: true, label: 'Put the ad copy back', patch: copyLog.before, done: 'The copy on the static was put back.' })
+
+  const heldCopy = reinsDoor()
+  hold(heldCopy)
+  const askedHeld = await heldCopy.ask({ action: 'write_copy', client_id: GID, creative: `static:${stamp}` })
+  const heldRow = heldCopy.tables.saved_ads.find((s) => s.stamp === stamp)
+  const fileStill = heldCopy.tables.client_files.find((f) => String(f.storage_path).includes(stamp))
+  check('FULL REINS MAY ASK FOR WORDS on a Bot static before a person approves it, and nothing is saved or approved', [askedHeld.status, askedHeld.body.primary_texts, heldCopy.calls.filter((c) => c.fn === 'ad-copy').length, heldRow.primary_text, fileStill.bot_approved_at ?? null, heldCopy.tables.bot_actions.map((a) => a.kind)], [200, ['P one', 'P two', 'P three'], 1, 'We come today.', null, ['write_copy']])
+  const noFlagCopy = reinsDoor({ flag: false })
+  hold(noFlagCopy)
+  const heldWords = await noFlagCopy.ask({ action: 'write_copy', client_id: GID, creative: `static:${stamp}` })
+  check('WITHOUT THE FLAG write_copy on that static is still refused and the copy system is not asked', [heldWords.status, heldWords.body.error, noFlagCopy.calls.filter((c) => c.fn === 'ad-copy').length], [400, 'A Bot made that static and no person has approved it yet. It is on the CRM’s Content page for the team. Until somebody approves it there, it cannot be published or given words from here.', 0])
+
+  const listsOut = handDoor()
+  const withLists = await listsOut.ask({ action: 'publish', client_id: GID, adset_id: 's2', ads: [{ creative: 'static:1765000000001', ...three }] })
+  const listedAd = listsOut.calls.find((c) => c.body?.action === 'publish_batch').body.ads[0]
+  const keptDoor = handDoor()
+  await keptDoor.ask({ action: 'publish', client_id: GID, adset_id: 's2', ads: [{ creative: 'static:1765000000001' }] })
+  const keptAd = keptDoor.calls.find((c) => c.body?.action === 'publish_batch').body.ads[0]
+  const tooWide = handDoor()
+  const fourOut = await tooWide.ask({ action: 'publish', client_id: GID, adset_id: 's2', ads: [{ creative: 'static:1765000000001', primary_texts: ['a', 'b', 'c', 'd'], headlines: ['H'], descriptions: [] }] })
+  check('PUBLISH SENDS EVERY OPTION: the lists a Bot sends, or the 3/3/3 saved on the static when it sends none', [withLists.status, { primary_text: listedAd.primary_text, headline: listedAd.headline, description: listedAd.description, primary_texts: listedAd.primary_texts, headlines: listedAd.headlines, descriptions: listedAd.descriptions }, { primary_text: keptAd.primary_text, primary_texts: keptAd.primary_texts, headlines: keptAd.headlines, descriptions: keptAd.descriptions }, fourOut.body.published, fourOut.body.refused[0].reason, tooWide.calls.filter((c) => c.body?.action === 'publish_batch').length], [200, { primary_text: three.primary_texts[0], headline: 'Same-day repair', description: 'Call now', primary_texts: three.primary_texts, headlines: three.headlines, descriptions: three.descriptions }, { primary_text: 'No heat? We come today.', primary_texts: ['No heat? We come today.', 'Cold house?'], headlines: ['AC died? Same-day repair'], descriptions: ['Call now'] }, 0, 'primary_texts takes 1 to 3. You sent 4.', 0])
 
   const sql = read('supabase/bot-full-meta.sql')
   const metaSrc = code(read('supabase/functions/bot-door/metaFullActions.js'))
