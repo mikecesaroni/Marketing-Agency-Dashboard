@@ -189,7 +189,7 @@ function namesFeed(spec) {
 // Positions and platforms choose a placement. Age, and every other audience
 // key, does not. A spec that only has age_min and age_max is the image for
 // the placements no rule named.
-const PLACEMENT_SPEC_KEYS = [
+export const PLACEMENT_SPEC_KEYS = [
   'publisher_platforms',
   'facebook_positions',
   'instagram_positions',
