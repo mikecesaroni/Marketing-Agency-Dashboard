@@ -45,7 +45,10 @@ export const MIN_BUDGET = 1
 export const RAISE_EVERY_DAYS = 3
 
 const WORD = { ad: 'ad', adset: 'ad set', campaign: 'campaign' }
-const DOES = new Set(['pause', 'turn_on', 'set_budget'])
+const DOES = new Set(['pause', 'turn_on', 'set_budget', 'archive'])
+/** Meta does not un-archive an ad. The log and the Team page say so. */
+export const ARCHIVE_CANNOT = 'Meta cannot un-archive an ad. This stays archived and cannot be put back. It no longer counts toward the 50 ads in its ad set.'
+const ARCHIVE_NEEDS_REINS = 'Archiving an ad needs full Meta reins on the client and "Run Meta ads" on this key. Full access does not turn that on. Until then, use propose.'
 const clip = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n)
 const cents = (v) => (v === null || v === undefined || v === '' ? null : Number(v))
 const dollars = (c) => (c === null ? null : Math.round(c) / 100)
@@ -171,7 +174,7 @@ export function judgeChange(raw, account, limits, raised = new Set()) {
   const kind = String(c.do || '')
   const level = String(c.level || '')
   const id = String(c.id || '').trim()
-  if (!DOES.has(kind)) return { refused: 'do has to be pause, turn_on or set_budget.' }
+  if (!DOES.has(kind)) return { refused: 'do has to be pause, turn_on, set_budget or archive.' }
   if (!WORD[level]) return { refused: 'level has to be ad, adset or campaign.' }
   const list = level === 'ad' ? account.ads : level === 'adset' ? account.ad_sets : account.campaigns
   const o = list.find((x) => x.id === id)
@@ -187,6 +190,14 @@ export function judgeChange(raw, account, limits, raised = new Set()) {
     if (o.status !== 'paused') return { refused: `It is ${o.status}, so it cannot be turned on from here.` }
     if (o.daily_budget !== null && o.daily_budget !== undefined && o.daily_budget > limits.max_budget) return { refused: `Its budget is ${money(o.daily_budget)} a day, over your limit of ${money(limits.max_budget)}. Propose it instead.` }
     return { kind, level, id, name: o.name, patch: { status: 'ACTIVE' }, before: { status: o.status }, after: { status: 'on' }, summary: `Turned on ${what}` }
+  }
+  if (kind === 'archive') {
+    if (level !== 'ad') return { refused: 'Archive is only for an ad. An ad set or a campaign is left as it is.' }
+    if (o.status === 'archived') return { refused: 'It is already archived.' }
+    if (o.status !== 'paused') return { refused: 'It has to be paused in Meta before it can be archived. Pause it first. Nothing was changed.' }
+    const why = String(c.why ?? '').replace(/\s+/g, ' ').trim()
+    if (!why || why.length > 500) return { refused: 'why is needed, in 500 characters or fewer.' }
+    return { kind, level, id, name: o.name, patch: { status: 'ARCHIVED' }, before: { status: 'paused' }, after: { status: 'archived' }, summary: `Archived ${what}`, why }
   }
   // set_budget
   if (level === 'ad') return { refused: 'A budget is set on an ad set or a campaign, not on an ad.' }
@@ -209,9 +220,59 @@ export function changesInWords(done) {
   const n = (f) => done.filter(f).length
   const paused = n((d) => d.kind === 'pause')
   const on = n((d) => d.kind === 'turn_on')
+  const archived = n((d) => d.kind === 'archive')
   const up = n((d) => d.kind === 'set_budget' && d.after.daily_budget > d.before.daily_budget)
   const down = n((d) => d.kind === 'set_budget' && d.after.daily_budget < d.before.daily_budget)
-  return [paused ? `paused ${paused}` : '', on ? `turned on ${on}` : '', up ? `raised ${plural(up, 'budget')}` : '', down ? `lowered ${plural(down, 'budget')}` : ''].filter(Boolean).join(', ')
+  return [paused ? `paused ${paused}` : '', on ? `turned on ${on}` : '', archived ? `archived ${archived}` : '', up ? `raised ${plural(up, 'budget')}` : '', down ? `lowered ${plural(down, 'budget')}` : ''].filter(Boolean).join(', ')
+}
+
+/**
+ * Who paused each ad, from this CRM's bot_actions log. The latest done
+ * pause wins. A later done turn-on clears it. A pause the CRM did not
+ * log (the Ad Doctor, an approved proposal) stays unknown: the three
+ * fields are then left off the map.
+ */
+export function pauseMarks(rows) {
+  const marks = new Map()
+  const sorted = (Array.isArray(rows) ? rows : [])
+    .filter((row) => row && row.level === 'ad' && row.status === 'done' && row.object_id)
+    .slice()
+    .sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')))
+  for (const row of sorted) {
+    const id = String(row.object_id)
+    const after = row.after && row.after.status
+    const paused = row.kind === 'pause' || (row.kind === 'set_meta_status' && after === 'paused')
+    const turnedOn = row.kind === 'turn_on' || (row.kind === 'set_meta_status' && after === 'on')
+    if (paused) marks.set(id, { paused_by: row.bot ? String(row.bot) : null, paused_at: row.created_at || null, paused_why: row.why ? String(row.why) : null })
+    else if (turnedOn) marks.delete(id)
+  }
+  return marks
+}
+
+function withPauseHistory(account, rows) {
+  const marks = pauseMarks(rows)
+  const unknown = { paused_by: null, paused_at: null, paused_why: null }
+  return {
+    ...account,
+    ads: (account.ads || []).map((ad) => (ad.status === 'paused' ? { ...ad, ...(marks.get(ad.id) || unknown) } : ad)),
+  }
+}
+
+/** CRM rows plus Meta's lifetime insights. Either count above 0 refuses the archive. */
+async function archiveLeads({ supabase, ask, client, adId }) {
+  const read = await supabase.from('ad_daily').select('leads').eq('client_id', client.id).eq('ad_id', adId)
+  if (read.error) return { error: 'The CRM’s lead count could not be read, so the ad was not archived.' }
+  const crm = (read.data || []).reduce((sum, row) => sum + (Number(row.leads) || 0), 0)
+  const meta = await ask('meta-manage', { action: 'ad_lifetime_leads', client_id: client.id, ad_id: adId })
+  if (!meta.ok) return { error: `Meta’s lifetime lead count could not be read, so the ad was not archived. ${clip(meta.error, 200)}` }
+  const metaLeads = Math.round(Number(meta.data?.leads) || 0)
+  if (crm > 0 || metaLeads > 0) {
+    const bits = []
+    if (crm > 0) bits.push(`${crm} in the CRM`)
+    if (metaLeads > 0) bits.push(`${metaLeads} in Meta`)
+    return { error: `This ad has leads over its whole life (${bits.join(' and ')}), so it was not archived. Only a paused ad with 0 leads can be archived.` }
+  }
+  return { ok: true }
 }
 
 const NOT_ON = 'This key can only propose. An admin turns on "Let it act on its own" for it on the Team page. Until then, use propose.'
@@ -239,12 +300,15 @@ export async function handsActions({ supabase, supabaseUrl = '', action, body, b
 
   if (action === 'account') {
     const pages = landingPagesForBot(await readLandingPages(supabase, client.id))
+    const logged = await supabase.from('bot_actions').select('bot, kind, level, object_id, after, why, status, created_at').eq('client_id', client.id).eq('level', 'ad').eq('status', 'done')
+    if (logged.error) throw new Error(logged.error.message)
+    const shown = withPauseHistory(account, logged.data)
     return {
       status: 200,
       body: {
         client: { id: client.id, name: client.name, landing_pages: pages },
         as_of: 'now, read off Meta',
-        ...account,
+        ...shown,
         you_can_act: mayAct(key),
         your_limits: mayAct(key) ? limits : null,
         how: mayAct(key)
@@ -283,16 +347,23 @@ export async function handsActions({ supabase, supabaseUrl = '', action, body, b
     if (seen.has(`${tag.level}|${tag.id}`)) { refused.push({ ...tag, reason: 'One change per thing in a call.' }); continue }
     const j = judgeChange(raw, account, limits, raised)
     if (j.refused) { refused.push({ ...tag, reason: j.refused }); continue }
+    if (j.kind === 'archive') {
+      if (client?.paused_at) { refused.push({ ...tag, reason: `${client.name} is paused, so their ads are left as they are.` }); continue }
+      const powers = handsPowers(key)
+      if (!client?.bot_full_meta || !powers.run_meta_ads) { refused.push({ ...tag, reason: ARCHIVE_NEEDS_REINS }); continue }
+      const leads = await archiveLeads({ supabase, ask, client, adId: j.id })
+      if (leads.error) { refused.push({ ...tag, reason: leads.error }); continue }
+    }
     seen.add(`${tag.level}|${tag.id}`)
 
     const sent = await ask('meta-manage', { action: 'update', client_id: client.id, level: j.level, object_id: j.id, ...j.patch })
-    const record = { client_id: client.id, bot, kind: j.kind, level: j.level, object_id: j.id, object_name: clip(j.name, 200), before: j.before, after: j.after, summary: j.summary, why: clip(raw?.why, 500) || null, status: sent.ok ? 'done' : 'failed', result: sent.ok ? null : clip(sent.error, 500) }
+    const record = { client_id: client.id, bot, kind: j.kind, level: j.level, object_id: j.id, object_name: clip(j.name, 200), before: j.before, after: j.after, summary: j.summary, why: j.kind === 'archive' ? j.why : (clip(raw?.why, 500) || null), status: sent.ok ? 'done' : 'failed', result: sent.ok ? (j.kind === 'archive' ? ARCHIVE_CANNOT : null) : clip(sent.error, 500) }
     const { error } = await supabase.from('bot_actions').insert(record)
     if (error) throw new Error(error.message)
     if (!sent.ok) { failed.push({ ...tag, reason: `Meta said no: ${clip(sent.error, 300)}` }); continue }
     used += 1
     if (j.kind === 'set_budget' && j.after.daily_budget > j.before.daily_budget) raised.add(j.id)
-    done.push({ ...tag, kind: j.kind, before: j.before, after: j.after, summary: j.summary })
+    done.push({ ...tag, kind: j.kind, before: j.before, after: j.after, summary: j.summary, ...(j.kind === 'archive' ? { note: ARCHIVE_CANNOT } : {}) })
   }
 
   if (done.length) {
@@ -304,7 +375,7 @@ export async function handsActions({ supabase, supabaseUrl = '', action, body, b
       const turnedOn = done
         .filter((change) => change.kind === 'turn_on' && (change.level === 'ad' || change.level === 'adset'))
         .flatMap((change) => adsForStatus({ level: change.level, id: change.id, ads: account.ads, adsets: account.ad_sets, clientName: client.name, accountId: client.meta_ad_account_id }))
-      const paused = done.some((change) => change.kind === 'pause')
+      const paused = done.some((change) => change.kind === 'pause' || change.kind === 'archive')
       let shown = turnedOn
       if (turnedOn.length) {
         try {
@@ -328,7 +399,9 @@ export async function handsActions({ supabase, supabaseUrl = '', action, body, b
       refused,
       failed,
       changes_left_today: Math.max(0, limits.max_per_day - used),
-      note: 'Each change is made and written down in the CRM, where a person can put it back.',
+      note: done.some((change) => change.kind === 'archive')
+        ? `Each change is written down. ${ARCHIVE_CANNOT}`
+        : 'Each change is made and written down in the CRM, where a person can put it back.',
     },
   }
 }
