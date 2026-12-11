@@ -1979,8 +1979,13 @@ Deno.serve(async (req) => {
       const strategy = String(body.bid_strategy || '').trim()
       const known = strategy === 'LOWEST_COST_WITHOUT_CAP' || CAP_BID_STRATEGIES.has(strategy)
       if (!known) return json({ error: 'bid_strategy has to be LOWEST_COST_WITHOUT_CAP. That clears a cap. Nothing was changed.' }, 400)
+      // A campaign has bid_strategy, daily_budget and lifetime_budget. It does
+      // not have bid_amount or bid_constraints; those are on the ad set.
+      // Asking a campaign for bid_amount is Meta error 100: "Tried accessing
+      // nonexisting field (bid_amount)". Clearing a campaign sends only
+      // bid_strategy LOWEST_COST_WITHOUT_CAP, with no amount.
       const fields = level === 'campaign'
-        ? 'id,name,account_id,bid_strategy,bid_amount,bid_constraints,daily_budget,lifetime_budget'
+        ? 'id,name,account_id,bid_strategy,daily_budget,lifetime_budget'
         : 'id,name,account_id,bid_strategy,bid_amount,bid_constraints,campaign{id,daily_budget,lifetime_budget}'
       const row = await graphGet(encodeURIComponent(objectId), { fields }, token)
       if (actId(String(row?.account_id || '')) !== account) {

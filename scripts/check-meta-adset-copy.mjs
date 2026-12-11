@@ -178,7 +178,7 @@ const callCopy = async (body, no = []) => {
   sent.length = 0
   refuse = new Set(no)
   const res = await handler(new Request(`${URL_}/functions/v1/meta-manage`, { method: 'POST', headers: { authorization: `Bearer ${SERVICE}`, 'content-type': 'application/json' }, body: JSON.stringify({ action: 'create_adset_copy', client_id: 'c1', ...body }) }))
-  return { status: res.status, body: await res.json().catch(() => null), posts: sent.filter((s) => s.post).map((s) => ({ ...s })) }
+  return { status: res.status, body: await res.json().catch(() => null), posts: sent.filter((s) => s.post).map((s) => ({ ...s })), gets: sent.filter((s) => s.get).map((s) => ({ ...s })) }
 }
 {
   const base = { campaign_id: 'c0', copy_targeting_from_ad_set_id: 's1', name: 'Winter leads', lead_form_id: '111111111111111', fund_from_ad_set_id: 's1', daily_budget_cents: 1000 }
@@ -295,6 +295,9 @@ const callCopy = async (body, no = []) => {
   const bidKeys = (form, targeting) => ['bid_amount', 'bid_constraints', 'bid_adjustments'].every((key) => !(key in form) && !(key in targeting))
   check('A CBO CAMPAIGN IS LOWEST COST WITHOUT A CAP, AND AN ABO CAMPAIGN SETS NO BID STRATEGY', [created.form.bid_strategy, 'bid_strategy' in aboForm, aboForm.bid_amount], ['LOWEST_COST_WITHOUT_CAP', false, undefined])
   check('AN AD SET DOES NOT COPY BID FIELDS: ABO SETS LOWEST COST, CBO SENDS NONE, AND A CAP CAMPAIGN IS REFUSED BEFORE ANY POST', [webBid.bid_strategy, bidKeys(webBid, webTargeting), 'bid_strategy' in webTargeting, leadForm.bid_strategy, bidKeys(leadForm, leadTargeting), 'bid_strategy' in cboBid, 'bid_amount' in cboBid, 'bid_strategy' in cboLead, 'bid_amount' in cboLead, cappedWeb.status, cappedWeb.posts.length, /COST_CAP/.test(cappedWeb.body.error) && /Nothing was created/.test(cappedWeb.body.error), cappedLead.status, cappedLead.posts.length, /COST_CAP/.test(cappedLead.body.error)], ['LOWEST_COST_WITHOUT_CAP', true, false, 'LOWEST_COST_WITHOUT_CAP', true, false, false, false, false, 400, 0, true, 400, 0, true])
+  const parentFields = onCampaign.gets.filter((g) => g.get === 'c1').map((g) => g.fields)
+  const leadCampaign = (cboLeadCall.gets.find((g) => g.get === 's2')?.fields.match(/campaign\{([^}]*)\}/) || ['', ''])[1]
+  check('A PARENT CAMPAIGN READ ASKS FOR THE BID STRATEGY AND NOT BID AMOUNT', [parentFields.some((fields) => fields.split(',').includes('bid_amount')), parentFields.some((fields) => fields.split(',').includes('bid_strategy')), leadCampaign.split(',').includes('bid_amount'), leadCampaign.split(',').includes('bid_strategy')], [false, true, false, true])
 }
 
 {
@@ -302,7 +305,7 @@ const callCopy = async (body, no = []) => {
     sent.length = 0
     refuse = new Set(no)
     const res = await handler(new Request(`${URL_}/functions/v1/meta-manage`, { method: 'POST', headers: { authorization: `Bearer ${SERVICE}`, 'content-type': 'application/json' }, body: JSON.stringify({ action, client_id: 'c1', ...body }) }))
-    return { status: res.status, body: await res.json().catch(() => null), posts: sent.filter((s) => s.post).map((s) => ({ ...s })) }
+    return { status: res.status, body: await res.json().catch(() => null), posts: sent.filter((s) => s.post).map((s) => ({ ...s })), gets: sent.filter((s) => s.get).map((s) => ({ ...s })) }
   }
   const cleared = await callManage('set_bid_strategy', { level: 'campaign', object_id: 'cBid', bid_strategy: 'LOWEST_COST_WITHOUT_CAP' })
   const onSet = await callManage('set_bid_strategy', { level: 'adset', object_id: 'sBid', bid_strategy: 'LOWEST_COST_WITHOUT_CAP' })
@@ -313,6 +316,13 @@ const callCopy = async (body, no = []) => {
   const minRoas = await callManage('set_bid_strategy', { level: 'adset', object_id: 'sBid', bid_strategy: 'LOWEST_COST_WITH_MIN_ROAS' })
   const minBack = await callManage('set_bid_strategy', { level: 'adset', object_id: 'sBid', bid_strategy: 'LOWEST_COST_WITH_MIN_ROAS', bid_constraints: { roas_average_floor: 100 } })
   check('LOWEST COST WITHOUT A CAP SENDS NO BID AMOUNT, AND A CAP IS PUT BACK ONLY WITH THE LOGGED AMOUNT', [cleared.status, cleared.posts[0].form, cleared.body.before.bid_strategy, onSet.posts[0].form, under.status, under.posts.length, /holds the budget/.test(under.body.error), theirs.status, theirs.posts.length, other.status, other.posts.length, withAmount.status, withAmount.posts[0].form, minRoas.status, minRoas.posts.length, minBack.posts[0].form.bid_strategy, JSON.parse(minBack.posts[0].form.bid_constraints)], [200, { bid_strategy: 'LOWEST_COST_WITHOUT_CAP' }, 'COST_CAP', { bid_strategy: 'LOWEST_COST_WITHOUT_CAP' }, 400, 0, true, 400, 0, 400, 0, 200, { bid_strategy: 'COST_CAP', bid_amount: '250' }, 400, 0, 'LOWEST_COST_WITH_MIN_ROAS', { roas_average_floor: 100 }])
+  const campaignLists = (src) => {
+    const nested = [...src.matchAll(/campaign\{([^}]*)\}/g)].map((m) => m[1])
+    const branch = [...src.matchAll(/level === ['"]campaign['"]\s*\?\s*['"]([^'"]+)['"]/g)].map((m) => m[1])
+    return [...nested, ...branch].filter((list) => list.split(',').includes('bid_amount'))
+  }
+  const setFields = onSet.gets[0].fields
+  check('A CAMPAIGN READ DOES NOT ASK FOR BID AMOUNT', [cleared.gets.map((g) => g.fields), campaignLists(read('supabase/functions/meta-manage/index.ts')), campaignLists(read('supabase/functions/meta-manage/model.js')), setFields.includes('bid_strategy') && setFields.includes('bid_amount') && setFields.includes('bid_constraints') && !/campaign\{[^}]*\bbid_amount\b/.test(setFields)], [['id,name,account_id,bid_strategy,daily_budget,lifetime_budget'], [], [], true])
 
   const restored = await callManage('return_funding', { made_level: 'campaign', made_id: 'emptyCamp', source_level: 'campaign', source_id: 'cDown', restore_cents: 2000, original_daily_budget_cents: 8000 })
   const cappedAt = await callManage('return_funding', { made_level: 'campaign', made_id: 'emptyCamp', source_level: 'campaign', source_id: 'cMid', restore_cents: 2000, original_daily_budget_cents: 8000 })
