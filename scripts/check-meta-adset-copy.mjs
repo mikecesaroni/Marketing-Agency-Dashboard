@@ -386,6 +386,12 @@ const callCopy = async (body, no = []) => {
   const placed = JSON.parse(moved.posts[0].form.targeting)
   check('A PLACE LIST REPLACES THE COUNTRY, AND CITIES DO NOT KEEP COUNTRIES', [moved.status, placed.geo_locations, 'countries' in placed.geo_locations, 'regions' in placed.geo_locations, placed.age_min, placed.age_max, placed.genders, placed.custom_audiences, placed.excluded_custom_audiences, placed.flexible_spec, placed.targeting_automation, 'daily_budget' in moved.posts[0].form], [200, { cities: [{ key: '2524318', radius: 25, distance_unit: 'mile' }, { key: '2403962', radius: 25, distance_unit: 'mile' }], location_types: ['home'] }, false, false, 25, 54, [1], [{ id: 'aud1' }], [{ id: 'aud2' }], [{ interests: [{ id: '1', name: 'Home' }] }], { advantage_audience: 0, individual_setting: { geo: 0 } }, false])
 
+  const aliased = await callTarget({ action: 'update_ad_set_targeting', ad_set_id: 's1', advantage_audience: 0 })
+  const aliasWritten = JSON.parse(aliased.posts[0].form.targeting)
+  const clash = await callTarget({ action: 'update_ad_set_targeting', ad_set_id: 's1', advantage_audience: 1, targeting_automation: { advantage_audience: 0 } })
+  const stray = await callTarget({ action: 'update_ad_set_targeting', ad_set_id: 's1', advantage_audience: 0, age_min: 21 })
+  check('A TOP-LEVEL advantage_audience IS APPLIED, AND A CLASH OR age_min IS NOT WRITTEN', [aliased.status, aliasWritten.targeting_automation.advantage_audience, aliasWritten.targeting_automation.individual_setting.geo, clash.status, /disagree/.test(clash.body.error), clash.posts.length, stray.status, /age_min/.test(stray.body.error), stray.posts.length], [200, 0, 0, 400, true, 0, 400, true, 0])
+
   const aged = await callTarget({ action: 'update_ad_set_targeting', ad_set_id: 'sAge', targeting_automation: { advantage_audience: 0 } })
   const agedTargeting = JSON.parse(aged.posts[0].form.targeting)
   const keptAges = await callTarget({ action: 'update_ad_set_targeting', ad_set_id: 'sAgeKeep', targeting_automation: { advantage_audience: 0 } })
