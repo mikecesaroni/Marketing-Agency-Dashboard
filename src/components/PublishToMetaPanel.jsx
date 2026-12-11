@@ -445,6 +445,7 @@ function Published({ result, onAnother }) {
       serves: result.serves,
       fallback: result.fallback,
       needs_instagram: result.needs_instagram,
+      note: result.note,
     },
   ]
   const good = rows.filter((r) => r.ok)
@@ -534,7 +535,17 @@ function Published({ result, onAnother }) {
         </ul>
       )}
 
-      {(result.needs_instagram || rows.some((r) => r.needs_instagram)) && (
+      {good.some((r) => r.fallback === 'facebook_only') && (
+        <div className="p-2 bg-white border border-amber-300 rounded" data-facebook-only-note>
+          <p className="text-xs font-medium text-amber-900">Facebook only</p>
+          <p className="text-[11px] text-amber-800 mt-1">
+            {good.find((r) => r.fallback === 'facebook_only')?.note ||
+              good.find((r) => r.fallback === 'facebook_only')?.placement_note}
+          </p>
+        </div>
+      )}
+
+      {rows.some((r) => r.needs_instagram && r.fallback !== 'facebook_only') && (
         <div className="p-2 bg-white border border-amber-300 rounded">
           <p className="text-xs font-medium text-amber-900">
             Published with one image instead of a crop per placement

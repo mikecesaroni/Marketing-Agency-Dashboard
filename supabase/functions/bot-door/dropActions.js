@@ -34,10 +34,15 @@
 // It changes no ad account and spends nothing, so any open key may do it:
 // like a proposal, it is something for a person to look at.
 //
+// withdraw_static takes one of those statics back off the board, the same
+// way a person clears it (drop_dismissed_at). Only while it has not been
+// published or approved, and only a static this key dropped. It is written
+// to bot_actions and does not count as one of the day's changes.
+//
 // Plain JavaScript with what it needs handed in, bundled into model.js
 // (`npm run bot-model`) and run in Node by scripts/check-bot-door.mjs.
 
-import { sizeKeyFor, staticGapLine, staticPath } from '../../../src/lib/staticDrops.js'
+import { parseStaticPath, sizeKeyFor, staticGapLine, staticPath } from '../../../src/lib/staticDrops.js'
 import { handsLimits } from './handsActions.js'
 
 /** How many Bot-made statics may wait for a person, for one client. */
@@ -310,6 +315,104 @@ export async function dropActions({ supabase, body, bot, key, client, call, now 
       ...(gap ? { missing: gap } : {}),
       waits_for: 'a person. It is on the CRM’s Content page, marked as made by you. Until somebody on the team approves it there, ready does not list it and publish refuses it.',
       handed_in_today: today + 1,
+    },
+  }
+}
+
+const UUID = /^[0-9a-f-]{36}$/i
+
+/**
+ * Take a static this key dropped off the Content page board.
+ *
+ * { action: "withdraw_static", static_id, why? }
+ * static_id is static:<stamp>, the stamp, or the saved ad id.
+ * client_id is optional. why is optional and 500 characters at most.
+ *
+ * Refused once a person has approved it or it has been published. The
+ * files stay in the bucket. drop_dismissed_at is what takes them off the
+ * board, the same mark the board's Clear button writes.
+ */
+export async function withdrawStatic({ supabase, body, bot, now = () => new Date() }) {
+  const wanted = clip(body.static_id, 80).replace(/^static:/i, '')
+  if (!wanted) return { status: 400, body: { error: 'static_id is needed: static:<stamp> from drop_static, the stamp, or the saved ad id.' } }
+  let why = null
+  if (body.why != null && String(body.why).trim()) {
+    const text = String(body.why).replace(/\s+/g, ' ').trim()
+    if (text.length > 500) return { status: 400, body: { error: 'why is 500 characters at most.' } }
+    why = text
+  }
+  const clientId = clip(body.client_id, 80)
+  if (clientId && !UUID.test(clientId)) return { status: 400, body: { error: 'client_id has to be the id from the clients action.' } }
+  if (clientId) {
+    const { data: client, error: clientErr } = await supabase.from('clients').select('id, archived').eq('id', clientId).maybeSingle()
+    if (clientErr) return { status: 500, body: { error: 'Could not read the static. Nothing was changed.' } }
+    if (!client || client.archived) return { status: 404, body: { error: 'No client with that id.' } }
+  }
+
+  let filesQ = supabase.from('client_files').select('id, client_id, storage_path, file_name, drop_kind, made_by_bot, drop_dismissed_at, bot_approved_at').eq('made_by_bot', bot).eq('drop_kind', 'static')
+  if (clientId) filesQ = filesQ.eq('client_id', clientId)
+  const { data: mine, error: fileErr } = await filesQ
+  if (fileErr) return { status: 500, body: { error: 'Could not read the static. Nothing was changed.' } }
+
+  let adsQ = supabase.from('saved_ads').select('id, client_id, stamp, hook, dropped_by').eq('dropped_by', bot)
+  if (clientId) adsQ = adsQ.eq('client_id', clientId)
+  const { data: saved, error: adErr } = await adsQ
+  if (adErr) return { status: 500, body: { error: 'Could not read the static. Nothing was changed.' } }
+
+  const files = mine || []
+  const ads = saved || []
+  const byId = ads.find((r) => String(r.id) === wanted)
+  const stamp = byId ? String(byId.stamp) : /^\d+$/.test(wanted) ? wanted : ''
+  if (!stamp) return { status: 400, body: { error: 'static_id is not a static this key dropped.' } }
+
+  const matches = (f) => parseStaticPath(f.storage_path)?.stamp === stamp && (!byId || f.client_id === byId.client_id)
+  const set = files.filter(matches)
+  const clients = [...new Set(set.map((f) => f.client_id))]
+  if (!byId && clients.length > 1) return { status: 400, body: { error: 'That stamp is on more than one client. Pass client_id.' } }
+  const client = byId?.client_id || clients[0] || ''
+  const rows = set.filter((f) => !client || f.client_id === client)
+  if (!rows.length) {
+    const { data: others } = await supabase.from('client_files').select('storage_path, made_by_bot, drop_kind').eq('drop_kind', 'static')
+    const someone = (others || []).some((f) => parseStaticPath(f.storage_path)?.stamp === stamp && f.made_by_bot && f.made_by_bot !== bot)
+    if (someone) return { status: 400, body: { error: 'That static was dropped by another key. This key can withdraw only a static it dropped.' } }
+    return { status: 400, body: { error: 'static_id is not a static this key dropped.' } }
+  }
+  if (rows.some((f) => f.bot_approved_at)) return { status: 400, body: { error: 'That static has been approved, so it cannot be withdrawn.' } }
+  const { data: pubs, error: pubErr } = await supabase.from('published_ads').select('stamp, client_id').eq('client_id', client).eq('stamp', stamp)
+  if (pubErr) return { status: 500, body: { error: 'Could not read the static. Nothing was changed.' } }
+  if ((pubs || []).length) return { status: 400, body: { error: 'That static has been published, so it cannot be withdrawn.' } }
+  const waiting = rows.filter((f) => !f.drop_dismissed_at)
+  if (!waiting.length) return { status: 400, body: { error: 'That static is already off the board.' } }
+
+  const when = now().toISOString()
+  for (const row of waiting) {
+    const upd = await supabase.from('client_files').update({ drop_dismissed_at: when }).eq('storage_path', row.storage_path)
+    if (upd.error) return { status: 500, body: { error: 'Could not take that static off the board. Nothing was logged.' } }
+  }
+  const ad = byId || ads.find((r) => String(r.stamp) === stamp && r.client_id === client)
+  const name = clip(ad?.hook, 200) || clip(rows[0].file_name, 200) || `static:${stamp}`
+  const { error: logErr } = await supabase.from('bot_actions').insert({
+    client_id: client,
+    bot,
+    kind: 'withdraw_static',
+    platform: 'crm',
+    level: 'ad',
+    object_id: `static:${stamp}`,
+    object_name: name,
+    before: { on_the_board: true },
+    after: { withdrawn: true, drop_dismissed_at: when },
+    summary: `Withdrew the static "${name}" from the board.`,
+    why,
+    status: 'done',
+  })
+  if (logErr) return { status: 500, body: { error: 'The static was taken off the board, but the log could not be written.', static_id: `static:${stamp}`, withdrawn: true } }
+  return {
+    status: 200,
+    body: {
+      withdrawn: true,
+      static_id: `static:${stamp}`,
+      client_id: client,
+      note: 'Taken off the Content page board. It was not published and not approved. Nothing was sent to Meta.',
     },
   }
 }

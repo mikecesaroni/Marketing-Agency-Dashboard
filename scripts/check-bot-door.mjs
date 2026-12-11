@@ -9,6 +9,7 @@ import { rolldown } from 'rolldown'
 import { GOOGLE_DAYS, GOOGLE_LISTED, campaignFlag, campaignTotals, googleAds, googleForBot } from '../supabase/functions/bot-door/googleActions.js'
 import { ADSET_WEEK_DAYS, MAX_TRIAL_ADS, judgeTrial } from '../supabase/functions/bot-door/adsetActions.js'
 import { applyEdits, buildPayload, formForBot, specFromForm } from '../supabase/functions/bot-door/leadFormActions.js'
+import { FACEBOOK_ONLY_NOTE } from '../supabase/functions/_shared/adPlacement.js'
 import { MAX_BOT_WAITING, MAX_IMAGE_BYTES, MIN_IMAGE_WIDTH, safeImageUrl, shapeOf, sniffImage } from '../supabase/functions/bot-door/dropActions.js'
 import { MAX_FILES, judgeImage, prepareFiles, prepareOne } from '../supabase/functions/_shared/mediaLibrary.js'
 import { createBotDoorHandler } from '../supabase/functions/bot-door/handler.js'
@@ -78,7 +79,7 @@ const doorCode = code(door)
 const doorShim = read('supabase/functions/bot-door/index.ts')
 check('the key is the credential: shaped, hashed, looked up, and not shut', [doorCode.includes('if (!/^wcb_[0-9a-f]{48}$/.test(key)) return json('), /\.eq\('key_hash', await sha256\(key\)\)\.is\('revoked_at', null\)/.test(doorCode), (doorCode.match(/, 401\)/g) || []).length], [true, true, 2])
 const actions = [...doorCode.matchAll(/if \(action === '([a-z_]+)'\)/g)].map((m) => m[1])
-check('what a Bot can ask the door itself for (the rest is handed to the files beside it)', actions, ['guide', 'clients', 'ads', 'propose', 'report', 'drop_static', 'onboarding_board', 'access_instructions', 'set_client_paused', 'set_google_customer_id'])
+check('what a Bot can ask the door itself for (the rest is handed to the files beside it)', actions, ['guide', 'clients', 'ads', 'propose', 'report', 'drop_static', 'withdraw_static', 'onboarding_board', 'access_instructions', 'set_client_paused', 'set_google_customer_id'])
 check('and the guide it is handed lists the same five', (doorCode.match(/actions: \{\s*guide: \{\},\s*clients: \{\},\s*ads: \{[^}]*\},\s*propose: \{[\s\S]*?\},\s*report: \{/) || []).length, 1)
 // IT NEVER TALKS TO AN AD PLATFORM AND NEVER HOLDS ITS KEY. A change goes to
 // the CRM's own functions (a Bot's hands, further down), and the door itself
@@ -222,7 +223,7 @@ check('day one of their 90 days does not move from one run to the next: the day 
   const mod = code(read('supabase/functions/bot-door/roadmapActions.js'))
   check('handing out writes tasks and nothing else, and reaches no ad platform, no client and no other function', [[...mod.matchAll(/\.from\('([a-z_]+)'\)\s*\.(insert|update|upsert|delete)\(/g)].map((m) => `${m[1]}.${m[2]}`), /graph\.facebook\.com|googleads|meta-manage|functions\.invoke|\/functions\/v1\/|resend|fetch\(/.test(mod)], [['tasks.insert'], false])
   check('the task\'s title is the step\'s, never the Bot\'s', [mod.includes("insert({ title: step.title, description,"), /title: (a|raw|body)\./.test(mod)], [true, false])
-  check('the door hands the three new actions to that logic, and the guide lists them', [[...new Set([...doorCode.matchAll(/action === '([a-z_]+)'/g)].map((m) => m[1]))], /roadmap: \{ client_id: 'uuid from clients' \},\s*team: \{\},\s*delegate: \{ client_id: 'uuid', assignments:/.test(doorCode), doorCode.includes('const out = await roadmapActions({ supabase, action, body, bot, clientId: client?.id || \'\', post })'), doorCode.includes('roadmap: roadmaps.get(c.id) || { ready: false },')], [['guide', 'clients', 'ads', 'propose', 'my_proposals', 'withdraw_proposal', 'report', 'team', 'roadmap', 'delegate', 'drop_static', 'onboarding_board', 'access_instructions', 'ghl_queue', 'ghl_job', 'update_ghl_job', 'set_client_paused', 'set_google_customer_id', 'add_landing_page', 'update_landing_page', 'create_campaign', 'create_ad_set', 'set_meta_status', 'set_bid_strategy', 'return_funding', 'ad_set_targeting', 'ad_lead_forms', 'ad_placement_assets', 'intake', 'launch_gate', 'propose_intake', 'ghl_setup', 'landing_pages', 'link_drive_folder', 'account', 'act', 'google_account', 'google_act', 'trial_adset'], true, true, true])
+  check('the door hands the three new actions to that logic, and the guide lists them', [[...new Set([...doorCode.matchAll(/action === '([a-z_]+)'/g)].map((m) => m[1]))], /roadmap: \{ client_id: 'uuid from clients' \},\s*team: \{\},\s*delegate: \{ client_id: 'uuid', assignments:/.test(doorCode), doorCode.includes('const out = await roadmapActions({ supabase, action, body, bot, clientId: client?.id || \'\', post })'), doorCode.includes('roadmap: roadmaps.get(c.id) || { ready: false },')], [['guide', 'clients', 'ads', 'propose', 'my_proposals', 'withdraw_proposal', 'report', 'team', 'roadmap', 'delegate', 'drop_static', 'withdraw_static', 'onboarding_board', 'access_instructions', 'ghl_queue', 'ghl_job', 'update_ghl_job', 'set_client_paused', 'set_google_customer_id', 'add_landing_page', 'update_landing_page', 'create_campaign', 'create_ad_set', 'set_meta_status', 'set_bid_strategy', 'return_funding', 'ad_set_targeting', 'ad_lead_forms', 'ad_placement_assets', 'intake', 'launch_gate', 'propose_intake', 'ghl_setup', 'landing_pages', 'link_drive_folder', 'account', 'act', 'google_account', 'google_act', 'trial_adset'], true, true, true])
   check('the function is only the hand-over: the door, bundled, from a pinned commit of this repo, given its library', [/import \{ createBotDoorHandler \} from 'https:\/\/cdn\.jsdelivr\.net\/gh\/mikecesaroni\/Marketing-Agency-Dashboard@[0-9a-f]{40}\/supabase\/functions\/bot-door\/model\.js'/.test(doorShim), code(doorShim).includes("Deno.serve(createBotDoorHandler({ createClient, env: (name: string) => Deno.env.get(name) || '' }))"), /\.from\(|action ===/.test(code(doorShim)), /Deno\./.test(doorCode)], [true, true, false, false])
   check('the guide tells a Bot the hand-out rule, and never to write to a client', [doorCode.includes('Only steps the roadmap gives you, each one once, never one marked outside their plan.'), doorCode.includes('Never write to a client, and never promise one anything.')], [true, true])
   const bundle = await rolldown({ input: new URL('../supabase/functions/bot-door/model.entry.js', import.meta.url).pathname, platform: 'neutral', logLevel: 'silent' })
@@ -632,7 +633,12 @@ function crm({ refuse = new Set(), meta = META, pictures = {}, formsByClient = {
       })
     }
     if (fn === 'meta-publish' && body.action === 'list_adsets') return answer({ adsets: [{ id: 's1', name: 'Homeowners', campaign_id: 'c0', daily_budget: '3000', objective: 'LEADS_FORM', live: true }, { id: 's2', name: 'Lookalike', campaign_id: 'c0', daily_budget: '5000', objective: 'LEADS_WEBSITE', live: true }, { id: 's4', name: 'Big and off', campaign_id: 'c0', daily_budget: '20000', objective: 'TRAFFIC', live: false }] })
-    if (fn === 'meta-publish' && body.action === 'publish_batch') return body.dry_run ? answer({ ok: true, dry_run: true, checks: [] }) : answer({ ok: true, status: 'PAUSED', results: body.ads.map((a, i) => (refuse.has(a.video_id || a.stamp) ? { ok: false, error: 'creative: Meta refused the video' } : { ok: true, ad_id: `new${i + 1}`, ad_name: a.ad_name })) })
+    if (fn === 'meta-publish' && body.action === 'publish_batch') {
+      const facebook = (a) => Boolean(a.images && a.images.story && a.images.feed)
+      const extra = (a) => (facebook(a) ? { note: FACEBOOK_ONLY_NOTE, fallback: 'facebook_only', placement_note: FACEBOOK_ONLY_NOTE, per_placement: false, needs_instagram: false } : {})
+      if (body.dry_run) return answer({ ok: true, dry_run: true, checks: body.ads.map((a, i) => ({ ok: true, ad: i + 1, ...extra(a) })) })
+      return answer({ ok: true, status: 'PAUSED', results: body.ads.map((a, i) => (refuse.has(a.video_id || a.stamp) ? { ok: false, error: 'creative: Meta refused the video' } : { ok: true, ad_id: `new${i + 1}`, ad_name: a.ad_name, ...extra(a) })) })
+    }
     if (fn === 'google-manage' && body.action === 'overview') return answer(GOOGLE_NOW)
     if (fn === 'google-manage') return refuse.has(body.object_id || body.campaign_id) ? answer({ error: 'The campaign cannot be modified: CAMPAIGN_NOT_MODIFIABLE' }, 502) : answer({ ok: true, customer_id: body.customer_id, ...(body.validate_only ? { validated_only: true } : {}), ...(body.action === 'add_negative' ? { criterion: body.validate_only ? '' : `customers/${body.customer_id}/campaignCriteria/${body.campaign_id}~77` } : {}) })
     if (fn === 'ad-copy') return answer({ note: 'Three of each.', primaryTexts: ['P one', 'P two', 'P three', 'P four'], headlines: ['H one', 'H two', 'H three'], descriptions: ['D one', 'D two', 'D three'] })
@@ -976,6 +982,10 @@ function handDoor(opts = {}, crmOpts = {}) {
   const after = (await g.ask({ action: 'ready', client_id: GID })).body
   const went = await g.ask({ action: 'publish', client_id: GID, adset_id: 's1', ads: [{ creative, primary_text: 'Furnace ready for winter? $79 tune-up.' }] })
   check('ONCE A PERSON APPROVES IT, it is something waiting like any other, and a Bot whose hands are on can publish it', [after.waiting.some((w) => w.creative === creative), 'waiting_for_a_person' in after, went.status, went.body.published, g.calls.filter((c) => c.fn === 'meta-publish' && c.body.action === 'publish_batch').at(-1).body.ads[0].stamp === gs], [true, false, 200, 1, true])
+  check('A 9:16 WITH NO INSTAGRAM IS SAID ON THE AD AND ON THE ANSWER, and the log keeps the note', [went.body.ads[0].fallback, went.body.ads[0].note, went.body.fallback, went.body.note.includes(FACEBOOK_ONLY_NOTE), g.tables.bot_actions.filter((a) => a.kind === 'publish' && a.object_id === went.body.ads[0].ad_id).at(-1).after.note], ['facebook_only', FACEBOOK_ONLY_NOTE, 'facebook_only', true, FACEBOOK_ONLY_NOTE])
+  const publishesBeforeDry = g.tables.bot_actions.filter((a) => a.kind === 'publish').length
+  const dryFb = await g.ask({ action: 'publish', client_id: GID, adset_id: 's1', dry_run: true, ads: [{ creative, primary_text: 'Furnace ready for winter? $79 tune-up.' }] })
+  check('a dry run of that static says Facebook-only too, and saves nothing', [dryFb.status, dryFb.body.dry_run, dryFb.body.fallback, String(dryFb.body.note || dryFb.body.error || '').includes(FACEBOOK_ONLY_NOTE), g.tables.bot_actions.filter((a) => a.kind === 'publish').length], [200, true, 'facebook_only', true, publishesBeforeDry])
 
   // ---- what is refused, with nothing stored
   const r = drop()
@@ -1044,11 +1054,41 @@ function handDoor(opts = {}, crmOpts = {}) {
   const failed = await broken.ask(want)
   check('if the last step fails, the pictures and their rows are taken back out', [failed.status, Object.keys(broken.tables.bucket).length, broken.tables.client_files.filter((f) => f.made_by_bot).length], [500, 0, 0])
 
+  const back = drop()
+  const handed = await back.ask(want)
+  const backStamp = stampOf(back)
+  const took = await back.ask({ action: 'withdraw_static', static_id: handed.body.creative, why: 'Wrong offer.' })
+  const logged = back.tables.bot_actions[0]
+  const still = back.tables.client_files.filter((f) => String(f.storage_path).includes(backStamp))
+  check('A BOT CAN TAKE ITS OWN STATIC OFF THE BOARD while it is waiting, and the log says so', [took.status, took.body.withdrawn, took.body.static_id, /Nothing was sent to Meta/.test(took.body.note), still.every((f) => f.drop_dismissed_at), still.every((f) => !f.bot_approved_at), logged.kind, logged.platform, logged.status, logged.object_id, logged.why, logged.after.withdrawn, spendsAChange(logged), undoOf(logged), back.calls.filter((c) => c.fn === 'meta-publish').length], [200, true, `static:${backStamp}`, true, true, true, 'withdraw_static', 'crm', 'done', `static:${backStamp}`, 'Wrong offer.', true, false, null, 0])
+  const again = await back.ask({ action: 'withdraw_static', static_id: backStamp })
+  const approved = drop()
+  await approved.ask(want)
+  const approvedStamp = stampOf(approved)
+  approved.tables.client_files.filter((f) => String(f.storage_path).includes(approvedStamp)).forEach((f) => Object.assign(f, { bot_approved_at: iso(0.1) }))
+  const noApproved = await approved.ask({ action: 'withdraw_static', static_id: `static:${approvedStamp}` })
+  const publishedOne = drop()
+  await publishedOne.ask(want)
+  const publishedStamp = stampOf(publishedOne)
+  publishedOne.tables.published_ads.push({ client_id: GID, stamp: publishedStamp, video_id: null })
+  const noPublished = await publishedOne.ask({ action: 'withdraw_static', static_id: publishedStamp })
+  const other = drop()
+  await other.ask(want)
+  other.tables.client_files.forEach((f) => { if (f.made_by_bot) f.made_by_bot = 'Other Bot' })
+  other.tables.saved_ads.forEach((a) => { if (a.dropped_by) a.dropped_by = 'Other Bot' })
+  const notMineDrop = await other.ask({ action: 'withdraw_static', static_id: `static:${stampOf(other)}` })
+  const missing = await drop().ask({ action: 'withdraw_static' })
+  const longWhy = await drop().ask({ action: 'withdraw_static', static_id: `static:${backStamp}`, why: 'y'.repeat(501) })
+  const publishedFiles = publishedOne.tables.client_files.filter((f) => String(f.storage_path).includes(publishedStamp))
+  check('IT CANNOT BE TAKEN BACK once approved, published, or not this key’s, and a bad call changes nothing', [again.status, /already off the board/.test(again.body.error), noApproved.status, /approved/.test(noApproved.body.error), approved.tables.bot_actions.length, noPublished.status, /published/.test(noPublished.body.error), publishedFiles.every((f) => !f.drop_dismissed_at), notMineDrop.status, /another key/.test(notMineDrop.body.error), missing.status, longWhy.status, /500/.test(longWhy.body.error)], [400, true, 400, true, 0, 400, true, true, 400, true, 400, 400, true])
+  const guide = (await drop().ask({ action: 'guide' })).body
+  check('the guide names withdraw_static next to drop_static', [guide.actions.withdraw_static.static_id, guide.rules.some((r) => r.startsWith('withdraw_static takes back')), JSON.stringify(guide).length < 10000], ['static:<stamp>', true, true])
+
   const src = code(read('supabase/functions/bot-door/dropActions.js'))
   const pubSrc = code(read('supabase/functions/bot-door/publishActions.js'))
   const everyDoorFile = ['handler.js', 'dropActions.js', 'publishActions.js', 'handsActions.js', 'adsetActions.js', 'googleHands.js', 'googleActions.js', 'roadmapActions.js'].map((f) => code(read(`supabase/functions/bot-door/${f}`))).join('\n')
-  check('NOTHING IN THE DOOR CAN SAY YES: the approval is read in one place and written nowhere', [[...new Set([...everyDoorFile.matchAll(/bot_approved_(?:at|by)\s*:/g)].map((m) => m[0]))], /bot_approved_at/.test(src.replace(/\.is\('bot_approved_at', null\)/g, '')), pubSrc.includes("if (clean(f.made_by_bot) && !f.bot_approved_at) held.set(m[1], clean(f.made_by_bot))"), pubSrc.includes('const ready = all.filter((r) => !r.held_for_a_person)')], [[], false, true, true])
-  check('handing in a static changes no ad account: it asks none of the CRM\'s functions, writes only the files and the ad\'s row, and fetches a picture only through the careful path', [/ask\(/.test(src), [...new Set([...src.matchAll(/\.from\('([a-z_]+)'\)\s*\.(insert|update|upsert|delete)\(/g)].map((m) => `${m[1]}.${m[2]}`))].sort(), (src.match(/await call\(/g) || []).length, src.includes("redirect: 'manual'"), /\bfetch\(/.test(src.replace(/async function fetchImage\(/, ''))], [false, ['client_files.delete', 'client_files.insert', 'saved_ads.insert'], 1, true, false])
+  check('NOTHING IN THE DOOR CAN SAY YES: the approval is read, and written nowhere', [[...new Set([...everyDoorFile.matchAll(/bot_approved_(?:at|by)\s*:/g)].map((m) => m[0]))], /bot_approved_(?:at|by)\s*:/.test(src), pubSrc.includes("if (clean(f.made_by_bot) && !f.bot_approved_at) held.set(m[1], clean(f.made_by_bot))"), pubSrc.includes('const ready = all.filter((r) => !r.held_for_a_person)')], [[], false, true, true])
+  check('handing in a static changes no ad account: it asks none of the CRM\'s functions, writes the files, the ad\'s row, and a withdrawal, and fetches a picture only through the careful path', [/ask\(/.test(src), [...new Set([...src.matchAll(/\.from\('([a-z_]+)'\)\s*\.(insert|update|upsert|delete)\(/g)].map((m) => `${m[1]}.${m[2]}`))].sort(), (src.match(/await call\(/g) || []).length, src.includes("redirect: 'manual'"), /\bfetch\(/.test(src.replace(/async function fetchImage\(/, ''))], [false, ['bot_actions.insert', 'client_files.delete', 'client_files.insert', 'client_files.update', 'saved_ads.insert'], 1, true, false])
 }
 
 // ------------------------------------------------- a Bot's hands in Google
@@ -1756,7 +1796,7 @@ const GHL_SHAPE = {
 check('THE EIN IS THE LAST 4 DIGITS, and a short one is not padded', [einLast4('12-3456789'), einLast4(' 12-3456789 '), einLast4('XX-XXX6789'), einLast4(''), einLast4(null), einLast4('123')], ['6789', '6789', '6789', null, null, '123'])
 check('a field the form does not store is null, and the full number stays out until asked', [setupForBot(GHL_ROW, ghlSetupFlag(GHL_ROW, [{ ghl_submitted_at: '2026-09-02T12:00:00.000Z' }])), 'ein' in setupForBot(GHL_ROW, { fullEin: false }), JSON.stringify(setupForBot(GHL_ROW)).includes(EIN), JSON.stringify(setupForBot(GHL_ROW)).includes('34567')], [GHL_SHAPE, false, false, false])
 check('the later stamp is when it was submitted, and a link stamp with no saved row is not', [ghlSetupFlag(GHL_ROW, [{ ghl_submitted_at: '2026-09-04T00:00:00.000Z' }]), ghlSetupFlag({}, []), ghlSetupFlag(null, [{ ghl_submitted_at: null }]), ghlSetupFlag(null, [{ ghl_submitted_at: '2026-10-01T00:00:00.000Z' }]), ghlSetupFlag({ client_id: MID, completed_at: null }, [{ ghl_submitted_at: '2026-10-01T00:00:00.000Z' }])], [{ submitted: true, submitted_at: '2026-09-04T00:00:00.000Z' }, { submitted: false, submitted_at: null }, { submitted: false, submitted_at: null }, { submitted: false, submitted_at: null }, { submitted: true, submitted_at: '2026-10-01T00:00:00.000Z' }])
-check('reading the full EIN does not spend one of the day’s changes', [spendsAChange({ kind: 'read_ein', status: 'done' }), spendsAChange({ kind: 'pause', status: 'done' }), spendsAChange({ kind: 'pause', status: 'failed' }), spendsAChange({ kind: 'write_copy', status: 'done' }), spendsAChange({ kind: 'withdraw_proposal', status: 'done' })], [false, true, false, false, false])
+check('reading the full EIN does not spend one of the day’s changes', [spendsAChange({ kind: 'read_ein', status: 'done' }), spendsAChange({ kind: 'pause', status: 'done' }), spendsAChange({ kind: 'pause', status: 'failed' }), spendsAChange({ kind: 'write_copy', status: 'done' }), spendsAChange({ kind: 'withdraw_proposal', status: 'done' }), spendsAChange({ kind: 'withdraw_static', status: 'done' })], [false, true, false, false, false, false])
 {
   const open = handDoor({ can_act: false })
   open.tables.ghl_setup = [GHL_ROW]

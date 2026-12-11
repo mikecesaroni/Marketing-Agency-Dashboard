@@ -54,6 +54,8 @@
 import { NO_LANDING_PAGE, resolveAdLink } from '../../../src/lib/landingPages.js'
 import {
   DEFAULT_SIZE_ORDER,
+  FACEBOOK_FEED_SPEC,
+  FACEBOOK_ONLY_NOTE,
   labelFor,
   placementRefusalMessage,
   placementRulePlan,
@@ -459,6 +461,15 @@ async function videoState(videoId: string, token: string) {
 }
 
 // Ad account IDs are stored bare in the CRM; every Graph path wants act_.
+function facebookOnlyFailure(err: unknown): GraphError {
+  const why = err instanceof Error ? err.message : String(err)
+  return new GraphError(`Facebook-only publish did not go through, so nothing was published. ${why}`, {
+    step: 'facebook only',
+    reason: 'facebook_only_failed',
+    ...(err instanceof GraphError ? { detail: err.detail } : {}),
+  })
+}
+
 function actId(raw: string): string {
   return raw.startsWith('act_') ? raw : `act_${raw}`
 }
@@ -544,12 +555,32 @@ function buildQuestions(questions: any[]): Record<string, string>[] {
  * falls back to the single default image. So this never throws: an empty
  * string means "no identity", and the caller decides what that costs.
  */
-async function instagramId(account: string, token: string): Promise<string> {
+async function instagramId(
+  account: string,
+  token: string,
+  pageId = ''
+): Promise<{ id: string; source: '' | 'account' | 'page_backed' }> {
+  // The ad account's linked Instagram identity, first. A throw here is the
+  // same as "none": the publish still has the Page-backed account to try,
+  // and then the Facebook-only path. This lookup must not fail the publish.
   try {
     const found = await graphGet(`${account}/instagram_accounts`, { fields: 'id' }, token)
-    return String((found?.data || [])[0]?.id || '')
+    const id = String((found?.data || [])[0]?.id || '')
+    if (id) return { id, source: 'account' }
   } catch {
-    return ''
+    // Fall through to the Page.
+  }
+  const page = String(pageId || '').trim()
+  if (!page) return { id: '', source: '' }
+  // A Page can have a Page-backed Instagram account that the ad-account
+  // edge does not list. Read it. Do not create one: a POST would make an
+  // identity the client did not ask for.
+  try {
+    const backed = await graphGet(`${page}/page_backed_instagram_accounts`, { fields: 'id' }, token)
+    const id = String((backed?.data || [])[0]?.id || '')
+    return id ? { id, source: 'page_backed' } : { id: '', source: '' }
+  } catch {
+    return { id: '', source: '' }
   }
 }
 
@@ -659,6 +690,9 @@ type CreativeInput = {
   // Which Instagram account represents the business on Instagram placements.
   // Only the per-placement shape needs it; see creativeParams.
   instagramUserId?: string
+  // No Instagram identity, and the static had a 9:16. The creative uses only
+  // the 4:5, on Facebook feed positions. See facebookOnlyParams.
+  facebookOnly?: boolean
   // size_key -> image hash, in the ad account.
   hashes: Record<string, string>
   // A video creative instead of images. `thumbUrl` is not optional in
@@ -802,7 +836,54 @@ function textOptionsParams(input: CreativeInput, texts: TextLists, hashes: Recor
  * The copy is the same in both, and in the multi-image shape it is declared
  * once and referenced by label from every rule rather than repeated per rule.
  */
+/**
+ * The 4:5, on Facebook feed only.
+ *
+ * A static that also has a 9:16 cannot be a placement creative without an
+ * Instagram identity: Meta refuses the ad with subcode 1772103. Sending the
+ * 4:5 as a plain single-image creative would put that 4:5 on Stories too.
+ * This creative names Facebook feed positions and nothing else, so the 9:16
+ * is not used and Instagram is not named. There is no empty default rule,
+ * because that rule matches every placement, including Instagram.
+ */
+function facebookOnlyParams(input: CreativeInput): Record<string, unknown> {
+  const { hashes, spec, leadFormId, linkUrl, primaryText, headline, description, ctaType } = input
+  const texts = textLists(input)
+  const bodies = texts ? texts.bodies : [primaryText]
+  const titles = texts ? texts.titles : headline ? [headline] : []
+  const descs = texts ? texts.descs.slice(0, 1) : description ? [description] : []
+  const labelled = (list: string[], name: string) => list.map((text) => ({ text, adlabels: [{ name }] }))
+  return {
+    name: input.name,
+    object_story_spec: { page_id: input.pageId },
+    asset_feed_spec: {
+      ad_formats: ['SINGLE_IMAGE'],
+      optimization_type: 'PLACEMENT',
+      images: [{ hash: hashes.feed, adlabels: [{ name: 'img_feed' }] }],
+      bodies: labelled(bodies, 'body'),
+      titles: titles.length ? labelled(titles, 'title') : undefined,
+      descriptions: descs.length ? labelled(descs, 'desc') : undefined,
+      link_urls: [{ website_url: linkUrl, adlabels: [{ name: 'link' }] }],
+      call_to_action_types: [ctaType],
+      call_to_actions: spec.needs_form ? [{ type: ctaType, value: { lead_gen_form_id: leadFormId } }] : undefined,
+      asset_customization_rules: [
+        {
+          customization_spec: FACEBOOK_FEED_SPEC,
+          priority: 1,
+          image_label: { name: 'img_feed' },
+          body_label: { name: 'body' },
+          title_label: titles.length ? { name: 'title' } : undefined,
+          description_label: descs.length ? { name: 'desc' } : undefined,
+          link_url_label: { name: 'link' },
+        },
+      ],
+    },
+    degrees_of_freedom_spec: NO_ENHANCEMENTS,
+  }
+}
+
 function creativeParams(input: CreativeInput): Record<string, unknown> {
+  if (input.facebookOnly) return facebookOnlyParams(input)
   const { hashes, spec, leadFormId, linkUrl, primaryText, headline, description, ctaType } = input
   const sizeKeys = Object.keys(hashes)
 
@@ -1018,8 +1099,21 @@ async function buildAd(input: BuildAdInput) {
   // that wait does not belong inside a publish.
   let hashes: Record<string, string> = {}
   let measured: Record<string, { hash: string; width: number | null; height: number | null }> = {}
+  // A 9:16 with no Instagram identity cannot be assigned. Use only the 4:5
+  // and restrict the creative to Facebook feed. Decided before the upload so
+  // the 9:16 is never sent to the ad account on this path.
+  const given = Object.entries(input.images || {}).filter(([, url]) => Boolean(url))
+  const givenKeys = given.map(([key]) => key)
+  const facebookOnly = !input.video && !input.instagramUserId && givenKeys.includes('story') && givenKeys.length > 1
+  if (facebookOnly && !givenKeys.includes('feed')) {
+    throw new GraphError(
+      'No Instagram account is linked, and there is no 4:5 feed image to publish on Facebook. The 9:16 was not used. Nothing was published.',
+      { step: 'facebook only', reason: 'needs_instagram' }
+    )
+  }
+  const images = facebookOnly ? { feed: String((input.images || {}).feed || '') } : input.images
   if (!input.video) {
-    const entries = Object.entries(input.images || {}).filter(([, url]) => Boolean(url))
+    const entries = Object.entries(images || {}).filter(([, url]) => Boolean(url))
     if (entries.length === 0) {
       throw new GraphError('No ad image was given to publish.', { step: 'upload image' })
     }
@@ -1061,9 +1155,20 @@ async function buildAd(input: BuildAdInput) {
     spec: input.spec,
     leadFormId: input.leadFormId,
     instagramUserId: input.instagramUserId,
+    facebookOnly,
     hashes,
     video: input.video,
   })
+
+  const facebookNote = facebookOnly
+    ? {
+        fallback: 'facebook_only' as const,
+        needs_instagram: false,
+        per_placement: false,
+        note: FACEBOOK_ONLY_NOTE,
+        placement_note: FACEBOOK_ONLY_NOTE,
+      }
+    : null
 
   // A dry run stops here: Meta validates the creative and saves nothing, so
   // there is no ad to create and nothing to clean up afterwards.
@@ -1081,6 +1186,7 @@ async function buildAd(input: BuildAdInput) {
       sizes: Object.keys(hashes),
       video_id: input.video?.id || '',
       validated: params,
+      ...(facebookNote || {}),
     }
   }
 
@@ -1093,6 +1199,10 @@ async function buildAd(input: BuildAdInput) {
       'create creative'
     )
   } catch (err) {
+    // Facebook-only is already the restricted creative. A failure here is
+    // reported. It is not turned into a plain 4:5 that would also serve
+    // Stories and Instagram.
+    if (facebookOnly) throw facebookOnlyFailure(err)
     // A static with a 4:5 and a 9:16 does not quietly become the 4:5. The
     // placement creative has to be the one that is created, or this ad is
     // refused and the reason is named.
@@ -1123,6 +1233,13 @@ async function buildAd(input: BuildAdInput) {
   try {
     ad = await graphPost(`${input.account}/ads`, adParams(creative.id), input.token, 'create ad')
   } catch (err) {
+    // The Facebook-only creative already excludes Instagram. If the ad still
+    // fails, delete the creative this call just made and say so. Do not
+    // publish the 4:5 on every placement instead.
+    if (facebookOnly) {
+      await graphPost(String(creative.id), {}, input.token, 'discard creative', 'DELETE').catch(() => {})
+      throw facebookOnlyFailure(err)
+    }
     // A per-placement creative needs an Instagram identity to represent the
     // business wherever the ad set delivers to Instagram, and Meta will not
     // infer one the way it does for a plain single-image ad. Where the client
@@ -1208,19 +1325,31 @@ async function buildAd(input: BuildAdInput) {
       size_key: key,
     }
   })
-  const placement = imagesAttached.length
-    ? publishPlacementReport(sizes, imagesAttached)
-    : { placement_note: null as string | null, serves: null as Record<string, unknown> | null }
+  const placement = facebookOnly
+    ? {
+        placement_note: FACEBOOK_ONLY_NOTE,
+        serves: {
+          story: null,
+          reels: null,
+          feed: imagesAttached[0]
+            ? { hash: imagesAttached[0].hash, label: imagesAttached[0].label, size_key: 'feed' }
+            : null,
+        },
+      }
+    : imagesAttached.length
+      ? publishPlacementReport(sizes, imagesAttached)
+      : { placement_note: null as string | null, serves: null as Record<string, unknown> | null }
 
   return {
     creative_id: creative.id as string,
     ad_id: ad.id as string,
     image_hashes: hashes,
     sizes,
-    per_placement: Object.keys(hashes).length > 1 && !fellBack,
-    needs_instagram: fellBack,
-    fallback: fellBack ? 'needs_instagram' : null,
-    placement_note: placement.placement_note,
+    per_placement: facebookOnly ? false : Object.keys(hashes).length > 1 && !fellBack,
+    needs_instagram: facebookOnly ? false : fellBack,
+    fallback: facebookOnly ? 'facebook_only' : fellBack ? 'needs_instagram' : null,
+    note: facebookOnly ? FACEBOOK_ONLY_NOTE : null,
+    placement_note: facebookOnly ? FACEBOOK_ONLY_NOTE : placement.placement_note,
     images_attached: imagesAttached,
     serves: placement.serves,
     text_options: Boolean(texts) && !fellBack,
@@ -2197,7 +2326,8 @@ Deno.serve(async (req) => {
     // Text options run on Instagram placements too, so they want the identity
     // for the same reason the crop rules do.
     const wantsTexts = ads.some((a) => a.primary_texts.length > 1 || a.headlines.length > 1 || a.descriptions.length > 1)
-    const igUserId = wantsPlacements || wantsTexts ? await instagramId(account, token) : ''
+    const ig = wantsPlacements || wantsTexts ? await instagramId(account, token, String(client.meta_page_id || '')) : { id: '', source: '' as const }
+    const igUserId = ig.id
 
     // A dry run checks the creative payload against Meta and returns its
     // verdict without creating a campaign, an ad set, a creative or an ad.
@@ -2228,7 +2358,17 @@ Deno.serve(async (req) => {
             instagramUserId: igUserId,
             dryRun: true,
           })
-          checks.push({ ok: true, ad: i + 1, link: a.link_url, landing_page: adLinks[i]?.landing_page || null, sizes: built.sizes, sent: built.validated })
+          checks.push({
+            ok: true,
+            ad: i + 1,
+            link: a.link_url,
+            landing_page: adLinks[i]?.landing_page || null,
+            sizes: built.sizes,
+            sent: built.validated,
+            ...(built.note ? { note: built.note } : {}),
+            ...(built.fallback ? { fallback: built.fallback } : {}),
+            ...(built.placement_note ? { placement_note: built.placement_note } : {}),
+          })
         } catch (err) {
           checks.push({
             ok: false,
@@ -2425,6 +2565,8 @@ Deno.serve(async (req) => {
           per_placement: built.per_placement,
           needs_instagram: built.needs_instagram,
           fallback: built.fallback,
+          ...(built.note ? { note: built.note } : {}),
+          ...(ig.source === 'page_backed' ? { instagram_source: 'page_backed' } : {}),
           placement_note: built.placement_note,
           images_attached: built.images_attached,
           serves: built.serves,
@@ -2466,6 +2608,10 @@ Deno.serve(async (req) => {
       // Instagram identity. The Studio says so rather than letting someone
       // believe their Stories crop went live.
       needs_instagram: succeeded.some((r) => r.needs_instagram),
+      ...(() => {
+        const notes = [...new Set(succeeded.map((r) => (r.fallback === 'facebook_only' ? String(r.note || '') : '')).filter(Boolean))]
+        return notes.length ? { note: notes.join(' ') } : {}
+      })(),
       ...created,
       campaign_id: campaignId,
       adset_id: adsetId,
@@ -2474,6 +2620,8 @@ Deno.serve(async (req) => {
         : {
             per_placement: succeeded[0]?.per_placement ?? false,
             fallback: succeeded[0]?.fallback ?? null,
+            ...(succeeded[0]?.note ? { note: succeeded[0].note } : {}),
+            ...(succeeded[0]?.instagram_source ? { instagram_source: succeeded[0].instagram_source } : {}),
             placement_note: succeeded[0]?.placement_note ?? null,
             images_attached: succeeded[0]?.images_attached ?? [],
             serves: succeeded[0]?.serves ?? null,
