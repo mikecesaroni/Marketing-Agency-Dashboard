@@ -16,10 +16,12 @@
 // budget is not touched. Nothing here raises a budget.
 //
 // A website ad set is the same copy with a landing page instead of a form:
-// destination website (or a sales campaign, or a leads campaign already
-// aimed at a website). No lead form. The budget, when the ad set holds it,
-// comes from fund_from and that source keeps at least $5. The lead-form
-// path is unchanged.
+// destination website, or no lead form and a sales or website campaign.
+// A lead_form_id with no destination stays a lead form, including on a
+// sales campaign. The copy source for a website ad set can be any ad set
+// in this client's account, so a new empty campaign can use a live one.
+// No lead form. The budget, when the ad set holds it, comes from fund_from
+// and that source keeps at least $5. The lead-form path is unchanged.
 //
 // create_campaign makes one paused website campaign, leads or sales.
 // cbo takes its daily budget from fund_from first (the source keeps at
@@ -640,10 +642,11 @@ function fundedRow(overview, fund) {
 }
 
 /**
- * Website mode for create_ad_set. Explicit destination wins. Otherwise a
- * sales campaign, a sibling ad set already aimed at a website, or a
- * website campaign this door created. A lead form id with none of those
- * stays on the lead-form path, and that path does not read the log.
+ * Website mode for create_ad_set. destination website always is. A
+ * lead_form_id with no destination stays a lead form, including when the
+ * campaign objective is sales, and that path does not read the log. With
+ * no lead form, a sales campaign, a sibling ad set already aimed at a
+ * website, or a website campaign this door created is website mode.
  */
 async function websiteOf({ supabase, client, body, campaign, overview }) {
   const dest = String(body.destination || '').trim().toLowerCase()
@@ -653,10 +656,9 @@ async function websiteOf({ supabase, client, body, campaign, overview }) {
   if (dest === 'instant_form' || dest === 'form' || dest === 'lead_form') return { website: false }
   const objective = String(campaign.objective || '').toUpperCase()
   const sales = objective === 'OUTCOME_SALES'
-  if (dest === 'website' || sales) return { website: true, sales }
-  // A lead form id, with no website destination and not a sales campaign,
-  // stays on the lead-form path. That path does not read the log.
+  if (dest === 'website') return { website: true, sales }
   if (String(body.lead_form_id || '').trim()) return { website: false }
+  if (sales) return { website: true, sales: true }
   const siblings = (overview.adsets || []).filter((row) => String(row.campaign_id || '') === String(campaign.id))
   if (siblings.some((row) => String(row.optimization_goal || '').toUpperCase() === 'OFFSITE_CONVERSIONS' || String(row.destination_type || '').toUpperCase() === 'WEBSITE')) {
     return { website: true, sales }
@@ -1080,10 +1082,13 @@ export async function metaFullActions({ supabase, supabaseUrl = '', action, body
     source = named[0] || null
   }
   if (!source) return { status: 400, body: { error: 'copy_targeting_from_ad_set_id is not an ad set in this client’s ad account.' } }
-  if (String(source.campaign_id || '') !== campaignId) return { status: 400, body: { error: 'copy_targeting_from_ad_set_id has to be an ad set in that campaign.' } }
   const sourceId = String(source.id)
   const mode = await websiteOf({ supabase, client, body, campaign, overview })
   if (mode.error) return { status: 400, body: { error: mode.error } }
+  // A lead form still copies from an ad set in the same campaign. A website
+  // ad set can copy from any ad set in this client's account: the campaign
+  // it was just created in has none of its own.
+  if (!mode.website && String(source.campaign_id || '') !== campaignId) return { status: 400, body: { error: 'copy_targeting_from_ad_set_id has to be an ad set in that campaign.' } }
   if (mode.website) {
     return createWebsiteAdSet({
       supabase, client, body, bot, ask, post, why: why.why, limits, used, campaign, source, sourceId, location, overview, sales: mode.sales, pixelHint: mode.pixel_id,

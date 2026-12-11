@@ -1472,11 +1472,12 @@ Deno.serve(async (req) => {
 			if (String(body.fund_from_ad_set_id || "").trim()) return json({ error: "A website ad set is funded with fund_from, not fund_from_ad_set_id." }, 400);
 			const source = await graphGet(encodeURIComponent(sourceId), { fields: "id,name,account_id,campaign_id,daily_budget,lifetime_budget,targeting,campaign{id,objective,daily_budget,lifetime_budget}" }, token);
 			if (actId(String(source?.account_id || "")) !== account) return json({ error: `That ad set does not belong to ${client.name}'s ad account.` }, 400);
-			if (String(source?.campaign_id || "") !== campaignId) return json({ error: "copy_targeting_from_ad_set_id has to be an ad set in campaign_id." }, 400);
 			if (!source?.targeting || typeof source.targeting !== "object") return json({ error: "That ad set has no targeting to copy." }, 400);
-			if (event === "PURCHASE" && String(source?.campaign?.objective || "").toUpperCase() !== "OUTCOME_SALES") return json({ error: "custom_event_type PURCHASE is only for a sales campaign. A leads campaign uses LEAD." }, 400);
-			const campaignDaily = Number(source?.campaign?.daily_budget) || 0;
-			const campaignLife = Number(source?.campaign?.lifetime_budget) || 0;
+			const parent = await graphGet(encodeURIComponent(campaignId), { fields: "id,account_id,objective,daily_budget,lifetime_budget" }, token);
+			if (actId(String(parent?.account_id || "")) !== account) return json({ error: `That campaign does not belong to ${client.name}'s ad account.` }, 400);
+			if (event === "PURCHASE" && String(parent?.objective || "").toUpperCase() !== "OUTCOME_SALES") return json({ error: "custom_event_type PURCHASE is only for a sales campaign. A leads campaign uses LEAD." }, 400);
+			const campaignDaily = Number(parent?.daily_budget) || 0;
+			const campaignLife = Number(parent?.lifetime_budget) || 0;
 			const cbo = campaignDaily > 0 || campaignLife > 0;
 			const asked = body.daily_budget_cents;
 			const askedSet = asked !== void 0 && asked !== null && asked !== "";

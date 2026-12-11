@@ -490,6 +490,9 @@ function crm({ refuse = new Set(), meta = META, pictures = {}, formsByClient = {
         if (refuse.has('restore_fund') && funded) return answer({ error: 'create campaign: Meta refused, and the budget could not be put back', budget_still_lowered: true, funded_from: funded }, 502)
         return answer({ error: 'create campaign: Meta refused' }, 502)
       }
+      if (!meta.campaigns.some((c) => c.id === 'new-camp')) {
+        meta.campaigns.push({ id: 'new-camp', name: `WC_${body.name}`, status: 'PAUSED', effective_status: 'PAUSED', objective: body.objective, ...(body.daily_budget_cents != null ? { daily_budget: String(body.daily_budget_cents) } : {}) })
+      }
       return answer({ ok: true, campaign_id: 'new-camp', name: `WC_${body.name}`, status: 'PAUSED', objective: body.objective, destination: 'website', budget_mode: body.budget_mode, pixel_id: body.pixel_id, daily_budget_cents: body.daily_budget_cents ?? null, ...(funded ? { funded_from: funded } : {}) })
     }
     if (fn === 'meta-manage' && body.action === 'create_adset_copy') {
@@ -2792,6 +2795,30 @@ check('reading the full EIN does not spend one of the day’s changes', [spendsA
   const onCbo = await cboWeb.ask({ action: 'create_ad_set', client_id: GID, campaign_id: 'cbo', name: 'On the campaign', destination: 'website', link: 'https://example.com/offer', copy_targeting_from_ad_set_id: 'sc', why: 'The campaign holds the budget.' })
   const cboSent = cboWeb.calls.find((c) => c.body?.action === 'create_adset_copy').body
   check('A WEBSITE AD SET REFUSES HTTP, A LEAD FORM, AND PURCHASE ON LEADS, AND A SALES CAMPAIGN MAY USE PURCHASE', [httpLink.status, /https/.test(httpLink.body.error), formOnWeb.status, /does not take a lead form/.test(formOnWeb.body.error), purchase.status, /PURCHASE/.test(purchase.body.error), httpDoor.calls.filter((c) => c.body?.action === 'create_adset_copy').length, salesSet.status, salesSent.custom_event_type, salesSent.fund_from, salesSent.lead_form_id, onCbo.status, onCbo.body.ad_set.daily_budget, 'daily_budget_cents' in cboSent, 'fund_from' in cboSent], [400, true, 400, true, 400, true, 0, 200, 'PURCHASE', { level: 'campaign', id: 'cbo' }, undefined, 200, null, false, false])
+
+  const formOnSales = handDoor({ can_act: true, limits: { ...LIMITS, run_meta_ads: true } }, { meta: webMeta, formsByClient: forms })
+  formOnSales.tables.clients.find((c) => c.id === GID).bot_full_meta = true
+  formOnSales.tables.clients.find((c) => c.id === GID).meta_page_id = 'p1'
+  formOnSales.tables.clients.find((c) => c.id === GID).meta_pixel_id = '1234567890'
+  const keptForm = await formOnSales.ask({ action: 'create_ad_set', client_id: GID, campaign_id: 'cs', name: 'Form on sales', lead_form_id: FORM, copy_targeting_from_ad_set_id: 'ss', fund_from_ad_set_id: 'ss', daily_budget: 10, why: 'Instant form on a sales campaign, as before.' })
+  const keptSent = formOnSales.calls.find((c) => c.body?.action === 'create_adset_copy').body
+  const leadElsewhere = reinsDoor()
+  const refusedLead = await leadElsewhere.ask({ ...wantSet, copy_targeting_from_ad_set_id: 'sc' })
+  check('A LEAD FORM ON A SALES CAMPAIGN STAYS A LEAD FORM, and it still has to copy from that campaign', [keptForm.status, keptForm.body.ad_set.lead_form_id, keptSent.destination, keptSent.lead_form_id, refusedLead.status, /in that campaign/.test(refusedLead.body.error), creates(leadElsewhere).length], [200, FORM, undefined, FORM, 400, true, 0])
+
+  const crossMeta = {
+    campaigns: [{ id: 'c9', name: 'WC_Leads', status: 'ACTIVE', effective_status: 'ACTIVE' }],
+    adsets: [{ id: 's9', name: 'Homeowners', campaign_id: 'c9', status: 'ACTIVE', effective_status: 'ACTIVE', daily_budget: '4000' }],
+    ads: [],
+  }
+  const crossDoor = handDoor({ can_act: true, limits: { ...LIMITS, run_meta_ads: true } }, { meta: crossMeta, formsByClient: forms })
+  crossDoor.tables.clients.find((c) => c.id === GID).bot_full_meta = true
+  crossDoor.tables.clients.find((c) => c.id === GID).meta_page_id = 'p1'
+  crossDoor.tables.clients.find((c) => c.id === GID).meta_pixel_id = '1234567890'
+  const crossCamp = await crossDoor.ask({ action: 'create_campaign', client_id: GID, name: 'Empty website', objective: 'leads', budget_mode: 'abo', why: 'Landing page campaign, budget on the ad set.' })
+  const crossSet = await crossDoor.ask({ action: 'create_ad_set', client_id: GID, campaign_id: crossCamp.body.campaign_id, name: 'From another campaign', destination: 'website', link: 'https://example.com/offer', copy_targeting_from_ad_set_id: 's9', daily_budget: 15, fund_from: { level: 'ad_set', id: 's9' }, why: 'Copy targeting from the live ad set into the new campaign.' })
+  const crossSent = crossDoor.calls.find((c) => c.body?.action === 'create_adset_copy').body
+  check('A NEW CAMPAIGN CAN TAKE A WEBSITE AD SET THAT COPIES TARGETING FROM A DIFFERENT CAMPAIGN', [crossCamp.status, crossSet.status, crossSet.body.ad_set.campaign_id, crossSet.body.ad_set.copy_of, crossSet.body.ad_set.destination, crossSent.campaign_id, crossSent.copy_targeting_from_ad_set_id, crossSent.lead_form_id, crossSent.daily_budget_cents, crossMeta.campaigns.some((c) => c.id === 'new-camp'), crossMeta.adsets.some((s) => s.id === 's9' && s.campaign_id === 'c9')], [200, 200, 'new-camp', 's9', 'website', 'new-camp', 's9', undefined, 1500, true, true])
 
   const sql = read('supabase/bot-full-meta.sql')
   const metaSrc = code(read('supabase/functions/bot-door/metaFullActions.js'))

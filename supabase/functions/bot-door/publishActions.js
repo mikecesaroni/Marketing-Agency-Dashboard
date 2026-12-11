@@ -64,7 +64,7 @@ const clip = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n)
 
 /** The https page a website ad set was made for, when one was stored. */
 async function storedAdSetLink(supabase, clientId, adsetId) {
-  const { data, error } = await supabase.from('bot_actions').select('object_id, status, kind, after, created_at').eq('client_id', clientId).eq('kind', 'create_ad_set').eq('status', 'done')
+  const { data, error } = await supabase.from('bot_actions').select('object_id, status, kind, after, created_at').eq('client_id', clientId).eq('kind', 'create_ad_set').eq('object_id', adsetId).eq('status', 'done').order('created_at', { ascending: false }).limit(50)
   if (error) throw new Error(error.message)
   const rows = (data || []).filter((row) => String(row.object_id || '') === String(adsetId) && row.after && row.after.link)
   rows.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))

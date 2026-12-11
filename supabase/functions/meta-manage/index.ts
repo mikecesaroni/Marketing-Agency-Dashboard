@@ -34,8 +34,9 @@
 //                                                 taken from fund_from_ad_set_id first (it keeps $1).
 //                                                 None when the campaign holds the budget. Never raised.
 //                     destination: 'website'   -> the same copy, for a landing page.
-//                                                 No lead form. OFFSITE_CONVERSIONS, pixel +
-//                                                 custom_event_type LEAD or PURCHASE, link https.
+//                                                 No lead form. The copy source can be any ad
+//                                                 set in this client's account. OFFSITE_CONVERSIONS,
+//                                                 pixel + custom_event_type LEAD or PURCHASE, link https.
 //                                                 An ad set budget is taken from fund_from
 //                                                 ({ level: 'campaign' | 'ad_set', id }), which
 //                                                 keeps at least $5. Put back if the create fails.
@@ -1548,18 +1549,25 @@ Deno.serve(async (req) => {
       if (actId(String(source?.account_id || '')) !== account) {
         return json({ error: `That ad set does not belong to ${client.name}'s ad account.` }, 400)
       }
-      if (String(source?.campaign_id || '') !== campaignId) {
-        return json({ error: 'copy_targeting_from_ad_set_id has to be an ad set in campaign_id.' }, 400)
-      }
       if (!source?.targeting || typeof source.targeting !== 'object') {
         return json({ error: 'That ad set has no targeting to copy.' }, 400)
       }
-      if (event === 'PURCHASE' && String(source?.campaign?.objective || '').toUpperCase() !== 'OUTCOME_SALES') {
+      // The new campaign may be empty. The copy source only has to be in
+      // this account. The budget and the conversion event follow campaign_id.
+      const parent = await graphGet(
+        encodeURIComponent(campaignId),
+        { fields: 'id,account_id,objective,daily_budget,lifetime_budget' },
+        token
+      )
+      if (actId(String(parent?.account_id || '')) !== account) {
+        return json({ error: `That campaign does not belong to ${client.name}'s ad account.` }, 400)
+      }
+      if (event === 'PURCHASE' && String(parent?.objective || '').toUpperCase() !== 'OUTCOME_SALES') {
         return json({ error: 'custom_event_type PURCHASE is only for a sales campaign. A leads campaign uses LEAD.' }, 400)
       }
 
-      const campaignDaily = Number(source?.campaign?.daily_budget) || 0
-      const campaignLife = Number(source?.campaign?.lifetime_budget) || 0
+      const campaignDaily = Number(parent?.daily_budget) || 0
+      const campaignLife = Number(parent?.lifetime_budget) || 0
       const cbo = campaignDaily > 0 || campaignLife > 0
       const asked = body.daily_budget_cents
       const askedSet = asked !== undefined && asked !== null && asked !== ''

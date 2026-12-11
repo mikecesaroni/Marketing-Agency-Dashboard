@@ -28,6 +28,10 @@ const answer = (data, status = 200) => new Response(JSON.stringify(data), { stat
 const THINGS = {
   s1: { id: 's1', name: 'Homeowners', account_id: '111', campaign_id: 'c0', daily_budget: '5000', destination_type: 'ON_AD', campaign: { id: 'c0', name: 'WC_Leads', objective: 'OUTCOME_LEADS' }, targeting: { geo_locations: { countries: ['US'], location_types: ['home', 'recent'] }, age_min: 30, age_max: 65 } },
   s2: { id: 's2', name: 'In the campaign budget', account_id: '111', campaign_id: 'c1', destination_type: 'ON_AD', campaign: { id: 'c1', name: 'WC_CBO', objective: 'OUTCOME_LEADS', daily_budget: '9000' }, targeting: { geo_locations: { countries: ['US'], location_types: ['home'] }, age_min: 25 } },
+  c0: { id: 'c0', name: 'WC_Leads', account_id: '111', objective: 'OUTCOME_LEADS' },
+  c1: { id: 'c1', name: 'WC_CBO', account_id: '111', objective: 'OUTCOME_LEADS', daily_budget: '9000' },
+  cNew: { id: 'cNew', name: 'WC_Empty', account_id: '111', objective: 'OUTCOME_LEADS' },
+  c9: { id: 'c9', name: 'Theirs', account_id: '999', objective: 'OUTCOME_LEADS' },
   cFund: { id: 'cFund', name: 'WC_Give', account_id: '111', objective: 'OUTCOME_LEADS', daily_budget: '8000' },
   cSales: { id: 'cSales', name: 'WC_Sales', account_id: '111', objective: 'OUTCOME_SALES' },
   cLow: { id: 'cLow', name: 'WC_Low', account_id: '111', daily_budget: '1000' },
@@ -242,6 +246,13 @@ const callCopy = async (body, no = []) => {
   const back = await undo({ made_level: 'campaign', made_id: 'madeHold', source_level: 'campaign', source_id: 'cFund', source_daily_budget_cents: 8000 })
   const raised = await undo({ made_level: 'campaign', made_id: 'madeHold', source_level: 'campaign', source_id: 'cLow', source_daily_budget_cents: 5000 })
   check('PUTTING THE BUDGET BACK CANNOT RAISE THE TOTAL', [back.status, back.posts.map((p) => [p.post, p.form.status, p.form.daily_budget]), raised.status, /raise the total/.test(raised.body.error), raised.posts.length], [200, [['madeHold', 'PAUSED', undefined]], 400, true, 0])
+
+  const across = await callCopy({ destination: 'website', campaign_id: 'cNew', copy_targeting_from_ad_set_id: 's1', name: 'From the other campaign', link: 'https://example.com/offer', promoted_pixel_id: '55555', fund_from: { level: 'ad_set', id: 's1' }, daily_budget_cents: 1000 })
+  const acrossAd = across.posts.find((p) => p.post === 'act_111/adsets')
+  const fromCbo = await callCopy({ destination: 'website', campaign_id: 'cNew', copy_targeting_from_ad_set_id: 's2', name: 'From the campaign budget', link: 'https://example.com/offer', promoted_pixel_id: '55555', fund_from: { level: 'ad_set', id: 's1' }, daily_budget_cents: 1000 })
+  const theirCamp = await callCopy({ destination: 'website', campaign_id: 'c9', copy_targeting_from_ad_set_id: 's1', name: 'Not theirs', link: 'https://example.com/offer', promoted_pixel_id: '55555', fund_from: { level: 'ad_set', id: 's1' }, daily_budget_cents: 1000 })
+  const leadOther = await callCopy({ ...{ campaign_id: 'c0', copy_targeting_from_ad_set_id: 's2', name: 'Winter leads', lead_form_id: '111111111111111', fund_from_ad_set_id: 's1', daily_budget_cents: 1000 } })
+  check('A WEBSITE AD SET CAN COPY TARGETING FROM ANOTHER CAMPAIGN IN THIS ACCOUNT', [across.status, across.body.copy_of, acrossAd.form.campaign_id, across.posts.map((p) => p.post), fromCbo.status, fromCbo.posts.find((p) => p.post === 'act_111/adsets').form.daily_budget, theirCamp.status, /does not belong/.test(theirCamp.body.error), theirCamp.posts.length, leadOther.status, /in campaign_id/.test(leadOther.body.error), leadOther.posts.length], [200, 's1', 'cNew', ['s1', 'act_111/adsets'], 200, '1000', 400, true, 0, 400, true, 0])
 }
 
 console.log(failures ? `\n${failures} FAILED` : '\nAll ad set copy checks pass')
