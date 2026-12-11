@@ -9,6 +9,8 @@ import GoogleAdsIdInput from '../components/GoogleAdsIdInput'
 import { dashedId, explainSyncError, isAccessError } from '../lib/googleAdsId'
 import { ourBusinessRows } from '../lib/ourBusinesses'
 import { fetchAdRowsForRange, formatDate, getMonday, isLive, money } from '../lib/queries'
+import { fetchAllRows } from '../lib/pagedQuery'
+import { callTapsByClient } from '../lib/metaContacts'
 import { buildDailySeries, daysAgo, pctChange, totals as sumSeries } from '../lib/dailySeries'
 import ChannelDailyChart from '../components/reports/ChannelDailyChart'
 import { ChannelDot, DTable, DTd, DTh, DTr, DarkButton, Delta, Eyebrow, MixBar, Panel, SectionTitle, Segmented, Sparkline } from '../components/reports/kit'
@@ -80,6 +82,9 @@ export default function ReportsPage() {
   const [stackKey, setStackKey] = useState('leads')
   const [syncing, setSyncing] = useState(false)
   const [syncResult, setSyncResult] = useState('')
+  // Call taps for every day on file. Separate from the range above, and not
+  // added into leads: cost per lead stays spend / leads.
+  const [tapRows, setTapRows] = useState([])
 
   const windowStart = daysAgo(days - 1)
   const prevStart = daysAgo(days * 2 - 1)
@@ -136,6 +141,20 @@ export default function ReportsPage() {
     setPplLeads(leadRows)
     setLsaClients(setUp)
   }
+
+  useEffect(() => {
+    let cancelled = false
+    fetchAllRows(() =>
+      supabase
+        .from('ad_daily')
+        .select('id, client_id, date, spend, contacts')
+        .order('date', { ascending: true })
+        .order('id', { ascending: true })
+    )
+      .then((rows) => { if (!cancelled) setTapRows(rows) })
+      .catch(() => { if (!cancelled) setTapRows([]) })
+    return () => { cancelled = true }
+  }, [])
 
   useEffect(() => {
     setLoading(true)
@@ -252,6 +271,8 @@ export default function ReportsPage() {
   // A client's row opens their ad page on the channel that carried the most
   // spend in this range, with the same range; the switch there flips it.
   const adsLink = (r) => `/reports/client/${r.id}?channel=${r.google + r.lsa > r.meta ? 'google' : 'meta'}&days=${days}`
+  const today = daysAgo(0)
+  const tapsByClient = useMemo(() => callTapsByClient(tapRows, today), [tapRows, today])
   const clientTable = useMemo(() => {
     const by = new Map()
     const row = (id, name) => {
@@ -283,11 +304,21 @@ export default function ReportsPage() {
     return [...by.values()]
       .map((r) => {
         const spend = r.meta + r.google + r.lsa
-        return { ...r, spend, leads: Math.round(r.leads * 10) / 10, cpl: r.leads > 0 ? spend / r.leads : 0 }
+        const taps = tapsByClient.get(r.id)
+        return {
+          ...r,
+          spend,
+          leads: Math.round(r.leads * 10) / 10,
+          cpl: r.leads > 0 ? spend / r.leads : 0,
+          taps7: taps?.last7.contacts || 0,
+          tapCost7: taps?.last7.cost || 0,
+          tapsAll: taps?.allTime.contacts || 0,
+          tapCostAll: taps?.allTime.cost || 0,
+        }
       })
       .filter((r) => r.spend > 0 || r.leads > 0)
       .sort((a, b) => b.spend - a.spend || a.name.localeCompare(b.name))
-  }, [metaNowRows, googleNowRows, lsaNowRows, leadsNow, clientLsa, windowMonday])
+  }, [metaNowRows, googleNowRows, lsaNowRows, leadsNow, clientLsa, windowMonday, tapsByClient])
   const topSpend = Math.max(...clientTable.map((r) => r.spend), 1)
 
   // Our own businesses on their own: Meta and Google, with the Google Ads
@@ -467,7 +498,7 @@ export default function ReportsPage() {
 
           {/* EVERY CLIENT, EVERY CHANNEL. */}
           <section>
-            <SectionTitle title="Every client" sub="Spend split by channel · biggest first · click a client for their ads" />
+            <SectionTitle title="Every client" sub="Spend split by channel · biggest first · click a client for their ads · call taps are phone-button taps, last 7 days and all time, and are not leads" />
             {clientTable.length === 0 ? (
               <Panel className="p-8 text-center text-sm text-slate-500">No spend or leads from any channel in this range.</Panel>
             ) : (
@@ -482,6 +513,8 @@ export default function ReportsPage() {
                     <DTh numeric>Total</DTh>
                     <DTh numeric>Leads</DTh>
                     <DTh numeric>Cost/lead</DTh>
+                    <DTh numeric>Call taps · 7d</DTh>
+                    <DTh numeric>Call taps · all</DTh>
                   </tr>
                 </thead>
                 <tbody>
@@ -505,6 +538,14 @@ export default function ReportsPage() {
                       <DTd numeric className="font-semibold text-white">{money(r.spend)}</DTd>
                       <DTd numeric>{Math.round(r.leads * 10) / 10}</DTd>
                       <DTd numeric>{cplText(r.cpl)}</DTd>
+                      <DTd numeric title="Meta phone-button taps in the last 7 days. Not leads. The small number is Meta spend divided by those taps.">
+                        {r.taps7 || '—'}
+                        {r.taps7 > 0 && r.tapCost7 > 0 ? <span className="block text-[10px] font-normal text-slate-500">{cplText(r.tapCost7)} each</span> : null}
+                      </DTd>
+                      <DTd numeric title="Meta phone-button taps for every day on file. Not leads." muted={!r.tapsAll}>
+                        {r.tapsAll || '—'}
+                        {r.tapsAll > 0 && r.tapCostAll > 0 ? <span className="block text-[10px] font-normal text-slate-500">{cplText(r.tapCostAll)} each</span> : null}
+                      </DTd>
                     </DTr>
                   ))}
                 </tbody>

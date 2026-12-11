@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabaseClient'
 import { copyText } from '../lib/intakeSummary'
 import { money, today as todayIso } from '../lib/queries'
+import { fetchAllRows } from '../lib/pagedQuery'
+import { callTapWindows } from '../lib/metaContacts'
 import { isPausedPayment } from '../lib/billing'
 import { daysAgo } from '../lib/dailySeries'
 import { clientContact, clientGlance, taskCounts, telHref, websiteHref, websiteLabel } from '../lib/clientGlance'
@@ -13,21 +15,24 @@ import { cached, keys } from '../lib/pageCache'
  *
  * Phone, email and website first, one tap each (and a copy button beside the
  * phone and email), from the intake with the GHL form as the fallback. Under
- * them, five numbers pulled from the rest of the CRM, each a link to where
- * the detail lives: leads and spend over 30 days across Meta and Google, the
- * last new ad, open tasks, and (admin only) the money.
+ * them, six numbers pulled from the rest of the CRM, each a link to where
+ * the detail lives: leads and spend over 30 days across Meta and Google,
+ * Meta call taps (last 7 days and all time, not leads), the last new ad,
+ * open tasks, and (admin only) the money.
  */
 export default function ClientSnapshot({ client, intake, tasks = [], showMoney = false }) {
   const [ghl, setGhl] = useState(null)
   const [glance, setGlance] = useState(null)
   const [money30, setMoney30] = useState(null)
+  const [callTaps, setCallTaps] = useState(null)
 
   useEffect(() => {
     let cancelled = false
     const since = daysAgo(29)
-    const apply = ([g, meta, google, newest, published, pay]) => {
+    const apply = ([g, meta, google, newest, published, pay, taps]) => {
       if (cancelled) return
       setGhl(g?.data || null)
+      setCallTaps(callTapWindows(taps?.data || [], todayIso()))
       setGlance(
         clientGlance({
           metaRows: meta?.data || [],
@@ -45,7 +50,7 @@ export default function ClientSnapshot({ client, intake, tasks = [], showMoney =
     }
     // Cached per client (and whether money is included), so the strip paints
     // at once on a return visit and refreshes behind.
-    cached(`${keys.clientSnapshot(client.id)}:${showMoney ? 'money' : 'plain'}`, () => Promise.all([
+    cached(`${keys.clientSnapshot(client.id)}:${showMoney ? 'money' : 'plain'}:taps`, () => Promise.all([
       // Only the reachable-by fields: this table also holds an EIN.
       supabase.from('ghl_setup').select('main_phone, support_email, website_url, business_city, authorized_rep_name').eq('client_id', client.id).maybeSingle(),
       supabase.from('ad_daily').select('spend, leads').eq('client_id', client.id).gte('date', since),
@@ -55,6 +60,9 @@ export default function ClientSnapshot({ client, intake, tasks = [], showMoney =
       showMoney
         ? supabase.from('payments').select('id, payment_type, status, due_date, amount').eq('client_id', client.id).neq('status', 'paid').order('due_date')
         : Promise.resolve({ data: null }),
+      fetchAllRows(() =>
+        supabase.from('ad_daily').select('id, date, spend, contacts').eq('client_id', client.id).order('date', { ascending: true }).order('id', { ascending: true })
+      ).then((rows) => ({ data: rows })).catch(() => ({ data: [] })),
     ]).then((parts) => parts.map((r) => ({ data: r?.data ?? null }))), apply).catch(() => {})
     return () => {
       cancelled = true
@@ -88,12 +96,18 @@ export default function ClientSnapshot({ client, intake, tasks = [], showMoney =
       </div>
 
       {/* HOW THEY ARE DOING */}
-      <div className="grid grid-cols-2 divide-slate-100 sm:grid-cols-3 lg:grid-cols-5 lg:divide-x">
+      <div className="grid grid-cols-2 divide-slate-100 sm:grid-cols-3 lg:grid-cols-6 lg:divide-x">
         <Stat
           href="#ad-performance"
           label="Leads · 30 days"
           value={g ? g.leads : '…'}
           sub={g ? (g.leads ? `${g.cpl ? `$${g.cpl.toFixed(2)} each · ` : ''}Meta ${g.meta.leads}${g.google.leads ? ` · Google ${g.google.leads}` : ''}` : 'No leads in 30 days') : ''}
+        />
+        <Stat
+          href="#ad-performance"
+          label="Call taps · 7 days"
+          value={callTaps ? callTaps.last7.contacts : '…'}
+          sub={callTaps ? (callTaps.last7.contacts || callTaps.allTime.contacts ? `${callTaps.allTime.contacts} all time${callTaps.last7.cost ? ` · $${callTaps.last7.cost.toFixed(2)} each` : ''}` : 'No phone-button taps') : ''}
         />
         <Stat
           href="#ad-performance"
