@@ -41,6 +41,20 @@ export const SQUARE_SPEC = {
   instagram_positions: ['explore', 'explore_home'],
 }
 
+// Facebook feed only. Used when a static has a 9:16 and the client has no
+// Instagram account to represent the business there. The 4:5 serves these
+// feed positions. Stories and Reels are left off (they are the 9:16), and
+// there is no Instagram position and no empty default rule: an empty default
+// matches every placement, including Instagram, which is the failure this
+// path exists to avoid.
+export const FACEBOOK_FEED_SPEC = {
+  publisher_platforms: ['facebook'],
+  facebook_positions: ['feed', 'profile_feed', 'video_feeds'],
+}
+
+export const FACEBOOK_ONLY_NOTE =
+  'Ran on Facebook only because no Instagram account is linked. Only the 4:5 was used. Placements are Facebook feed (publisher_platforms facebook, no Instagram positions). The 9:16 was not published.'
+
 const KNOWN = [
   { label: '1:1', ratio: 1 },
   { label: '4:5', ratio: 0.8 },

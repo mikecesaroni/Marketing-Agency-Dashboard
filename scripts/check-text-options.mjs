@@ -72,7 +72,7 @@ check(
 )
 check(
   '...and an image with two or three sizes keeps its placements, the lists labelled so every rule picks the whole list (the shape read off Horizon HVAC’s)',
-  [publish.includes("bodies: labelled(bodies, 'body'),"), publish.includes("titles: titles.length ? labelled(titles, 'title') : undefined,"), publish.includes("title_label: titles.length ? { name: 'title' } : undefined,"), publish.includes('per_placement: Object.keys(hashes).length > 1 && !fellBack,')],
+  [publish.includes("bodies: labelled(bodies, 'body'),"), publish.includes("titles: titles.length ? labelled(titles, 'title') : undefined,"), publish.includes("title_label: titles.length ? { name: 'title' } : undefined,"), publish.includes('per_placement: facebookOnly ? false : Object.keys(hashes).length > 1 && !fellBack,')],
   [true, true, true, true]
 )
 check('...and the single-ad call carries the lists like the batch', publish.includes('primary_texts: body.primary_texts,'), true)

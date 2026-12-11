@@ -3,6 +3,8 @@
 // ad_placement_assets action. Run: node scripts/check-ad-placement.mjs
 import { readFileSync } from 'node:fs'
 import {
+  FACEBOOK_FEED_SPEC,
+  FACEBOOK_ONLY_NOTE,
   REELS_SPEC,
   STORY_SPEC,
   adImagesByHash,
@@ -82,23 +84,35 @@ check('only a 4:5 is a normal one-image ad, and the answer says so', publishPlac
 check('a placement creative that cannot be built is refused, and names the reason', placementRefusalMessage(['feed', 'story'], 'No Instagram account is linked, and Stories and Reels need one before a 9:16 can be assigned.'), 'This static has a 4:5 and a 9:16, so it has to go out as a placement creative. No Instagram account is linked, and Stories and Reels need one before a 9:16 can be assigned. Nothing was published for this ad, and a single image was not used instead.')
 
 const publish = read('supabase/functions/meta-publish/index.ts')
-check('publish builds those rules, reports the images, and refuses instead of falling back to the 4:5', [
+check('publish builds those rules, reports the images, and does not pad the 4:5 onto Stories', [
   publish.includes('placementRulePlan(sizeKeys)'),
   publish.includes('priority: rule.priority'),
   publish.includes('images_attached: built.images_attached'),
   publish.includes('placement_note: built.placement_note'),
-  publish.includes('per_placement: Object.keys(hashes).length > 1 && !fellBack,'),
+  publish.includes('per_placement: facebookOnly ? false : Object.keys(hashes).length > 1 && !fellBack,'),
   publish.includes("if (!input.video && Object.keys(hashes).length > 1)"),
   publish.includes('placementRefusalMessage(Object.keys(hashes), why)'),
   publish.includes("if (!igIdentity || (Object.keys(hashes).length <= 1 && !texts)) throw err"),
   publish.includes("facebook_positions: ['story', 'facebook_reels']"),
-], [true, true, true, true, true, true, true, false, false])
+  publish.includes('page_backed_instagram_accounts'),
+  publish.includes('facebookOnlyParams'),
+  publish.includes('FACEBOOK_ONLY_NOTE'),
+  publish.includes('facebookOnlyFailure'),
+], [true, true, true, true, true, true, true, false, false, true, true, true, true])
+check('no Instagram and a 9:16 is Facebook feed only, and the note says so', [
+  FACEBOOK_FEED_SPEC,
+  FACEBOOK_ONLY_NOTE.includes('Ran on Facebook only because no Instagram account is linked'),
+  FACEBOOK_FEED_SPEC.instagram_positions,
+  publish.includes('customization_spec: FACEBOOK_FEED_SPEC'),
+  read('src/components/PublishToMetaPanel.jsx').includes('data-facebook-only-note'),
+], [{ publisher_platforms: ['facebook'], facebook_positions: ['feed', 'profile_feed', 'video_feeds'] }, true, undefined, true, true])
 check('the Bot door keeps that report on the ad and on the log', [
   read('supabase/functions/bot-door/publishActions.js').includes('images_attached: res.images_attached'),
   read('supabase/functions/bot-door/publishActions.js').includes('per_placement: res.per_placement'),
   read('supabase/functions/bot-door/publishActions.js').includes('...placement'),
+  read('supabase/functions/bot-door/publishActions.js').includes('clean(res.note)'),
   read('src/components/PublishToMetaPanel.jsx').includes('data-placement-note'),
-], [true, true, true, true])
+], [true, true, true, true, true])
 
 const tokenUrl = 'https://scontent.xx.fbcdn.net/v/img.png?access_token=secret-token&foo=1'
 check('an image URL loses its access token', publicImageUrl(tokenUrl), 'https://scontent.xx.fbcdn.net/v/img.png?foo=1')

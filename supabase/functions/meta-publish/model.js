@@ -178,6 +178,15 @@ const SQUARE_SPEC = {
 	],
 	instagram_positions: ["explore", "explore_home"]
 };
+const FACEBOOK_FEED_SPEC = {
+	publisher_platforms: ["facebook"],
+	facebook_positions: [
+		"feed",
+		"profile_feed",
+		"video_feeds"
+	]
+};
+const FACEBOOK_ONLY_NOTE = "Ran on Facebook only because no Instagram account is linked. Only the 4:5 was used. Placements are Facebook feed (publisher_platforms facebook, no Instagram positions). The 9:16 was not published.";
 const KNOWN = [
 	{
 		label: "1:1",
@@ -1190,6 +1199,13 @@ async function videoState(videoId, token) {
 		error: state === "error" ? String(info?.status?.processing_progress ?? "Meta could not process this video.") : ""
 	};
 }
+function facebookOnlyFailure(err) {
+	return new GraphError(`Facebook-only publish did not go through, so nothing was published. ${err instanceof Error ? err.message : String(err)}`, {
+		step: "facebook only",
+		reason: "facebook_only_failed",
+		...err instanceof GraphError ? { detail: err.detail } : {}
+	});
+}
 function actId(raw) {
 	return raw.startsWith("act_") ? raw : `act_${raw}`;
 }
@@ -1256,12 +1272,35 @@ function buildQuestions(questions) {
 * falls back to the single default image. So this never throws: an empty
 * string means "no identity", and the caller decides what that costs.
 */
-async function instagramId(account, token) {
+async function instagramId(account, token, pageId = "") {
 	try {
 		const found = await graphGet(`${account}/instagram_accounts`, { fields: "id" }, token);
-		return String((found?.data || [])[0]?.id || "");
+		const id = String((found?.data || [])[0]?.id || "");
+		if (id) return {
+			id,
+			source: "account"
+		};
+	} catch {}
+	const page = String(pageId || "").trim();
+	if (!page) return {
+		id: "",
+		source: ""
+	};
+	try {
+		const backed = await graphGet(`${page}/page_backed_instagram_accounts`, { fields: "id" }, token);
+		const id = String((backed?.data || [])[0]?.id || "");
+		return id ? {
+			id,
+			source: "page_backed"
+		} : {
+			id: "",
+			source: ""
+		};
 	} catch {
-		return "";
+		return {
+			id: "",
+			source: ""
+		};
 	}
 }
 /**
@@ -1431,7 +1470,63 @@ function textOptionsParams(input, texts, hashes) {
 * The copy is the same in both, and in the multi-image shape it is declared
 * once and referenced by label from every rule rather than repeated per rule.
 */
+/**
+* The 4:5, on Facebook feed only.
+*
+* A static that also has a 9:16 cannot be a placement creative without an
+* Instagram identity: Meta refuses the ad with subcode 1772103. Sending the
+* 4:5 as a plain single-image creative would put that 4:5 on Stories too.
+* This creative names Facebook feed positions and nothing else, so the 9:16
+* is not used and Instagram is not named. There is no empty default rule,
+* because that rule matches every placement, including Instagram.
+*/
+function facebookOnlyParams(input) {
+	const { hashes, spec, leadFormId, linkUrl, primaryText, headline, description, ctaType } = input;
+	const texts = textLists(input);
+	const bodies = texts ? texts.bodies : [primaryText];
+	const titles = texts ? texts.titles : headline ? [headline] : [];
+	const descs = texts ? texts.descs.slice(0, 1) : description ? [description] : [];
+	const labelled = (list, name) => list.map((text) => ({
+		text,
+		adlabels: [{ name }]
+	}));
+	return {
+		name: input.name,
+		object_story_spec: { page_id: input.pageId },
+		asset_feed_spec: {
+			ad_formats: ["SINGLE_IMAGE"],
+			optimization_type: "PLACEMENT",
+			images: [{
+				hash: hashes.feed,
+				adlabels: [{ name: "img_feed" }]
+			}],
+			bodies: labelled(bodies, "body"),
+			titles: titles.length ? labelled(titles, "title") : void 0,
+			descriptions: descs.length ? labelled(descs, "desc") : void 0,
+			link_urls: [{
+				website_url: linkUrl,
+				adlabels: [{ name: "link" }]
+			}],
+			call_to_action_types: [ctaType],
+			call_to_actions: spec.needs_form ? [{
+				type: ctaType,
+				value: { lead_gen_form_id: leadFormId }
+			}] : void 0,
+			asset_customization_rules: [{
+				customization_spec: FACEBOOK_FEED_SPEC,
+				priority: 1,
+				image_label: { name: "img_feed" },
+				body_label: { name: "body" },
+				title_label: titles.length ? { name: "title" } : void 0,
+				description_label: descs.length ? { name: "desc" } : void 0,
+				link_url_label: { name: "link" }
+			}]
+		},
+		degrees_of_freedom_spec: NO_ENHANCEMENTS
+	};
+}
 function creativeParams(input) {
+	if (input.facebookOnly) return facebookOnlyParams(input);
 	const { hashes, spec, leadFormId, linkUrl, primaryText, headline, description, ctaType } = input;
 	const sizeKeys = Object.keys(hashes);
 	const texts = textLists(input);
@@ -1532,8 +1627,15 @@ function creativeParams(input) {
 async function buildAd(input) {
 	let hashes = {};
 	let measured = {};
+	const givenKeys = Object.entries(input.images || {}).filter(([, url]) => Boolean(url)).map(([key]) => key);
+	const facebookOnly = !input.video && !input.instagramUserId && givenKeys.includes("story") && givenKeys.length > 1;
+	if (facebookOnly && !givenKeys.includes("feed")) throw new GraphError("No Instagram account is linked, and there is no 4:5 feed image to publish on Facebook. The 9:16 was not used. Nothing was published.", {
+		step: "facebook only",
+		reason: "needs_instagram"
+	});
+	const images = facebookOnly ? { feed: String((input.images || {}).feed || "") } : input.images;
 	if (!input.video) {
-		const entries = Object.entries(input.images || {}).filter(([, url]) => Boolean(url));
+		const entries = Object.entries(images || {}).filter(([, url]) => Boolean(url));
 		if (entries.length === 0) throw new GraphError("No ad image was given to publish.", { step: "upload image" });
 		const uploaded = await Promise.all(entries.map(async ([key, url]) => [key, await uploadImage(input.account, url, input.token)]));
 		measured = Object.fromEntries(uploaded);
@@ -1561,9 +1663,17 @@ async function buildAd(input) {
 		spec: input.spec,
 		leadFormId: input.leadFormId,
 		instagramUserId: input.instagramUserId,
+		facebookOnly,
 		hashes,
 		video: input.video
 	});
+	const facebookNote = facebookOnly ? {
+		fallback: "facebook_only",
+		needs_instagram: false,
+		per_placement: false,
+		note: FACEBOOK_ONLY_NOTE,
+		placement_note: FACEBOOK_ONLY_NOTE
+	} : null;
 	if (input.dryRun) {
 		await graphPost(`${input.account}/adcreatives`, {
 			...params,
@@ -1575,13 +1685,15 @@ async function buildAd(input) {
 			image_hashes: hashes,
 			sizes: Object.keys(hashes),
 			video_id: input.video?.id || "",
-			validated: params
+			validated: params,
+			...facebookNote || {}
 		};
 	}
 	let creative;
 	try {
 		creative = await graphPost(`${input.account}/adcreatives`, params, input.token, "create creative");
 	} catch (err) {
+		if (facebookOnly) throw facebookOnlyFailure(err);
 		if (!input.video && Object.keys(hashes).length > 1) {
 			const why = err instanceof Error ? err.message : String(err);
 			throw new GraphError(placementRefusalMessage(Object.keys(hashes), why), {
@@ -1604,6 +1716,10 @@ async function buildAd(input) {
 	try {
 		ad = await graphPost(`${input.account}/ads`, adParams(creative.id), input.token, "create ad");
 	} catch (err) {
+		if (facebookOnly) {
+			await graphPost(String(creative.id), {}, input.token, "discard creative", "DELETE").catch(() => {});
+			throw facebookOnlyFailure(err);
+		}
 		const igIdentity = err instanceof GraphError && Number(err.detail?.subcode) === IG_IDENTITY_SUBCODE;
 		if (!input.video && Object.keys(hashes).length > 1) {
 			await graphPost(String(creative.id), {}, input.token, "discard creative", "DELETE").catch(() => {});
@@ -1651,7 +1767,18 @@ async function buildAd(input) {
 			size_key: key
 		};
 	});
-	const placement = imagesAttached.length ? publishPlacementReport(sizes, imagesAttached) : {
+	const placement = facebookOnly ? {
+		placement_note: FACEBOOK_ONLY_NOTE,
+		serves: {
+			story: null,
+			reels: null,
+			feed: imagesAttached[0] ? {
+				hash: imagesAttached[0].hash,
+				label: imagesAttached[0].label,
+				size_key: "feed"
+			} : null
+		}
+	} : imagesAttached.length ? publishPlacementReport(sizes, imagesAttached) : {
 		placement_note: null,
 		serves: null
 	};
@@ -1660,10 +1787,11 @@ async function buildAd(input) {
 		ad_id: ad.id,
 		image_hashes: hashes,
 		sizes,
-		per_placement: Object.keys(hashes).length > 1 && !fellBack,
-		needs_instagram: fellBack,
-		fallback: fellBack ? "needs_instagram" : null,
-		placement_note: placement.placement_note,
+		per_placement: facebookOnly ? false : Object.keys(hashes).length > 1 && !fellBack,
+		needs_instagram: facebookOnly ? false : fellBack,
+		fallback: facebookOnly ? "facebook_only" : fellBack ? "needs_instagram" : null,
+		note: facebookOnly ? FACEBOOK_ONLY_NOTE : null,
+		placement_note: facebookOnly ? FACEBOOK_ONLY_NOTE : placement.placement_note,
 		images_attached: imagesAttached,
 		serves: placement.serves,
 		text_options: Boolean(texts) && !fellBack,
@@ -2180,7 +2308,11 @@ Deno.serve(async (req) => {
 		const budget = Math.round(Number(dailyBudgetCents) || 0);
 		const wantsPlacements = ads.some((a) => Object.keys(a.images).length > 1);
 		const wantsTexts = ads.some((a) => a.primary_texts.length > 1 || a.headlines.length > 1 || a.descriptions.length > 1);
-		const igUserId = wantsPlacements || wantsTexts ? await instagramId(account, token) : "";
+		const ig = wantsPlacements || wantsTexts ? await instagramId(account, token, String(client.meta_page_id || "")) : {
+			id: "",
+			source: ""
+		};
+		const igUserId = ig.id;
 		if (body.dry_run) {
 			const checks = [];
 			for (const [i, a] of ads.entries()) try {
@@ -2214,7 +2346,10 @@ Deno.serve(async (req) => {
 					link: a.link_url,
 					landing_page: adLinks[i]?.landing_page || null,
 					sizes: built.sizes,
-					sent: built.validated
+					sent: built.validated,
+					...built.note ? { note: built.note } : {},
+					...built.fallback ? { fallback: built.fallback } : {},
+					...built.placement_note ? { placement_note: built.placement_note } : {}
 				});
 			} catch (err) {
 				checks.push({
@@ -2344,6 +2479,8 @@ Deno.serve(async (req) => {
 					per_placement: built.per_placement,
 					needs_instagram: built.needs_instagram,
 					fallback: built.fallback,
+					...built.note ? { note: built.note } : {},
+					...ig.source === "page_backed" ? { instagram_source: "page_backed" } : {},
 					placement_note: built.placement_note,
 					images_attached: built.images_attached,
 					serves: built.serves,
@@ -2370,6 +2507,10 @@ Deno.serve(async (req) => {
 			status: "PAUSED",
 			recorded: succeeded.every((r) => r.recorded !== false),
 			needs_instagram: succeeded.some((r) => r.needs_instagram),
+			...(() => {
+				const notes = [...new Set(succeeded.map((r) => r.fallback === "facebook_only" ? String(r.note || "") : "").filter(Boolean))];
+				return notes.length ? { note: notes.join(" ") } : {};
+			})(),
 			...created,
 			campaign_id: campaignId,
 			adset_id: adsetId,
@@ -2380,6 +2521,8 @@ Deno.serve(async (req) => {
 			} : {
 				per_placement: succeeded[0]?.per_placement ?? false,
 				fallback: succeeded[0]?.fallback ?? null,
+				...succeeded[0]?.note ? { note: succeeded[0].note } : {},
+				...succeeded[0]?.instagram_source ? { instagram_source: succeeded[0].instagram_source } : {},
 				placement_note: succeeded[0]?.placement_note ?? null,
 				images_attached: succeeded[0]?.images_attached ?? [],
 				serves: succeeded[0]?.serves ?? null,
