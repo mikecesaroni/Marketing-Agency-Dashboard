@@ -225,6 +225,7 @@ export async function listBotActions() {
 export async function undoBotAction(a, by = '') {
   const undo = undoOf(a)
   if (!undo) throw new Error('There is nothing to put back on that one.')
+  if (undo.cannot) throw new Error(undo.label || 'This cannot be put back.')
   let data
   if (undo.restore_copy) {
     const { error } = await supabase.from('saved_ads').update(undo.patch).eq('client_id', a.client_id).eq('stamp', String(a.object_id))

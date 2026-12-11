@@ -1,17 +1,37 @@
 // Location types and Advantage audience on an ad set.
 //
-// Meta's documented list for geo_locations.location_types is home and recent.
-// Leaving the field off means both. travel_in was removed. frequently_in is
-// not a value you send: Meta may add it on a read when both home and recent
-// are stored. A write here accepts a non-empty subset of home and recent,
-// always in that order. ["home"] is allowed because a new place list with
-// no location_types means people who live there. Meta can still refuse that
-// subset; the refusal is returned as Meta said it.
+// Meta's documented list for geo_locations.location_types is home and recent
+// (Basic Targeting, updated June 2026). Leaving the field off means both.
+// travel_in was removed. frequently_in is not a value you send: Graph API
+// v18 rejects every location type other than home and recent. A write here
+// accepts a non-empty subset of home and recent, always in that order.
+// ["home"] is allowed because a new place list with no location_types means
+// people who live there. Meta can still refuse that subset; the refusal is
+// returned as Meta said it.
+//
+// A later read can still show ["frequently_in", "home"] after we wrote
+// ["home"]. We read targeting.geo_locations.location_types, which is the
+// field Meta stores, not a second "effective" field. Advantage+ audience
+// does not expand location (it is a non-negotiable constraint). The switch
+// that does is targeting_automation.individual_setting.geo, "reach people
+// interested in selected cities and regions". An ad set that had Advantage
+// audience on in this account also has geo set to 1, and this file used to
+// copy that switch forward. Meta then adds frequently_in beside home on the
+// next read. Setting location_types, or turning advantage_audience off,
+// now sets geo to 0 and strips frequently_in from the write. If a re-read
+// still has frequently_in, the caller says so: Meta kept it.
+//
+// age_range is only valid while Advantage audience is on. With it off, Meta
+// error 1487079 says targeting_automation must be enabled to use age_range.
+// The field is removed. age_min and age_max are kept when they are already
+// a real range. When they are missing, or when Advantage had widened them
+// to a floor of 18–25 and a ceiling of 65, they are taken from age_range.
 //
 // A copy keeps the source location_types and advantage_audience unless the
 // caller sets them. A new place list with neither set uses ["home"].
 // frequently_in already on a copy is left in place when location_types is
-// not sent, including on the way back from an undo.
+// not sent and advantage_audience is not turned off, including on the way
+// back from an undo.
 
 import { PLACEMENT_SPEC_KEYS } from './adPlacement.js'
 
@@ -50,6 +70,68 @@ export function judgeAdvantage(raw) {
     return { error: 'advantage_audience has to be 0 or 1.' }
   }
   return { advantage_audience: raw.advantage_audience }
+}
+
+export const AGE_RANGE_NOTE = 'age_range was removed because Advantage audience is off. Meta refuses that field unless targeting_automation is on (error 1487079). age_min and age_max were kept, or taken from age_range when they were missing or Advantage had widened them to 18–65.'
+
+export const FREQUENTLY_IN_NOTE = 'Meta still reports location_types with frequently_in beside home. frequently_in is not a value the Marketing API accepts on a write (only home and recent). Advantage geo expansion (targeting_automation.individual_setting.geo) was turned off and frequently_in was not sent. Meta kept it, so it cannot be removed through the API.'
+
+function ageNumber(value) {
+  const n = Number(value)
+  return Number.isFinite(n) ? n : null
+}
+
+/**
+ * Drop age_range when Advantage audience is off. Keep age_min and age_max
+ * when they are already set to something other than Advantage's widened
+ * defaults. Otherwise take them from age_range. Mutates targeting.
+ */
+export function settleAgeRange(targeting) {
+  if (!plainObject(targeting)) return { dropped: false }
+  const auto = plainObject(targeting.targeting_automation) ? targeting.targeting_automation : {}
+  if (auto.advantage_audience !== 0 || !('age_range' in targeting)) return { dropped: false }
+  const range = Array.isArray(targeting.age_range) ? targeting.age_range : []
+  const low = ageNumber(range[0])
+  const high = ageNumber(range[1])
+  const valid = low != null && high != null && low >= 13 && high >= low && high <= 65
+  const min = ageNumber(targeting.age_min)
+  const max = ageNumber(targeting.age_max)
+  const hasMin = min != null
+  const hasMax = max != null
+  // Advantage+ resets the hard ages to a floor of 18–25 and a ceiling of 65
+  // and keeps the asked-for range in age_range. Those widened ages are
+  // replaced. A floor already above 25 is kept.
+  const widened = hasMin && hasMax && min <= 25 && max >= 65 && valid && (low !== min || high !== max)
+  if (valid && (!hasMin || widened)) targeting.age_min = low
+  if (valid && (!hasMax || widened)) targeting.age_max = high
+  delete targeting.age_range
+  return { dropped: true, age_min: targeting.age_min ?? null, age_max: targeting.age_max ?? null }
+}
+
+/** What to tell the caller when age_range was removed on this write. */
+export function ageRangeNote(before, after) {
+  const had = plainObject(before) && 'age_range' in before
+  const still = plainObject(after) && 'age_range' in after
+  const off = plainObject(after?.targeting_automation) && after.targeting_automation.advantage_audience === 0
+  return had && !still && off ? AGE_RANGE_NOTE : ''
+}
+
+/**
+ * Opt out of Advantage geo expansion and drop frequently_in, which is not
+ * a writable location type. Mutates targeting.
+ */
+export function lockLocationExpansion(targeting) {
+  if (!plainObject(targeting)) return
+  const auto = plainObject(targeting.targeting_automation) ? { ...targeting.targeting_automation } : {}
+  const individual = plainObject(auto.individual_setting) ? { ...auto.individual_setting } : {}
+  individual.geo = 0
+  auto.individual_setting = individual
+  targeting.targeting_automation = auto
+  if (plainObject(targeting.geo_locations) && Array.isArray(targeting.geo_locations.location_types)) {
+    const kept = targeting.geo_locations.location_types.filter((name) => name !== 'frequently_in')
+    if (kept.length) targeting.geo_locations.location_types = kept
+    else delete targeting.geo_locations.location_types
+  }
 }
 
 export function judgePlacements(raw) {
@@ -116,6 +198,8 @@ export function applyCreateAudience(targeting, body, { replacingGeo = false } = 
     const prev = plainObject(targeting.targeting_automation) ? targeting.targeting_automation : {}
     targeting.targeting_automation = { ...prev, advantage_audience: judged.advantage_audience }
   }
+  settleAgeRange(targeting)
+  if (judged.location_types || judged.advantage_audience === 0) lockLocationExpansion(targeting)
   return {}
 }
 
@@ -183,6 +267,8 @@ export function applyUpdate(targeting, change) {
   if (change.placements) {
     for (const [key, names] of Object.entries(change.placements)) next[key] = names.slice()
   }
+  settleAgeRange(next)
+  if (change.location_types || change.advantage_audience === 0) lockLocationExpansion(next)
   return next
 }
 

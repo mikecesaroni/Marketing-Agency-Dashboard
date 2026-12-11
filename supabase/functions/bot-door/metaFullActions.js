@@ -74,7 +74,12 @@
 import { adCreativeSlack, adsForStatus, storedCreatives } from '../../../src/lib/adSlack.js'
 import { checkPublishLink } from '../../../src/lib/landingPages.js'
 import { audienceForCreate, judgeUpdate } from '../_shared/adSetTargeting.js'
-import { MIN_BUDGET, handsLimits, handsPowers, spendsAChange } from './handsActions.js'
+import { MIN_BUDGET, handsLimits, handsPowers, pauseMarks, spendsAChange } from './handsActions.js'
+
+function withManageNote(note, sent) {
+  const extra = String(sent?.data?.note || '').trim()
+  return extra ? `${note} ${extra}` : note
+}
 
 const NOT_ON = 'This key can only propose. An admin turns on "Let it act on its own" for it on the Team page. Until then, use propose.'
 const NOT_TICKED = 'This key cannot run Meta ads end to end. An admin ticks "Run Meta ads" on the Team page. Full access does not turn that on. The client also needs full Meta reins. Until then, use propose.'
@@ -1014,9 +1019,9 @@ async function createWebsiteAdSet({ supabase, client, body, bot, ask, post, why,
       },
       funded_from: fundedAfter,
       changes_left_today: limits.max_per_day - used - slots,
-      note: judged.cbo
+      note: withManageNote(judged.cbo
         ? 'Created paused, on the campaign’s budget. No budget was changed. Publish into it to open the landing page.'
-        : 'Created paused. The funding campaign or ad set was lowered by the same amount, and it kept at least $5. Turn the new one on with set_meta_status. Publish into it to open the landing page.',
+        : 'Created paused. The funding campaign or ad set was lowered by the same amount, and it kept at least $5. Turn the new one on with set_meta_status. Publish into it to open the landing page.', sent),
     },
   }
 }
@@ -1144,9 +1149,9 @@ async function updateAdSetTargeting({ supabase, client, body, bot, ask, post, wh
       before: { targeting: beforeTargeting },
       after,
       changes_left_today: limits.max_per_day - used - 1,
-      note: located
+      note: withManageNote(located
         ? 'The places were replaced. Age, gender, interests and custom audiences were left as they were. Cities are sent without a country list. The before targeting is in the log. Put it back from the Team page.'
-        : 'Only the fields you sent were changed. The rest of the targeting was left as it was. The before targeting is in the log. Put it back from the Team page.',
+        : 'Only the fields you sent were changed. The rest of the targeting was left as it was. The before targeting is in the log. Put it back from the Team page.', sent),
     },
   }
 }
@@ -1328,9 +1333,35 @@ async function returnFundingAction({ supabase, client, body, bot, ask, post, why
 }
 
 /**
+ * Who paused this ad in the CRM, and Meta's own activity log for it.
+ * Read only. Any open key, including a paused client. No bot_actions row
+ * and it does not count toward the day. A token that cannot read the
+ * activity log still returns the CRM pause fields, with a note.
+ */
+async function readAdActivity({ supabase, client, body, ask }) {
+  if (!client?.meta_ad_account_id) return { status: 400, body: { error: `${client.name} has no Meta ad account connected.` } }
+  const adId = String(body?.ad_id || '').trim()
+  if (!adId) return { status: 400, body: { error: 'ad_id is needed: an ad from the account action.' } }
+  const sent = await ask('meta-manage', { action: 'ad_activity', client_id: client.id, ad_id: adId })
+  if (!sent.ok) return { status: 502, body: { error: clip(sent.error || 'Meta’s activity log could not be read.', 400) } }
+  const logged = await supabase.from('bot_actions').select('bot, kind, level, object_id, after, why, status, created_at').eq('client_id', client.id).eq('level', 'ad').eq('object_id', adId).eq('status', 'done')
+  if (logged.error) throw new Error(logged.error.message)
+  const mark = pauseMarks(logged.data).get(adId) || { paused_by: null, paused_at: null, paused_why: null }
+  return {
+    status: 200,
+    body: {
+      ad_id: adId,
+      ...mark,
+      activities: Array.isArray(sent.data?.activities) ? sent.data.activities : [],
+      ...(sent.data?.note ? { note: sent.data.note } : {}),
+    },
+  }
+}
+
+/**
  * create_ad_set, create_campaign, update_ad_set_targeting, set_meta_status,
  * set_bid_strategy and return_funding. Refused unless both gates are on.
- * The three reads above are not.
+ * The reads above are not, including ad_activity.
  */
 export async function metaFullActions({ supabase, supabaseUrl = '', action, body, bot, key, client, ask, post, now = new Date() }) {
   // A read of this client's own account. Same door as account: any open key,
@@ -1338,6 +1369,7 @@ export async function metaFullActions({ supabase, supabaseUrl = '', action, body
   if (action === 'ad_set_targeting') return readAdSetTargeting({ client, body, ask })
   if (action === 'ad_lead_forms') return readAdLeadForms({ client, body, ask })
   if (action === 'ad_placement_assets') return readAdPlacementAssets({ supabase, client, body, ask })
+  if (action === 'ad_activity') return readAdActivity({ supabase, client, body, ask })
   const blocked = metaReinsBlock(key, client)
   if (blocked) return blocked
   const why = whyOf(body.why)
@@ -1585,9 +1617,9 @@ export async function metaFullActions({ supabase, supabaseUrl = '', action, body
         ...audience.fields,
       },
       changes_left_today: limits.max_per_day - used - slots,
-      note: judged.cbo
+      note: withManageNote(judged.cbo
         ? 'Created paused, on the campaign’s budget. No budget was changed.'
-        : 'Created paused. The source ad set was lowered by the same amount, and it kept at least $1. Turn the new one on with set_meta_status. Publish into it to attach the lead form.',
+        : 'Created paused. The source ad set was lowered by the same amount, and it kept at least $1. Turn the new one on with set_meta_status. Publish into it to attach the lead form.', sent),
     },
   }
 }
