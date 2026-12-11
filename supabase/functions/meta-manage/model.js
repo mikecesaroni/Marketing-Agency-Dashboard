@@ -348,18 +348,26 @@ function applyCreateAudience(targeting, body, { replacingGeo = false } = {}) {
 	};
 	return {};
 }
-/** At least one of the three fields, each judged. */
+/**
+* At least one of location, location_types, targeting_automation, or
+* placements. A location with no location_types means people who live there.
+* The places themselves are resolved by the caller; replace_geo carries the
+* Meta keys.
+*/
 function judgeUpdate(body) {
 	const sentTypes = body.location_types != null;
 	const sentAuto = body.targeting_automation != null;
 	const sentPlaces = body.placements != null;
-	if (!sentTypes && !sentAuto && !sentPlaces) return { error: "Say what to change: location_types, targeting_automation, or placements." };
+	const sentLocation = body.location != null;
+	const sentGeo = body.replace_geo === true || body.geo_locations != null;
+	if (!sentTypes && !sentAuto && !sentPlaces && !sentLocation && !sentGeo) return { error: "Say what to change: location, location_types, targeting_automation, or placements." };
 	const out = {};
 	if (sentTypes) {
 		const judged = judgeLocationTypes(body.location_types);
 		if (judged.error) return judged;
 		out.location_types = judged.location_types;
-	}
+	} else if (sentLocation || sentGeo) out.location_types = LIVE_IN_ONLY.slice();
+	if (sentGeo) out.replacingGeo = true;
 	if (sentAuto) {
 		const judged = judgeAdvantage(body.targeting_automation);
 		if (judged.error) return judged;
@@ -375,7 +383,14 @@ function judgeUpdate(body) {
 /** A copy of the current targeting with only the asked fields replaced. */
 function applyUpdate(targeting, change) {
 	const next = JSON.parse(JSON.stringify(plainObject(targeting) ? targeting : {}));
-	if (change.location_types) {
+	if (change.replacingGeo && plainObject(change.geo_locations)) {
+		const geo = JSON.parse(JSON.stringify(change.geo_locations));
+		if (Array.isArray(geo.cities) && geo.cities.length || Array.isArray(geo.regions) && geo.regions.length || Array.isArray(geo.zips) && geo.zips.length) delete geo.countries;
+		if (change.location_types) geo.location_types = change.location_types.slice();
+		next.geo_locations = geo;
+		if (plainObject(change.excluded_geo_locations) && Object.keys(change.excluded_geo_locations).length) next.excluded_geo_locations = JSON.parse(JSON.stringify(change.excluded_geo_locations));
+		else delete next.excluded_geo_locations;
+	} else if (change.location_types) {
 		if (!plainObject(next.geo_locations)) next.geo_locations = {};
 		next.geo_locations.location_types = change.location_types.slice();
 	}
@@ -708,6 +723,43 @@ function budgetCents(value, field) {
 	return n;
 }
 const SPEND_FLAT_KEEP_CENTS = 500;
+const BID_KEYS = [
+	"bid_strategy",
+	"bid_amount",
+	"bid_constraints",
+	"bid_adjustments"
+];
+const CAP_BID_STRATEGIES = /* @__PURE__ */ new Set([
+	"LOWEST_COST_WITH_BID_CAP",
+	"COST_CAP",
+	"LOWEST_COST_WITH_MIN_ROAS"
+]);
+/**
+* What a new ad set may say about bidding.
+*
+* Advantage campaign budget (a daily or lifetime budget on the campaign):
+* the bid strategy lives on the campaign. Every ad set shares it. For
+* LOWEST_COST_WITHOUT_CAP the ad set sends no bid_strategy, bid_amount or
+* bid_constraints. A bid cap, cost cap or minimum ROAS needs that amount on
+* the ad set, and this does not copy or invent one.
+*
+* An ad set that holds its own budget carries the strategy itself.
+* LOWEST_COST_WITHOUT_CAP needs no amount.
+*/
+function adSetBidFields(cbo, campaignBidStrategy) {
+	if (!cbo) return { fields: { bid_strategy: "LOWEST_COST_WITHOUT_CAP" } };
+	const strategy = String(campaignBidStrategy || "").toUpperCase();
+	if (!strategy || strategy === "LOWEST_COST_WITHOUT_CAP") return { fields: {} };
+	if (CAP_BID_STRATEGIES.has(strategy)) return {
+		error: `This campaign’s bid strategy is ${strategy}, so a new ad set needs a bid amount. This does not copy one and does not set one. Set the campaign to LOWEST_COST_WITHOUT_CAP, then create the ad set. Nothing was created.`,
+		fields: {}
+	};
+	return { fields: {} };
+}
+function dropBidFields(targeting) {
+	for (const key of BID_KEYS) delete targeting[key];
+	return targeting;
+}
 /** fund_from as the Bot door sends it. level ad_set is the same as adset. */
 function fundTarget(raw) {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { error: "fund_from is required: { level: \"campaign\" or \"ad_set\", id }." };
@@ -1303,7 +1355,10 @@ Deno.serve(async (req) => {
 					objective,
 					status: "PAUSED",
 					special_ad_categories: [],
-					...dailyBudget == null ? { is_adset_budget_sharing_enabled: false } : { daily_budget: dailyBudget }
+					...dailyBudget == null ? { is_adset_budget_sharing_enabled: false } : {
+						daily_budget: dailyBudget,
+						bid_strategy: "LOWEST_COST_WITHOUT_CAP"
+					}
 				}, token, "create campaign");
 			} catch (err) {
 				if (fund && dailyBudget != null) try {
@@ -1597,6 +1652,15 @@ Deno.serve(async (req) => {
 			if (restoring && (!stored || typeof stored !== "object" || Array.isArray(stored) || !Object.keys(stored).length)) return json({ error: "targeting has to be the targeting that was stored before the change." }, 400);
 			const change = restoring ? null : judgeUpdate(body);
 			if (change?.error) return json({ error: change.error }, 400);
+			if (!restoring && change?.replacingGeo) {
+				const places = replacementGeo({
+					...body,
+					replace_geo: true
+				});
+				if (places.error || places.off) return json({ error: places.error || "geo_locations needs at least one city or ZIP." }, 400);
+				change.geo_locations = places.geo_locations;
+				change.excluded_geo_locations = places.excluded_geo_locations || null;
+			}
 			const found = await graphGet(encodeURIComponent(adSetId), { fields: "id,name,account_id,targeting" }, token);
 			if (actId(String(found?.account_id || "")) !== account) return json({ error: `That ad set does not belong to ${client.name}'s ad account.` }, 400);
 			if (restoring) {
@@ -1649,12 +1713,14 @@ Deno.serve(async (req) => {
 			const source = await graphGet(encodeURIComponent(sourceId), { fields: "id,name,account_id,campaign_id,daily_budget,lifetime_budget,targeting,campaign{id,objective,daily_budget,lifetime_budget}" }, token);
 			if (actId(String(source?.account_id || "")) !== account) return json({ error: `That ad set does not belong to ${client.name}'s ad account.` }, 400);
 			if (!source?.targeting || typeof source.targeting !== "object") return json({ error: "That ad set has no targeting to copy." }, 400);
-			const parent = await graphGet(encodeURIComponent(campaignId), { fields: "id,account_id,objective,daily_budget,lifetime_budget" }, token);
+			const parent = await graphGet(encodeURIComponent(campaignId), { fields: "id,account_id,objective,daily_budget,lifetime_budget,bid_strategy" }, token);
 			if (actId(String(parent?.account_id || "")) !== account) return json({ error: `That campaign does not belong to ${client.name}'s ad account.` }, 400);
 			if (event === "PURCHASE" && String(parent?.objective || "").toUpperCase() !== "OUTCOME_SALES") return json({ error: "custom_event_type PURCHASE is only for a sales campaign. A leads campaign uses LEAD." }, 400);
 			const campaignDaily = Number(parent?.daily_budget) || 0;
 			const campaignLife = Number(parent?.lifetime_budget) || 0;
 			const cbo = campaignDaily > 0 || campaignLife > 0;
+			const bids = adSetBidFields(cbo, parent?.bid_strategy);
+			if (bids.error) return json({ error: bids.error }, 400);
 			const asked = body.daily_budget_cents;
 			const askedSet = asked !== void 0 && asked !== null && asked !== "";
 			let dailyBudget = null;
@@ -1682,7 +1748,7 @@ Deno.serve(async (req) => {
 				dailyBudget = want;
 				fundAfter = fundBefore - want;
 			}
-			const targeting = JSON.parse(JSON.stringify(source.targeting));
+			const targeting = dropBidFields(JSON.parse(JSON.stringify(source.targeting)));
 			if (!places.off && places.geo_locations) {
 				targeting.geo_locations = places.geo_locations;
 				if (places.excluded_geo_locations) targeting.excluded_geo_locations = places.excluded_geo_locations;
@@ -1699,7 +1765,7 @@ Deno.serve(async (req) => {
 					campaign_id: campaignId,
 					billing_event: "IMPRESSIONS",
 					optimization_goal: "OFFSITE_CONVERSIONS",
-					bid_strategy: "LOWEST_COST_WITHOUT_CAP",
+					...bids.fields,
 					destination_type: "WEBSITE",
 					promoted_object: {
 						pixel_id: pixel,
@@ -1765,13 +1831,15 @@ Deno.serve(async (req) => {
 			if (audience.error) return json({ error: audience.error }, 400);
 			const pageId = String(client.meta_page_id || "");
 			if (!pageId) return json({ error: `${client.name} has no Facebook Page set in the CRM.` }, 400);
-			const source = await graphGet(encodeURIComponent(sourceId), { fields: "id,name,account_id,campaign_id,daily_budget,lifetime_budget,targeting,campaign{id,daily_budget,lifetime_budget}" }, token);
+			const source = await graphGet(encodeURIComponent(sourceId), { fields: "id,name,account_id,campaign_id,daily_budget,lifetime_budget,targeting,bid_strategy,bid_amount,bid_constraints,campaign{id,daily_budget,lifetime_budget,bid_strategy}" }, token);
 			if (actId(String(source?.account_id || "")) !== account) return json({ error: `That ad set does not belong to ${client.name}'s ad account.` }, 400);
 			if (String(source?.campaign_id || "") !== campaignId) return json({ error: "copy_targeting_from_ad_set_id has to be an ad set in campaign_id." }, 400);
 			if (!source?.targeting || typeof source.targeting !== "object") return json({ error: "That ad set has no targeting to copy." }, 400);
 			const campaignDaily = Number(source?.campaign?.daily_budget) || 0;
 			const campaignLife = Number(source?.campaign?.lifetime_budget) || 0;
 			const cbo = campaignDaily > 0 || campaignLife > 0;
+			const bids = adSetBidFields(cbo, source?.campaign?.bid_strategy);
+			if (bids.error) return json({ error: bids.error }, 400);
 			const asked = body.daily_budget_cents;
 			const askedSet = asked !== void 0 && asked !== null && asked !== "";
 			const fundId = String(body.fund_from_ad_set_id || "").trim();
@@ -1798,7 +1866,7 @@ Deno.serve(async (req) => {
 			const form = await graphGet(encodeURIComponent(formId), { fields: "id,status,page" }, pageToken);
 			if (form?.page?.id && String(form.page.id) !== pageId) return json({ error: `That lead form is not on ${client.name}'s Facebook Page.` }, 400);
 			if (String(form?.status || "").toUpperCase() === "ARCHIVED") return json({ error: "That lead form is archived." }, 400);
-			const targeting = JSON.parse(JSON.stringify(source.targeting));
+			const targeting = dropBidFields(JSON.parse(JSON.stringify(source.targeting)));
 			if (!places.off && places.geo_locations) {
 				targeting.geo_locations = places.geo_locations;
 				if (places.excluded_geo_locations) targeting.excluded_geo_locations = places.excluded_geo_locations;
@@ -1816,7 +1884,7 @@ Deno.serve(async (req) => {
 					campaign_id: campaignId,
 					billing_event: "IMPRESSIONS",
 					optimization_goal: "LEAD_GENERATION",
-					bid_strategy: "LOWEST_COST_WITHOUT_CAP",
+					...bids.fields,
 					destination_type: "ON_AD",
 					promoted_object: { page_id: pageId },
 					targeting,
@@ -1855,6 +1923,106 @@ Deno.serve(async (req) => {
 					before_cents: fundBefore,
 					after_cents: fundAfter
 				} } : {}
+			});
+		}
+		if (action === "set_bid_strategy") {
+			const level = String(body.level || "");
+			if (level !== "campaign" && level !== "adset") return json({ error: "level has to be campaign or adset." }, 400);
+			const objectId = String(body.object_id || "").trim();
+			if (!objectId) return json({ error: "object_id is required." }, 400);
+			const strategy = String(body.bid_strategy || "").trim();
+			if (!(strategy === "LOWEST_COST_WITHOUT_CAP" || CAP_BID_STRATEGIES.has(strategy))) return json({ error: "bid_strategy has to be LOWEST_COST_WITHOUT_CAP. That clears a cap. Nothing was changed." }, 400);
+			const row = await graphGet(encodeURIComponent(objectId), { fields: level === "campaign" ? "id,name,account_id,bid_strategy,bid_amount,bid_constraints,daily_budget,lifetime_budget" : "id,name,account_id,bid_strategy,bid_amount,bid_constraints,campaign{id,daily_budget,lifetime_budget}" }, token);
+			if (actId(String(row?.account_id || "")) !== account) return json({ error: `That ${level === "campaign" ? "campaign" : "ad set"} does not belong to ${client.name}'s ad account.` }, 400);
+			if (level === "adset") {
+				if (Number(row?.campaign?.daily_budget) > 0 || Number(row?.campaign?.lifetime_budget) > 0) return json({ error: "This campaign holds the budget, so the bid strategy is set on the campaign. Nothing was changed." }, 400);
+			}
+			const patch = { bid_strategy: strategy };
+			if (strategy === "LOWEST_COST_WITH_MIN_ROAS") {
+				if (!body.bid_constraints || typeof body.bid_constraints !== "object" || Array.isArray(body.bid_constraints)) return json({ error: "LOWEST_COST_WITH_MIN_ROAS needs the bid_constraints that were on it. Nothing was changed." }, 400);
+				patch.bid_constraints = body.bid_constraints;
+			} else if (strategy !== "LOWEST_COST_WITHOUT_CAP") {
+				const amount = Math.round(Number(body.bid_amount_cents));
+				if (!Number.isFinite(amount) || amount < 1) return json({ error: `${strategy} needs bid_amount_cents, the amount that was on it. Nothing was changed.` }, 400);
+				patch.bid_amount = amount;
+			}
+			await graphPost(encodeURIComponent(objectId), patch, token, "set bid strategy");
+			const beforeAmount = row?.bid_amount == null || row?.bid_amount === "" ? null : Math.round(Number(row.bid_amount));
+			return json({
+				ok: true,
+				level,
+				object_id: objectId,
+				name: String(row?.name || objectId),
+				bid_strategy: strategy,
+				before: {
+					bid_strategy: row?.bid_strategy ? String(row.bid_strategy) : null,
+					bid_amount_cents: Number.isFinite(Number(beforeAmount)) ? beforeAmount : null,
+					bid_constraints: row?.bid_constraints && typeof row.bid_constraints === "object" ? row.bid_constraints : null
+				}
+			});
+		}
+		if (action === "return_funding") {
+			const madeLevel = String(body.made_level || "");
+			const madeId = String(body.made_id || "").trim();
+			const sourceLevel = String(body.source_level || "");
+			const sourceId = String(body.source_id || "").trim();
+			const restore = Math.round(Number(body.restore_cents));
+			const original = Math.round(Number(body.original_daily_budget_cents));
+			if (madeLevel !== "campaign" && madeLevel !== "adset" || sourceLevel !== "campaign" && sourceLevel !== "adset") return json({ error: "made_level and source_level have to be campaign or adset." }, 400);
+			if (!madeId || !sourceId) return json({ error: "made_id and source_id are required." }, 400);
+			if (!Number.isFinite(restore) || restore < 100) return json({ error: "restore_cents has to be at least 100, the amount that was taken." }, 400);
+			if (!Number.isFinite(original) || original < restore) return json({ error: "original_daily_budget_cents has to be at least the amount being put back." }, 400);
+			const made = await graphGet(encodeURIComponent(madeId), { fields: "id,name,account_id,status" }, token);
+			if (actId(String(made?.account_id || "")) !== account) return json({ error: `That does not belong to ${client.name}'s ad account.` }, 400);
+			if (String(made?.status || "").toUpperCase() !== "PAUSED") return json({ error: "It is not paused, so the budget was not put back and nothing was deleted." }, 400);
+			const adsBody = await graphGet(`${encodeURIComponent(madeId)}/ads`, {
+				fields: "id,status",
+				limit: "50"
+			}, token);
+			if (!Array.isArray(adsBody?.data)) return json({ error: "Its ads could not be read, so nothing was changed." }, 502);
+			if (adsBody.data.length) return json({ error: "It has ads, so it was not deleted and the budget was not put back." }, 400);
+			if (madeLevel === "campaign") {
+				const setsBody = await graphGet(`${encodeURIComponent(madeId)}/adsets`, {
+					fields: "id,status,effective_status",
+					limit: "100"
+				}, token);
+				if (!Array.isArray(setsBody?.data)) return json({ error: "Its ad sets could not be read, so nothing was changed." }, 502);
+				if (setsBody.data.find((row) => {
+					const status = String(row?.status || "").toUpperCase();
+					const effective = String(row?.effective_status || "").toUpperCase();
+					return status === "ACTIVE" || effective === "ACTIVE";
+				})) return json({ error: "It has an ad set that is on, so it was not deleted and the budget was not put back." }, 400);
+			}
+			const source = await graphGet(encodeURIComponent(sourceId), { fields: "id,name,account_id,daily_budget" }, token);
+			if (actId(String(source?.account_id || "")) !== account) return json({ error: `That funding source does not belong to ${client.name}'s ad account.` }, 400);
+			const now = Math.round(Number(source?.daily_budget) || 0);
+			const target = now < original ? Math.min(now + restore, original) : now;
+			if (target !== now) await graphPost(encodeURIComponent(sourceId), { daily_budget: target }, token, "put the funding budget back");
+			try {
+				await graphPost(encodeURIComponent(madeId), { status: "DELETED" }, token, "delete the empty paused campaign or ad set");
+			} catch (err) {
+				return json({
+					error: `The budget was put back, and the empty campaign or ad set could not be deleted (${err instanceof Error ? err.message : String(err)}).`,
+					budget_restored: target !== now,
+					source_level: sourceLevel,
+					source_id: sourceId,
+					source_name: String(source?.name || sourceId),
+					source_before_cents: now,
+					source_after_cents: target
+				}, 502);
+			}
+			return json({
+				ok: true,
+				made_level: madeLevel,
+				made_id: madeId,
+				name: String(made?.name || madeId),
+				status: "DELETED",
+				source_level: sourceLevel,
+				source_id: sourceId,
+				source_name: String(source?.name || sourceId),
+				source_before_cents: now,
+				source_after_cents: target,
+				budget_changed: target !== now
 			});
 		}
 		return json({ error: `Unknown action "${action}".` }, 400);

@@ -119,20 +119,30 @@ export function applyCreateAudience(targeting, body, { replacingGeo = false } = 
   return {}
 }
 
-/** At least one of the three fields, each judged. */
+/**
+ * At least one of location, location_types, targeting_automation, or
+ * placements. A location with no location_types means people who live there.
+ * The places themselves are resolved by the caller; replace_geo carries the
+ * Meta keys.
+ */
 export function judgeUpdate(body) {
   const sentTypes = body.location_types != null
   const sentAuto = body.targeting_automation != null
   const sentPlaces = body.placements != null
-  if (!sentTypes && !sentAuto && !sentPlaces) {
-    return { error: 'Say what to change: location_types, targeting_automation, or placements.' }
+  const sentLocation = body.location != null
+  const sentGeo = body.replace_geo === true || body.geo_locations != null
+  if (!sentTypes && !sentAuto && !sentPlaces && !sentLocation && !sentGeo) {
+    return { error: 'Say what to change: location, location_types, targeting_automation, or placements.' }
   }
   const out = {}
   if (sentTypes) {
     const judged = judgeLocationTypes(body.location_types)
     if (judged.error) return judged
     out.location_types = judged.location_types
+  } else if (sentLocation || sentGeo) {
+    out.location_types = LIVE_IN_ONLY.slice()
   }
+  if (sentGeo) out.replacingGeo = true
   if (sentAuto) {
     const judged = judgeAdvantage(body.targeting_automation)
     if (judged.error) return judged
@@ -149,7 +159,20 @@ export function judgeUpdate(body) {
 /** A copy of the current targeting with only the asked fields replaced. */
 export function applyUpdate(targeting, change) {
   const next = JSON.parse(JSON.stringify(plainObject(targeting) ? targeting : {}))
-  if (change.location_types) {
+  if (change.replacingGeo && plainObject(change.geo_locations)) {
+    const geo = JSON.parse(JSON.stringify(change.geo_locations))
+    // Meta rejects a country list overlapping cities, regions or zips.
+    if ((Array.isArray(geo.cities) && geo.cities.length) || (Array.isArray(geo.regions) && geo.regions.length) || (Array.isArray(geo.zips) && geo.zips.length)) {
+      delete geo.countries
+    }
+    if (change.location_types) geo.location_types = change.location_types.slice()
+    next.geo_locations = geo
+    if (plainObject(change.excluded_geo_locations) && Object.keys(change.excluded_geo_locations).length) {
+      next.excluded_geo_locations = JSON.parse(JSON.stringify(change.excluded_geo_locations))
+    } else {
+      delete next.excluded_geo_locations
+    }
+  } else if (change.location_types) {
     if (!plainObject(next.geo_locations)) next.geo_locations = {}
     next.geo_locations.location_types = change.location_types.slice()
   }

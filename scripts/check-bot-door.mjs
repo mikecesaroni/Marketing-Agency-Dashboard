@@ -222,7 +222,7 @@ check('day one of their 90 days does not move from one run to the next: the day 
   const mod = code(read('supabase/functions/bot-door/roadmapActions.js'))
   check('handing out writes tasks and nothing else, and reaches no ad platform, no client and no other function', [[...mod.matchAll(/\.from\('([a-z_]+)'\)\s*\.(insert|update|upsert|delete)\(/g)].map((m) => `${m[1]}.${m[2]}`), /graph\.facebook\.com|googleads|meta-manage|functions\.invoke|\/functions\/v1\/|resend|fetch\(/.test(mod)], [['tasks.insert'], false])
   check('the task\'s title is the step\'s, never the Bot\'s', [mod.includes("insert({ title: step.title, description,"), /title: (a|raw|body)\./.test(mod)], [true, false])
-  check('the door hands the three new actions to that logic, and the guide lists them', [[...new Set([...doorCode.matchAll(/action === '([a-z_]+)'/g)].map((m) => m[1]))], /roadmap: \{ client_id: 'uuid from clients' \},\s*team: \{\},\s*delegate: \{ client_id: 'uuid', assignments:/.test(doorCode), doorCode.includes('const out = await roadmapActions({ supabase, action, body, bot, clientId: client?.id || \'\', post })'), doorCode.includes('roadmap: roadmaps.get(c.id) || { ready: false },')], [['guide', 'clients', 'ads', 'propose', 'my_proposals', 'withdraw_proposal', 'report', 'team', 'roadmap', 'delegate', 'drop_static', 'onboarding_board', 'access_instructions', 'ghl_queue', 'ghl_job', 'update_ghl_job', 'set_client_paused', 'set_google_customer_id', 'add_landing_page', 'update_landing_page', 'create_campaign', 'create_ad_set', 'update_ad_set_targeting', 'set_meta_status', 'ad_set_targeting', 'ad_lead_forms', 'ad_placement_assets', 'intake', 'launch_gate', 'propose_intake', 'ghl_setup', 'landing_pages', 'link_drive_folder', 'account', 'act', 'google_account', 'google_act', 'trial_adset'], true, true, true])
+  check('the door hands the three new actions to that logic, and the guide lists them', [[...new Set([...doorCode.matchAll(/action === '([a-z_]+)'/g)].map((m) => m[1]))], /roadmap: \{ client_id: 'uuid from clients' \},\s*team: \{\},\s*delegate: \{ client_id: 'uuid', assignments:/.test(doorCode), doorCode.includes('const out = await roadmapActions({ supabase, action, body, bot, clientId: client?.id || \'\', post })'), doorCode.includes('roadmap: roadmaps.get(c.id) || { ready: false },')], [['guide', 'clients', 'ads', 'propose', 'my_proposals', 'withdraw_proposal', 'report', 'team', 'roadmap', 'delegate', 'drop_static', 'onboarding_board', 'access_instructions', 'ghl_queue', 'ghl_job', 'update_ghl_job', 'set_client_paused', 'set_google_customer_id', 'add_landing_page', 'update_landing_page', 'create_campaign', 'create_ad_set', 'update_ad_set_targeting', 'set_meta_status', 'set_bid_strategy', 'return_funding', 'ad_set_targeting', 'ad_lead_forms', 'ad_placement_assets', 'intake', 'launch_gate', 'propose_intake', 'ghl_setup', 'landing_pages', 'link_drive_folder', 'account', 'act', 'google_account', 'google_act', 'trial_adset'], true, true, true])
   check('the function is only the hand-over: the door, bundled, from a pinned commit of this repo, given its library', [/import \{ createBotDoorHandler \} from 'https:\/\/cdn\.jsdelivr\.net\/gh\/mikecesaroni\/Marketing-Agency-Dashboard@[0-9a-f]{40}\/supabase\/functions\/bot-door\/model\.js'/.test(doorShim), code(doorShim).includes("Deno.serve(createBotDoorHandler({ createClient, env: (name: string) => Deno.env.get(name) || '' }))"), /\.from\(|action ===/.test(code(doorShim)), /Deno\./.test(doorCode)], [true, true, false, false])
   check('the guide tells a Bot the hand-out rule, and never to write to a client', [doorCode.includes('Only steps the roadmap gives you, each one once, never one marked outside their plan.'), doorCode.includes('Never write to a client, and never promise one anything.')], [true, true])
   const bundle = await rolldown({ input: new URL('../supabase/functions/bot-door/model.entry.js', import.meta.url).pathname, platform: 'neutral', logLevel: 'silent' })
@@ -479,6 +479,46 @@ function crm({ refuse = new Set(), meta = META, pictures = {}, formsByClient = {
       return answer({ ok: true, adset_id: 'new-s', ...plan, ads: body.ad_ids.filter((id) => !refuse.has(id)).map((id, i) => ({ ad_id: `na${i + 1}`, from_ad_id: id, name: `WC_copy of ${id}` })), failed_ads: body.ad_ids.filter((id) => refuse.has(id)).map((id) => ({ from_ad_id: id, name: id, error: 'copy ad: Meta refused the creative' })), status: body.status })
     }
     if (fn === 'meta-manage' && body.action === 'update') return refuse.has(body.object_id) ? answer({ error: 'update ad: (#100) This ad cannot be edited' }, 502) : answer({ ok: true, level: body.level, object_id: body.object_id, status: body.status })
+    if (fn === 'meta-manage' && body.action === 'set_bid_strategy') {
+      if (refuse.has('set_bid_strategy')) return answer({ error: 'set bid strategy: Meta refused' }, 502)
+      const list = body.level === 'campaign' ? meta.campaigns : meta.adsets
+      const row = (list || []).find((x) => x.id === body.object_id)
+      return answer({
+        ok: true,
+        level: body.level,
+        object_id: body.object_id,
+        name: row?.name || body.object_id,
+        bid_strategy: body.bid_strategy,
+        before: {
+          bid_strategy: row?.bid_strategy || 'COST_CAP',
+          bid_amount_cents: row?.bid_amount == null ? 250 : Number(row.bid_amount),
+          bid_constraints: row?.bid_constraints || null,
+        },
+      })
+    }
+    if (fn === 'meta-manage' && body.action === 'return_funding') {
+      const sourceList = body.source_level === 'campaign' ? meta.campaigns : meta.adsets
+      const source = (sourceList || []).find((x) => x.id === body.source_id)
+      const madeList = body.made_level === 'campaign' ? meta.campaigns : meta.adsets
+      const made = (madeList || []).find((x) => x.id === body.made_id)
+      const now = Math.round(Number(source?.daily_budget) || 0)
+      const original = Math.round(Number(body.original_daily_budget_cents))
+      const restore = Math.round(Number(body.restore_cents))
+      const target = now < original ? Math.min(now + restore, original) : now
+      const moved = {
+        source_level: body.source_level,
+        source_id: body.source_id,
+        source_name: source?.name || body.source_id,
+        source_before_cents: now,
+        source_after_cents: target,
+        budget_changed: target !== now,
+        budget_restored: target !== now,
+      }
+      if (refuse.has('return_funding_delete')) {
+        return answer({ error: 'The budget was put back, and the empty campaign or ad set could not be deleted (Meta refused).', ...moved }, 502)
+      }
+      return answer({ ok: true, made_level: body.made_level, made_id: body.made_id, name: made?.name || body.made_id, status: 'DELETED', ...moved })
+    }
     if (fn === 'meta-manage' && body.action === 'create_funded_campaign') {
       const fund = body.fund_from
         ? (body.fund_from.level === 'campaign' ? meta.campaigns : meta.adsets).find((x) => x.id === body.fund_from.id)
@@ -521,6 +561,8 @@ function crm({ refuse = new Set(), meta = META, pictures = {}, formsByClient = {
           { key: '2440397', name: 'Meridian', type: 'city', region: 'Idaho', country_code: 'US' },
         ],
         jackson: [{ key: '2421836', name: 'Jackson', type: 'city', region: 'Mississippi', country_code: 'US' }],
+        austin: [{ key: '2524318', name: 'Austin', type: 'city', region: 'Texas', country_code: 'US' }],
+        bertram: [{ key: '2403962', name: 'Bertram', type: 'city', region: 'Texas', country_code: 'US' }],
         clinton: [
           { key: '301', name: 'Clinton', type: 'city', region: 'Mississippi', country_code: 'US' },
           { key: '302', name: 'Clinton', type: 'city', region: 'Mississippi', country_code: 'US' },
@@ -755,7 +797,7 @@ function handDoor(opts = {}, crmOpts = {}) {
   // ---- hands on
   const on = handDoor({}, { refuse: new Set(['a3']) })
   const g2 = (await on.ask({ action: 'guide' })).body
-  check('hands on, the guide says so, with the limits and the rule', [g2.you_can_act, g2.full_access, g2.your_limits, g2.rules.some((r) => /you_can_act says what your key may do/.test(r) && /full_access true means every you_may is true/.test(r) && /What is over a limit, propose instead\./.test(r)), Object.keys(g2.actions).slice(-12), g2.launch_what_is_waiting.length, g2.you_may], [true, false, LIMITS, true, ['update_ghl_job', 'set_client_paused', 'set_google_customer_id', 'add_landing_page', 'update_landing_page', 'create_campaign', 'create_ad_set', 'update_ad_set_targeting', 'ad_set_targeting', 'ad_lead_forms', 'ad_placement_assets', 'set_meta_status'], 4, { change_google_ads: false, start_trial_ad_sets: false, make_lead_forms: false, upload_media: false, propose_intake: false, link_drive: false, update_ghl_job: false, withdraw_proposals: false, pause_clients: false, set_google_ids: false, edit_landing_pages: false, read_full_ein: false, run_meta_ads: false }])
+  check('hands on, the guide says so, with the limits and the rule', [g2.you_can_act, g2.full_access, g2.your_limits, g2.rules.some((r) => /you_can_act says what your key may do/.test(r) && /full_access true means every you_may is true/.test(r) && /What is over a limit, propose instead\./.test(r)), Object.keys(g2.actions).slice(-12), g2.launch_what_is_waiting.length, g2.you_may], [true, false, LIMITS, true, ['set_google_customer_id', 'add_landing_page', 'update_landing_page', 'create_campaign', 'create_ad_set', 'update_ad_set_targeting', 'ad_set_targeting', 'ad_lead_forms', 'ad_placement_assets', 'set_meta_status', 'set_bid_strategy', 'return_funding'], 4, { change_google_ads: false, start_trial_ad_sets: false, make_lead_forms: false, upload_media: false, propose_intake: false, link_drive: false, update_ghl_job: false, withdraw_proposals: false, pause_clients: false, set_google_ids: false, edit_landing_pages: false, read_full_ein: false, run_meta_ads: false }])
   const did = await on.ask({
     action: 'act',
     client_id: GID,
@@ -2617,6 +2659,14 @@ check('reading the full EIN does not spend one of the day’s changes', [spendsA
   const tuneRow = tuned.tables.bot_actions[0]
   const beforeTargeting = tuneCall.body && tune.body.before.targeting
   check('UPDATE CHANGES ONLY THE FIELDS SENT, LOGS THE BEFORE TARGETING, AND CAN BE PUT BACK', [tune.status, tune.body.ad_set, tune.body.after, tune.body.changes_left_today, tuneCall.body, tuneRow.kind, tuneRow.level, tuneRow.object_id, tuneRow.before, tuneRow.after, tuneRow.status, tuneRow.why, spendsAChange(tuneRow), undoOf(tuneRow), tuned.calls.filter((c) => c.fn === 'channel').length, /meta-token|access_token/.test(JSON.stringify(tune.body))], [200, { id: 's9', name: 'Homeowners', campaign_id: 'c9', status: 'on' }, { location_types: ['home'], targeting_automation: { advantage_audience: 0 }, placements: { publisher_platforms: ['facebook', 'instagram'], facebook_positions: ['feed'], instagram_positions: ['stream'] } }, 39, { action: 'update_ad_set_targeting', client_id: GID, ad_set_id: 's9', location_types: ['home'], targeting_automation: { advantage_audience: 0 }, placements: { publisher_platforms: ['facebook', 'instagram'], facebook_positions: ['feed'], instagram_positions: ['stream'] } }, 'update_ad_set_targeting', 'adset', 's9', { targeting: beforeTargeting }, tune.body.after, 'done', 'Fort Myers, people who live there. Advantage audience off.', true, { fn: 'meta-manage', label: 'Put the targeting back', body: { action: 'restore_ad_set_targeting', client_id: GID, ad_set_id: 's9', targeting: beforeTargeting }, done: 'The targeting was put back.' }, 1, false])
+  const texas = reinsDoor()
+  const relocated = await texas.ask({ action: 'update_ad_set_targeting', client_id: GID, ad_set_id: 's9', location: { include: [{ city: 'Austin, TX', radius_miles: 25 }, { city: 'Bertram, TX', radius_miles: 25 }] }, targeting_automation: { advantage_audience: 0 }, why: 'Austin and Bertram, people who live there.' })
+  const relocatedCall = texas.calls.find((c) => c.body?.action === 'update_ad_set_targeting')
+  const relocatedRow = texas.tables.bot_actions[0]
+  check('A LOCATION REPLACES THE PLACES, DEFAULTS TO HOME, AND THE COUNTRY LIST IS NOT SENT', [relocated.status, relocatedCall.body.replace_geo, relocatedCall.body.geo_locations, 'countries' in relocatedCall.body.geo_locations, relocatedCall.body.location_types, relocatedCall.body.targeting_automation, 'excluded_geo_locations' in relocatedCall.body, relocated.body.ad_set.location.include.map((p) => [p.name, p.radius_miles]), relocatedRow.before.targeting.geo_locations.countries, undoOf(relocatedRow).body.targeting.geo_locations.countries, texas.calls.filter((c) => c.body?.action === 'search_geolocation').map((c) => c.body.q)], [200, true, { cities: [{ key: '2524318', radius: 25, distance_unit: 'mile' }, { key: '2403962', radius: 25, distance_unit: 'mile' }] }, false, ['home'], { advantage_audience: 0 }, false, [['Austin', 25], ['Bertram', 25]], ['US'], ['US'], ['Austin', 'Bertram']])
+  const tight = reinsDoor()
+  const tooClose = await tight.ask({ action: 'update_ad_set_targeting', client_id: GID, ad_set_id: 's9', location: { include: [{ city: 'Austin, TX', radius_miles: 5 }] }, why: 'Too close.' })
+  check('A BAD RADIUS ON AN UPDATE IS REFUSED BEFORE ANYTHING IS WRITTEN', [tooClose.status, /10 to 50/.test(tooClose.body.error), tight.calls.filter((c) => c.body?.action === 'update_ad_set_targeting').length, tight.tables.bot_actions.length], [400, true, 0, 0])
   const advantageOff = reinsDoor({ refuse: new Set(['advantage']) })
   const refusedAdvantage = await advantageOff.ask({ action: 'update_ad_set_targeting', client_id: GID, ad_set_id: 's9', targeting_automation: { advantage_audience: 0 }, why: 'Turn Advantage audience off.' })
   const failedRow = advantageOff.tables.bot_actions[0]
@@ -2898,12 +2948,95 @@ check('reading the full EIN does not spend one of the day’s changes', [spendsA
   const crossSent = crossDoor.calls.find((c) => c.body?.action === 'create_adset_copy').body
   check('A NEW CAMPAIGN CAN TAKE A WEBSITE AD SET THAT COPIES TARGETING FROM A DIFFERENT CAMPAIGN', [crossCamp.status, crossSet.status, crossSet.body.ad_set.campaign_id, crossSet.body.ad_set.copy_of, crossSet.body.ad_set.destination, crossSent.campaign_id, crossSent.copy_targeting_from_ad_set_id, crossSent.lead_form_id, crossSent.daily_budget_cents, crossMeta.campaigns.some((c) => c.id === 'new-camp'), crossMeta.adsets.some((s) => s.id === 's9' && s.campaign_id === 'c9')], [200, 200, 'new-camp', 's9', 'website', 'new-camp', 's9', undefined, 1500, true, true])
 
+  const bidMeta = {
+    campaigns: [{ id: 'cbo', name: 'WC_CBO', status: 'ACTIVE', effective_status: 'ACTIVE', daily_budget: '9000', bid_strategy: 'COST_CAP', bid_amount: 250 }],
+    adsets: [
+      { id: 'sc', name: 'In the budget', campaign_id: 'cbo', status: 'PAUSED', effective_status: 'PAUSED' },
+      { id: 's9', name: 'Homeowners', campaign_id: 'c9', status: 'PAUSED', effective_status: 'PAUSED', daily_budget: '4000', bid_strategy: 'COST_CAP', bid_amount: 300 },
+    ],
+    ads: [],
+  }
+  const bidDoor = handDoor({ can_act: true, limits: { ...LIMITS, run_meta_ads: true } }, { meta: bidMeta, formsByClient: forms })
+  bidDoor.tables.clients.find((c) => c.id === GID).bot_full_meta = true
+  const onTheSet = await bidDoor.ask({ action: 'set_bid_strategy', client_id: GID, level: 'ad_set', id: 'sc', bid_strategy: 'LOWEST_COST_WITHOUT_CAP', why: 'The campaign holds the budget.' })
+  const wrongStrategy = await bidDoor.ask({ action: 'set_bid_strategy', client_id: GID, level: 'campaign', id: 'cbo', bid_strategy: 'COST_CAP', why: 'A cap is not set from here.' })
+  const otherBid = await bidDoor.ask({ action: 'set_bid_strategy', client_id: GID, level: 'campaign', id: 'not-theirs', bid_strategy: 'LOWEST_COST_WITHOUT_CAP', why: 'Another account.' })
+  const cleared = await bidDoor.ask({ action: 'set_bid_strategy', client_id: GID, level: 'campaign', id: 'cbo', bid_strategy: 'LOWEST_COST_WITHOUT_CAP', why: 'Clear the cost cap so a new ad set can be created.' })
+  const bidSent = bidDoor.calls.find((c) => c.body?.action === 'set_bid_strategy').body
+  const bidRow = bidDoor.tables.bot_actions.find((a) => a.kind === 'set_bid_strategy')
+  const clearedSet = await bidDoor.ask({ action: 'set_bid_strategy', client_id: GID, level: 'ad_set', id: 's9', bid_strategy: 'LOWEST_COST_WITHOUT_CAP', why: 'Clear the cap on the ad set that holds its own budget.' })
+  const setRow = bidDoor.tables.bot_actions.filter((a) => a.kind === 'set_bid_strategy').at(-1)
+  const noFlagBid = reinsDoor({ flag: false })
+  const gatedBid = await noFlagBid.ask({ action: 'set_bid_strategy', client_id: GID, level: 'campaign', id: 'cbo', bid_strategy: 'LOWEST_COST_WITHOUT_CAP', why: 'The flag is off.' })
+  check('SET BID STRATEGY CLEARS A CAP AND DOES NOT SEND AN AMOUNT, AND A CAMPAIGN THAT HOLDS THE BUDGET IS SET ON THE CAMPAIGN', [onTheSet.status, /holds the budget/.test(onTheSet.body.error), wrongStrategy.status, /LOWEST_COST_WITHOUT_CAP/.test(wrongStrategy.body.error), otherBid.status, /not a campaign/.test(otherBid.body.error), cleared.status, bidSent, cleared.body.before, bidRow.before, bidRow.after, undoOf(bidRow), clearedSet.status, setRow.level, gatedBid.status, bidDoor.calls.filter((c) => c.body?.action === 'set_bid_strategy').length, noFlagBid.tables.bot_actions.length], [400, true, 400, true, 400, true, 200, { action: 'set_bid_strategy', client_id: GID, level: 'campaign', object_id: 'cbo', bid_strategy: 'LOWEST_COST_WITHOUT_CAP' }, { bid_strategy: 'COST_CAP', bid_amount: 2.5 }, { bid_strategy: 'COST_CAP', bid_amount: 2.5 }, { bid_strategy: 'LOWEST_COST_WITHOUT_CAP', bid_amount: null }, { fn: 'meta-manage', label: 'Put the bid strategy back', body: { action: 'set_bid_strategy', client_id: GID, level: 'campaign', object_id: 'cbo', bid_strategy: 'COST_CAP', bid_amount_cents: 250 }, done: 'The bid strategy was put back.' }, 200, 'adset', 403, 2, 0])
+  check('A CAP WITH NO LOGGED AMOUNT, AND A DELETE, HAVE NOTHING TO PUT BACK', [undoOf({ status: 'done', client_id: GID, object_id: 'cbo', level: 'campaign', kind: 'set_bid_strategy', before: { bid_strategy: 'COST_CAP', bid_amount: null } }), undoOf({ status: 'done', client_id: GID, object_id: 's9', level: 'adset', kind: 'set_bid_strategy', before: { bid_strategy: 'LOWEST_COST_WITHOUT_CAP' } }), undoOf({ status: 'done', client_id: GID, object_id: 'new-camp', level: 'campaign', kind: 'return_funding', before: { status: 'paused' } }), undoOf({ status: 'done', client_id: GID, object_id: 's9', level: 'adset', kind: 'set_bid_strategy', before: { bid_strategy: 'LOWEST_COST_WITH_MIN_ROAS', bid_constraints: { roas_average_floor: 100 } } }).body], [null, null, null, { action: 'set_bid_strategy', client_id: GID, level: 'adset', object_id: 's9', bid_strategy: 'LOWEST_COST_WITH_MIN_ROAS', bid_constraints: { roas_average_floor: 100 } }])
+
+  const notMade = reinsDoor()
+  const never = await notMade.ask({ action: 'return_funding', client_id: GID, campaign_id: 'c9', why: 'This campaign was already in the account.' })
+  const both = await notMade.ask({ action: 'return_funding', client_id: GID, campaign_id: 'c9', ad_set_id: 's9', why: 'Both ids.' })
+  check('RETURN FUNDING REFUSES AN OBJECT THIS DOOR DID NOT CREATE, AND NOTHING IS WRITTEN', [never.status, /not created by the Bot door/.test(never.body.error), both.status, /campaign_id or ad_set_id/.test(both.body.error), notMade.calls.filter((c) => c.body?.action === 'return_funding').length, notMade.tables.bot_actions.length], [400, true, 400, true, 0, 0])
+
+  const backMeta = JSON.parse(JSON.stringify(reinsMeta))
+  const backDoor = handDoor({ can_act: true, limits: { ...LIMITS, run_meta_ads: true } }, { meta: backMeta, formsByClient: forms })
+  backDoor.tables.clients.find((c) => c.id === GID).bot_full_meta = true
+  backDoor.tables.clients.find((c) => c.id === GID).meta_pixel_id = '1234567890'
+  const funded = await backDoor.ask({ action: 'create_campaign', client_id: GID, name: 'Website leads', objective: 'leads', budget_mode: 'cbo', daily_budget: 20, fund_from: { level: 'ad_set', id: 's9' }, why: 'Landing page, spend flat.' })
+  backMeta.adsets.push({ id: 'child-on', name: 'On', campaign_id: 'new-camp', status: 'ACTIVE', effective_status: 'ACTIVE' })
+  const childOn = await backDoor.ask({ action: 'return_funding', client_id: GID, campaign_id: funded.body.campaign_id, why: 'A child is on.' })
+  backMeta.adsets.pop()
+  backMeta.ads.push({ id: 'paused-ad', name: 'Paused ad', adset_id: 'quiet', campaign_id: 'new-camp', status: 'PAUSED', effective_status: 'PAUSED' })
+  const hasAds = await backDoor.ask({ action: 'return_funding', client_id: GID, campaign_id: 'new-camp', why: 'It has an ad.' })
+  backMeta.ads.pop()
+  const madeCampRow = backMeta.campaigns.find((c) => c.id === 'new-camp')
+  madeCampRow.status = 'ACTIVE'
+  madeCampRow.effective_status = 'ACTIVE'
+  const stillOn = await backDoor.ask({ action: 'return_funding', client_id: GID, campaign_id: 'new-camp', why: 'It is on.' })
+  madeCampRow.status = 'PAUSED'
+  madeCampRow.effective_status = 'PAUSED'
+  backMeta.adsets.find((s) => s.id === 's9').daily_budget = '2000'
+  const putBack = await backDoor.ask({ action: 'return_funding', client_id: GID, campaign_id: 'new-camp', why: 'The ad set was not created, so put the budget back.' })
+  const fundSent = backDoor.calls.filter((c) => c.body?.action === 'return_funding').at(-1).body
+  const restored = backDoor.tables.bot_actions.filter((a) => a.kind === 'set_budget').at(-1)
+  const deleted = backDoor.tables.bot_actions.find((a) => a.kind === 'return_funding')
+  check('RETURN FUNDING REFUSES AN ACTIVE CHILD, ANY AD, OR A CAMPAIGN THAT IS NOT PAUSED', [childOn.status, /something on/.test(childOn.body.error), hasAds.status, /has ads/.test(hasAds.body.error), stillOn.status, /not paused/.test(stillOn.body.error), backDoor.calls.filter((c) => c.body?.action === 'return_funding').length], [400, true, 400, true, 400, true, 1])
+  check('RETURN FUNDING PUTS THE LOGGED LOWERING BACK PAST THE 20 PERCENT LINE, AND NOT ABOVE THE ORIGINAL', [putBack.status, putBack.body.funded_from, fundSent.restore_cents, fundSent.original_daily_budget_cents, fundSent.source_id, restored.before.daily_budget, restored.after.daily_budget, restored.after.daily_budget - restored.before.daily_budget > restored.before.daily_budget * 0.2, deleted.status, deleted.after.status, undoOf(deleted), putBack.body.status], [200, { level: 'ad_set', id: 's9', name: 'Homeowners', before: 20, after: 40 }, 2000, 4000, 's9', 20, 40, true, 'done', 'deleted', null, 'deleted'])
+
+  const sameMeta = JSON.parse(JSON.stringify(reinsMeta))
+  const sameDoor = handDoor({ can_act: true, limits: { ...LIMITS, run_meta_ads: true } }, { meta: sameMeta, formsByClient: forms })
+  sameDoor.tables.clients.find((c) => c.id === GID).bot_full_meta = true
+  sameDoor.tables.clients.find((c) => c.id === GID).meta_pixel_id = '1234567890'
+  await sameDoor.ask({ action: 'create_campaign', client_id: GID, name: 'Already back', objective: 'leads', budget_mode: 'cbo', daily_budget: 20, fund_from: { level: 'ad_set', id: 's9' }, why: 'The source was raised again after the lowering.' })
+  const noMove = await sameDoor.ask({ action: 'return_funding', client_id: GID, campaign_id: 'new-camp', why: 'The source is already at the original budget.' })
+  const noMoveRows = sameDoor.tables.bot_actions.filter((a) => a.kind === 'return_funding' || (a.kind === 'set_budget' && /Put the/.test(a.summary)))
+  check('A SOURCE ALREADY AT THE ORIGINAL IS NOT LOWERED, AND THE EMPTY CAMPAIGN IS STILL DELETED', [noMove.status, noMove.body.funded_from.before, noMove.body.funded_from.after, sameDoor.tables.bot_actions.filter((a) => a.kind === 'set_budget').length, noMoveRows.map((a) => [a.kind, a.status])], [200, 40, 40, 1, [['return_funding', 'done']]])
+
+  const stuckMeta = JSON.parse(JSON.stringify(reinsMeta))
+  const stuckFund = handDoor({ can_act: true, limits: { ...LIMITS, run_meta_ads: true } }, { meta: stuckMeta, formsByClient: forms, refuse: new Set(['return_funding_delete']) })
+  stuckFund.tables.clients.find((c) => c.id === GID).bot_full_meta = true
+  stuckFund.tables.clients.find((c) => c.id === GID).meta_pixel_id = '1234567890'
+  await stuckFund.ask({ action: 'create_campaign', client_id: GID, name: 'Delete fails', objective: 'leads', budget_mode: 'cbo', daily_budget: 20, fund_from: { level: 'ad_set', id: 's9' }, why: 'The delete may fail after the budget moves.' })
+  stuckMeta.adsets.find((s) => s.id === 's9').daily_budget = '2000'
+  const half = await stuckFund.ask({ action: 'return_funding', client_id: GID, campaign_id: 'new-camp', why: 'Put the budget back even if the delete fails.' })
+  const halfBudget = stuckFund.tables.bot_actions.filter((a) => a.kind === 'set_budget').at(-1)
+  const halfDelete = stuckFund.tables.bot_actions.find((a) => a.kind === 'return_funding')
+  check('IF THE DELETE FAILS AFTER THE BUDGET MOVES, THE BUDGET ROW STAYS DONE AND THE DELETE IS FAILED', [half.status, halfBudget.status, halfBudget.after.daily_budget, halfDelete.status, /could not be deleted/.test(half.body.error)], [502, 'done', 40, 'failed', true])
+
+  const setMeta = JSON.parse(JSON.stringify(reinsMeta))
+  const setDoor = handDoor({ can_act: true, limits: { ...LIMITS, run_meta_ads: true } }, { meta: setMeta, formsByClient: forms })
+  setDoor.tables.clients.find((c) => c.id === GID).bot_full_meta = true
+  setDoor.tables.clients.find((c) => c.id === GID).meta_page_id = 'p1'
+  const madeSet = await setDoor.ask(wantSet)
+  setMeta.adsets.push({ id: 'new-set', name: 'WC_Winter leads', campaign_id: 'c9', status: 'PAUSED', effective_status: 'PAUSED' })
+  setMeta.adsets.find((s) => s.id === 's9').daily_budget = '2000'
+  const setFund = await setDoor.ask({ action: 'return_funding', client_id: GID, ad_set_id: madeSet.body.ad_set.id, why: 'The new ad set is still empty, so put its budget back.' })
+  check('RETURN FUNDING ALSO DELETES AN EMPTY PAUSED AD SET THIS DOOR CREATED', [madeSet.status, setFund.status, setFund.body.ad_set_id, setFund.body.funded_from.before, setFund.body.funded_from.after, setDoor.calls.filter((c) => c.body?.action === 'return_funding').at(-1).body.made_level], [200, 200, 'new-set', 20, 40, 'adset'])
+
   const sql = read('supabase/bot-full-meta.sql')
   const metaSrc = code(read('supabase/functions/bot-door/metaFullActions.js'))
   const plain = handDoor({ can_act: true })
   const topic = await plain.ask({ action: 'guide', topic: 'meta_full_reins' })
   const whole = await plain.ask({ action: 'guide' })
-  check('THE GUIDE TOPIC NAMES THE CALLS, the default guide stays under 10,000 characters, and the waiting cap is still 6', [topic.body.topic, Boolean(topic.body.create_ad_set.lead_form_id) && Boolean(topic.body.set_meta_status.object_type) && Boolean(topic.body.ad_set_targeting.ad_set_id) && Boolean(topic.body.ad_lead_forms.example.ad_set_id) && Boolean(topic.body.ad_placement_assets.ad_id) && /ad_placement_assets/.test(topic.body.rules.join(' ')) && /per_placement/.test(topic.body.rules.join(' ')) && /ad_lead_forms/.test(topic.body.rules.join(' ')) && /instant_form/.test(topic.body.rules.join(' ')) && /approve/.test(topic.body.rules.join(' ')) && /Meridian, MS/.test(JSON.stringify(topic.body.create_ad_set.location)) && /radius_miles.:20|radius_miles": 20|radius_miles: 20/.test(JSON.stringify(topic.body.create_ad_set.location)) && /10 to 50/.test(topic.body.rules.join(' ')) && /ad_set_targeting/.test(topic.body.rules.join(' ')) && Boolean(topic.body.update_ad_set_targeting.example.location_types) && /advantage_audience/.test(topic.body.rules.join(' ')) && /Fort Myers/.test(JSON.stringify(topic.body.update_ad_set_targeting)), JSON.stringify(topic.body).length < 10000, JSON.stringify(whole.body).length < 10000, whole.body.actions.ad_set_targeting, whole.body.actions.ad_lead_forms, whole.body.actions.ad_placement_assets, whole.body.actions.update_ad_set_targeting, whole.body.you_may.run_meta_ads, MAX_BOT_WAITING], ['meta_full_reins', true, true, true, { topic: 'meta_full_reins' }, { topic: 'meta_full_reins' }, { topic: 'meta_full_reins' }, { topic: 'meta_full_reins' }, false, 6])
+  check('THE GUIDE TOPIC NAMES THE CALLS, the default guide stays under 10,000 characters, and the waiting cap is still 6', [topic.body.topic, Boolean(topic.body.create_ad_set.lead_form_id) && Boolean(topic.body.set_meta_status.object_type) && Boolean(topic.body.ad_set_targeting.ad_set_id) && Boolean(topic.body.ad_lead_forms.example.ad_set_id) && Boolean(topic.body.ad_placement_assets.ad_id) && /ad_placement_assets/.test(topic.body.rules.join(' ')) && /per_placement/.test(topic.body.rules.join(' ')) && /ad_lead_forms/.test(topic.body.rules.join(' ')) && /instant_form/.test(topic.body.rules.join(' ')) && /approve/.test(topic.body.rules.join(' ')) && /Meridian, MS/.test(JSON.stringify(topic.body.create_ad_set.location)) && /radius_miles.:20|radius_miles": 20|radius_miles: 20/.test(JSON.stringify(topic.body.create_ad_set.location)) && /10 to 50/.test(topic.body.rules.join(' ')) && /ad_set_targeting/.test(topic.body.rules.join(' ')) && Boolean(topic.body.update_ad_set_targeting.example.location_types) && /advantage_audience/.test(topic.body.rules.join(' ')) && /Fort Myers/.test(JSON.stringify(topic.body.update_ad_set_targeting)) && Boolean(topic.body.set_bid_strategy.bid_strategy) && Boolean(topic.body.return_funding.example.campaign_id) && /return_funding is how that budget goes back/.test(topic.body.rules.join(' ')) && /LOWEST_COST_WITHOUT_CAP/.test(topic.body.rules.join(' ')), JSON.stringify(topic.body).length < 10000, JSON.stringify(whole.body).length < 10000, whole.body.actions.ad_set_targeting, whole.body.actions.ad_lead_forms, whole.body.actions.ad_placement_assets, whole.body.actions.update_ad_set_targeting, whole.body.actions.set_bid_strategy, whole.body.actions.return_funding, whole.body.you_may.run_meta_ads, MAX_BOT_WAITING], ['meta_full_reins', true, true, true, { topic: 'meta_full_reins' }, { topic: 'meta_full_reins' }, { topic: 'meta_full_reins' }, { topic: 'meta_full_reins' }, { topic: 'meta_full_reins' }, { topic: 'meta_full_reins' }, false, 6])
   check('THE FLAG AND THE SWITCH ARE ADMIN-ONLY, off by default, and this file turns neither on', [/bot_full_meta boolean not null default false/.test(sql), /set search_path = ''/.test(sql), (sql.match(/if not public\.is_admin\(\)/g) || []).length >= 2, /revoke all on function public\.bot_full_meta_set\(uuid, boolean\) from public, anon, service_role/.test(sql), /revoke all on function public\.bot_run_meta_ads_set\(uuid, boolean\) from public, anon, service_role/.test(sql), /current_user in \('postgres', 'supabase_admin'\)/.test(sql), /^\s*update public\.clients[\s\S]*bot_full_meta = true/i.test(sql), panel.includes('data-bot-power-run-meta-ads'), panel.includes('checked={Boolean(hands.run_meta_ads)}'), panel.includes('hands.full_access || hands.run_meta_ads'), store.includes("supabase.rpc('bot_run_meta_ads_set', { p_id: id, p_on: Boolean(on) })"), store.includes("supabase.rpc('bot_full_meta_set', { p_client_id: clientId, p_on: Boolean(on) })"), /graph\.facebook|META_ACCESS_TOKEN/.test(metaSrc), metaSrc.indexOf('metaReinsBlock') < metaSrc.indexOf('bot_approved_at:'), metaSrc.includes('bot_approved_by: bot')], [true, true, true, true, true, true, false, true, true, false, true, true, false, true, true])
 }
 

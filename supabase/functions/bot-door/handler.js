@@ -98,6 +98,8 @@
 //   ad_lead_forms { client_id, ad_set_id?, ad_ids? }   which lead form and destination each ad uses. Read only. Any open key. Does not count toward the day.
 //   ad_placement_assets { client_id, ad_id }   which image serves Stories, Reels and the feed. Read only. Any open key. Does not count toward the day.
 //   set_meta_status { client_id, object_type, object_id, status, why }   pause or turn on an ad or an ad set. Needs full Meta reins and you_may.run_meta_ads.
+//   set_bid_strategy { client_id, level, id, bid_strategy, why }   LOWEST_COST_WITHOUT_CAP only, on a campaign or an ad set in this account. Clears a cap. Same gates.
+//   return_funding { client_id, campaign_id or ad_set_id, why }   puts a logged fund_from lowering back and deletes that empty paused object, only if this door created it. The 20 percent raise limit does not apply. Same gates.
 
 import { diagnoseAds } from '../../../src/lib/adDoctorRules.js'
 import { landingPagesForBot } from '../../../src/lib/landingPages.js'
@@ -468,18 +470,21 @@ const DRIVE_GUIDE = {
 const META_FULL_GUIDE = {
   what: 'Meta end to end, on a client an admin has given full reins. Needs you_may.run_meta_ads as well. Full access does not turn that switch on. full_meta_reins on the clients list is the client flag. The Bot door cannot set it.',
   rules: [
-    'publish with approve: true approves a static this same key dropped, then publishes it. why is required, 500 characters or fewer. Another key’s static still waits for a person. The new ad is paused unless status is ACTIVE. status PAUSED stays paused even when turn_on is true. lead_form_id is a form id from lead_forms on this client’s Page, and only counts while both gates are on. It is used when the ad set takes a form.',
+    'publish with approve: true approves a static this same key dropped, then publishes it. why is required. Another key’s static still waits for a person.',
     'create_ad_set makes one paused ad set. A lead form copies an ad set in that campaign. A website ad set can copy any ad set in this account. location does not replace age, gender or interests, so the copy source stays required. location_types is "home", "recent", or both. With location and none sent, it is ["home"]. Otherwise the copy’s location_types and advantage_audience stay. targeting_automation is { advantage_audience: 0 or 1 }. travel_in is refused. frequently_in is not sent.',
-    'location is { include: [...], exclude: [...] }. Each place is { city: "Meridian, MS", radius_miles: 20 } or { zip: "39301" }. include needs at least one. A city radius is 10 to 50 miles, or 0 or left off for the city itself. A ZIP has no radius. An ambiguous place is refused and the answer lists the candidates. The new places replace geo_locations and excluded_geo_locations only.',
+    'location is include and exclude. A city radius is 10 to 50 miles, or 0 or left off for the city itself. A ZIP has no radius. An ambiguous place is refused.',
     'When the ad set holds the budget, fund_from_ad_set_id is required and daily_budget (dollars, at least $1) is taken from it. The source keeps at least $1. If the create fails, it is put back. When the campaign holds the budget, leave both off. No call raises a budget.',
     'create_campaign makes one paused website campaign. objective is leads or sales. budget_mode cbo sets daily_budget (dollars) and takes it from fund_from { level: "campaign" or "ad_set", id }. That source keeps at least $5. If the create fails, it is put back. abo sets no campaign budget. pixel_id is the stored pixel, or required when none is stored. special_ad_categories stays []. The example on this page is the call.',
-    'destination "website" is a landing-page ad set. With no lead_form_id, a sales campaign or a website campaign this door made is one too. A lead_form_id with no destination stays an instant form, including on a sales campaign. No lead form on a website ad set. OFFSITE_CONVERSIONS, custom_event_type LEAD or PURCHASE on sales, link https. The copy source is any ad set in this account. location works the same. An ad set budget uses fund_from and that source keeps at least $5. A lead-form ad set still uses fund_from_ad_set_id and keeps $1. Created paused.',
-    'ad_set_targeting reads one ad set: places (with location_types), age, gender, targeting_automation.advantage_audience, publisher_platforms, facebook_positions, instagram_positions, messenger_positions, audience_network_positions, whatsapp_positions and flexible_spec. Any open key. A paused client can still be read. It writes nothing and does not count toward the day.',
-    'update_ad_set_targeting changes only location_types, targeting_automation.advantage_audience, or placements. At least one. Cities, ZIPs, age and interests stay. The before targeting is on bot_actions. The Team page puts it back. Meta can refuse advantage_audience 0, and that error is Meta’s, with the code. placements uses the same fields as a placement creative.',
-    'ad_lead_forms reads the lead form and the destination on each ad. Any open key. It writes nothing and does not count toward the day. destination is instant_form when the creative has a lead form, otherwise website, other or unknown. Example: {"action":"ad_lead_forms","client_id":"<id>","ad_set_id":"<ad set from account>"}.',
-    'ad_placement_assets reads one ad: its images, the placement rules, and which image serves Stories, Reels and the feed. Any open key. A paused client can still be read. It writes nothing and does not count toward the daily limit. per_placement is false when one image serves every placement and Meta crops or pads it. Example: {"action":"ad_placement_assets","client_id":"<id>","ad_id":"<ad from account>"}.',
+    'destination "website" is a landing-page ad set. No lead form on it. The copy source is any ad set in this account. An ad set budget uses fund_from and keeps at least $5. A lead form still uses fund_from_ad_set_id and keeps $1. Created paused.',
+    'ad_set_targeting reads one ad set: places, location_types, age, gender, advantage_audience, platforms and flexible_spec. Any open key. It writes nothing.',
+    'update_ad_set_targeting changes location, location_types, advantage_audience or placements. location replaces the places. With location and no location_types, it is ["home"]. Cities are sent without countries. Age, gender, interests and custom audiences stay. The before targeting is on bot_actions.',
+    'ad_lead_forms reads the lead form and the destination on each ad. destination is instant_form, website, other or unknown. Any open key. It writes nothing.',
+    'ad_placement_assets reads one ad’s images and which image serves Stories, Reels and the feed. per_placement is false when one image serves every placement. Any open key. It writes nothing.',
     'The lead form has to be on this client’s Facebook Page. The ad set is created for that Page. The form is attached when you publish.',
     'set_meta_status sets an ad or an ad set to ACTIVE or PAUSED. object_type is ad or ad_set. The id has to be in this client’s ad account. Campaigns and budgets are refused. Pausing an old ad turns related media off. Nothing is deleted.',
+    'A cbo campaign is created at LOWEST_COST_WITHOUT_CAP. An ad set does not copy bid fields. A cap is refused until set_bid_strategy.',
+    'set_bid_strategy sets only LOWEST_COST_WITHOUT_CAP. level is campaign or ad_set. A campaign that holds the budget is set on the campaign.',
+    'return_funding puts a logged lowering back and deletes that empty paused object. If create_ad_set fails after create_campaign, return_funding is how that budget goes back.',
     'A change writes bot_actions, with what it was before, and counts toward the daily limit. ad_set_targeting, ad_lead_forms and ad_placement_assets only read, so they do neither. A paused client is refused for a change. why is required on a change, 500 characters or fewer.',
     'save_static_copy writes 1 to 3 primary texts, 1 to 3 headlines and 0 to 3 descriptions onto one static. It does not publish and it does not approve. The previous words are in bot_actions.',
     'write_copy can ask for words on a static a Bot dropped before a person approves it, only while both gates are on. It still saves nothing. Without both gates that static is refused, the same as before.',
@@ -511,7 +516,6 @@ const META_FULL_GUIDE = {
     fund_from: { level: 'campaign or ad_set', id: 'required for cbo. Lowered by daily_budget, keeps at least $5' },
     pixel_id: 'digits, or off when one is stored on the client',
     why: 'required, 500 characters or fewer',
-    example: { action: 'create_campaign', client_id: 'uuid', name: 'Website leads', objective: 'leads', budget_mode: 'cbo', daily_budget: 20, fund_from: { level: 'campaign', id: 'from account' }, why: 'Landing page, spend flat.' },
   },
   create_ad_set: {
     client_id: 'uuid',
@@ -538,9 +542,9 @@ const META_FULL_GUIDE = {
   update_ad_set_targeting: {
     client_id: 'uuid',
     ad_set_id: 'from account',
+    location: 'same include and exclude as create_ad_set. Replaces the places. Cities are sent without countries.',
     location_types: ['home'],
     targeting_automation: { advantage_audience: 0 },
-    placements: { publisher_platforms: ['facebook', 'instagram'], facebook_positions: ['feed'], instagram_positions: ['stream'] },
     why: 'required, 500 characters or fewer',
     example: { action: 'update_ad_set_targeting', client_id: 'uuid', ad_set_id: 'from account', location_types: ['home'], targeting_automation: { advantage_audience: 0 }, why: 'Fort Myers, people who live there.' },
   },
@@ -566,6 +570,19 @@ const META_FULL_GUIDE = {
     status: 'ACTIVE or PAUSED',
     why: 'required, 500 characters or fewer',
   },
+  set_bid_strategy: {
+    client_id: 'uuid',
+    level: 'campaign or ad_set',
+    id: 'from account, in this client’s ad account',
+    bid_strategy: 'LOWEST_COST_WITHOUT_CAP',
+    why: 'required, 500 characters or fewer',
+  },
+  return_funding: {
+    client_id: 'uuid',
+    campaign_id: 'or ad_set_id, the paused one this door created with fund_from',
+    why: 'required, 500 characters or fewer',
+    example: { action: 'return_funding', client_id: 'uuid', campaign_id: 'from the create', why: 'The ad set was not created.' },
+  },
 }
 
 const GUIDE = {
@@ -577,7 +594,7 @@ const GUIDE = {
     `The agency standard is at least ${LEADS_A_WEEK} leads a week per client. Call out any client under it.`,
     'One proposal per ad. Say why in plain words with the numbers you were given. No guesses.',
     'my_proposals and withdraw_proposal: topic "proposals". Taking one back needs you_may.withdraw_proposals. Full access turns that on.',
-    'A client on Google has a "google" part in the ads answer: a flag on any running campaign that is spending with nothing to show, the CRM’s verdict on each keyword (waste, expensive, winner) and the search terms to block. If you_may.change_google_ads is true, act on it with google_act: pause a flagged campaign or take its budget down, and block the search terms listed, each on the campaign given for it. Otherwise propose one note for that client naming what to block and pause, with the dollars.',
+    'A client on Google has a "google" part in the ads answer: a flag on any running campaign that is spending with nothing to show, and the search terms to block. If you_may.change_google_ads is true, act on it with google_act: pause a flagged campaign or take its budget down, and block the search terms listed. Otherwise propose one note for that client.',
     'If you_may.start_trial_ad_sets is true you can start a trial ad set with trial_adset: a copy of an ad set they already run, same campaign, their ads, a small budget. Use it when one ad takes nearly all the spend. You cannot make a campaign or an audience, and a client gets only so many a week. Otherwise propose it in a note.',
     'make_lead_form creates a new instant form. dry_run: true checks it and creates nothing, even when you_may.make_lead_forms is false. lead_forms only reads. Fields: topic "lead_form".',
     'upload_media puts PNG or JPEG pictures, or a video by https, into the Meta media library and makes no ad, ad set or campaign. It needs you_may.upload_media. media_uploads lists them. Caps and fields: topic "media". A paused client is refused.',
@@ -646,6 +663,8 @@ const GUIDE = {
     ad_lead_forms: { topic: 'meta_full_reins' },
     ad_placement_assets: { topic: 'meta_full_reins' },
     set_meta_status: { topic: 'meta_full_reins' },
+    set_bid_strategy: { topic: 'meta_full_reins' },
+    return_funding: { topic: 'meta_full_reins' },
   },
   launch_what_is_waiting: ['clients', 'for each client on Meta that is not paused: ready', 'for anything waiting: publish it into the running ad set it fits (write_copy first if it has no words, or you want better ones)', 'report'],
   roadmap_hand_out: ['clients', 'for each client whose roadmap.to_hand_out is more than 0: roadmap', 'delegate, one call per client: each open step to the person whose line of work fits it, due inside its phase', 'report'],
@@ -1031,7 +1050,7 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
       // publishing what is waiting (handsActions.js, googleHands.js,
       // adsetActions.js, publishActions.js). Changing and publishing are
       // refused there unless an admin turned this key's hands on.
-      if (['account', 'act', 'ready', 'write_copy', 'save_static_copy', 'publish', 'landing_pages', 'google_account', 'google_act', 'trial_adset', 'lead_forms', 'intake', 'launch_gate', 'propose_intake', 'make_lead_form', 'drive_files', 'drive_file', 'link_drive_folder', 'brand', 'upload_media', 'media_uploads', 'ghl_setup', 'create_campaign', 'create_ad_set', 'update_ad_set_targeting', 'set_meta_status', 'ad_set_targeting', 'ad_lead_forms', 'ad_placement_assets'].includes(action)) {
+      if (['account', 'act', 'ready', 'write_copy', 'save_static_copy', 'publish', 'landing_pages', 'google_account', 'google_act', 'trial_adset', 'lead_forms', 'intake', 'launch_gate', 'propose_intake', 'make_lead_form', 'drive_files', 'drive_file', 'link_drive_folder', 'brand', 'upload_media', 'media_uploads', 'ghl_setup', 'create_campaign', 'create_ad_set', 'update_ad_set_targeting', 'set_meta_status', 'set_bid_strategy', 'return_funding', 'ad_set_targeting', 'ad_lead_forms', 'ad_placement_assets'].includes(action)) {
         const client = await clientFor()
         if (!client) return json({ error: 'client_id is needed: the id of an active client, from the clients action.' }, 400)
         // One of the CRM's own functions, called the way the CRM's own
@@ -1083,7 +1102,7 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
           }
         }
         const given = { supabase, supabaseUrl: env('SUPABASE_URL'), action, body, bot, key: holder, client, ask, post }
-        const out = action === 'create_campaign' || action === 'create_ad_set' || action === 'update_ad_set_targeting' || action === 'set_meta_status' || action === 'ad_set_targeting' || action === 'ad_lead_forms' || action === 'ad_placement_assets' ? await metaFullActions(given) : action === 'intake' || action === 'launch_gate' || action === 'propose_intake' ? await intakeActions(given) : action === 'ghl_setup' ? await ghlSetupActions(given) : action === 'landing_pages' ? await landingPagesAction({ supabase, client }) : ['upload_media', 'media_uploads'].includes(action) ? await mediaActions({ ...given, call }) : action === 'link_drive_folder' ? await driveLinkActions(given) : ['drive_files', 'drive_file', 'brand'].includes(action) ? await driveActions({ ...given, supabaseUrl: env('SUPABASE_URL') }) : ['lead_forms', 'make_lead_form'].includes(action) ? await leadFormActions(given) : action === 'account' || action === 'act' ? await handsActions(given) : action === 'google_account' || action === 'google_act' ? await googleHands(given) : action === 'trial_adset' ? await adsetActions(given) : await publishActions({ ...given, supabaseUrl: env('SUPABASE_URL') })
+        const out = action === 'create_campaign' || action === 'create_ad_set' || action === 'update_ad_set_targeting' || action === 'set_meta_status' || action === 'set_bid_strategy' || action === 'return_funding' || action === 'ad_set_targeting' || action === 'ad_lead_forms' || action === 'ad_placement_assets' ? await metaFullActions(given) : action === 'intake' || action === 'launch_gate' || action === 'propose_intake' ? await intakeActions(given) : action === 'ghl_setup' ? await ghlSetupActions(given) : action === 'landing_pages' ? await landingPagesAction({ supabase, client }) : ['upload_media', 'media_uploads'].includes(action) ? await mediaActions({ ...given, call }) : action === 'link_drive_folder' ? await driveLinkActions(given) : ['drive_files', 'drive_file', 'brand'].includes(action) ? await driveActions({ ...given, supabaseUrl: env('SUPABASE_URL') }) : ['lead_forms', 'make_lead_form'].includes(action) ? await leadFormActions(given) : action === 'account' || action === 'act' ? await handsActions(given) : action === 'google_account' || action === 'google_act' ? await googleHands(given) : action === 'trial_adset' ? await adsetActions(given) : await publishActions({ ...given, supabaseUrl: env('SUPABASE_URL') })
         return json({ bot, ...out.body }, out.status)
       }
 
