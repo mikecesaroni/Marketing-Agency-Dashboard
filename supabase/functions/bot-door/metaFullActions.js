@@ -18,6 +18,10 @@
 // ad_set_targeting only reads one ad set’s places and age. Any open key.
 // It does not write bot_actions and it does not count toward the day.
 //
+// ad_lead_forms only reads which lead form and destination each ad uses.
+// Any open key, including a paused client. It does not write bot_actions
+// and it does not count toward the day.
+//
 // set_meta_status pauses or turns on an ad or an ad set in this client's
 // account. Campaigns and budgets are refused. Pausing an old ad is how
 // related media is turned off. Nothing is deleted.
@@ -341,6 +345,69 @@ async function readAdSetTargeting({ client, body, ask }) {
   }
 }
 
+const MAX_AD_IDS = 50
+
+/** ad_ids from the Bot, or an error. An empty list means it was left off. */
+function adIdsOf(raw) {
+  if (raw == null || raw === '') return { ids: [] }
+  if (!Array.isArray(raw)) return { error: 'ad_ids has to be a list of ad ids, 50 at most.' }
+  if (raw.length > MAX_AD_IDS) return { error: 'ad_ids takes 50 ads at most.' }
+  if (!raw.length) return { error: 'ad_ids needs at least one id, or leave it off to list the ads in the account.' }
+  const ids = []
+  const seen = new Set()
+  for (const item of raw) {
+    if (item == null || typeof item === 'object') return { error: 'Each entry in ad_ids has to be an ad id from the account action.' }
+    const id = String(item).trim()
+    if (!id || id.length > 64) return { error: 'Each entry in ad_ids has to be an ad id from the account action.' }
+    if (!seen.has(id)) {
+      seen.add(id)
+      ids.push(id)
+    }
+  }
+  return { ids }
+}
+
+/**
+ * Which lead form and destination each ad uses. Any open key. Nothing is
+ * written and the day’s limit is not touched. With no ad set and no ad ids,
+ * meta-manage lists the account, 100 ads at most.
+ */
+async function readAdLeadForms({ client, body, ask }) {
+  if (!client.meta_ad_account_id) return { status: 400, body: { error: `${client.name} has no Meta ad account connected.` } }
+  const adSetId = String(body.ad_set_id || '').trim()
+  const ids = adIdsOf(body.ad_ids)
+  if (ids.error) return { status: 400, body: { error: ids.error } }
+  if (adSetId || ids.ids.length) {
+    const read = await ask('meta-manage', { action: 'overview', client_id: client.id })
+    if (!read.ok) return { status: 502, body: { error: `The CRM could not read this account from Meta: ${clip(read.error, 300)}` } }
+    if (adSetId && !(read.data?.adsets || []).some((s) => String(s.id) === adSetId)) {
+      return { status: 400, body: { error: 'ad_set_id is not an ad set in this client’s ad account.' } }
+    }
+    for (const id of ids.ids) {
+      const ad = (read.data?.ads || []).find((row) => String(row.id) === id)
+      if (!ad) return { status: 400, body: { error: 'ad_ids includes an ad that is not in this client’s ad account.' } }
+      if (adSetId && String(ad.adset_id || '') !== adSetId) return { status: 400, body: { error: 'ad_ids includes an ad that is not in that ad set.' } }
+    }
+  }
+  const detail = await ask('meta-manage', {
+    action: 'ad_lead_forms',
+    client_id: client.id,
+    ...(adSetId ? { ad_set_id: adSetId } : {}),
+    ...(ids.ids.length ? { ad_ids: ids.ids } : {}),
+  })
+  if (!detail.ok) return { status: 502, body: { error: `The CRM could not read these ads’ lead forms: ${clip(detail.error, 300)}` } }
+  const data = detail.data || {}
+  return {
+    status: 200,
+    body: {
+      ads: Array.isArray(data.ads) ? data.ads : [],
+      ...(data.limit != null ? { limit: data.limit } : {}),
+      ...(data.truncated ? { truncated: true } : {}),
+      note: 'Read only. Nothing was changed, and this does not count toward the day’s limit.',
+    },
+  }
+}
+
 /** A form id from lead_forms, on this client's Page, not archived. */
 export async function formOnPage({ ask, client, formId }) {
   const id = String(formId || '').trim()
@@ -414,6 +481,7 @@ export async function metaFullActions({ supabase, supabaseUrl = '', action, body
   // A read of this client's own account. Same door as account: any open key,
   // including a paused client. Full reins and the daily limit are not involved.
   if (action === 'ad_set_targeting') return readAdSetTargeting({ client, body, ask })
+  if (action === 'ad_lead_forms') return readAdLeadForms({ client, body, ask })
   const blocked = metaReinsBlock(key, client)
   if (blocked) return blocked
   const why = whyOf(body.why)

@@ -1,3 +1,73 @@
+//#region supabase/functions/_shared/adLeadForm.js
+const text = (v) => String(v ?? "").replace(/\s+/g, " ").trim();
+function pushCta(out, cta) {
+	if (cta && typeof cta === "object") out.push(cta);
+}
+/** Every call to action on the creative, in the order they are trusted. */
+function ctasOf(creative) {
+	const spec = creative?.object_story_spec || {};
+	const feed = creative?.asset_feed_spec || {};
+	const out = [];
+	pushCta(out, creative?.call_to_action);
+	pushCta(out, spec.link_data?.call_to_action);
+	for (const child of spec.link_data?.child_attachments || []) pushCta(out, child?.call_to_action);
+	pushCta(out, spec.video_data?.call_to_action);
+	pushCta(out, spec.template_data?.call_to_action);
+	for (const child of spec.template_data?.child_attachments || []) pushCta(out, child?.call_to_action);
+	for (const cta of feed.call_to_actions || []) pushCta(out, cta);
+	return out;
+}
+function firstText(values) {
+	for (const value of values) {
+		const hit = text(value);
+		if (hit) return hit;
+	}
+	return null;
+}
+/**
+* creative: a Graph creative, or null.
+* Returns { lead_form_id, destination, link, cta_type }.
+* lead_form_id, link and cta_type are null when that part is absent.
+*/
+function leadFormFromCreative(creative) {
+	if (!creative || typeof creative !== "object") return {
+		lead_form_id: null,
+		destination: "unknown",
+		link: null,
+		cta_type: null
+	};
+	const spec = creative.object_story_spec || {};
+	const feed = creative.asset_feed_spec || {};
+	const ctas = ctasOf(creative);
+	const leadFormId = firstText(ctas.map((cta) => cta?.value?.lead_gen_form_id));
+	const link = firstText([
+		spec.link_data?.link,
+		spec.video_data?.call_to_action?.value?.link,
+		...ctas.map((cta) => cta?.value?.link),
+		creative.object_url,
+		...Array.isArray(feed.link_urls) ? feed.link_urls.map((row) => row?.website_url) : [],
+		spec.template_data?.link,
+		...Array.isArray(spec.link_data?.child_attachments) ? spec.link_data.child_attachments.map((row) => row?.link) : []
+	]);
+	const ctaType = firstText([
+		...ctas.map((cta) => cta?.type),
+		...Array.isArray(feed.call_to_action_types) ? feed.call_to_action_types : [],
+		creative.call_to_action_type
+	]);
+	if (!Boolean(leadFormId || link || ctaType || spec && typeof spec === "object" && Object.keys(spec).length || feed && typeof feed === "object" && Object.keys(feed).length)) return {
+		lead_form_id: null,
+		destination: "unknown",
+		link: null,
+		cta_type: null
+	};
+	return {
+		lead_form_id: leadFormId,
+		destination: leadFormId ? "instant_form" : link ? "website" : "other",
+		link,
+		cta_type: ctaType
+	};
+}
+//#endregion
 //#region supabase/functions/_shared/callerGuard.js
 const same = (a, b) => {
 	if (a.length !== b.length) return false;
@@ -508,6 +578,110 @@ Deno.serve(async (req) => {
 				age_min: t.age_min ?? null,
 				age_max: t.age_max ?? null,
 				genders: Array.isArray(t.genders) ? t.genders : []
+			});
+		}
+		if (action === "ad_lead_forms") {
+			const MAX_ADS = 100;
+			const MAX_IDS = 50;
+			const safeId = (value) => {
+				const id = String(value ?? "").trim();
+				return /^[A-Za-z0-9_]{1,40}$/.test(id) ? id : "";
+			};
+			const adSetId = body.ad_set_id == null || String(body.ad_set_id).trim() === "" ? "" : safeId(body.ad_set_id);
+			if (body.ad_set_id != null && String(body.ad_set_id).trim() !== "" && !adSetId) return json({ error: "ad_set_id has to be an ad set id from this client’s account." }, 400);
+			let adIds = [];
+			if (body.ad_ids != null) {
+				if (!Array.isArray(body.ad_ids)) return json({ error: "ad_ids has to be a list of ad ids, 50 at most." }, 400);
+				if (body.ad_ids.length > MAX_IDS) return json({ error: "ad_ids takes 50 ads at most." }, 400);
+				if (!body.ad_ids.length) return json({ error: "ad_ids needs at least one id, or leave it off to list the ads in the account." }, 400);
+				const seen = /* @__PURE__ */ new Set();
+				for (const item of body.ad_ids) {
+					if (item == null || typeof item === "object") return json({ error: "Each entry in ad_ids has to be an ad id from this client’s account." }, 400);
+					const id = safeId(item);
+					if (!id) return json({ error: "Each entry in ad_ids has to be an ad id from this client’s account." }, 400);
+					if (!seen.has(id)) {
+						seen.add(id);
+						adIds.push(id);
+					}
+				}
+			}
+			const fields = "id,name,effective_status,adset_id,campaign_id,account_id,creative{id,object_url,call_to_action_type,call_to_action,object_story_spec,asset_feed_spec}";
+			let foundAds = [];
+			let truncated = false;
+			if (adIds.length) {
+				const loaded = await Promise.all(adIds.map(async (id) => {
+					try {
+						return await graphGet(encodeURIComponent(id), { fields }, token);
+					} catch (err) {
+						const status = err instanceof GraphError ? Number(err.detail?.status) : 0;
+						if (status === 400 || status === 404) return null;
+						throw err;
+					}
+				}));
+				for (let i = 0; i < adIds.length; i++) {
+					const ad = loaded[i];
+					if (!ad || actId(String(ad.account_id || "")) !== account) return json({ error: `The ad ${adIds[i]} is not in ${client.name}'s ad account.` }, 400);
+					if (adSetId && String(ad.adset_id || "") !== adSetId) return json({ error: `The ad ${adIds[i]} is not in that ad set.` }, 400);
+					foundAds.push(ad);
+				}
+			} else if (adSetId) {
+				const adSet = await graphGet(encodeURIComponent(adSetId), { fields: "id,account_id" }, token);
+				if (actId(String(adSet?.account_id || "")) !== account) return json({ error: `That ad set does not belong to ${client.name}'s ad account.` }, 400);
+				const found = await graphGet(`${encodeURIComponent(adSetId)}/ads`, {
+					fields,
+					limit: String(MAX_ADS)
+				}, token);
+				foundAds = Array.isArray(found?.data) ? found.data : [];
+				truncated = Boolean(found?.paging?.next);
+			} else {
+				const found = await graphGet(`${account}/ads`, {
+					fields,
+					limit: String(MAX_ADS)
+				}, token);
+				foundAds = Array.isArray(found?.data) ? found.data : [];
+				truncated = Boolean(found?.paging?.next);
+			}
+			if (!adIds.length && foundAds.length > MAX_ADS) {
+				foundAds = foundAds.slice(0, MAX_ADS);
+				truncated = true;
+			}
+			const rows = foundAds.filter((ad) => !ad?.account_id || actId(String(ad.account_id)) === account).map((ad) => {
+				const creative = ad?.creative && typeof ad.creative === "object" ? ad.creative : null;
+				const parsed = leadFormFromCreative(creative);
+				return {
+					ad_id: String(ad.id || ""),
+					name: String(ad.name || ""),
+					effective_status: String(ad.effective_status || ""),
+					ad_set_id: String(ad.adset_id || ""),
+					campaign_id: String(ad.campaign_id || ""),
+					creative_id: creative?.id ? String(creative.id) : null,
+					lead_form_id: parsed.lead_form_id,
+					destination: parsed.destination,
+					link: parsed.link,
+					cta_type: parsed.cta_type
+				};
+			});
+			const formIds = [...new Set(rows.map((row) => row.lead_form_id).filter(Boolean))];
+			const names = /* @__PURE__ */ new Map();
+			if (formIds.length) try {
+				const named = formIds.length === 1 ? { [formIds[0]]: await graphGet(encodeURIComponent(formIds[0]), { fields: "id,name" }, token) } : await graphGet("", {
+					ids: formIds.join(","),
+					fields: "id,name"
+				}, token);
+				for (const id of formIds) {
+					const hit = named?.[id];
+					const name = hit && !hit.error ? String(hit.name || "").trim() : "";
+					if (name) names.set(id, name);
+				}
+			} catch {}
+			return json({
+				ok: true,
+				ads: rows.map((row) => row.lead_form_id && names.get(row.lead_form_id) ? {
+					...row,
+					lead_form_name: names.get(row.lead_form_id)
+				} : row),
+				limit: adIds.length ? adIds.length : MAX_ADS,
+				...truncated ? { truncated: true } : {}
 			});
 		}
 		if (action === "search_geolocation") {
