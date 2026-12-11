@@ -972,9 +972,11 @@ export function onboardingTasksSlack({ client = null, tasks = [], by = '', appUr
  * publish; the function announces each ad once.
  *
  * ads: published_ads rows { ad_id, ad_name, video_id, campaign_name } plus,
- * when the CRM still has them, image_url, video_url, primary_text, headline,
- * adset_name and ad_account_id. The sentence above stays the first line.
- * Each ad follows in the same post.
+ * when the CRM still has them, image_url, video_url, adset_name and
+ * ad_account_id. primary_text, headline and description may be on the row
+ * and are not shown. The sentence above stays the first line and the
+ * plain-text fallback. Each ad follows in the same post. Links do not
+ * unfurl, so a preview cannot put the words back. The picture is an image block.
  */
 export function adsPublishedSlack({ client = null, ads = [], by = '', appUrl = '' } = {}) {
   const list = (Array.isArray(ads) ? ads : []).filter(Boolean)
@@ -993,6 +995,8 @@ export function adsPublishedSlack({ client = null, ads = [], by = '', appUrl = '
   const creatives = adCreativeBlocks(list.map((a) => ({ ...a, client: name, video: Boolean(a.video_id) })), { room: 47 })
   return {
     text: `${who} published ${what} to Meta for ${name}: ${names.join(', ')} (${tail})`,
+    unfurl_links: false,
+    unfurl_media: false,
     blocks: [
       { type: 'section', text: { type: 'mrkdwn', text: summary } },
       ...creatives,
