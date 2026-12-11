@@ -8,6 +8,7 @@ import { ChannelDot, Delta, Eyebrow, MixBar, Panel, Pill, SectionTitle, Segmente
 import { cn } from '../components/ui/cn'
 import { CHANNELS, channelMix, compactMoney, rangeLabel } from '../lib/channels'
 import { DEFAULT_DAYS, METRIC_GUIDE, RANGES, VERDICT_LEGEND, adVerdict, adsFor, between, dailySeries, guideFor, landingLabel, lsaFor, money, pctChange, perDay, previewFrame, revenueMonths, revenueTotals, sumDays, windowFor } from '../lib/clientDashboard'
+import { META_CALL_NOTE, leadSplit } from '../lib/callLeads'
 import { portalPath } from '../lib/clientPortal'
 import { downloadName, mergeClientVideos } from '../lib/clientVideos'
 import { downloadUrl } from '../lib/clientVideoStore'
@@ -343,10 +344,16 @@ export default function ClientDashboardPage() {
     )
 
   // LSA is weekly and has no impressions, so it joins spend, leads and cost
-  // per lead but not the showings and clicks.
-  const all = { spend: now.spend + lsa.spend, leads: now.leads + lsa.leads }
+  // per lead but not the showings and clicks. Form leads stay visible beside
+  // the total, which adds qualified calls and Meta taps.
+  const formLeads = now.leads + lsa.leads
+  const formBefore = before.leads + lsaBefore.leads
+  const calls = leadSplit({ formLeads, google: now.googleCalls, highlevel: now.ghlCalls, meta: now.metaTaps + now.metaCallAds })
+  const callsBefore = leadSplit({ formLeads: formBefore, google: before.googleCalls, highlevel: before.ghlCalls, meta: before.metaTaps + before.metaCallAds })
+  const all = { spend: now.spend + lsa.spend, leads: calls.total, formLeads, callLeads: calls.callLeads }
   all.cpl = all.leads > 0 ? all.spend / all.leads : 0
-  const allBefore = { spend: before.spend + lsaBefore.spend, leads: before.leads + lsaBefore.leads }
+  all.formCpl = formLeads > 0 ? all.spend / formLeads : 0
+  const allBefore = { spend: before.spend + lsaBefore.spend, leads: callsBefore.total }
   allBefore.cpl = allBefore.leads > 0 ? allBefore.spend / allBefore.leads : 0
   const hasData = rows.length > 0 || (data.lsa || []).length > 0
   // On The Foundation the page is the scorecard. The ad sections stay away
@@ -450,6 +457,9 @@ export default function ClientDashboardPage() {
                     {fmtLeads(Math.round(all.leads * 10) / 10)}
                     <span className="ml-2 text-2xl font-medium text-slate-400 md:text-3xl">{plural(Math.round(all.leads), 'lead', 'leads')}</span>
                   </p>
+                  <p className="mt-2 text-sm text-slate-300" data-lead-split title={META_CALL_NOTE}>
+                    {calls.text}
+                  </p>
                   <Delta value={pctChange(all.leads, allBefore.leads)} />
                 </div>
                 <div className="grid grid-cols-2 gap-6 text-right">
@@ -462,6 +472,11 @@ export default function ClientDashboardPage() {
                     <Eyebrow>Cost per lead</Eyebrow>
                     <p className="mt-2 text-3xl font-semibold text-white">{cplText(all.cpl)}</p>
                     <Delta value={all.cpl > 0 ? pctChange(all.cpl, allBefore.cpl) : null} lowerIsBetter align="right" />
+                    {formLeads > 0 && (
+                      <p className="mt-1 text-xs text-slate-400" data-form-cpl>
+                        Forms only {cplText(all.formCpl)}
+                      </p>
+                    )}
                   </div>
                 </div>
               </div>
@@ -479,8 +494,9 @@ export default function ClientDashboardPage() {
               <Eyebrow className="mb-2 mt-6">In one line</Eyebrow>
               <p className="text-sm leading-relaxed text-slate-300">
                 {all.leads > 0
-                  ? `${fmtLeads(Math.round(all.leads * 10) / 10)} ${plural(Math.round(all.leads), 'lead', 'leads')} from ${money(all.spend)} in ads, ${cplText(all.cpl)} each.`
+                  ? `${fmtLeads(Math.round(all.leads * 10) / 10)} ${plural(Math.round(all.leads), 'lead', 'leads')} from ${money(all.spend)} in ads, ${cplText(all.cpl)} each. ${calls.text}.`
                   : `${money(all.spend)} in ads and no leads yet in this range.`}{' '}
+                {(now.metaTaps > 0 || now.metaCallAds > 0) && <span className="mt-1 block text-xs text-slate-500">{META_CALL_NOTE}</span>}{' '}
                 {revenue.months > 0 && revenue.back !== null
                   ? `Over the ${revenue.months} ${plural(revenue.months, 'month', 'months')} you have logged, the ads came back ${money(revenue.back)} for every $1.`
                   : 'Log what each month’s jobs were worth on the Revenue Tracking tab and this line shows your return on the ads.'}

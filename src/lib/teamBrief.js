@@ -31,6 +31,7 @@ import { dashedId } from './googleAdsId.js'
 import { staticGapLine, staticSizeGap } from './staticDrops.js'
 import { clipMetaWords } from './videoLaunch.js'
 import { money, weeklyLine } from './weeklyStatus.js'
+import { leadSplit } from './callLeads.js'
 
 /**
  * A dropped clip's line: the file, who dropped it, where it is with Meta,
@@ -451,10 +452,11 @@ export function buildBrief({ statusRows = [], weekly = null, day, appUrl = '', p
     if (live && !flags.some((f) => AD_FLAGS.has(f.key))) {
       const leads7 = r.leads?.leads7 || 0
       const before = Math.max(0, (r.leads?.leads14 || 0) - leads7)
+      const callLeads7 = r.leads?.callLeads7 || 0
       // Ads that started this week: "0" would read as a problem, and the
       // leads flags hold off until a week of spend, so the line says new.
       const spendDays14 = Number(r.leads?.spendDays14) || 0
-      green.push({ client, leads7, before, spend7: r.leads?.spend7 || 0, isNew: spendDays14 > 0 && spendDays14 < 7 })
+      green.push({ client, leads7, before, spend7: r.leads?.spend7 || 0, isNew: spendDays14 > 0 && spendDays14 < 7, callLeads7, formLeads7: r.leads?.formLeads7 || 0, calls7: r.leads?.calls7 || null })
     }
     // In setup until the ad channels the package owes are live: a client not
     // launched, and a Whole Chain client live on Meta with Google still to
@@ -597,7 +599,14 @@ export function briefSections(model) {
     out.push({ key: 'clips', title: `To publish (${model.clips.length})`, lines: toPublishLines(model.clips) })
   }
   if (model.green.length) {
-    const names = model.green.map((g) => `${g.client.name} ${g.leads7}${g.leads7 > g.before ? '↑' : g.leads7 < g.before ? '↓' : ''}${g.isNew ? ' (new this week)' : ''}`).join(', ')
+    const names = model.green.map((g) => {
+      const arrow = g.leads7 > g.before ? '↑' : g.leads7 < g.before ? '↓' : ''
+      const fresh = g.isNew ? ' (new this week)' : ''
+      // The breakdown is only added when calls counted, so a week of form
+      // leads still reads exactly as it always has.
+      const split = g.callLeads7 > 0 ? ` ${leadSplit({ formLeads: g.formLeads7, google: g.calls7?.google, highlevel: g.calls7?.highlevel, meta: g.calls7?.meta }).text}` : ''
+      return `${g.client.name} ${g.leads7}${arrow}${fresh}${split}`
+    }).join(', ')
     out.push({ key: 'green', title: `Running clean (${model.green.length}), leads this week (standard is 5 to 7)`, lines: [{ emoji: EMOJI.green, text: names, href: '/status' }] })
   }
   // Google pay per lead (Local Services): the leads Google reported this
@@ -655,7 +664,7 @@ export function weeklyTextShort(report) {
   const t = report.totals
   const lines = [
     `WEEKLY STATUS · ${report.label}`,
-    `${money(t.spend)} spent${pctWord(t.change.spend)} · ${t.leads} leads${pctWord(t.change.leads)} · ${t.leads > 0 ? `${money(t.cpl)} per lead${pctWord(t.change.cpl)}` : 'no leads'} · ${t.running} of ${t.clients} running`,
+    `${money(t.spend)} spent${pctWord(t.change.spend)} · ${t.leads} leads${pctWord(t.change.leads)}${t.callsText ? ` · ${t.callsText}` : ''} · ${t.leads > 0 ? `${money(t.cpl)} per lead${pctWord(t.change.cpl)}` : 'no leads'} · ${t.running} of ${t.clients} running`,
     `${t.up} trending up · ${t.down} down · ${t.needAds} need a new ad · ${t.adsOff} with ads off`,
   ]
   const decide = report.rows.filter((r) => r.rank <= 3)

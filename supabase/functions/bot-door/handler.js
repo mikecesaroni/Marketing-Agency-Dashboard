@@ -129,6 +129,7 @@ import { proposalActions } from './proposalActions.js'
 import { publishActions } from './publishActions.js'
 import { metaFullActions } from './metaFullActions.js'
 import { roadmapActions, roadmapFlags } from './roadmapActions.js'
+import { META_CALL_NOTE, leadSplit, nyDate } from '../../../src/lib/callLeads.js'
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -365,7 +366,7 @@ const CLIENTS_GUIDE = {
   rules: [
     'clients lists every client who is not archived, including paused ones, and each row says paused true or false. Use that to find who to resume.',
     'last_7_days.spend and the_7_days_before.spend are Meta and Google together. meta_spend and google_spend are that same window, split. The total is unchanged.',
-    'last_7_days and the_7_days_before also include meta_contacts: Meta call taps, a tap on a tel: button. They are not leads. cost_per_lead is still spend divided by leads. The contacts action reads the same taps by ad, and call_ad_calls (a Meta call ad) stays separate.',
+    'last_7_days and the_7_days_before include meta_contacts (call taps) and calls. leads and cost_per_lead add forms and calls. form_leads is forms only. The contacts action reads the same taps by ad. call_ad_calls is a Meta call ad. A zero is a real zero. Meta taps are not confirmed calls.',
     'A paused client stays readable on the reads that already allow it, including ads, intake, ghl_setup and the onboarding board. Writes that already refuse a paused client still do: upload_media, drive_files, drive_file, brand, link_drive_folder and make_lead_form.',
     'set_client_paused writes clients.paused_at, the same column the client page writes. paused true stores the time. paused false clears it. why is required, up to 500 characters.',
     'It needs you_may.pause_clients. Full access turns that on. The key’s hands have to be on.',
@@ -646,6 +647,7 @@ const GUIDE = {
     guide: {},
     clients: {},
     contacts: {},
+    calls: {},
     ads: { client_id: 'uuid from clients' },
     propose: { client_id: 'uuid', proposals: [{ kind: 'pause_ad | note', ad_id: 'needed for pause_ad, exactly as given by ads', summary: 'one line, up to 300 characters', why: 'the reason and the numbers, up to 1500 characters' }] },
     my_proposals: { topic: 'proposals' },
@@ -761,19 +763,28 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
       if (action === 'clients') {
         const since = daysAgo(14)
         const week = daysAgo(7)
-        const [{ data: clients, error }, meta, google, setups, linkStamps] = await Promise.all([
+        const readCalls = async () => {
+          try {
+            return await all(() => supabase.from('call_leads').select('client_id, source, occurred_at, tally, counts_as_lead').eq('counts_as_lead', true).gte('occurred_at', `${since}T00:00:00Z`).order('id'))
+          } catch (err) {
+            if (/call_leads|schema cache|does not exist/i.test(String(err?.message || err))) return []
+            throw err
+          }
+        }
+        const [{ data: clients, error }, meta, google, setups, linkStamps, callRows] = await Promise.all([
           supabase.from('clients').select('id, name, tier, foundation, monthly_fee, paused_at, is_internal, meta_ad_account_id, google_ads_customer_id, google_ads_extra_customer_ids, lsa_customer_id, bot_full_meta').eq('archived', false).order('name'),
-          all(() => supabase.from('ad_daily').select('client_id, date, spend, leads, contacts').gte('date', since).order('id')),
+          all(() => supabase.from('ad_daily').select('client_id, date, spend, leads, contacts, call_ad_calls').gte('date', since).order('id')),
           all(() => supabase.from('google_campaign_daily').select('client_id, date, cost, conversions').gte('date', since).order('id')),
           all(() => supabase.from('ghl_setup').select('client_id, completed_at').order('id')),
           all(() => supabase.from('onboarding_links').select('client_id, ghl_submitted_at').order('id')),
+          readCalls(),
         ])
         if (error) throw new Error(error.message)
         const sums = new Map()
-        const emptyWindow = () => ({ spend: 0, leads: 0, meta_spend: 0, google_spend: 0, contacts: 0 })
+        const emptyWindow = () => ({ spend: 0, leads: 0, meta_spend: 0, google_spend: 0, contacts: 0, calls: { google: 0, highlevel: 0, meta: 0, meta_taps: 0, meta_call_ads: 0 } })
         const add = (id, date, spend, leads, channel, contacts) => {
           const s = sums.get(id) || { now: emptyWindow(), before: emptyWindow() }
-          const side = String(date) >= week ? s.now : s.before
+          const side = String(date).slice(0, 10) >= week ? s.now : s.before
           const amount = Number(spend) || 0
           side.spend += amount
           side.leads += Number(leads) || 0
@@ -783,8 +794,27 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
           } else side.google_spend += amount
           sums.set(id, s)
         }
-        for (const r of meta) add(r.client_id, r.date, r.spend, r.leads, 'meta', r.contacts)
+        // A zero is a real zero (no taps, or no call-ad calls). It adds nothing.
+        const addCall = (id, date, bucket, n) => {
+          const count = Number(n) || 0
+          if (!count) return
+          const s = sums.get(id) || { now: emptyWindow(), before: emptyWindow() }
+          const side = String(date).slice(0, 10) >= week ? s.now : s.before
+          side.calls[bucket] += count
+          if (bucket === 'meta_taps' || bucket === 'meta_call_ads') side.calls.meta += count
+          sums.set(id, s)
+        }
+        for (const r of meta) {
+          add(r.client_id, r.date, r.spend, r.leads, 'meta', r.contacts)
+          addCall(r.client_id, r.date, 'meta_taps', r.contacts)
+          addCall(r.client_id, r.date, 'meta_call_ads', r.call_ad_calls)
+        }
         for (const r of google) add(r.client_id, r.date, r.cost, r.conversions, 'google')
+        for (const r of callRows) {
+          const day = nyDate(r.occurred_at)
+          if (r.source === 'google_ads') addCall(r.client_id, day, 'google', r.tally || 1)
+          else if (r.source === 'ghl') addCall(r.client_id, day, 'highlevel', r.tally || 1)
+        }
         // Where each client's 90-day roadmap stands: ready or not, and how many steps are still to hand out.
         const roadmaps = await roadmapFlags({ supabase, clients: clients || [] })
         const pagesBy = pagesByClient(await readLandingPages(supabase))
@@ -796,7 +826,25 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
           linksBy.set(link.client_id, list)
         }
         const PLANS = { 1: '$1,500 plan (Meta)', 2: '$2,500 plan (Meta and Google)', 3: '$3,500 plan (Meta, Google and AI)' }
-        const side = (s) => ({ spend: round(s.spend), leads: round(s.leads, 1), cost_per_lead: s.leads > 0 ? round(s.spend / s.leads) : null, meta_spend: round(s.meta_spend), google_spend: round(s.google_spend), meta_contacts: Math.round(s.contacts || 0) })
+        const side = (s) => {
+          const calls = s.calls || { google: 0, highlevel: 0, meta: 0, meta_taps: 0, meta_call_ads: 0 }
+          const callLeads = calls.google + calls.highlevel + calls.meta
+          const forms = s.leads
+          const total = forms + callLeads
+          return {
+            spend: round(s.spend),
+            leads: round(total, 1),
+            form_leads: round(forms, 1),
+            call_leads: round(callLeads, 1),
+            calls: { google: round(calls.google, 1), highlevel: round(calls.highlevel, 1), meta: round(calls.meta, 1), meta_taps: round(calls.meta_taps, 1), meta_call_ads: round(calls.meta_call_ads, 1) },
+            cost_per_lead: total > 0 ? round(s.spend / total) : null,
+            form_cost_per_lead: forms > 0 ? round(s.spend / forms) : null,
+            meta_spend: round(s.meta_spend),
+            google_spend: round(s.google_spend),
+            meta_contacts: Math.round(s.contacts || 0),
+            ...(calls.meta > 0 ? { meta_note: 'Meta taps and call-ad clicks are not confirmed calls.' } : {}),
+          }
+        }
         return json({
           bot,
           standard: `${LEADS_A_WEEK} leads a week or more`,
@@ -815,12 +863,82 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
               ...googleIdsOf(c),
               last_7_days: side(s.now),
               the_7_days_before: side(s.before),
-              under_the_lead_standard: hasAds && !c.paused_at && !c.foundation && s.now.spend > 0 && s.now.leads < LEADS_A_WEEK,
+              under_the_lead_standard: hasAds && !c.paused_at && !c.foundation && s.now.spend > 0 && s.now.leads + (s.now.calls?.google || 0) + (s.now.calls?.highlevel || 0) + (s.now.calls?.meta || 0) < LEADS_A_WEEK,
               roadmap: roadmaps.get(c.id) || { ready: false },
               landing_pages: landingPagesForBot(pagesBy.get(c.id) || []),
               ghl_setup_form: ghlSetupFlag(setupBy.get(c.id), linksBy.get(c.id)),
             }
           }),
+        })
+      }
+
+      if (action === 'calls') {
+        const since = /^\d{4}-\d{2}-\d{2}$/.test(String(body.since || '')) ? String(body.since) : daysAgo(30)
+        const until = /^\d{4}-\d{2}-\d{2}$/.test(String(body.until || '')) ? String(body.until) : daysAgo(0)
+        const clientId = UUID.test(String(body.client_id || '')) ? String(body.client_id) : ''
+        const callQuery = () => {
+          let q = supabase.from('call_leads').select('client_id, source, occurred_at, duration_sec, status, counts_as_lead, skip_reason, label, caller_area_code, tally').gte('occurred_at', `${since}T00:00:00Z`).order('id')
+          if (clientId) q = q.eq('client_id', clientId)
+          return q
+        }
+        const tapQuery = () => {
+          let q = supabase.from('ad_daily').select('client_id, date, contacts, call_ad_calls').gte('date', since).order('id')
+          if (clientId) q = q.eq('client_id', clientId)
+          return q
+        }
+        const stateQuery = () => {
+          let q = supabase.from('call_sync_state').select('client_id, source, calls_source, last_synced_at, last_error').order('client_id')
+          if (clientId) q = q.eq('client_id', clientId)
+          return q
+        }
+        let rows = []
+        let taps = []
+        let sources = []
+        try {
+          rows = await all(callQuery)
+        } catch (err) {
+          if (!/call_leads|schema cache|does not exist/i.test(String(err?.message || err))) throw err
+        }
+        try {
+          taps = await all(tapQuery)
+        } catch (err) {
+          if (!/contacts|call_ad_calls|schema cache|does not exist/i.test(String(err?.message || err))) throw err
+        }
+        try {
+          sources = await all(stateQuery)
+        } catch (err) {
+          if (!/call_sync_state|schema cache|does not exist/i.test(String(err?.message || err))) throw err
+        }
+        rows = rows.filter((r) => {
+          const day = nyDate(r.occurred_at)
+          return day && day >= since && day <= until
+        })
+        taps = taps.filter((r) => String(r.date || '').slice(0, 10) <= until)
+        const counted = rows.filter((r) => r.counts_as_lead)
+        const google = counted.filter((r) => r.source === 'google_ads').reduce((n, r) => n + (Number(r.tally) || 1), 0)
+        const highlevel = counted.filter((r) => r.source === 'ghl').reduce((n, r) => n + (Number(r.tally) || 1), 0)
+        const metaTaps = taps.reduce((n, r) => n + (Number(r.contacts) || 0), 0)
+        const metaCallAds = taps.reduce((n, r) => n + (Number(r.call_ad_calls) || 0), 0)
+        const split = leadSplit({ formLeads: 0, google, highlevel, meta: metaTaps + metaCallAds })
+        return json({
+          bot,
+          window: { since, until },
+          note: META_CALL_NOTE,
+          dedupe: 'HighLevel counts a caller once per client, and not when that number was already a HighLevel contact from a form or lead form, or a contact created more than 5 minutes before the call. Google calls have no phone number, so each received call of 60 seconds or more counts on its own. Meta taps and call-ad clicks have no phone number and no duration, so they cannot be matched to a Google or HighLevel call. A landing-page tap that becomes a long Google call can count in both.',
+          totals: { google: split.google, highlevel: split.highlevel, meta: split.meta, meta_taps: metaTaps, meta_call_ads: metaCallAds, call_leads: split.callLeads },
+          sources: sources.map((s) => ({ client_id: s.client_id, source: s.source, calls_source: s.calls_source, last_synced_at: s.last_synced_at, last_error: s.last_error || null })),
+          calls: rows.slice(0, 200).map((r) => ({
+            client_id: r.client_id,
+            source: r.source,
+            at: r.occurred_at,
+            duration_sec: r.duration_sec,
+            status: r.status,
+            counts_as_lead: Boolean(r.counts_as_lead),
+            skip_reason: r.skip_reason || null,
+            label: r.label || null,
+            area_code: r.caller_area_code || null,
+          })),
+          meta_days: taps.filter((r) => Number(r.contacts) > 0 || Number(r.call_ad_calls) > 0).slice(0, 200).map((r) => ({ client_id: r.client_id, date: r.date, taps: Number(r.contacts) || 0, call_ads: Number(r.call_ad_calls) || 0 })),
         })
       }
 
