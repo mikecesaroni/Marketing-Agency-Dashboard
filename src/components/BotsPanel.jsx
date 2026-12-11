@@ -305,11 +305,13 @@ export default function BotsPanel({ by = '' }) {
                     </div>
                     <div className="flex items-center gap-2">
                       <Badge tone={st.tone}>{st.label}</Badge>
-                      {undo && (
+                      {undo?.cannot ? (
+                        <p className="max-w-48 text-right text-xs text-slate-500" data-bot-undo-blocked>{undo.label}</p>
+                      ) : undo ? (
                         <Button size="sm" variant="outline" disabled={busy === a.id} onClick={() => putBack(a)} data-bot-undo>
                           {busy === a.id ? 'Working…' : undo.label}
                         </Button>
-                      )}
+                      ) : null}
                     </div>
                   </div>
                 </li>

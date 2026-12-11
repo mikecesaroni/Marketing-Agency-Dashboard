@@ -236,6 +236,8 @@ export function undoOf(a) {
   if (a.platform === 'google') return undoGoogle(a)
   const fn = 'meta-manage'
   const base = { action: 'update', client_id: a.client_id, level: a.level, object_id: a.object_id }
+  // Meta does not un-archive an ad. The button is the sentence, and nothing is sent.
+  if (a.kind === 'archive') return { cannot: true, label: 'Meta cannot un-archive an ad. This stays archived and cannot be put back.' }
   if (a.kind === 'pause') return { fn, label: 'Turn it back on', body: { ...base, status: 'ACTIVE' }, done: 'Turned back on.' }
   if (a.kind === 'turn_on') return { fn, label: 'Pause it again', body: { ...base, status: 'PAUSED' }, done: 'Paused again.' }
   if (a.kind === 'set_budget') {

@@ -15,7 +15,12 @@
 // Actions:
 //   overview   {client_id}                    -> campaigns, ad sets and ads
 //   insights   {client_id, level, object_id?} -> spend/leads from Meta directly
+//   ad_lifetime_leads {client_id, ad_id}      -> that ad's lifetime lead count from insights. Read only.
+//   ad_activity {client_id, ad_id}            -> Meta's activity log for that ad. Read only.
+//                                                 A token that cannot read it returns an empty list and a note.
 //   update     {client_id, level, object_id, ...fields}
+//                                              -> status ARCHIVED is only for an ad, and only when
+//                                                 that ad is already PAUSED. Nothing is deleted.
 //   create_campaign {client_id, name, objective, ...}
 //   create_funded_campaign {client_id, name, objective, budget_mode, pixel_id?, daily_budget_cents?, fund_from?}
 //                                              -> one paused website campaign (leads or sales).
@@ -87,7 +92,7 @@
 // is the Ad Studio's job.
 
 import { adImagesByHash, hashesFromCreative, placementFromCreative } from '../_shared/adPlacement.js'
-import { applyCreateAudience, applyUpdate, audienceForCreate, judgeUpdate, readTargetingFields } from '../_shared/adSetTargeting.js'
+import { ageRangeNote, applyCreateAudience, applyUpdate, audienceForCreate, FREQUENTLY_IN_NOTE, judgeUpdate, readTargetingFields } from '../_shared/adSetTargeting.js'
 import { leadFormFromCreative } from '../_shared/adLeadForm.js'
 import { createCallerGuard } from '../_shared/callerGuard.js'
 
@@ -169,6 +174,38 @@ function graphError(step: string, body: Record<string, any>, status: number): Gr
     subcode: err.error_subcode,
     trace: err.fbtrace_id,
   })
+}
+
+// After a targeting write, say when age_range had to come off, and when Meta
+// still reports frequently_in even though the write did not send it.
+async function targetingWriteNote(id: string, before: unknown, written: unknown, token: string): Promise<string> {
+  const parts: string[] = []
+  const age = ageRangeNote(before, written)
+  if (age) parts.push(age)
+  if (!id) return parts.join(' ')
+  try {
+    const again = await graphGet(encodeURIComponent(id), { fields: 'targeting' }, token)
+    const types = again?.targeting?.geo_locations?.location_types
+    const sent = (written as { geo_locations?: { location_types?: unknown } } | null)?.geo_locations?.location_types
+    const sentHas = Array.isArray(sent) && sent.includes('frequently_in')
+    const readHas = Array.isArray(types) && types.includes('frequently_in')
+    if (readHas && !sentHas) parts.push(FREQUENTLY_IN_NOTE)
+  } catch {
+    // The write already landed. A failed re-read does not undo it.
+  }
+  return parts.join(' ')
+}
+
+// Same three lead action types as sync-meta-kpis. The first match wins:
+// the grouped type and the pixel type overlap, so they are not added.
+const LEAD_ACTION_TYPES = ['lead', 'onsite_conversion.lead_grouped', 'offsite_conversion.fb_pixel_lead']
+function leadsFromActions(actions: unknown): number {
+  if (!Array.isArray(actions)) return 0
+  for (const type of LEAD_ACTION_TYPES) {
+    const match = actions.find((row) => row && typeof row === 'object' && (row as { action_type?: string }).action_type === type)
+    if (match) return Math.round(Number((match as { value?: unknown }).value) || 0)
+  }
+  return 0
 }
 
 async function graphGet(path: string, params: Record<string, string>, token: string) {
@@ -880,6 +917,67 @@ Deno.serve(async (req) => {
     }
 
     // -----------------------------------------------------------------------
+    // LIFETIME LEADS — one ad, date_preset maximum. Read only. The first
+    // matching lead action type wins, the same rule as the nightly sync.
+    // -----------------------------------------------------------------------
+    if (action === 'ad_lifetime_leads') {
+      const adId = String(body.ad_id || '').trim()
+      if (!adId) return json({ error: 'ad_id is required.' }, 400)
+      const ad = await graphGet(encodeURIComponent(adId), { fields: 'id,account_id' }, token)
+      if (actId(String(ad?.account_id || '')) !== account) {
+        return json({ error: `That ad does not belong to ${client.name}'s ad account.` }, 400)
+      }
+      const data = await graphGet(`${encodeURIComponent(adId)}/insights`, { fields: 'actions', date_preset: 'maximum', limit: '100' }, token)
+      const rows = Array.isArray(data?.data) ? data.data : []
+      let leads = 0
+      for (const row of rows) leads += leadsFromActions(row?.actions)
+      return json({ ok: true, ad_id: adId, leads })
+    }
+
+    // -----------------------------------------------------------------------
+    // AD ACTIVITY — Meta's account activity log, filtered to this ad.
+    // Read only. A token without ads_read of the activity log comes back
+    // as an empty list and a note, not a failure.
+    // -----------------------------------------------------------------------
+    if (action === 'ad_activity') {
+      const adId = String(body.ad_id || '').trim()
+      if (!adId) return json({ error: 'ad_id is required.' }, 400)
+      const ad = await graphGet(encodeURIComponent(adId), { fields: 'id,account_id' }, token)
+      if (actId(String(ad?.account_id || '')) !== account) {
+        return json({ error: `That ad does not belong to ${client.name}'s ad account.` }, 400)
+      }
+      try {
+        const data = await graphGet(`${account}/activities`, {
+          fields: 'event_type,event_time,actor_name,object_id',
+          oid: adId,
+          limit: '50',
+        }, token)
+        const rows = Array.isArray(data?.data) ? data.data : []
+        const activities = rows
+          .filter((row) => String(row?.object_id || '') === adId)
+          .map((row) => ({
+            event_type: String(row?.event_type || ''),
+            event_time: row?.event_time ?? null,
+            actor_name: String(row?.actor_name || ''),
+          }))
+        return json({ ok: true, ad_id: adId, activities })
+      } catch (err) {
+        if (err instanceof GraphError) {
+          const code = Number(err.detail?.code)
+          if (code === 10 || code === 200 || code === 190) {
+            return json({
+              ok: true,
+              ad_id: adId,
+              activities: [],
+              note: 'This token cannot read Meta’s activity log. The CRM’s own pause history is still on the account read.',
+            })
+          }
+        }
+        throw err
+      }
+    }
+
+    // -----------------------------------------------------------------------
     // INSIGHTS — numbers straight from Meta rather than the CRM's nightly copy,
     // so the chat can answer "how did yesterday go" without waiting for a sync.
     // -----------------------------------------------------------------------
@@ -917,7 +1015,10 @@ Deno.serve(async (req) => {
 
       if (body.status !== undefined) {
         const status = String(body.status).toUpperCase()
-        if (!STATUSES.has(status)) {
+        if (status === 'ARCHIVED' && level !== 'ad') {
+          return json({ error: 'Archive is only for an ad. An ad set or a campaign is left as it is.' }, 400)
+        }
+        if (status !== 'ARCHIVED' && !STATUSES.has(status)) {
           return json({ error: 'status must be ACTIVE or PAUSED.' }, 400)
         }
         fields.status = status
@@ -965,6 +1066,18 @@ Deno.serve(async (req) => {
       }
       if (Object.keys(fields).length === 0) {
         return json({ error: 'Nothing to change — no editable field was given.' }, 400)
+      }
+
+      // ARCHIVED cannot be undone in Meta, and it only comes off the 50-ad
+      // limit when the ad is already paused. A live ad is left alone.
+      if (fields.status === 'ARCHIVED') {
+        const current = await graphGet(encodeURIComponent(objectId), { fields: 'id,status,account_id' }, token)
+        if (actId(String(current?.account_id || '')) !== account) {
+          return json({ error: `That ad does not belong to ${client.name}'s ad account.` }, 400)
+        }
+        if (String(current?.status || '').toUpperCase() !== 'PAUSED') {
+          return json({ error: 'It has to be paused in Meta before it can be archived. Pause it first. Nothing was changed.' }, 400)
+        }
       }
 
       await graphPost(encodeURIComponent(objectId), fields, token, `update ${level}`)
@@ -1610,7 +1723,8 @@ Deno.serve(async (req) => {
         }
         throw err
       }
-      return json({ ok: true, ad_set_id: adSetId, name: String(found?.name || adSetId), before_targeting: before })
+      const note = await targetingWriteNote(adSetId, before, next, token)
+      return json({ ok: true, ad_set_id: adSetId, name: String(found?.name || adSetId), before_targeting: before, ...(note ? { note } : {}) })
     }
 
     // -----------------------------------------------------------------------
@@ -1781,6 +1895,7 @@ Deno.serve(async (req) => {
         }
         throw err
       }
+      const note = await targetingWriteNote(String(made?.id || ''), source.targeting, targeting, token)
       return json({
         ok: true,
         adset_id: String(made?.id || ''),
@@ -1805,6 +1920,7 @@ Deno.serve(async (req) => {
               },
             }
           : {}),
+        ...(note ? { note } : {}),
       })
     }
 
@@ -1949,6 +2065,7 @@ Deno.serve(async (req) => {
         }
         throw err
       }
+      const note = await targetingWriteNote(String(made?.id || ''), source.targeting, targeting, token)
       return json({
         ok: true,
         adset_id: String(made?.id || ''),
@@ -1961,6 +2078,7 @@ Deno.serve(async (req) => {
         ...(fundSet && fundAfter != null
           ? { funded_from: { id: fundId, name: String(fundSet.name || fundId), before_cents: fundBefore, after_cents: fundAfter } }
           : {}),
+        ...(note ? { note } : {}),
       })
     }
 
