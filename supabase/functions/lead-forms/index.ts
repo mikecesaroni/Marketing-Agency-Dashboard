@@ -36,6 +36,7 @@
 //     cover_refused, so the Studio can offer the same form without it.
 
 import { createCallerGuard } from '../_shared/callerGuard.js'
+import { readFormLeads } from './formLeads.js'
 
 const GRAPH = 'https://graph.facebook.com/v21.0'
 
@@ -305,7 +306,7 @@ Deno.serve(async (req) => {
   try {
     const client = await fetch(
       `${supabaseUrl}/rest/v1/clients?id=eq.${encodeURIComponent(clientId)}` +
-        `&select=id,name,meta_page_id,privacy_policy_url,website_url`,
+        `&select=id,name,meta_page_id,meta_ad_account_id,privacy_policy_url,website_url`,
       { headers: db }
     )
       .then((r) => r.json())
@@ -314,6 +315,24 @@ Deno.serve(async (req) => {
     // 400 rather than 404: the browser reads a 404 from this gateway as "the
     // function is not deployed", so a missing row must not look like one.
     if (!client) return json({ error: 'That client was not found.' }, 400)
+
+    // The people who submitted one form. Read only. The form has to be on
+    // this client's Page or ad account. Answers are not stored and not logged.
+    if (action === 'leads') {
+      const pageTok = client.meta_page_id ? await pageToken(client.meta_page_id, token) : { token, page: false }
+      const out = await readFormLeads({
+        client,
+        formId: body.form_id,
+        since: body.since,
+        until: body.until,
+        limit: body.limit,
+        userToken: token,
+        pageToken: pageTok.page ? pageTok.token : token,
+      })
+      if (out.status !== 200) console.error('lead-forms leads refused', client.name, String(body.form_id || '').replace(/\D/g, ''), out.status)
+      return json(out.body, out.status)
+    }
+
     if (!client.meta_page_id) {
       return json(
         {

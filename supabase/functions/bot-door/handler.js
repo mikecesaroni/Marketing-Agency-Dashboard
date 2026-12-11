@@ -64,6 +64,7 @@
 //   drop_static { client_id, name, about, images: [url | { data }] }   a static the Bot made; it waits for a person's yes. As many a day as this key's daily limit (max_per_day).
 //   withdraw_static { static_id, why? }   take a static this key dropped off the board, only while it is not published and not approved. Does not count as a change.
 //   lead_forms { client_id }      the instant forms on their Facebook Page. Read only.
+//   form_leads { client_id, form_id, since?, until?, limit? }   who submitted one form. Read only. Any open key. The form has to be on that client's Page or ad account. Answers are not logged.
 //   intake     { client_id }      onboarding answers, plus the call sheet, contacts and offers. Read only.
 //   launch_gate { client_id }     ready for ads, the CRM's missing list, and the access tracker. Read only.
 //   propose_intake { client_id, answers }   drafts for a person to accept. Needs you_may.propose_intake.
@@ -170,6 +171,16 @@ const LEAD_FORM_GUIDE = {
     higher_intent: 'true (the usual) shows a review screen before submit. false is More Volume',
     copy_from: { client_id: 'whose Page the form is on now', form_id: 'a form id from lead_forms' },
     edits: 'with copy_from only: the same fields; only the ones you set change. The copied form is not touched, and its cover photo does not come with it',
+  },
+  form_leads: {
+    what: 'Who submitted one instant form. Read only. Any open key, the same as lead_forms. The form has to belong to this client’s Page or ad account, or the call is refused and no one is returned.',
+    client_id: 'uuid from clients',
+    form_id: 'a form id from lead_forms',
+    since: 'optional. A date like 2026-12-01, or a time. Inclusive. Filtered on Meta as time_created.',
+    until: 'optional. A date covers that whole day. A time is inclusive of that second.',
+    limit: 'optional. Default 100. 500 at most.',
+    returns: 'Each lead has created_time, field_data (the question name to its values), ad_id, ad_name, adset_id, adset_name, campaign_id and is_organic. lead_access says whether the token has leads_retrieval and what Lead Access Manager returned. If that cannot be read, it is { checked: false, note }. Nothing is stored. The answers are never written to the log.',
+    if_meta_refuses: 'The error is Meta’s own message, plus a hint to grant leads_retrieval and Lead Access on the Page.',
   },
 }
 
@@ -611,8 +622,9 @@ const GUIDE = {
     'One proposal per ad. Say why in plain words with the numbers you were given. No guesses.',
     'my_proposals and withdraw_proposal: topic "proposals". Taking one back needs you_may.withdraw_proposals. Full access turns that on.',
     'A client on Google has a "google" part in the ads answer: a flag on any running campaign that is spending with nothing to show, and the search terms to block. If you_may.change_google_ads is true, act on it with google_act: pause a flagged campaign or take its budget down, and block the search terms listed. Otherwise propose one note for that client.',
-    'If you_may.start_trial_ad_sets is true you can start a trial ad set with trial_adset: a copy of an ad set they already run, same campaign, their ads, a small budget. Use it when one ad takes nearly all the spend. You cannot make a campaign or an audience, and a client gets only so many a week. Otherwise propose it in a note.',
+    'If you_may.start_trial_ad_sets is true you can start a trial ad set with trial_adset. You cannot make a campaign or an audience. Otherwise propose it in a note.',
     'make_lead_form creates a new instant form. dry_run: true checks it and creates nothing, even when you_may.make_lead_forms is false. lead_forms only reads. Fields: topic "lead_form".',
+    'form_leads reads who submitted one form. Any open key, same as lead_forms. Topic "lead_form". Answers are not logged.',
     'upload_media puts pictures or a video into the Meta media library and makes no ad. It needs you_may.upload_media. Topic "media". A paused client is refused.',
     'publish sends each ad to the client’s landing page. Pass link (https) on an ad to override. No landing page and no link is refused. Details: topic "publish".',
     'drive_files, drive_file and brand only read. drive_file gives a short-lived download link, never a Google login. A paused client is refused. link_drive_folder: topic "drive".',
@@ -655,6 +667,7 @@ const GUIDE = {
     withdraw_static: { static_id: 'static:<stamp>', why: 'optional, 500 at most' },
     publish: { topic: 'publish', client_id: 'uuid', adset_id: 'an ad set from ready', ads: [{ creative: 'a creative from ready', link: 'optional https', primary_texts: '1-3 or off', headlines: '1-3 or off', descriptions: '0-3 or off', cta: 'optional' }], turn_on: 'true to switch the new ads on', dry_run: 'true shows the link and saves nothing', why: 'up to 500 characters' },
     lead_forms: { client_id: 'uuid from clients' },
+    form_leads: { topic: 'lead_form' },
     intake: { topic: 'intake', client_id: 'uuid from clients' },
     make_lead_form: { topic: 'lead_form', client_id: 'uuid', why: 'up to 500 characters', dry_run: 'true checks and creates nothing' },
     drive_files: { client_id: 'uuid from clients', folder_id: 'optional: a folder id from drive_files. Off for their linked folder', page_token: 'optional: next_page_token from the page before', type: 'optional: video or image. Folders are still listed' },
@@ -1155,7 +1168,7 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
       // publishing what is waiting (handsActions.js, googleHands.js,
       // adsetActions.js, publishActions.js). Changing and publishing are
       // refused there unless an admin turned this key's hands on.
-      if (['account', 'act', 'ready', 'write_copy', 'save_static_copy', 'publish', 'landing_pages', 'google_account', 'google_act', 'trial_adset', 'lead_forms', 'intake', 'launch_gate', 'propose_intake', 'make_lead_form', 'drive_files', 'drive_file', 'link_drive_folder', 'brand', 'upload_media', 'media_uploads', 'ghl_setup', 'create_campaign', 'create_ad_set', 'update_ad_set_targeting', 'set_meta_status', 'set_bid_strategy', 'return_funding', 'ad_set_targeting', 'ad_lead_forms', 'ad_placement_assets', 'ad_activity'].includes(action)) {
+      if (['account', 'act', 'ready', 'write_copy', 'save_static_copy', 'publish', 'landing_pages', 'google_account', 'google_act', 'trial_adset', 'lead_forms', 'form_leads', 'intake', 'launch_gate', 'propose_intake', 'make_lead_form', 'drive_files', 'drive_file', 'link_drive_folder', 'brand', 'upload_media', 'media_uploads', 'ghl_setup', 'create_campaign', 'create_ad_set', 'update_ad_set_targeting', 'set_meta_status', 'set_bid_strategy', 'return_funding', 'ad_set_targeting', 'ad_lead_forms', 'ad_placement_assets', 'ad_activity'].includes(action)) {
         const client = await clientFor()
         if (!client) return json({ error: 'client_id is needed: the id of an active client, from the clients action.' }, 400)
         // One of the CRM's own functions, called the way the CRM's own
@@ -1207,7 +1220,7 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
           }
         }
         const given = { supabase, supabaseUrl: env('SUPABASE_URL'), action, body, bot, key: holder, client, ask, post }
-        const out = action === 'create_campaign' || action === 'create_ad_set' || action === 'update_ad_set_targeting' || action === 'set_meta_status' || action === 'set_bid_strategy' || action === 'return_funding' || action === 'ad_set_targeting' || action === 'ad_lead_forms' || action === 'ad_placement_assets' || action === 'ad_activity' ? await metaFullActions(given) : action === 'intake' || action === 'launch_gate' || action === 'propose_intake' ? await intakeActions(given) : action === 'ghl_setup' ? await ghlSetupActions(given) : action === 'landing_pages' ? await landingPagesAction({ supabase, client }) : ['upload_media', 'media_uploads'].includes(action) ? await mediaActions({ ...given, call }) : action === 'link_drive_folder' ? await driveLinkActions(given) : ['drive_files', 'drive_file', 'brand'].includes(action) ? await driveActions({ ...given, supabaseUrl: env('SUPABASE_URL') }) : ['lead_forms', 'make_lead_form'].includes(action) ? await leadFormActions(given) : action === 'account' || action === 'act' ? await handsActions(given) : action === 'google_account' || action === 'google_act' ? await googleHands(given) : action === 'trial_adset' ? await adsetActions(given) : await publishActions({ ...given, supabaseUrl: env('SUPABASE_URL') })
+        const out = action === 'create_campaign' || action === 'create_ad_set' || action === 'update_ad_set_targeting' || action === 'set_meta_status' || action === 'set_bid_strategy' || action === 'return_funding' || action === 'ad_set_targeting' || action === 'ad_lead_forms' || action === 'ad_placement_assets' || action === 'ad_activity' ? await metaFullActions(given) : action === 'intake' || action === 'launch_gate' || action === 'propose_intake' ? await intakeActions(given) : action === 'ghl_setup' ? await ghlSetupActions(given) : action === 'landing_pages' ? await landingPagesAction({ supabase, client }) : ['upload_media', 'media_uploads'].includes(action) ? await mediaActions({ ...given, call }) : action === 'link_drive_folder' ? await driveLinkActions(given) : ['drive_files', 'drive_file', 'brand'].includes(action) ? await driveActions({ ...given, supabaseUrl: env('SUPABASE_URL') }) : ['lead_forms', 'form_leads', 'make_lead_form'].includes(action) ? await leadFormActions(given) : action === 'account' || action === 'act' ? await handsActions(given) : action === 'google_account' || action === 'google_act' ? await googleHands(given) : action === 'trial_adset' ? await adsetActions(given) : await publishActions({ ...given, supabaseUrl: env('SUPABASE_URL') })
         return json({ bot, ...out.body }, out.status)
       }
 

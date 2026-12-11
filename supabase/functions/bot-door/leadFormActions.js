@@ -9,6 +9,12 @@
 //
 //   lead_forms { client_id }     the instant forms on their Facebook Page.
 //                                Read only.
+//   form_leads { client_id, form_id, since?, until?, limit? }
+//                                the people who submitted one form. Read only.
+//                                The form has to be on this client's Page or
+//                                ad account. Answers are personal and are not
+//                                written to the log. Any open key, same as
+//                                lead_forms.
 //   intake     { client_id }     what they answered on the onboarding form.
 //                                Read only. Their revenue figures and the
 //                                team's call notes are held back, and the
@@ -33,6 +39,7 @@
 // Plain JavaScript with what it needs handed in, bundled into model.js
 // (`npm run bot-model`) and run in Node by scripts/check-bot-door.mjs.
 
+import { limitOf, timeFilters, formIdOf } from '../lead-forms/formLeadQuery.js'
 import { handsLimits, handsPowers, mayAct, spendsAChange } from './handsActions.js'
 
 /** The address lead-forms posts a new form to. Kept in step with GRAPH there. */
@@ -323,6 +330,48 @@ export async function leadFormActions({ supabase, action, body, bot, key, client
         page_access: read.data?.page_access ?? null,
         lead_terms_accepted: read.data?.lead_terms_accepted ?? null,
         note: 'Read only. Nothing was changed. Archived forms are listed too, with status ARCHIVED.',
+      },
+    }
+  }
+
+  if (action === 'form_leads') {
+    const id = formIdOf(body.form_id)
+    if (id.error) return { status: 400, body: { error: id.error } }
+    const capped = limitOf(body.limit)
+    if (capped.error) return { status: 400, body: { error: capped.error } }
+    const range = timeFilters(body.since, body.until)
+    if (range.error) return { status: 400, body: { error: range.error } }
+    if (!client.meta_page_id && !client.meta_ad_account_id) {
+      return { status: 400, body: { error: `${client.name} has no Facebook Page and no Meta ad account, so there is no form to read.` } }
+    }
+    const read = await ask('lead-forms', {
+      action: 'leads',
+      client_id: client.id,
+      form_id: id.id,
+      limit: capped.n,
+      ...(body.since != null && body.since !== '' ? { since: body.since } : {}),
+      ...(body.until != null && body.until !== '' ? { until: body.until } : {}),
+    })
+    if (!read.ok) {
+      const message = clip(read.error, 800)
+      const status = /not on .+ Page or ad account|form_id is needed|limit is a whole number|since is after until|since is not a date|until is not a date|no Facebook Page and no Meta ad account/.test(message) ? 400 : /leads_retrieval|Lead Access|Grant the token/.test(message) ? 403 : 502
+      const access = read.data?.lead_access
+      return { status, body: { error: message, ...(access ? { lead_access: access } : {}) } }
+    }
+    const data = read.data || {}
+    return {
+      status: 200,
+      body: {
+        client: { ...who, page_id: client.meta_page_id ? String(client.meta_page_id) : null },
+        form_id: String(data.form_id || id.id),
+        leads: Array.isArray(data.leads) ? data.leads : [],
+        count: Number(data.count) || 0,
+        more: Boolean(data.more),
+        limit: capped.n,
+        ...(body.since != null && body.since !== '' ? { since: String(body.since) } : {}),
+        ...(body.until != null && body.until !== '' ? { until: String(body.until) } : {}),
+        lead_access: data.lead_access ?? { leads_retrieval: { checked: false, note: 'Lead access was not in the answer.' }, lead_access_manager: { checked: false, note: 'Lead access was not in the answer.' } },
+        note: 'Read only. Nothing was stored, and this does not count toward the day’s limit. The answers are personal and are not written to the log.',
       },
     }
   }
