@@ -45,6 +45,9 @@
 //   withdraw_proposal { ids } or { all_waiting: true, why? }   take back its own waiting ones.
 //                                Needs you_may.withdraw_proposals. Fields: topic "proposals".
 //   report   { job, summary, numbers? }
+//            category gbp or lsa, with client_id, logs optimization work.
+//            summary or items (up to 12 short lines). The database posts
+//            one channel line. Topic "optimize".
 //   roadmap  { client_id }        their 90-day roadmap, step by step, and the team
 //   team                          who a step can be given to
 //   delegate { client_id, assignments: [{ step, to, due?, note? }] }
@@ -374,6 +377,32 @@ const GOOGLE_IDS_GUIDE = {
 }
 
 // {"action":"guide","topic":"landing_pages"}. Kept off the default guide.
+// {"action":"guide","topic":"optimize"}. Kept off the default guide, which
+// is already full. Bots must send category gbp or lsa. The database posts.
+const OPTIMIZE_GUIDE = {
+  what: 'Log finished Google Business Profile or Local Services Ads work. The updates channel hears it once. An ordinary report, with no category, does not post.',
+  rules: [
+    'category is gbp or lsa. gbp is the Google Business Profile. lsa is LSA.',
+    'client_id is required, the id from the clients action. A paused client can be logged. An archived client cannot.',
+    'summary is one short line, 80 characters at most. items is a list of those lines, 12 at most, when several things were done in this same call. One call posts one channel line. The same line logged again does not post again.',
+    'Any open key. It does not spend one of the day’s changes, and there is nothing to put back.',
+    'job and numbers are optional. The channel line uses the key’s name and the client’s name, not job.',
+    'Marking GBP optimized on the client does not post. This report is the record.',
+  ],
+  report: {
+    category: 'gbp or lsa',
+    client_id: 'uuid from clients',
+    summary: 'one short line, 80 characters at most',
+    items: ['one short line', 'another short line'],
+    job: 'optional',
+    numbers: { any: 'optional counts' },
+  },
+  examples: [
+    { action: 'report', category: 'gbp', client_id: 'uuid from clients', summary: 'Updated hours, services and the photos' },
+    { action: 'report', category: 'lsa', client_id: 'uuid from clients', items: ['Opened the service categories', 'Set the weekly budget'] },
+  ],
+}
+
 const LANDING_PAGES_GUIDE = {
   what: 'Read, add and edit a client’s landing pages. The rows are Content > Landing pages. There is no delete.',
   rules: [
@@ -536,7 +565,7 @@ const GUIDE = {
     propose: { client_id: 'uuid', proposals: [{ kind: 'pause_ad | note', ad_id: 'needed for pause_ad, exactly as given by ads', summary: 'one line, up to 300 characters', why: 'the reason and the numbers, up to 1500 characters' }] },
     my_proposals: { topic: 'proposals' },
     withdraw_proposal: { topic: 'proposals' },
-    report: { job: 'job name', summary: 'what you checked and found, up to 1500 characters', numbers: { any: 'counts to keep' } },
+    report: { job: 'job name', summary: 'up to 1500 characters', numbers: { any: 'counts' }, category: 'gbp or lsa + client_id' },
     roadmap: { client_id: 'uuid from clients' },
     team: {},
     delegate: { client_id: 'uuid', assignments: [{ step: 'a step id from roadmap', to: 'a name from the team list', due: 'YYYY-MM-DD, inside the step’s phase', note: 'optional, one line' }] },
@@ -631,9 +660,9 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
         const acting = powers.acting
         const limits = acting ? { ...handsLimits(holder), ...(powers.adsets ? { max_adset_budget: Math.min(powers.max_adset_budget, handsLimits(holder).max_budget), max_adsets_week: powers.max_adsets_week } : {}) } : null
         const topic = clip(body.topic, 20)
-        const topicGuide = topic === 'media' ? MEDIA_GUIDE : topic === 'lead_form' ? LEAD_FORM_GUIDE : topic === 'publish' ? PUBLISH_GUIDE : topic === 'ghl_setup' ? GHL_SETUP_GUIDE : topic === 'ghl' ? GHL_QUEUE_GUIDE : topic === 'intake' ? INTAKE_GUIDE : topic === 'drive' ? DRIVE_GUIDE : topic === 'onboarding' ? ONBOARDING_GUIDE : topic === 'proposals' ? PROPOSALS_GUIDE : topic === 'access' ? ACCESS_GUIDE : topic === 'clients' ? CLIENTS_GUIDE : topic === 'google_ids' ? GOOGLE_IDS_GUIDE : topic === 'landing_pages' ? LANDING_PAGES_GUIDE : topic === 'meta_full_reins' ? META_FULL_GUIDE : null
+        const topicGuide = topic === 'media' ? MEDIA_GUIDE : topic === 'lead_form' ? LEAD_FORM_GUIDE : topic === 'publish' ? PUBLISH_GUIDE : topic === 'ghl_setup' ? GHL_SETUP_GUIDE : topic === 'ghl' ? GHL_QUEUE_GUIDE : topic === 'intake' ? INTAKE_GUIDE : topic === 'drive' ? DRIVE_GUIDE : topic === 'onboarding' ? ONBOARDING_GUIDE : topic === 'proposals' ? PROPOSALS_GUIDE : topic === 'access' ? ACCESS_GUIDE : topic === 'clients' ? CLIENTS_GUIDE : topic === 'google_ids' ? GOOGLE_IDS_GUIDE : topic === 'landing_pages' ? LANDING_PAGES_GUIDE : topic === 'optimize' ? OPTIMIZE_GUIDE : topic === 'meta_full_reins' ? META_FULL_GUIDE : null
         if (topicGuide) return json({ bot, topic, you_can_act: acting, full_access: powers.full_access, your_limits: limits, you_may: youMay(holder), ...topicGuide })
-        if (topic) return json({ error: 'topic is "publish", "media", "lead_form", "ghl_setup", "ghl", "intake", "drive", "onboarding", "proposals", "access", "clients", "google_ids", "landing_pages" or "meta_full_reins", or leave it off for the whole guide.' }, 400)
+        if (topic) return json({ error: 'topic is "publish", "media", "lead_form", "ghl_setup", "ghl", "intake", "drive", "onboarding", "proposals", "access", "clients", "google_ids", "landing_pages", "optimize" or "meta_full_reins", or leave it off for the whole guide.' }, 400)
         return json({ bot, you_can_act: acting, full_access: powers.full_access, your_limits: limits, you_may: youMay(holder), ...GUIDE })
       }
 
@@ -813,16 +842,68 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
       }
 
       if (action === 'report') {
-        const job = clip(body.job, 80)
-        const summary = clip(body.summary, 1500)
-        if (!job || !summary) return json({ error: 'job and summary are needed.' }, 400)
         const numbers = {}
         for (const [k, v] of Object.entries(body.numbers && typeof body.numbers === 'object' ? body.numbers : {}).slice(0, 12)) {
           if (Number.isFinite(Number(v))) numbers[clip(k, 40)] = Number(v)
         }
-        const { error } = await supabase.from('bot_runs').insert({ bot, job, summary, numbers })
+        const category = String(body.category || '').trim().toLowerCase()
+        // gbp and lsa are optimization work. The insert is the record. The
+        // database posts one line for the rows of this call, so the door
+        // itself does not post and an edit cannot post again.
+        let rows
+        let done
+        if (category === 'gbp' || category === 'lsa') {
+          const client = await clientFor()
+          if (!client) return json({ error: 'client_id is needed: the id of an active client, from the clients action.' }, 400)
+          const texts = []
+          if (typeof body.summary === 'string') {
+            const phrase = clip(body.summary, 80)
+            if (phrase) texts.push(phrase)
+          }
+          if (Array.isArray(body.items)) {
+            for (const raw of body.items) {
+              if (typeof raw !== 'string') continue
+              const phrase = clip(raw, 80)
+              if (phrase) texts.push(phrase)
+            }
+          }
+          if (!texts.length) return json({ error: 'summary or items is needed: one short line about the work, 80 characters at most.' }, 400)
+          if (texts.length > 12) return json({ error: 'Send 12 lines at most. Put the rest in another report.' }, 400)
+          const phrases = []
+          const seen = new Set()
+          for (const phrase of texts) {
+            const key = phrase.toLowerCase()
+            if (seen.has(key)) continue
+            seen.add(key)
+            phrases.push(phrase)
+          }
+          const prior = await supabase.from('bot_runs').select('summary').eq('client_id', client.id).eq('category', category)
+          if (prior.error) throw new Error(prior.error.message)
+          const already = new Set((prior.data || []).map((row) => clip(row.summary, 80).toLowerCase()).filter(Boolean))
+          const fresh = phrases.filter((phrase) => !already.has(phrase.toLowerCase()))
+          if (!fresh.length) return json({ bot, saved: false, logged: 0, note: 'Already logged for this client. Nothing new was written, and the channel is not told again.' })
+          const job = clip(body.job, 80) || (category === 'lsa' ? 'LSA' : 'Google Business Profile')
+          rows = fresh.map((summary) => ({ bot, job, summary, numbers, client_id: client.id, category }))
+          const count = fresh.length
+          done = {
+            bot,
+            saved: true,
+            logged: count,
+            skipped: phrases.length - count,
+            category,
+            client_id: client.id,
+            note: count === 1 ? 'Logged. The updates channel gets one line.' : `Logged ${count} items. The updates channel gets one line for this client.`,
+          }
+        } else {
+          const job = clip(body.job, 80)
+          const summary = clip(body.summary, 1500)
+          if (!job || !summary) return json({ error: 'job and summary are needed.' }, 400)
+          rows = [{ bot, job, summary, numbers }]
+          done = { bot, saved: true }
+        }
+        const { error } = await supabase.from('bot_runs').insert(rows)
         if (error) throw new Error(error.message)
-        return json({ bot, saved: true })
+        return json(done)
       }
 
       // The 90-day roadmap, and handing its steps out (roadmapActions.js).
