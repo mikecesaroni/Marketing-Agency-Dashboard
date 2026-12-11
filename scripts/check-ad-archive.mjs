@@ -1,7 +1,7 @@
 // Archive, pause history, and the age_range / frequently_in targeting fix.
 // Run: node scripts/check-ad-archive.mjs
 import { readFileSync } from 'node:fs'
-import { settleAgeRange, lockLocationExpansion, ageRangeNote, AGE_RANGE_NOTE, FREQUENTLY_IN_NOTE } from '../supabase/functions/_shared/adSetTargeting.js'
+import { audienceForCreate, judgeUpdate, settleAgeRange, lockLocationExpansion, ageRangeNote, AGE_RANGE_NOTE, FREQUENTLY_IN_NOTE } from '../supabase/functions/_shared/adSetTargeting.js'
 import { ARCHIVE_CANNOT, judgeChange, pauseMarks } from '../supabase/functions/bot-door/handsActions.js'
 import { undoOf } from '../src/lib/bots.js'
 
@@ -63,6 +63,16 @@ check('THE LATEST DONE PAUSE WINS, A LATER TURN-ON CLEARS IT, AND A FAILED ONE D
 
 const archived = { status: 'done', kind: 'archive', level: 'ad', object_id: 'a2', client_id: 'c1', before: { status: 'paused' }, after: { status: 'archived' } }
 check('UNDO SAYS META CANNOT UN-ARCHIVE, AND SENDS NOTHING', [undoOf(archived), /cannot un-archive/.test(ARCHIVE_CANNOT)], [{ cannot: true, label: 'Meta cannot un-archive an ad. This stays archived and cannot be put back.' }, true])
+
+const alias = judgeUpdate({ ad_set_id: 's1', advantage_audience: 0, why: 'Off.' })
+const same = judgeUpdate({ advantage_audience: 0, targeting_automation: { advantage_audience: 0 } })
+const clash = judgeUpdate({ advantage_audience: 0, targeting_automation: { advantage_audience: 1 } })
+const bad = judgeUpdate({ advantage_audience: 2 })
+const age = judgeUpdate({ advantage_audience: 0, age_min: 25 })
+const created = audienceForCreate({ client_id: 'c', name: 'Winter', advantage_audience: 1 })
+const createdClash = audienceForCreate({ advantage_audience: 1, targeting_automation: { advantage_audience: 0 } })
+const createdAge = audienceForCreate({ location_types: ['home'], age_range: [25, 54] })
+check('A TOP-LEVEL advantage_audience IS THE NESTED FIELD', [alias.advantage_audience, same.advantage_audience, /disagree/.test(clash.error), /0 or 1/.test(bad.error), /age_min/.test(age.error), created.advantage_audience, /disagree/.test(createdClash.error), /age_range/.test(createdAge.error)], [0, 0, true, true, true, 1, true, true])
 
 const panel = read('src/components/BotsPanel.jsx')
 const store = read('src/lib/botsStore.js')
