@@ -251,11 +251,35 @@ export function undoOf(a) {
     const from = a.before?.funded_from
     const was = Number(from?.daily_budget)
     if (!from?.id || !Number.isFinite(was) || was < 1) return null
+    if (from.level === 'campaign') {
+      return {
+        fn,
+        label: `Pause the new ad set and put the campaign budget back to ${usd(was)}`,
+        body: { action: 'undo_funded_spend', client_id: a.client_id, made_level: 'adset', made_id: a.object_id, source_level: 'campaign', source_id: String(from.id), source_daily_budget_cents: Math.round(was * 100) },
+        done: `Paused the new ad set and put the campaign budget back to ${usd(was)} a day.`,
+      }
+    }
     return {
       fn,
       label: `Pause the new ad set and put the budget back to ${usd(was)}`,
       body: { action: 'undo_funded_ad_set', client_id: a.client_id, ad_set_id: a.object_id, source_ad_set_id: String(from.id), source_daily_budget_cents: Math.round(was * 100) },
       done: `Paused the new ad set and put the budget back to ${usd(was)} a day.`,
+    }
+  }
+  // A website campaign this Bot created, paused, funded by lowering a campaign
+  // or an ad set. Pause the new one and put that daily budget back. An abo
+  // campaign moved no budget, and it is already paused, so there is nothing
+  // to put back.
+  if (a.kind === 'create_campaign') {
+    const from = a.before?.funded_from
+    const was = Number(from?.daily_budget)
+    if (!from?.id || !Number.isFinite(was) || was < 1) return null
+    const sourceLevel = from.level === 'ad_set' ? 'adset' : 'campaign'
+    return {
+      fn,
+      label: `Pause the new campaign and put the budget back to ${usd(was)}`,
+      body: { action: 'undo_funded_spend', client_id: a.client_id, made_level: 'campaign', made_id: a.object_id, source_level: sourceLevel, source_id: String(from.id), source_daily_budget_cents: Math.round(was * 100) },
+      done: `Paused the new campaign and put the budget back to ${usd(was)} a day.`,
     }
   }
   // A static this Bot approved. The log names the key. There is no generic

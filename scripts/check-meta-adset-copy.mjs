@@ -26,8 +26,13 @@ const answer = (data, status = 200) => new Response(JSON.stringify(data), { stat
 
 // The client's account is 111. 999 is somebody else's.
 const THINGS = {
-  s1: { id: 's1', name: 'Homeowners', account_id: '111', campaign_id: 'c0', daily_budget: '5000', destination_type: 'ON_AD', campaign: { id: 'c0', name: 'WC_Leads' }, targeting: { geo_locations: { countries: ['US'], location_types: ['home', 'recent'] }, age_min: 30, age_max: 65 } },
-  s2: { id: 's2', name: 'In the campaign budget', account_id: '111', campaign_id: 'c1', destination_type: 'ON_AD', campaign: { id: 'c1', name: 'WC_CBO', daily_budget: '9000' }, targeting: { geo_locations: { countries: ['US'], location_types: ['home'] }, age_min: 25 } },
+  s1: { id: 's1', name: 'Homeowners', account_id: '111', campaign_id: 'c0', daily_budget: '5000', destination_type: 'ON_AD', campaign: { id: 'c0', name: 'WC_Leads', objective: 'OUTCOME_LEADS' }, targeting: { geo_locations: { countries: ['US'], location_types: ['home', 'recent'] }, age_min: 30, age_max: 65 } },
+  s2: { id: 's2', name: 'In the campaign budget', account_id: '111', campaign_id: 'c1', destination_type: 'ON_AD', campaign: { id: 'c1', name: 'WC_CBO', objective: 'OUTCOME_LEADS', daily_budget: '9000' }, targeting: { geo_locations: { countries: ['US'], location_types: ['home'] }, age_min: 25 } },
+  cFund: { id: 'cFund', name: 'WC_Give', account_id: '111', objective: 'OUTCOME_LEADS', daily_budget: '8000' },
+  cSales: { id: 'cSales', name: 'WC_Sales', account_id: '111', objective: 'OUTCOME_SALES' },
+  cLow: { id: 'cLow', name: 'WC_Low', account_id: '111', daily_budget: '1000' },
+  madeHold: { id: 'madeHold', name: 'WC_New', account_id: '111', daily_budget: '2000' },
+  sSales: { id: 'sSales', name: 'Buyers', account_id: '111', campaign_id: 'cSales', daily_budget: '6000', campaign: { id: 'cSales', objective: 'OUTCOME_SALES' }, targeting: { geo_locations: { countries: ['US'], location_types: ['home'] }, age_min: 25 } },
   p1: { id: 'p1', access_token: 'page-token' },
   '111111111111111': { id: '111111111111111', status: 'ACTIVE', page: { id: 'p1' } },
   '999999999999999': { id: '999999999999999', status: 'ACTIVE', page: { id: 'p9' } },
@@ -67,10 +72,11 @@ globalThis.fetch = async (url, init = {}) => {
   const token = form.access_token
   delete form.access_token
   sent.push({ post: path, form, token })
-  const key = path.endsWith('/copies') ? 'copy' : path === 'act_111/adsets' ? 'create_adset' : path === 'act_111/ads' ? `ad:${JSON.parse(form.creative).creative_id}` : form.status && Object.keys(form).length === 1 ? 'turn_on' : 'daily_min_spend_target' in form ? 'share' : 'budget'
+  const key = path.endsWith('/copies') ? 'copy' : path === 'act_111/adsets' ? 'create_adset' : path === 'act_111/campaigns' ? 'create_campaign' : path === 'act_111/ads' ? `ad:${JSON.parse(form.creative).creative_id}` : form.status && Object.keys(form).length === 1 ? 'turn_on' : 'daily_min_spend_target' in form ? 'share' : 'budget'
   if (refuse.has(key)) return answer({ error: { message: `Meta refused (${key})`, code: 100 } }, 400)
   if (key === 'copy') return answer({ copied_adset_id: 'new1', ad_object_ids: [] })
   if (key === 'create_adset') return answer({ id: 'new-set' })
+  if (key === 'create_campaign') return answer({ id: 'new-camp' })
   if (key.startsWith('ad:')) return answer({ id: `new-${key.slice(3)}` })
   return answer({ success: true })
 }
@@ -191,6 +197,51 @@ const callCopy = async (body, no = []) => {
   const otherBody = await otherSet.json()
   check('PLACE SEARCH ASKS META FOR A US CITY OR A US ZIP AND DROPS ANYTHING ELSE', [res.status, get.type, get.location_types, get.q, get.country_code, body.locations, zipRes.status, zipGet.location_types, zipBody.locations], [200, 'adgeolocation', '["city"]', 'Meridian', 'US', [{ key: '2420605', name: 'Meridian', type: 'city', region: 'Mississippi', country_code: 'US', primary_city: '' }], 200, '["zip"]', [{ key: 'US:39301', name: '39301', type: 'zip', region: 'Mississippi', country_code: 'US', primary_city: 'Meridian' }]])
   check('ONE AD SET’S PLACES ARE READ ONLY WHEN IT IS IN THIS CLIENT’S ACCOUNT', [one.status, oneBody.geo_locations.location_types, oneBody.geo_locations.countries, oneBody.age_min, oneBody.age_max, oneBody.genders, otherSet.status, /does not belong/.test(otherBody.error)], [200, ['home', 'recent'], ['US'], 30, 65, [], 400, true])
+}
+
+{
+  const callFund = async (body, no = []) => {
+    sent.length = 0
+    refuse = new Set(no)
+    const res = await handler(new Request(`${URL_}/functions/v1/meta-manage`, { method: 'POST', headers: { authorization: `Bearer ${SERVICE}`, 'content-type': 'application/json' }, body: JSON.stringify({ action: 'create_funded_campaign', client_id: 'c1', ...body }) }))
+    return { status: res.status, body: await res.json().catch(() => null), posts: sent.filter((s) => s.post).map((s) => ({ ...s })) }
+  }
+  const made = await callFund({ name: 'Website leads', objective: 'OUTCOME_LEADS', budget_mode: 'cbo', daily_budget_cents: 2000, fund_from: { level: 'campaign', id: 'cFund' }, pixel_id: '55555' })
+  const created = made.posts.find((p) => p.post === 'act_111/campaigns')
+  const rolled = await callFund({ name: 'Website leads', objective: 'OUTCOME_LEADS', budget_mode: 'cbo', daily_budget_cents: 2000, fund_from: { level: 'campaign', id: 'cFund' }, pixel_id: '55555' }, ['create_campaign'])
+  const tooMuch = await callFund({ name: 'Website leads', objective: 'OUTCOME_LEADS', budget_mode: 'cbo', daily_budget_cents: 7600, fund_from: { level: 'campaign', id: 'cFund' }, pixel_id: '55555' })
+  const noDaily = await callFund({ name: 'Website leads', objective: 'OUTCOME_LEADS', budget_mode: 'cbo', daily_budget_cents: 1000, fund_from: { level: 'campaign', id: 'cSales' }, pixel_id: '55555' })
+  const abo = await callFund({ name: 'Budgets later', objective: 'OUTCOME_SALES', budget_mode: 'abo', pixel_id: '55555' })
+  const active = await callFund({ name: 'Website leads', objective: 'OUTCOME_LEADS', budget_mode: 'abo', pixel_id: '55555', status: 'ACTIVE' })
+  const housed = await callFund({ name: 'Website leads', objective: 'OUTCOME_LEADS', budget_mode: 'abo', pixel_id: '55555', special_ad_categories: ['HOUSING'] })
+  check('A FUNDED CAMPAIGN IS PAUSED, AND THE SOURCE IS LOWERED BY EXACTLY THE NEW BUDGET', [made.status, made.body.campaign_id, made.body.status, made.body.funded_from, made.posts.map((p) => [p.post, p.form.daily_budget, p.form.status, p.form.objective]), created.form.special_ad_categories, created.form.is_adset_budget_sharing_enabled, Number(made.posts[0].form.daily_budget) + Number(created.form.daily_budget)], [200, 'new-camp', 'PAUSED', { level: 'campaign', id: 'cFund', name: 'WC_Give', before_cents: 8000, after_cents: 6000 }, [['cFund', '6000', undefined, undefined], ['act_111/campaigns', '2000', 'PAUSED', 'OUTCOME_LEADS']], '[]', undefined, 8000])
+  check('IF THE CAMPAIGN IS NOT CREATED THE SOURCE BUDGET IS PUT BACK', [rolled.status, rolled.posts.map((p) => [p.post, p.form.daily_budget]), rolled.body.budget_still_lowered], [502, [['cFund', '6000'], ['act_111/campaigns', '2000'], ['cFund', '8000']], undefined])
+  check('A SOURCE THAT CANNOT KEEP $5, OR HAS NO DAILY BUDGET, IS NOT POSTED', [tooMuch.status, tooMuch.posts.length, /keep \$5/.test(tooMuch.body.error), noDaily.status, noDaily.posts.length, /no daily budget/.test(noDaily.body.error)], [400, 0, true, 400, 0, true])
+  check('AN ABO CAMPAIGN SETS NO BUDGET, AND ACTIVE OR A SPECIAL AD CATEGORY IS REFUSED', [abo.status, abo.posts.length, abo.posts[0].form.daily_budget, abo.posts[0].form.is_adset_budget_sharing_enabled, abo.posts[0].form.status, abo.body.objective, active.status, active.posts.length, housed.status, housed.posts.length], [200, 1, undefined, 'false', 'PAUSED', 'OUTCOME_SALES', 400, 0, 400, 0])
+
+  const web = { destination: 'website', campaign_id: 'c0', copy_targeting_from_ad_set_id: 's1', name: 'Landing', link: 'https://example.com/offer', promoted_pixel_id: '55555', custom_event_type: 'LEAD', fund_from: { level: 'ad_set', id: 's1' }, daily_budget_cents: 1000 }
+  const site = await callCopy(web)
+  const siteAd = site.posts.find((p) => p.post === 'act_111/adsets')
+  const promoted = JSON.parse(siteAd.form.promoted_object)
+  const siteTargeting = JSON.parse(siteAd.form.targeting)
+  const rolledSet = await callCopy(web, ['create_adset'])
+  const purchase = await callCopy({ ...web, custom_event_type: 'PURCHASE' })
+  const bought = await callCopy({ ...web, campaign_id: 'cSales', copy_targeting_from_ad_set_id: 'sSales', custom_event_type: 'PURCHASE', fund_from: { level: 'ad_set', id: 'sSales' } })
+  const http = await callCopy({ ...web, link: 'http://example.com/offer' })
+  const floor = await callCopy({ ...web, daily_budget_cents: 4600 })
+  const onCampaign = await callCopy({ destination: 'website', campaign_id: 'c1', copy_targeting_from_ad_set_id: 's2', name: 'On the campaign', link: 'https://example.com/offer', promoted_pixel_id: '55555' })
+  check('A WEBSITE AD SET OPTIMISES OFFSITE, AND THE SOURCE KEEPS AT LEAST $5', [site.status, site.body.destination, site.body.funded_from.after_cents, siteAd.form.optimization_goal, siteAd.form.destination_type, siteAd.form.status, promoted, siteTargeting.geo_locations.location_types, site.posts.map((p) => [p.post, p.form.daily_budget])], [200, 'website', 4000, 'OFFSITE_CONVERSIONS', 'WEBSITE', 'PAUSED', { pixel_id: '55555', custom_event_type: 'LEAD' }, undefined, [['s1', '4000'], ['act_111/adsets', '1000']]])
+  check('IF THE WEBSITE AD SET IS NOT CREATED THE SOURCE IS PUT BACK, AND PURCHASE NEEDS A SALES CAMPAIGN', [rolledSet.status, rolledSet.posts.map((p) => [p.post, p.form.daily_budget]), purchase.status, purchase.posts.length, bought.status, JSON.parse(bought.posts.find((p) => p.post === 'act_111/adsets').form.promoted_object).custom_event_type, http.status, http.posts.length, floor.status, floor.posts.length, onCampaign.status, onCampaign.posts.length, onCampaign.posts[0].form.daily_budget], [502, [['s1', '4000'], ['act_111/adsets', '1000'], ['s1', '5000']], 400, 0, 200, 'PURCHASE', 400, 0, 400, 0, 200, 1, undefined])
+
+  const undo = async (body) => {
+    sent.length = 0
+    refuse = new Set()
+    const res = await handler(new Request(`${URL_}/functions/v1/meta-manage`, { method: 'POST', headers: { authorization: `Bearer ${SERVICE}`, 'content-type': 'application/json' }, body: JSON.stringify({ action: 'undo_funded_spend', client_id: 'c1', ...body }) }))
+    return { status: res.status, body: await res.json().catch(() => null), posts: sent.filter((s) => s.post).map((s) => ({ ...s })) }
+  }
+  const back = await undo({ made_level: 'campaign', made_id: 'madeHold', source_level: 'campaign', source_id: 'cFund', source_daily_budget_cents: 8000 })
+  const raised = await undo({ made_level: 'campaign', made_id: 'madeHold', source_level: 'campaign', source_id: 'cLow', source_daily_budget_cents: 5000 })
+  check('PUTTING THE BUDGET BACK CANNOT RAISE THE TOTAL', [back.status, back.posts.map((p) => [p.post, p.form.status, p.form.daily_budget]), raised.status, /raise the total/.test(raised.body.error), raised.posts.length], [200, [['madeHold', 'PAUSED', undefined]], 400, true, 0])
 }
 
 console.log(failures ? `\n${failures} FAILED` : '\nAll ad set copy checks pass')

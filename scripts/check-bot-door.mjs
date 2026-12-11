@@ -15,7 +15,7 @@ import { createBotDoorHandler } from '../supabase/functions/bot-door/handler.js'
 import { MAX_GOOGLE_CHANGES, googleAccountForBot, googleChangesInWords, judgeGoogleChange } from '../supabase/functions/bot-door/googleHands.js'
 import { einLast4, ghlSetupFlag, setupForBot } from '../supabase/functions/bot-door/ghlSetupActions.js'
 import { HANDS_USUAL, MAX_CHANGES, POWERS_USUAL, RAISE_EVERY_DAYS, YOU_MAY, accountForBot, changesInWords, handsLimits, handsPowers, judgeChange, spendsAChange, youMay } from '../supabase/functions/bot-door/handsActions.js'
-import { judgeNewAdSet } from '../supabase/functions/bot-door/metaFullActions.js'
+import { judgeNewAdSet, judgeSpendFlat } from '../supabase/functions/bot-door/metaFullActions.js'
 import { NO_LANDING_PAGE, pickPublishPage } from '../src/lib/landingPages.js'
 import { MAX_COPY_A_DAY, MAX_PUBLISH, READY_DAYS, adSetsForBot, copyFacts, copyForPublish, staticCopySnapshot, staticCopyToSave } from '../supabase/functions/bot-door/publishActions.js'
 import { MAX_ASSIGNMENTS, dayOne, roadmapActions, roadmapFlags } from '../supabase/functions/bot-door/roadmapActions.js'
@@ -222,7 +222,7 @@ check('day one of their 90 days does not move from one run to the next: the day 
   const mod = code(read('supabase/functions/bot-door/roadmapActions.js'))
   check('handing out writes tasks and nothing else, and reaches no ad platform, no client and no other function', [[...mod.matchAll(/\.from\('([a-z_]+)'\)\s*\.(insert|update|upsert|delete)\(/g)].map((m) => `${m[1]}.${m[2]}`), /graph\.facebook\.com|googleads|meta-manage|functions\.invoke|\/functions\/v1\/|resend|fetch\(/.test(mod)], [['tasks.insert'], false])
   check('the task\'s title is the step\'s, never the Bot\'s', [mod.includes("insert({ title: step.title, description,"), /title: (a|raw|body)\./.test(mod)], [true, false])
-  check('the door hands the three new actions to that logic, and the guide lists them', [[...new Set([...doorCode.matchAll(/action === '([a-z_]+)'/g)].map((m) => m[1]))], /roadmap: \{ client_id: 'uuid from clients' \},\s*team: \{\},\s*delegate: \{ client_id: 'uuid', assignments:/.test(doorCode), doorCode.includes('const out = await roadmapActions({ supabase, action, body, bot, clientId: client?.id || \'\', post })'), doorCode.includes('roadmap: roadmaps.get(c.id) || { ready: false },')], [['guide', 'clients', 'ads', 'propose', 'my_proposals', 'withdraw_proposal', 'report', 'team', 'roadmap', 'delegate', 'drop_static', 'onboarding_board', 'access_instructions', 'ghl_queue', 'ghl_job', 'update_ghl_job', 'set_client_paused', 'set_google_customer_id', 'add_landing_page', 'update_landing_page', 'create_ad_set', 'set_meta_status', 'ad_set_targeting', 'ad_lead_forms', 'ad_placement_assets', 'intake', 'launch_gate', 'propose_intake', 'ghl_setup', 'landing_pages', 'link_drive_folder', 'account', 'act', 'google_account', 'google_act', 'trial_adset'], true, true, true])
+  check('the door hands the three new actions to that logic, and the guide lists them', [[...new Set([...doorCode.matchAll(/action === '([a-z_]+)'/g)].map((m) => m[1]))], /roadmap: \{ client_id: 'uuid from clients' \},\s*team: \{\},\s*delegate: \{ client_id: 'uuid', assignments:/.test(doorCode), doorCode.includes('const out = await roadmapActions({ supabase, action, body, bot, clientId: client?.id || \'\', post })'), doorCode.includes('roadmap: roadmaps.get(c.id) || { ready: false },')], [['guide', 'clients', 'ads', 'propose', 'my_proposals', 'withdraw_proposal', 'report', 'team', 'roadmap', 'delegate', 'drop_static', 'onboarding_board', 'access_instructions', 'ghl_queue', 'ghl_job', 'update_ghl_job', 'set_client_paused', 'set_google_customer_id', 'add_landing_page', 'update_landing_page', 'create_campaign', 'create_ad_set', 'set_meta_status', 'ad_set_targeting', 'ad_lead_forms', 'ad_placement_assets', 'intake', 'launch_gate', 'propose_intake', 'ghl_setup', 'landing_pages', 'link_drive_folder', 'account', 'act', 'google_account', 'google_act', 'trial_adset'], true, true, true])
   check('the function is only the hand-over: the door, bundled, from a pinned commit of this repo, given its library', [/import \{ createBotDoorHandler \} from 'https:\/\/cdn\.jsdelivr\.net\/gh\/mikecesaroni\/Marketing-Agency-Dashboard@[0-9a-f]{40}\/supabase\/functions\/bot-door\/model\.js'/.test(doorShim), code(doorShim).includes("Deno.serve(createBotDoorHandler({ createClient, env: (name: string) => Deno.env.get(name) || '' }))"), /\.from\(|action ===/.test(code(doorShim)), /Deno\./.test(doorCode)], [true, true, false, false])
   check('the guide tells a Bot the hand-out rule, and never to write to a client', [doorCode.includes('Only steps the roadmap gives you, each one once, never one marked outside their plan.'), doorCode.includes('Never write to a client, and never promise one anything.')], [true, true])
   const bundle = await rolldown({ input: new URL('../supabase/functions/bot-door/model.entry.js', import.meta.url).pathname, platform: 'neutral', logLevel: 'silent' })
@@ -479,8 +479,30 @@ function crm({ refuse = new Set(), meta = META, pictures = {}, formsByClient = {
       return answer({ ok: true, adset_id: 'new-s', ...plan, ads: body.ad_ids.filter((id) => !refuse.has(id)).map((id, i) => ({ ad_id: `na${i + 1}`, from_ad_id: id, name: `WC_copy of ${id}` })), failed_ads: body.ad_ids.filter((id) => refuse.has(id)).map((id) => ({ from_ad_id: id, name: id, error: 'copy ad: Meta refused the creative' })), status: body.status })
     }
     if (fn === 'meta-manage' && body.action === 'update') return refuse.has(body.object_id) ? answer({ error: 'update ad: (#100) This ad cannot be edited' }, 502) : answer({ ok: true, level: body.level, object_id: body.object_id, status: body.status })
+    if (fn === 'meta-manage' && body.action === 'create_funded_campaign') {
+      const fund = body.fund_from
+        ? (body.fund_from.level === 'campaign' ? meta.campaigns : meta.adsets).find((x) => x.id === body.fund_from.id)
+        : null
+      const before = fund ? Number(fund.daily_budget) : null
+      const take = body.daily_budget_cents == null ? null : Number(body.daily_budget_cents)
+      const funded = fund && take != null ? { level: body.fund_from.level, id: fund.id, name: fund.name, before_cents: before, after_cents: before - take } : null
+      if (refuse.has('create_funded_campaign')) {
+        if (refuse.has('restore_fund') && funded) return answer({ error: 'create campaign: Meta refused, and the budget could not be put back', budget_still_lowered: true, funded_from: funded }, 502)
+        return answer({ error: 'create campaign: Meta refused' }, 502)
+      }
+      return answer({ ok: true, campaign_id: 'new-camp', name: `WC_${body.name}`, status: 'PAUSED', objective: body.objective, destination: 'website', budget_mode: body.budget_mode, pixel_id: body.pixel_id, daily_budget_cents: body.daily_budget_cents ?? null, ...(funded ? { funded_from: funded } : {}) })
+    }
     if (fn === 'meta-manage' && body.action === 'create_adset_copy') {
       if (refuse.has('create_adset_copy')) return answer({ error: 'create ad set: Meta refused' }, 502)
+      if (body.destination === 'website') {
+        const fund = body.fund_from
+          ? (body.fund_from.level === 'campaign' ? meta.campaigns : meta.adsets).find((x) => x.id === body.fund_from.id)
+          : null
+        const before = fund ? Number(fund.daily_budget) : null
+        const take = body.daily_budget_cents == null ? null : Number(body.daily_budget_cents)
+        const funded = fund && take != null ? { level: body.fund_from.level, id: fund.id, name: fund.name, before_cents: before, after_cents: before - take } : null
+        return answer({ ok: true, adset_id: 'new-web', name: `WC_${body.name}`, status: 'PAUSED', campaign_id: body.campaign_id, copy_of: body.copy_targeting_from_ad_set_id, destination: 'website', link: body.link, pixel_id: body.promoted_pixel_id, custom_event_type: body.custom_event_type, optimization_goal: 'OFFSITE_CONVERSIONS', daily_budget_cents: body.daily_budget_cents ?? null, ...(funded ? { funded_from: funded } : {}) })
+      }
       const fund = meta.adsets.find((x) => x.id === body.fund_from_ad_set_id)
       const before = fund ? Number(fund.daily_budget) : null
       const take = body.daily_budget_cents == null ? null : Number(body.daily_budget_cents)
@@ -704,7 +726,7 @@ function handDoor(opts = {}, crmOpts = {}) {
   // ---- hands on
   const on = handDoor({}, { refuse: new Set(['a3']) })
   const g2 = (await on.ask({ action: 'guide' })).body
-  check('hands on, the guide says so, with the limits and the rule', [g2.you_can_act, g2.full_access, g2.your_limits, g2.rules.some((r) => /you_can_act says what your key may do/.test(r) && /full_access true means every you_may is true/.test(r) && /What is over a limit, propose instead\./.test(r)), Object.keys(g2.actions).slice(-12), g2.launch_what_is_waiting.length, g2.you_may], [true, false, LIMITS, true, ['ghl_queue', 'ghl_job', 'update_ghl_job', 'set_client_paused', 'set_google_customer_id', 'add_landing_page', 'update_landing_page', 'create_ad_set', 'ad_set_targeting', 'ad_lead_forms', 'ad_placement_assets', 'set_meta_status'], 4, { change_google_ads: false, start_trial_ad_sets: false, make_lead_forms: false, upload_media: false, propose_intake: false, link_drive: false, update_ghl_job: false, withdraw_proposals: false, pause_clients: false, set_google_ids: false, edit_landing_pages: false, read_full_ein: false, run_meta_ads: false }])
+  check('hands on, the guide says so, with the limits and the rule', [g2.you_can_act, g2.full_access, g2.your_limits, g2.rules.some((r) => /you_can_act says what your key may do/.test(r) && /full_access true means every you_may is true/.test(r) && /What is over a limit, propose instead\./.test(r)), Object.keys(g2.actions).slice(-12), g2.launch_what_is_waiting.length, g2.you_may], [true, false, LIMITS, true, ['ghl_job', 'update_ghl_job', 'set_client_paused', 'set_google_customer_id', 'add_landing_page', 'update_landing_page', 'create_campaign', 'create_ad_set', 'ad_set_targeting', 'ad_lead_forms', 'ad_placement_assets', 'set_meta_status'], 4, { change_google_ads: false, start_trial_ad_sets: false, make_lead_forms: false, upload_media: false, propose_intake: false, link_drive: false, update_ghl_job: false, withdraw_proposals: false, pause_clients: false, set_google_ids: false, edit_landing_pages: false, read_full_ein: false, run_meta_ads: false }])
   const did = await on.ask({
     action: 'act',
     client_id: GID,
@@ -2401,6 +2423,11 @@ check('reading the full EIN does not spend one of the day’s changes', [spendsA
   const cboBudget = judgeNewAdSet({ dailyBudget: 10, campaignDailyCents: 9000, campaignLifetimeCents: 0 })
   const cboNone = judgeNewAdSet({ campaignDailyCents: 9000, campaignLifetimeCents: 0 })
   check('A NEW AD SET TAKES ITS BUDGET FROM ONE AD SET, which keeps at least $1, and a campaign that holds the budget gets no ad set budget', [Boolean(over.refused) && over.refused.includes(at(4000)) && over.refused.includes(at(3900)), room.daily_budget_cents, room.source_after_cents, moved.daily_budget_cents, moved.source_before_cents - moved.source_after_cents, Boolean(cboBudget.refused), cboNone.cbo, cboNone.daily_budget_cents], [true, 3900, 100, 2000, 2000, true, true, null])
+  const flat = judgeSpendFlat({ dailyBudget: 20, sourceDailyCents: 4000, maxBudget: 100 })
+  const flatFloor = judgeSpendFlat({ dailyBudget: 1, sourceDailyCents: 500, maxBudget: 100 })
+  const flatCeiling = judgeSpendFlat({ dailyBudget: 101, sourceDailyCents: 20000, maxBudget: 100 })
+  const flatNone = judgeSpendFlat({ dailyBudget: 10, sourceDailyCents: 0, maxBudget: 100 })
+  check('SPEND FLAT KEEPS $5 ON THE SOURCE, and the new amount stays inside the key’s ceiling', [flat.daily_budget_cents, flat.source_before_cents - flat.source_after_cents, flat.source_after_cents, Boolean(flatFloor.refused) && /keep \$5/.test(flatFloor.refused), Boolean(flatCeiling.refused) && /over your limit/.test(flatCeiling.refused), Boolean(flatNone.refused) && /no daily budget/.test(flatNone.refused)], [2000, 2000, 2000, true, true, true])
 
   const FORM = '1185000000000001'
   const reinsMeta = {
@@ -2685,6 +2712,86 @@ check('reading the full EIN does not spend one of the day’s changes', [spendsA
   const tooWide = handDoor()
   const fourOut = await tooWide.ask({ action: 'publish', client_id: GID, adset_id: 's2', ads: [{ creative: 'static:1765000000001', primary_texts: ['a', 'b', 'c', 'd'], headlines: ['H'], descriptions: [] }] })
   check('PUBLISH SENDS EVERY OPTION: the lists a Bot sends, or the 3/3/3 saved on the static when it sends none', [withLists.status, { primary_text: listedAd.primary_text, headline: listedAd.headline, description: listedAd.description, primary_texts: listedAd.primary_texts, headlines: listedAd.headlines, descriptions: listedAd.descriptions }, { primary_text: keptAd.primary_text, primary_texts: keptAd.primary_texts, headlines: keptAd.headlines, descriptions: keptAd.descriptions }, fourOut.body.published, fourOut.body.refused[0].reason, tooWide.calls.filter((c) => c.body?.action === 'publish_batch').length], [200, { primary_text: three.primary_texts[0], headline: 'Same-day repair', description: 'Call now', primary_texts: three.primary_texts, headlines: three.headlines, descriptions: three.descriptions }, { primary_text: 'No heat? We come today.', primary_texts: ['No heat? We come today.', 'Cold house?'], headlines: ['AC died? Same-day repair'], descriptions: ['Call now'] }, 0, 'primary_texts takes 1 to 3. You sent 4.', 0])
+
+  const campDoor = reinsDoor()
+  campDoor.tables.clients.find((c) => c.id === GID).meta_pixel_id = '1234567890'
+  const wantCamp = { action: 'create_campaign', client_id: GID, name: 'Website leads', objective: 'leads', budget_mode: 'cbo', daily_budget: 20, fund_from: { level: 'ad_set', id: 's9' }, why: 'Test the offer on a landing page, spend flat.' }
+  const madeCamp = await campDoor.ask(wantCamp)
+  const campSent = campDoor.calls.find((c) => c.body?.action === 'create_funded_campaign').body
+  const campBudget = campDoor.tables.bot_actions.find((a) => a.kind === 'set_budget')
+  const campRow = campDoor.tables.bot_actions.find((a) => a.kind === 'create_campaign')
+  check('A WEBSITE CAMPAIGN IS CREATED PAUSED, and the funding ad set is lowered by exactly that budget', [madeCamp.status, madeCamp.body.campaign_id, madeCamp.body.campaign, madeCamp.body.funded_from.before, madeCamp.body.funded_from.after, campSent.objective, campSent.status, campSent.daily_budget_cents, campSent.fund_from, campSent.pixel_id, campSent.special_ad_categories, campBudget.before.daily_budget, campBudget.after.daily_budget, campBudget.level, campRow.status, campRow.after.destination, campRow.after.budget_mode, campRow.before.funded_from.daily_budget, undoOf(campRow).body.action, undoOf(campRow).body.source_level, updates(campDoor).length], [200, 'new-camp', { id: 'new-camp', name: 'WC_Website leads', status: 'paused', objective: 'OUTCOME_LEADS', destination: 'website', budget_mode: 'cbo', daily_budget: 20, pixel_id: '1234567890' }, 40, 20, 'OUTCOME_LEADS', undefined, 2000, { level: 'ad_set', id: 's9' }, '1234567890', undefined, 40, 20, 'adset', 'done', 'website', 'cbo', 40, 'undo_funded_spend', 'adset', 0])
+
+  const aboDoor = reinsDoor()
+  aboDoor.tables.clients.find((c) => c.id === GID).meta_pixel_id = '1234567890'
+  const abo = await aboDoor.ask({ action: 'create_campaign', client_id: GID, name: 'Budgets later', objective: 'sales', budget_mode: 'abo', why: 'Budgets go on the ad sets.' })
+  const aboSent = aboDoor.calls.find((c) => c.body?.action === 'create_funded_campaign').body
+  check('AN ABO CAMPAIGN SETS NO BUDGET AND MOVES NONE', [abo.status, abo.body.campaign.daily_budget, abo.body.funded_from, aboSent.daily_budget_cents, aboSent.fund_from, aboSent.objective, aboDoor.tables.bot_actions.some((a) => a.kind === 'set_budget'), undoOf(aboDoor.tables.bot_actions.find((a) => a.kind === 'create_campaign'))], [200, null, null, undefined, undefined, 'OUTCOME_SALES', false, null])
+
+  const noPixel = reinsDoor()
+  const missingPixel = await noPixel.ask(wantCamp)
+  const lowDoor = reinsDoor()
+  lowDoor.tables.clients.find((c) => c.id === GID).meta_pixel_id = '1234567890'
+  const tooLow = await lowDoor.ask({ ...wantCamp, fund_from: { level: 'ad_set', id: 's8' }, daily_budget: 20 })
+  const overKey = await lowDoor.ask({ ...wantCamp, daily_budget: 101 })
+  const pausedCamp = reinsDoor({ paused: true })
+  pausedCamp.tables.clients.find((c) => c.id === GID).meta_pixel_id = '1234567890'
+  const pausedOutCamp = await pausedCamp.ask(wantCamp)
+  const gateCamp = reinsDoor({ flag: false })
+  const gatedCamp = await gateCamp.ask(wantCamp)
+  const otherFund = await lowDoor.ask({ ...wantCamp, fund_from: { level: 'campaign', id: 'not-theirs' } })
+  check('A CAMPAIGN WITHOUT A PIXEL, UNDER THE $5 FLOOR, OVER THE CEILING, OR OFF THE GATES IS REFUSED', [missingPixel.status, /pixel_id is needed/.test(missingPixel.body.error), tooLow.status, /keep \$5/.test(tooLow.body.error), overKey.status, /over your limit/.test(overKey.body.error), pausedOutCamp.status, /paused/.test(pausedOutCamp.body.error), gatedCamp.status, /full Meta reins/.test(gatedCamp.body.error), otherFund.status, /not a campaign/.test(otherFund.body.error), noPixel.tables.bot_actions.length, lowDoor.tables.bot_actions.length], [400, true, 400, true, 400, true, 400, true, 403, true, 400, true, 0, 0])
+
+  const stuckDoor = handDoor({ can_act: true, limits: { ...LIMITS, run_meta_ads: true } }, { meta: reinsMeta, formsByClient: forms, refuse: new Set(['create_funded_campaign', 'restore_fund']) })
+  stuckDoor.tables.clients.find((c) => c.id === GID).bot_full_meta = true
+  stuckDoor.tables.clients.find((c) => c.id === GID).meta_page_id = 'p1'
+  stuckDoor.tables.clients.find((c) => c.id === GID).meta_pixel_id = '1234567890'
+  const stuckCamp = await stuckDoor.ask(wantCamp)
+  const stuckBudget = stuckDoor.tables.bot_actions.find((a) => a.kind === 'set_budget')
+  const stuckRow = stuckDoor.tables.bot_actions.find((a) => a.kind === 'create_campaign')
+  check('IF THE CAMPAIGN IS NOT CREATED AND THE BUDGET STAYS DOWN, BOTH ROWS ARE WRITTEN', [stuckCamp.status, stuckBudget.status, stuckBudget.after.daily_budget, stuckRow.status, undoOf(stuckRow)], [502, 'done', 20, 'failed', null])
+
+  const webMeta = {
+    campaigns: [
+      ...reinsMeta.campaigns,
+      { id: 'cs', name: 'WC_Sales', status: 'ACTIVE', effective_status: 'ACTIVE', objective: 'OUTCOME_SALES' },
+      { id: 'cw', name: 'WC_Site', status: 'ACTIVE', effective_status: 'ACTIVE', objective: 'OUTCOME_LEADS' },
+    ],
+    adsets: [
+      ...reinsMeta.adsets,
+      { id: 'sw', name: 'Site visitors', campaign_id: 'cw', status: 'ACTIVE', effective_status: 'ACTIVE', daily_budget: '8000', optimization_goal: 'OFFSITE_CONVERSIONS' },
+      { id: 'ss', name: 'Buyers', campaign_id: 'cs', status: 'ACTIVE', effective_status: 'ACTIVE', daily_budget: '7000' },
+    ],
+    ads: reinsMeta.ads,
+  }
+  const webDoor = handDoor({ can_act: true, limits: { ...LIMITS, run_meta_ads: true } }, { meta: webMeta, formsByClient: forms })
+  webDoor.tables.clients.find((c) => c.id === GID).bot_full_meta = true
+  webDoor.tables.clients.find((c) => c.id === GID).meta_page_id = 'p1'
+  webDoor.tables.clients.find((c) => c.id === GID).meta_pixel_id = '1234567890'
+  const wantWeb = { action: 'create_ad_set', client_id: GID, campaign_id: 'cw', name: 'Landing page', destination: 'website', link: 'https://example.com/offer', copy_targeting: 'Site visitors', daily_budget: 20, fund_from: { level: 'ad_set', id: 'sw' }, location: { include: [{ city: 'Meridian, MS', radius_miles: 20 }] }, why: 'Same audience, landing page instead of the instant form.' }
+  const web = await webDoor.ask(wantWeb)
+  const webSent = webDoor.calls.find((c) => c.body?.action === 'create_adset_copy').body
+  const webRow = webDoor.tables.bot_actions.find((a) => a.kind === 'create_ad_set')
+  const webBudget = webDoor.tables.bot_actions.find((a) => a.kind === 'set_budget')
+  check('A WEBSITE AD SET COPIES TARGETING, STORES THE LINK, AND LOWERS THE SOURCE BY EXACTLY THE NEW BUDGET', [web.status, web.body.ad_set.id, web.body.ad_set.destination, web.body.ad_set.link, web.body.ad_set.lead_form_id, web.body.funded_from.before, web.body.funded_from.after, webSent.destination, webSent.lead_form_id, webSent.fund_from_ad_set_id, webSent.fund_from, webSent.link, webSent.promoted_pixel_id, webSent.custom_event_type, webSent.copy_targeting_from_ad_set_id, webSent.daily_budget_cents, webSent.status, webSent.replace_geo, webBudget.before.daily_budget - webBudget.after.daily_budget, webRow.after.link, webRow.after.optimization_goal, undoOf(webRow).body.action], [200, 'new-web', 'website', 'https://example.com/offer', undefined, 80, 60, 'website', undefined, undefined, { level: 'ad_set', id: 'sw' }, 'https://example.com/offer', '1234567890', 'LEAD', 'sw', 2000, 'PAUSED', true, 20, 'https://example.com/offer', 'OFFSITE_CONVERSIONS', 'undo_funded_ad_set'])
+
+  const httpDoor = handDoor({ can_act: true, limits: { ...LIMITS, run_meta_ads: true } }, { meta: webMeta, formsByClient: forms })
+  httpDoor.tables.clients.find((c) => c.id === GID).bot_full_meta = true
+  httpDoor.tables.clients.find((c) => c.id === GID).meta_pixel_id = '1234567890'
+  const httpLink = await httpDoor.ask({ ...wantWeb, link: 'http://example.com/offer' })
+  const formOnWeb = await httpDoor.ask({ ...wantWeb, lead_form_id: FORM, link: 'https://example.com/offer' })
+  const purchase = await httpDoor.ask({ ...wantWeb, custom_event_type: 'PURCHASE', link: 'https://example.com/offer' })
+  const salesDoor = handDoor({ can_act: true, limits: { ...LIMITS, run_meta_ads: true } }, { meta: webMeta, formsByClient: forms })
+  salesDoor.tables.clients.find((c) => c.id === GID).bot_full_meta = true
+  salesDoor.tables.clients.find((c) => c.id === GID).meta_pixel_id = '1234567890'
+  const salesSet = await salesDoor.ask({ action: 'create_ad_set', client_id: GID, campaign_id: 'cs', name: 'Buy page', link: 'https://example.com/buy', copy_targeting_from_ad_set_id: 'ss', custom_event_type: 'PURCHASE', daily_budget: 15, fund_from: { level: 'campaign', id: 'cbo' }, why: 'Sales campaign, landing page.' })
+  const salesSent = salesDoor.calls.find((c) => c.body?.action === 'create_adset_copy').body
+  const cboWeb = handDoor({ can_act: true, limits: { ...LIMITS, run_meta_ads: true } }, { meta: webMeta, formsByClient: forms })
+  cboWeb.tables.clients.find((c) => c.id === GID).bot_full_meta = true
+  cboWeb.tables.clients.find((c) => c.id === GID).meta_pixel_id = '1234567890'
+  const onCbo = await cboWeb.ask({ action: 'create_ad_set', client_id: GID, campaign_id: 'cbo', name: 'On the campaign', destination: 'website', link: 'https://example.com/offer', copy_targeting_from_ad_set_id: 'sc', why: 'The campaign holds the budget.' })
+  const cboSent = cboWeb.calls.find((c) => c.body?.action === 'create_adset_copy').body
+  check('A WEBSITE AD SET REFUSES HTTP, A LEAD FORM, AND PURCHASE ON LEADS, AND A SALES CAMPAIGN MAY USE PURCHASE', [httpLink.status, /https/.test(httpLink.body.error), formOnWeb.status, /does not take a lead form/.test(formOnWeb.body.error), purchase.status, /PURCHASE/.test(purchase.body.error), httpDoor.calls.filter((c) => c.body?.action === 'create_adset_copy').length, salesSet.status, salesSent.custom_event_type, salesSent.fund_from, salesSent.lead_form_id, onCbo.status, onCbo.body.ad_set.daily_budget, 'daily_budget_cents' in cboSent, 'fund_from' in cboSent], [400, true, 400, true, 400, true, 0, 200, 'PURCHASE', { level: 'campaign', id: 'cbo' }, undefined, 200, null, false, false])
 
   const sql = read('supabase/bot-full-meta.sql')
   const metaSrc = code(read('supabase/functions/bot-door/metaFullActions.js'))
