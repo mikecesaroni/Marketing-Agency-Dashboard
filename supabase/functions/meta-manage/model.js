@@ -294,6 +294,52 @@ function judgeAdvantage(raw) {
 	if (raw.advantage_audience !== 0 && raw.advantage_audience !== 1) return { error: "advantage_audience has to be 0 or 1." };
 	return { advantage_audience: raw.advantage_audience };
 }
+const UNAPPLIED_TARGETING_KEYS = [
+	"age_min",
+	"age_max",
+	"age_range",
+	"genders",
+	"flexible_spec",
+	"custom_audiences",
+	"excluded_custom_audiences",
+	"targeting",
+	"interests",
+	"behaviors",
+	"locales",
+	"publisher_platforms",
+	"facebook_positions",
+	"instagram_positions",
+	"messenger_positions",
+	"audience_network_positions",
+	"whatsapp_positions",
+	"device_platforms",
+	"targeting_relaxation_types",
+	"exclusions",
+	"individual_setting"
+];
+function unappliedTargeting(body) {
+	if (!plainObject(body)) return null;
+	for (const key of UNAPPLIED_TARGETING_KEYS) if (body[key] !== void 0 && body[key] !== null) return { error: `${key} is not changed by this call, so it was refused rather than ignored. Age, gender, interests and custom audiences stay as they are. Placements go under placements. Advantage audience is advantage_audience (0 or 1) or targeting_automation.` };
+	return null;
+}
+/**
+* advantage_audience may sit on the action itself or inside
+* targeting_automation. Both mean the same 0 or 1. Different values refuse.
+*/
+function advantageChoice(body) {
+	const topSet = body.advantage_audience !== void 0 && body.advantage_audience !== null;
+	const nestedSet = body.targeting_automation !== void 0 && body.targeting_automation !== null;
+	if (!topSet && !nestedSet) return {};
+	let nested = null;
+	if (nestedSet) {
+		const judged = judgeAdvantage(body.targeting_automation);
+		if (judged.error) return judged;
+		nested = judged.advantage_audience;
+	}
+	if (topSet && body.advantage_audience !== 0 && body.advantage_audience !== 1) return { error: "advantage_audience has to be 0 or 1. It can sit on its own or inside targeting_automation." };
+	if (topSet && nestedSet && body.advantage_audience !== nested) return { error: "advantage_audience and targeting_automation.advantage_audience disagree. Send one of them, or the same 0 or 1 in both." };
+	return { advantage_audience: topSet ? body.advantage_audience : nested };
+}
 const AGE_RANGE_NOTE = "age_range was removed because Advantage audience is off. Meta refuses that field unless targeting_automation is on (error 1487079). age_min and age_max were kept, or taken from age_range when they were missing or Advantage had widened them to 18–65.";
 const FREQUENTLY_IN_NOTE = "Meta still reports location_types with frequently_in beside home. frequently_in is not a value the Marketing API accepts on a write (only home and recent). Advantage geo expansion (targeting_automation.individual_setting.geo) was turned off and frequently_in was not sent. Meta kept it, so it cannot be removed through the API.";
 function ageNumber(value) {
@@ -377,17 +423,18 @@ function judgePlacements(raw) {
 * no new places means leave the copy's values alone.
 */
 function audienceForCreate(body, { locationOn = false } = {}) {
+	const ignored = unappliedTargeting(body);
+	if (ignored) return ignored;
+	if (body.placements != null) return { error: "placements is set with update_ad_set_targeting, not on a new ad set." };
+	const advantage = advantageChoice(body);
+	if (advantage.error) return advantage;
 	const out = {};
 	if (body.location_types != null) {
 		const judged = judgeLocationTypes(body.location_types);
 		if (judged.error) return judged;
 		out.location_types = judged.location_types;
 	} else if (locationOn) out.location_types = LIVE_IN_ONLY.slice();
-	if (body.targeting_automation != null) {
-		const judged = judgeAdvantage(body.targeting_automation);
-		if (judged.error) return judged;
-		out.advantage_audience = judged.advantage_audience;
-	}
+	if (advantage.advantage_audience === 0 || advantage.advantage_audience === 1) out.advantage_audience = advantage.advantage_audience;
 	return out;
 }
 /** Writes the create's audience onto a copied targeting object. Mutates it. */
@@ -413,12 +460,16 @@ function applyCreateAudience(targeting, body, { replacingGeo = false } = {}) {
 * Meta keys.
 */
 function judgeUpdate(body) {
+	const ignored = unappliedTargeting(body);
+	if (ignored) return ignored;
+	const advantage = advantageChoice(body);
+	if (advantage.error) return advantage;
 	const sentTypes = body.location_types != null;
-	const sentAuto = body.targeting_automation != null;
+	const sentAuto = advantage.advantage_audience === 0 || advantage.advantage_audience === 1;
 	const sentPlaces = body.placements != null;
 	const sentLocation = body.location != null;
 	const sentGeo = body.replace_geo === true || body.geo_locations != null;
-	if (!sentTypes && !sentAuto && !sentPlaces && !sentLocation && !sentGeo) return { error: "Say what to change: location, location_types, targeting_automation, or placements." };
+	if (!sentTypes && !sentAuto && !sentPlaces && !sentLocation && !sentGeo) return { error: "Say what to change: location, location_types, advantage_audience, targeting_automation, or placements." };
 	const out = {};
 	if (sentTypes) {
 		const judged = judgeLocationTypes(body.location_types);
@@ -426,11 +477,7 @@ function judgeUpdate(body) {
 		out.location_types = judged.location_types;
 	} else if (sentLocation || sentGeo) out.location_types = LIVE_IN_ONLY.slice();
 	if (sentGeo) out.replacingGeo = true;
-	if (sentAuto) {
-		const judged = judgeAdvantage(body.targeting_automation);
-		if (judged.error) return judged;
-		out.advantage_audience = judged.advantage_audience;
-	}
+	if (sentAuto) out.advantage_audience = advantage.advantage_audience;
 	if (sentPlaces) {
 		const judged = judgePlacements(body.placements);
 		if (judged.error) return judged;

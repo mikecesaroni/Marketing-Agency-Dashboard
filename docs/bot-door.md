@@ -222,9 +222,9 @@ and a JSON body.
 {"action":"update_ad_set_targeting","client_id":"<uuid>","ad_set_id":"<id from account>","location":{"include":[{"city":"Austin, TX","radius_miles":25},{"city":"Bertram, TX","radius_miles":25}]},"targeting_automation":{"advantage_audience":0},"why":"Austin and Bertram, people who live there."}
 ```
 
-`location`, `location_types`, `targeting_automation` and `placements` are each optional. At least one is required. `location_types` is a non-empty subset of `"home"` and `"recent"` (sent home then recent). `advantage_audience` is the number `0` or `1`. Placements use the same fields as a placement creative.
+`location`, `location_types`, `advantage_audience`, `targeting_automation` and `placements` are each optional. At least one is required. `location_types` is a non-empty subset of `"home"` and `"recent"` (sent home then recent). `advantage_audience` is the number `0` or `1`. It can sit on its own or inside `targeting_automation`. If both are sent they have to be the same. A targeting field this call does not change, such as `age_min`, is refused rather than ignored. Placements use the same fields as a placement creative.
 
-`create_ad_set`, lead form and website, accepts the same two audience fields. With `location` and no `location_types`, the door sends `["home"]`. A copied ad set keeps its own `location_types` and `advantage_audience` when those fields are left off.
+`create_ad_set`, lead form and website, accepts the same audience fields, including a top-level `advantage_audience` of `0` or `1`. With `location` and no `location_types`, the door sends `["home"]`. A copied ad set keeps its own `location_types` and `advantage_audience` when those fields are left off.
 
 ```json
 {"action":"create_ad_set","client_id":"<uuid>","campaign_id":"<id>","name":"Fort Myers","lead_form_id":"<form id>","copy_targeting_from_ad_set_id":"<id>","fund_from_ad_set_id":"<id>","daily_budget":20,"location":{"include":[{"city":"Fort Myers, FL","radius_miles":15}]},"location_types":["home"],"targeting_automation":{"advantage_audience":0},"why":"People who live in Fort Myers."}
