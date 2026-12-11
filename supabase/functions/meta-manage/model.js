@@ -1932,7 +1932,7 @@ Deno.serve(async (req) => {
 			if (!objectId) return json({ error: "object_id is required." }, 400);
 			const strategy = String(body.bid_strategy || "").trim();
 			if (!(strategy === "LOWEST_COST_WITHOUT_CAP" || CAP_BID_STRATEGIES.has(strategy))) return json({ error: "bid_strategy has to be LOWEST_COST_WITHOUT_CAP. That clears a cap. Nothing was changed." }, 400);
-			const row = await graphGet(encodeURIComponent(objectId), { fields: level === "campaign" ? "id,name,account_id,bid_strategy,bid_amount,bid_constraints,daily_budget,lifetime_budget" : "id,name,account_id,bid_strategy,bid_amount,bid_constraints,campaign{id,daily_budget,lifetime_budget}" }, token);
+			const row = await graphGet(encodeURIComponent(objectId), { fields: level === "campaign" ? "id,name,account_id,bid_strategy,daily_budget,lifetime_budget" : "id,name,account_id,bid_strategy,bid_amount,bid_constraints,campaign{id,daily_budget,lifetime_budget}" }, token);
 			if (actId(String(row?.account_id || "")) !== account) return json({ error: `That ${level === "campaign" ? "campaign" : "ad set"} does not belong to ${client.name}'s ad account.` }, 400);
 			if (level === "adset") {
 				if (Number(row?.campaign?.daily_budget) > 0 || Number(row?.campaign?.lifetime_budget) > 0) return json({ error: "This campaign holds the budget, so the bid strategy is set on the campaign. Nothing was changed." }, 400);
