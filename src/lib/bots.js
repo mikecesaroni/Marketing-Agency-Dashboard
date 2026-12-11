@@ -244,6 +244,25 @@ export function undoOf(a) {
     const back = was === 'on' ? 'ACTIVE' : 'PAUSED'
     return { fn, label: was === 'on' ? 'Turn it back on' : 'Pause it again', body: { ...base, level, status: back }, done: was === 'on' ? 'Turned back on.' : 'Paused again.' }
   }
+  // Lowest cost without a cap, which cleared a bid cap or a cost cap. Put the
+  // previous strategy back only when the amount that went with it was logged.
+  // A delete from return_funding is not undone here.
+  if (a.kind === 'return_funding') return null
+  if (a.kind === 'set_bid_strategy') {
+    const was = String(a.before?.bid_strategy || '')
+    const level = a.level === 'campaign' || a.level === 'adset' ? a.level : null
+    if (!level || !was || was === 'LOWEST_COST_WITHOUT_CAP') return null
+    const body = { action: 'set_bid_strategy', client_id: a.client_id, level, object_id: a.object_id, bid_strategy: was }
+    if (was === 'LOWEST_COST_WITH_MIN_ROAS') {
+      if (!a.before?.bid_constraints || typeof a.before.bid_constraints !== 'object') return null
+      body.bid_constraints = a.before.bid_constraints
+    } else if (was === 'COST_CAP' || was === 'LOWEST_COST_WITH_BID_CAP') {
+      const amount = Number(a.before?.bid_amount)
+      if (!Number.isFinite(amount) || amount <= 0) return null
+      body.bid_amount_cents = Math.round(amount * 100)
+    } else return null
+    return { fn, label: 'Put the bid strategy back', body, done: 'The bid strategy was put back.' }
+  }
   // A lead ad set this Bot created, paused, funded by lowering another ad set.
   // Put the source budget back and pause the new one. A campaign that holds
   // the budget has nothing to put back: the new ad set is already paused.

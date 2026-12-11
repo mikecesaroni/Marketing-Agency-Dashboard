@@ -56,17 +56,28 @@
 //   undo_funded_spend  {client_id, made_level, made_id, source_level, source_id, source_daily_budget_cents}
 //                                              -> pause the new campaign or ad set and put the
 //                                                 source daily budget back. The total cannot go up.
+//   set_bid_strategy   {client_id, level, object_id, bid_strategy}
+//                                              -> LOWEST_COST_WITHOUT_CAP, and no bid amount,
+//                                                 which clears a cap. A logged cap can be put
+//                                                 back only with the amount that was on it.
+//   return_funding     {client_id, made_level, made_id, source_level, source_id,
+//                       restore_cents, original_daily_budget_cents}
+//                                              -> put a logged lowering back, never above the
+//                                                 original, then set the empty paused object
+//                                                 to DELETED. Refused when it has ads or an
+//                                                 active child.
 //                                              -> a copy of an ad set in its own campaign,
 //                                                 with some existing ads, at its own budget
 //   ad_preview      {client_id, ad_id}         -> the creative and rendered previews
 //   ad_copy         {client_id, ad_id?}        -> the words on every ad (or one): every
 //                                                 primary text, headline and description
 //
-// What it will NOT do, and why: it cannot delete anything. Meta's own delete is
-// effectively irreversible and pausing achieves everything a person actually
-// wants from "turn this off" while staying undoable. Ads with new creative are
-// also not created here -- that needs a composited image, which is the Ad
-// Studio's job.
+// What it will NOT do, and why: it does not delete an object that has ads, and
+// it does not delete one that is on. return_funding is the exception, and only
+// for an empty paused campaign or ad set: status DELETED, which Meta does not
+// undo. Pausing is still how something with ads is turned off. Ads with new
+// creative are also not created here -- that needs a composited image, which
+// is the Ad Studio's job.
 
 import { adImagesByHash, hashesFromCreative, placementFromCreative } from '../_shared/adPlacement.js'
 import { leadFormFromCreative } from '../_shared/adLeadForm.js'
@@ -204,6 +215,42 @@ function budgetCents(value: unknown, field: string): number {
 // comes from keeps at least $5 a day. A lead-form ad set is not this path:
 // that one still keeps $1, in create_adset_copy.
 const SPEND_FLAT_KEEP_CENTS = 500
+
+// Bid fields that belong to an ad set, never to its targeting, and never
+// copied from the ad set the audience came from. A cap without an amount is
+// the error "Bid Amount Required For The Bid Strategy Provided".
+const BID_KEYS = ['bid_strategy', 'bid_amount', 'bid_constraints', 'bid_adjustments']
+const CAP_BID_STRATEGIES = new Set(['LOWEST_COST_WITH_BID_CAP', 'COST_CAP', 'LOWEST_COST_WITH_MIN_ROAS'])
+
+/**
+ * What a new ad set may say about bidding.
+ *
+ * Advantage campaign budget (a daily or lifetime budget on the campaign):
+ * the bid strategy lives on the campaign. Every ad set shares it. For
+ * LOWEST_COST_WITHOUT_CAP the ad set sends no bid_strategy, bid_amount or
+ * bid_constraints. A bid cap, cost cap or minimum ROAS needs that amount on
+ * the ad set, and this does not copy or invent one.
+ *
+ * An ad set that holds its own budget carries the strategy itself.
+ * LOWEST_COST_WITHOUT_CAP needs no amount.
+ */
+function adSetBidFields(cbo: boolean, campaignBidStrategy: unknown): { error?: string; fields: Record<string, unknown> } {
+  if (!cbo) return { fields: { bid_strategy: 'LOWEST_COST_WITHOUT_CAP' } }
+  const strategy = String(campaignBidStrategy || '').toUpperCase()
+  if (!strategy || strategy === 'LOWEST_COST_WITHOUT_CAP') return { fields: {} }
+  if (CAP_BID_STRATEGIES.has(strategy)) {
+    return {
+      error: `This campaign’s bid strategy is ${strategy}, so a new ad set needs a bid amount. This does not copy one and does not set one. Set the campaign to LOWEST_COST_WITHOUT_CAP, then create the ad set. Nothing was created.`,
+      fields: {},
+    }
+  }
+  return { fields: {} }
+}
+
+function dropBidFields(targeting: Record<string, any>) {
+  for (const key of BID_KEYS) delete targeting[key]
+  return targeting
+}
 
 /** fund_from as the Bot door sends it. level ad_set is the same as adset. */
 function fundTarget(raw: unknown): { error?: string; level?: 'campaign' | 'adset'; id?: string } {
@@ -1058,7 +1105,14 @@ Deno.serve(async (req) => {
             special_ad_categories: [],
             ...(dailyBudget == null
               ? { is_adset_budget_sharing_enabled: false }
-              : { daily_budget: dailyBudget }),
+              : {
+                  // The strategy lives on the campaign once it holds the budget.
+                  // Left off, Meta can treat the campaign as a bid cap and then
+                  // refuse the ad set with "Bid Amount Required For The Bid
+                  // Strategy Provided". Lowest cost needs no bid amount.
+                  daily_budget: dailyBudget,
+                  bid_strategy: 'LOWEST_COST_WITHOUT_CAP',
+                }),
           },
           token,
           'create campaign'
@@ -1556,7 +1610,7 @@ Deno.serve(async (req) => {
       // this account. The budget and the conversion event follow campaign_id.
       const parent = await graphGet(
         encodeURIComponent(campaignId),
-        { fields: 'id,account_id,objective,daily_budget,lifetime_budget' },
+        { fields: 'id,account_id,objective,daily_budget,lifetime_budget,bid_strategy' },
         token
       )
       if (actId(String(parent?.account_id || '')) !== account) {
@@ -1569,6 +1623,8 @@ Deno.serve(async (req) => {
       const campaignDaily = Number(parent?.daily_budget) || 0
       const campaignLife = Number(parent?.lifetime_budget) || 0
       const cbo = campaignDaily > 0 || campaignLife > 0
+      const bids = adSetBidFields(cbo, parent?.bid_strategy)
+      if (bids.error) return json({ error: bids.error }, 400)
       const asked = body.daily_budget_cents
       const askedSet = asked !== undefined && asked !== null && asked !== ''
       let dailyBudget: number | null = null
@@ -1612,7 +1668,7 @@ Deno.serve(async (req) => {
         fundAfter = fundBefore - want
       }
 
-      const targeting = JSON.parse(JSON.stringify(source.targeting))
+      const targeting = dropBidFields(JSON.parse(JSON.stringify(source.targeting)))
       for (const key of ['geo_locations', 'excluded_geo_locations']) {
         if (targeting[key] && typeof targeting[key] === 'object') delete targeting[key].location_types
       }
@@ -1634,7 +1690,7 @@ Deno.serve(async (req) => {
             campaign_id: campaignId,
             billing_event: 'IMPRESSIONS',
             optimization_goal: 'OFFSITE_CONVERSIONS',
-            bid_strategy: 'LOWEST_COST_WITHOUT_CAP',
+            ...bids.fields,
             destination_type: 'WEBSITE',
             promoted_object: { pixel_id: pixel, custom_event_type: event },
             targeting,
@@ -1713,7 +1769,7 @@ Deno.serve(async (req) => {
 
       const source = await graphGet(
         encodeURIComponent(sourceId),
-        { fields: 'id,name,account_id,campaign_id,daily_budget,lifetime_budget,targeting,campaign{id,daily_budget,lifetime_budget}' },
+        { fields: 'id,name,account_id,campaign_id,daily_budget,lifetime_budget,targeting,bid_strategy,bid_amount,bid_constraints,campaign{id,daily_budget,lifetime_budget,bid_strategy}' },
         token
       )
       if (actId(String(source?.account_id || '')) !== account) {
@@ -1729,6 +1785,8 @@ Deno.serve(async (req) => {
       const campaignDaily = Number(source?.campaign?.daily_budget) || 0
       const campaignLife = Number(source?.campaign?.lifetime_budget) || 0
       const cbo = campaignDaily > 0 || campaignLife > 0
+      const bids = adSetBidFields(cbo, source?.campaign?.bid_strategy)
+      if (bids.error) return json({ error: bids.error }, 400)
       const asked = body.daily_budget_cents
       const askedSet = asked !== undefined && asked !== null && asked !== ''
       const fundId = String(body.fund_from_ad_set_id || '').trim()
@@ -1779,11 +1837,13 @@ Deno.serve(async (req) => {
         return json({ error: 'That lead form is archived.' }, 400)
       }
 
-      const targeting = JSON.parse(JSON.stringify(source.targeting))
+      const targeting = dropBidFields(JSON.parse(JSON.stringify(source.targeting)))
       for (const key of ['geo_locations', 'excluded_geo_locations']) {
         if (targeting[key] && typeof targeting[key] === 'object') delete targeting[key].location_types
       }
       // Places only. Age, gender and interests stay on the copied ad set.
+      // bid_strategy, bid_amount and bid_constraints are not copied. The
+      // payload below sets the strategy, or sends none when the campaign holds it.
       if (!places.off && places.geo_locations) {
         targeting.geo_locations = places.geo_locations
         if (places.excluded_geo_locations) targeting.excluded_geo_locations = places.excluded_geo_locations
@@ -1803,7 +1863,7 @@ Deno.serve(async (req) => {
             campaign_id: campaignId,
             billing_event: 'IMPRESSIONS',
             optimization_goal: 'LEAD_GENERATION',
-            bid_strategy: 'LOWEST_COST_WITHOUT_CAP',
+            ...bids.fields,
             destination_type: 'ON_AD',
             promoted_object: { page_id: pageId },
             targeting,
@@ -1841,6 +1901,143 @@ Deno.serve(async (req) => {
         ...(fundSet && fundAfter != null
           ? { funded_from: { id: fundId, name: String(fundSet.name || fundId), before_cents: fundBefore, after_cents: fundAfter } }
           : {}),
+      })
+    }
+
+    // -----------------------------------------------------------------------
+    // SET BID STRATEGY — lowest cost without a cap, which clears a bid cap
+    // or a cost cap because no bid amount goes with it. A cap strategy is
+    // accepted only when the amount being put back is sent with it, so the
+    // Team page can restore what was logged. The Bot door only sends
+    // LOWEST_COST_WITHOUT_CAP.
+    // -----------------------------------------------------------------------
+    if (action === 'set_bid_strategy') {
+      const level = String(body.level || '')
+      if (level !== 'campaign' && level !== 'adset') return json({ error: 'level has to be campaign or adset.' }, 400)
+      const objectId = String(body.object_id || '').trim()
+      if (!objectId) return json({ error: 'object_id is required.' }, 400)
+      const strategy = String(body.bid_strategy || '').trim()
+      const known = strategy === 'LOWEST_COST_WITHOUT_CAP' || CAP_BID_STRATEGIES.has(strategy)
+      if (!known) return json({ error: 'bid_strategy has to be LOWEST_COST_WITHOUT_CAP. That clears a cap. Nothing was changed.' }, 400)
+      const fields = level === 'campaign'
+        ? 'id,name,account_id,bid_strategy,bid_amount,bid_constraints,daily_budget,lifetime_budget'
+        : 'id,name,account_id,bid_strategy,bid_amount,bid_constraints,campaign{id,daily_budget,lifetime_budget}'
+      const row = await graphGet(encodeURIComponent(objectId), { fields }, token)
+      if (actId(String(row?.account_id || '')) !== account) {
+        return json({ error: `That ${level === 'campaign' ? 'campaign' : 'ad set'} does not belong to ${client.name}'s ad account.` }, 400)
+      }
+      if (level === 'adset') {
+        const holds = Number(row?.campaign?.daily_budget) > 0 || Number(row?.campaign?.lifetime_budget) > 0
+        if (holds) {
+          return json({ error: 'This campaign holds the budget, so the bid strategy is set on the campaign. Nothing was changed.' }, 400)
+        }
+      }
+      const patch: Record<string, unknown> = { bid_strategy: strategy }
+      if (strategy === 'LOWEST_COST_WITH_MIN_ROAS') {
+        if (!body.bid_constraints || typeof body.bid_constraints !== 'object' || Array.isArray(body.bid_constraints)) {
+          return json({ error: 'LOWEST_COST_WITH_MIN_ROAS needs the bid_constraints that were on it. Nothing was changed.' }, 400)
+        }
+        patch.bid_constraints = body.bid_constraints
+      } else if (strategy !== 'LOWEST_COST_WITHOUT_CAP') {
+        const amount = Math.round(Number(body.bid_amount_cents))
+        if (!Number.isFinite(amount) || amount < 1) {
+          return json({ error: `${strategy} needs bid_amount_cents, the amount that was on it. Nothing was changed.` }, 400)
+        }
+        patch.bid_amount = amount
+      }
+      await graphPost(encodeURIComponent(objectId), patch, token, 'set bid strategy')
+      const beforeAmount = row?.bid_amount == null || row?.bid_amount === '' ? null : Math.round(Number(row.bid_amount))
+      return json({
+        ok: true,
+        level,
+        object_id: objectId,
+        name: String(row?.name || objectId),
+        bid_strategy: strategy,
+        before: {
+          bid_strategy: row?.bid_strategy ? String(row.bid_strategy) : null,
+          bid_amount_cents: Number.isFinite(Number(beforeAmount)) ? beforeAmount : null,
+          bid_constraints: row?.bid_constraints && typeof row.bid_constraints === 'object' ? row.bid_constraints : null,
+        },
+      })
+    }
+
+    // -----------------------------------------------------------------------
+    // RETURN FUNDING — put a logged lowering back onto its source, never
+    // above the budget from before that lowering, then set the empty paused
+    // campaign or ad set to DELETED. Refused while it is not paused, while
+    // it has an ad, or while a child ad set is on. Nothing is posted until
+    // those reads succeed.
+    // -----------------------------------------------------------------------
+    if (action === 'return_funding') {
+      const madeLevel = String(body.made_level || '')
+      const madeId = String(body.made_id || '').trim()
+      const sourceLevel = String(body.source_level || '')
+      const sourceId = String(body.source_id || '').trim()
+      const restore = Math.round(Number(body.restore_cents))
+      const original = Math.round(Number(body.original_daily_budget_cents))
+      if ((madeLevel !== 'campaign' && madeLevel !== 'adset') || (sourceLevel !== 'campaign' && sourceLevel !== 'adset')) {
+        return json({ error: 'made_level and source_level have to be campaign or adset.' }, 400)
+      }
+      if (!madeId || !sourceId) return json({ error: 'made_id and source_id are required.' }, 400)
+      if (!Number.isFinite(restore) || restore < 100) return json({ error: 'restore_cents has to be at least 100, the amount that was taken.' }, 400)
+      if (!Number.isFinite(original) || original < restore) {
+        return json({ error: 'original_daily_budget_cents has to be at least the amount being put back.' }, 400)
+      }
+      const made = await graphGet(encodeURIComponent(madeId), { fields: 'id,name,account_id,status' }, token)
+      if (actId(String(made?.account_id || '')) !== account) {
+        return json({ error: `That does not belong to ${client.name}'s ad account.` }, 400)
+      }
+      if (String(made?.status || '').toUpperCase() !== 'PAUSED') {
+        return json({ error: 'It is not paused, so the budget was not put back and nothing was deleted.' }, 400)
+      }
+      const adsBody = await graphGet(`${encodeURIComponent(madeId)}/ads`, { fields: 'id,status', limit: '50' }, token)
+      if (!Array.isArray(adsBody?.data)) return json({ error: 'Its ads could not be read, so nothing was changed.' }, 502)
+      if (adsBody.data.length) return json({ error: 'It has ads, so it was not deleted and the budget was not put back.' }, 400)
+      if (madeLevel === 'campaign') {
+        const setsBody = await graphGet(`${encodeURIComponent(madeId)}/adsets`, { fields: 'id,status,effective_status', limit: '100' }, token)
+        if (!Array.isArray(setsBody?.data)) return json({ error: 'Its ad sets could not be read, so nothing was changed.' }, 502)
+        const active = setsBody.data.find((row: { status?: string; effective_status?: string }) => {
+          const status = String(row?.status || '').toUpperCase()
+          const effective = String(row?.effective_status || '').toUpperCase()
+          return status === 'ACTIVE' || effective === 'ACTIVE'
+        })
+        if (active) return json({ error: 'It has an ad set that is on, so it was not deleted and the budget was not put back.' }, 400)
+      }
+      const source = await graphGet(encodeURIComponent(sourceId), { fields: 'id,name,account_id,daily_budget' }, token)
+      if (actId(String(source?.account_id || '')) !== account) {
+        return json({ error: `That funding source does not belong to ${client.name}'s ad account.` }, 400)
+      }
+      const now = Math.round(Number(source?.daily_budget) || 0)
+      const target = now < original ? Math.min(now + restore, original) : now
+      if (target !== now) {
+        await graphPost(encodeURIComponent(sourceId), { daily_budget: target }, token, 'put the funding budget back')
+      }
+      try {
+        await graphPost(encodeURIComponent(madeId), { status: 'DELETED' }, token, 'delete the empty paused campaign or ad set')
+      } catch (err) {
+        const why = err instanceof Error ? err.message : String(err)
+        return json({
+          error: `The budget was put back, and the empty campaign or ad set could not be deleted (${why}).`,
+          budget_restored: target !== now,
+          source_level: sourceLevel,
+          source_id: sourceId,
+          source_name: String(source?.name || sourceId),
+          source_before_cents: now,
+          source_after_cents: target,
+        }, 502)
+      }
+      return json({
+        ok: true,
+        made_level: madeLevel,
+        made_id: madeId,
+        name: String(made?.name || madeId),
+        status: 'DELETED',
+        source_level: sourceLevel,
+        source_id: sourceId,
+        source_name: String(source?.name || sourceId),
+        source_before_cents: now,
+        source_after_cents: target,
+        budget_changed: target !== now,
       })
     }
 

@@ -26,10 +26,31 @@ const answer = (data, status = 200) => new Response(JSON.stringify(data), { stat
 
 // The client's account is 111. 999 is somebody else's.
 const THINGS = {
-  s1: { id: 's1', name: 'Homeowners', account_id: '111', campaign_id: 'c0', daily_budget: '5000', destination_type: 'ON_AD', campaign: { id: 'c0', name: 'WC_Leads', objective: 'OUTCOME_LEADS' }, targeting: { geo_locations: { countries: ['US'], location_types: ['home', 'recent'] }, age_min: 30, age_max: 65 } },
-  s2: { id: 's2', name: 'In the campaign budget', account_id: '111', campaign_id: 'c1', destination_type: 'ON_AD', campaign: { id: 'c1', name: 'WC_CBO', objective: 'OUTCOME_LEADS', daily_budget: '9000' }, targeting: { geo_locations: { countries: ['US'], location_types: ['home'] }, age_min: 25 } },
+  s1: { id: 's1', name: 'Homeowners', account_id: '111', campaign_id: 'c0', daily_budget: '5000', destination_type: 'ON_AD', bid_strategy: 'COST_CAP', bid_amount: '150', bid_constraints: { roas_average_floor: 100 }, campaign: { id: 'c0', name: 'WC_Leads', objective: 'OUTCOME_LEADS' }, targeting: { geo_locations: { countries: ['US'], location_types: ['home', 'recent'] }, age_min: 30, age_max: 65, bid_strategy: 'COST_CAP', bid_amount: 150, bid_constraints: { roas_average_floor: 100 }, bid_adjustments: { lookalike: 1 } } },
+  s2: { id: 's2', name: 'In the campaign budget', account_id: '111', campaign_id: 'c1', destination_type: 'ON_AD', bid_strategy: 'COST_CAP', bid_amount: '200', campaign: { id: 'c1', name: 'WC_CBO', objective: 'OUTCOME_LEADS', daily_budget: '9000', bid_strategy: 'LOWEST_COST_WITHOUT_CAP' }, targeting: { geo_locations: { countries: ['US'], location_types: ['home'] }, age_min: 25, bid_strategy: 'LOWEST_COST_WITH_BID_CAP', bid_amount: 200 } },
   c0: { id: 'c0', name: 'WC_Leads', account_id: '111', objective: 'OUTCOME_LEADS' },
-  c1: { id: 'c1', name: 'WC_CBO', account_id: '111', objective: 'OUTCOME_LEADS', daily_budget: '9000' },
+  c1: { id: 'c1', name: 'WC_CBO', account_id: '111', objective: 'OUTCOME_LEADS', daily_budget: '9000', bid_strategy: 'LOWEST_COST_WITHOUT_CAP' },
+  cCap: { id: 'cCap', name: 'WC_Cost cap', account_id: '111', objective: 'OUTCOME_LEADS', daily_budget: '9000', bid_strategy: 'COST_CAP' },
+  sCap: { id: 'sCap', name: 'In the cost cap', account_id: '111', campaign_id: 'cCap', daily_budget: '4000', destination_type: 'ON_AD', bid_strategy: 'COST_CAP', bid_amount: '150', bid_constraints: { roas_average_floor: 100 }, campaign: { id: 'cCap', daily_budget: '9000', bid_strategy: 'COST_CAP' }, targeting: { geo_locations: { countries: ['US'] }, age_min: 30, bid_strategy: 'COST_CAP', bid_amount: 150, bid_constraints: { roas_average_floor: 100 }, bid_adjustments: { lookalike: 1 } } },
+  cBid: { id: 'cBid', name: 'Capped campaign', account_id: '111', bid_strategy: 'COST_CAP', bid_amount: '250', daily_budget: '8000' },
+  sBid: { id: 'sBid', name: 'Capped set', account_id: '111', campaign_id: 'c0', bid_strategy: 'LOWEST_COST_WITH_BID_CAP', bid_amount: '180', campaign: { id: 'c0' } },
+  sCboBid: { id: 'sCboBid', name: 'Under the campaign', account_id: '111', campaign_id: 'c1', bid_strategy: 'COST_CAP', bid_amount: '100', campaign: { id: 'c1', daily_budget: '9000', bid_strategy: 'LOWEST_COST_WITHOUT_CAP' } },
+  emptyCamp: { id: 'emptyCamp', name: 'WC_Empty paused', account_id: '111', status: 'PAUSED' },
+  'emptyCamp/ads': { data: [] },
+  'emptyCamp/adsets': { data: [{ id: 'quiet', status: 'PAUSED', effective_status: 'PAUSED' }] },
+  liveCamp: { id: 'liveCamp', name: 'On', account_id: '111', status: 'ACTIVE' },
+  adCamp: { id: 'adCamp', name: 'Has an ad', account_id: '111', status: 'PAUSED' },
+  'adCamp/ads': { data: [{ id: 'adp', status: 'PAUSED' }] },
+  childCamp: { id: 'childCamp', name: 'Child on', account_id: '111', status: 'PAUSED' },
+  'childCamp/ads': { data: [] },
+  'childCamp/adsets': { data: [{ id: 'son', status: 'PAUSED', effective_status: 'ACTIVE' }] },
+  noEdge: { id: 'noEdge', name: 'Unreadable', account_id: '111', status: 'PAUSED' },
+  otherPaused: { id: 'otherPaused', name: 'Theirs', account_id: '999', status: 'PAUSED' },
+  cDown: { id: 'cDown', name: 'WC_Down', account_id: '111', daily_budget: '6000' },
+  cHigh: { id: 'cHigh', name: 'WC_High', account_id: '111', daily_budget: '9000' },
+  cMid: { id: 'cMid', name: 'WC_Mid', account_id: '111', daily_budget: '7500' },
+  emptySet: { id: 'emptySet', name: 'WC_Empty set', account_id: '111', status: 'PAUSED', daily_budget: '1000' },
+  'emptySet/ads': { data: [] },
   cNew: { id: 'cNew', name: 'WC_Empty', account_id: '111', objective: 'OUTCOME_LEADS' },
   c9: { id: 'c9', name: 'Theirs', account_id: '999', objective: 'OUTCOME_LEADS' },
   cFund: { id: 'cFund', name: 'WC_Give', account_id: '111', objective: 'OUTCOME_LEADS', daily_budget: '8000' },
@@ -253,6 +274,53 @@ const callCopy = async (body, no = []) => {
   const theirCamp = await callCopy({ destination: 'website', campaign_id: 'c9', copy_targeting_from_ad_set_id: 's1', name: 'Not theirs', link: 'https://example.com/offer', promoted_pixel_id: '55555', fund_from: { level: 'ad_set', id: 's1' }, daily_budget_cents: 1000 })
   const leadOther = await callCopy({ ...{ campaign_id: 'c0', copy_targeting_from_ad_set_id: 's2', name: 'Winter leads', lead_form_id: '111111111111111', fund_from_ad_set_id: 's1', daily_budget_cents: 1000 } })
   check('A WEBSITE AD SET CAN COPY TARGETING FROM ANOTHER CAMPAIGN IN THIS ACCOUNT', [across.status, across.body.copy_of, acrossAd.form.campaign_id, across.posts.map((p) => p.post), fromCbo.status, fromCbo.posts.find((p) => p.post === 'act_111/adsets').form.daily_budget, theirCamp.status, /does not belong/.test(theirCamp.body.error), theirCamp.posts.length, leadOther.status, /in campaign_id/.test(leadOther.body.error), leadOther.posts.length], [200, 's1', 'cNew', ['s1', 'act_111/adsets'], 200, '1000', 400, true, 0, 400, true, 0])
+
+  const aboForm = abo.posts[0].form
+  const leadAgain = await callCopy({ campaign_id: 'c0', copy_targeting_from_ad_set_id: 's1', name: 'Winter leads', lead_form_id: '111111111111111', fund_from_ad_set_id: 's1', daily_budget_cents: 1000 })
+  const leadForm = leadAgain.posts.find((p) => p.post === 'act_111/adsets').form
+  const leadTargeting = JSON.parse(leadForm.targeting)
+  const webBid = siteAd.form
+  const webTargeting = JSON.parse(webBid.targeting)
+  const cboBid = onCampaign.posts[0].form
+  const cboLeadCall = await callCopy({ campaign_id: 'c1', copy_targeting_from_ad_set_id: 's2', name: 'Share', lead_form_id: '111111111111111' })
+  const cboLead = cboLeadCall.posts[0].form
+  const cappedWeb = await callCopy({ destination: 'website', campaign_id: 'cCap', copy_targeting_from_ad_set_id: 's1', name: 'Blocked', link: 'https://example.com/offer', promoted_pixel_id: '55555' })
+  const cappedLead = await callCopy({ campaign_id: 'cCap', copy_targeting_from_ad_set_id: 'sCap', name: 'Blocked form', lead_form_id: '111111111111111', daily_budget_cents: 1000, fund_from_ad_set_id: 'sCap' })
+  const bidKeys = (form, targeting) => ['bid_amount', 'bid_constraints', 'bid_adjustments'].every((key) => !(key in form) && !(key in targeting))
+  check('A CBO CAMPAIGN IS LOWEST COST WITHOUT A CAP, AND AN ABO CAMPAIGN SETS NO BID STRATEGY', [created.form.bid_strategy, 'bid_strategy' in aboForm, aboForm.bid_amount], ['LOWEST_COST_WITHOUT_CAP', false, undefined])
+  check('AN AD SET DOES NOT COPY BID FIELDS: ABO SETS LOWEST COST, CBO SENDS NONE, AND A CAP CAMPAIGN IS REFUSED BEFORE ANY POST', [webBid.bid_strategy, bidKeys(webBid, webTargeting), 'bid_strategy' in webTargeting, leadForm.bid_strategy, bidKeys(leadForm, leadTargeting), 'bid_strategy' in cboBid, 'bid_amount' in cboBid, 'bid_strategy' in cboLead, 'bid_amount' in cboLead, cappedWeb.status, cappedWeb.posts.length, /COST_CAP/.test(cappedWeb.body.error) && /Nothing was created/.test(cappedWeb.body.error), cappedLead.status, cappedLead.posts.length, /COST_CAP/.test(cappedLead.body.error)], ['LOWEST_COST_WITHOUT_CAP', true, false, 'LOWEST_COST_WITHOUT_CAP', true, false, false, false, false, 400, 0, true, 400, 0, true])
+}
+
+{
+  const callManage = async (action, body, no = []) => {
+    sent.length = 0
+    refuse = new Set(no)
+    const res = await handler(new Request(`${URL_}/functions/v1/meta-manage`, { method: 'POST', headers: { authorization: `Bearer ${SERVICE}`, 'content-type': 'application/json' }, body: JSON.stringify({ action, client_id: 'c1', ...body }) }))
+    return { status: res.status, body: await res.json().catch(() => null), posts: sent.filter((s) => s.post).map((s) => ({ ...s })) }
+  }
+  const cleared = await callManage('set_bid_strategy', { level: 'campaign', object_id: 'cBid', bid_strategy: 'LOWEST_COST_WITHOUT_CAP' })
+  const onSet = await callManage('set_bid_strategy', { level: 'adset', object_id: 'sBid', bid_strategy: 'LOWEST_COST_WITHOUT_CAP' })
+  const under = await callManage('set_bid_strategy', { level: 'adset', object_id: 'sCboBid', bid_strategy: 'LOWEST_COST_WITHOUT_CAP' })
+  const theirs = await callManage('set_bid_strategy', { level: 'adset', object_id: 's9', bid_strategy: 'LOWEST_COST_WITHOUT_CAP' })
+  const other = await callManage('set_bid_strategy', { level: 'campaign', object_id: 'cBid', bid_strategy: 'COST_CAP' })
+  const withAmount = await callManage('set_bid_strategy', { level: 'campaign', object_id: 'cBid', bid_strategy: 'COST_CAP', bid_amount_cents: 250 })
+  const minRoas = await callManage('set_bid_strategy', { level: 'adset', object_id: 'sBid', bid_strategy: 'LOWEST_COST_WITH_MIN_ROAS' })
+  const minBack = await callManage('set_bid_strategy', { level: 'adset', object_id: 'sBid', bid_strategy: 'LOWEST_COST_WITH_MIN_ROAS', bid_constraints: { roas_average_floor: 100 } })
+  check('LOWEST COST WITHOUT A CAP SENDS NO BID AMOUNT, AND A CAP IS PUT BACK ONLY WITH THE LOGGED AMOUNT', [cleared.status, cleared.posts[0].form, cleared.body.before.bid_strategy, onSet.posts[0].form, under.status, under.posts.length, /holds the budget/.test(under.body.error), theirs.status, theirs.posts.length, other.status, other.posts.length, withAmount.status, withAmount.posts[0].form, minRoas.status, minRoas.posts.length, minBack.posts[0].form.bid_strategy, JSON.parse(minBack.posts[0].form.bid_constraints)], [200, { bid_strategy: 'LOWEST_COST_WITHOUT_CAP' }, 'COST_CAP', { bid_strategy: 'LOWEST_COST_WITHOUT_CAP' }, 400, 0, true, 400, 0, 400, 0, 200, { bid_strategy: 'COST_CAP', bid_amount: '250' }, 400, 0, 'LOWEST_COST_WITH_MIN_ROAS', { roas_average_floor: 100 }])
+
+  const restored = await callManage('return_funding', { made_level: 'campaign', made_id: 'emptyCamp', source_level: 'campaign', source_id: 'cDown', restore_cents: 2000, original_daily_budget_cents: 8000 })
+  const cappedAt = await callManage('return_funding', { made_level: 'campaign', made_id: 'emptyCamp', source_level: 'campaign', source_id: 'cMid', restore_cents: 2000, original_daily_budget_cents: 8000 })
+  const already = await callManage('return_funding', { made_level: 'campaign', made_id: 'emptyCamp', source_level: 'campaign', source_id: 'cFund', restore_cents: 2000, original_daily_budget_cents: 8000 })
+  const higher = await callManage('return_funding', { made_level: 'campaign', made_id: 'emptyCamp', source_level: 'campaign', source_id: 'cHigh', restore_cents: 2000, original_daily_budget_cents: 8000 })
+  const notPaused = await callManage('return_funding', { made_level: 'campaign', made_id: 'liveCamp', source_level: 'campaign', source_id: 'cDown', restore_cents: 2000, original_daily_budget_cents: 8000 })
+  const hasAds = await callManage('return_funding', { made_level: 'campaign', made_id: 'adCamp', source_level: 'campaign', source_id: 'cDown', restore_cents: 2000, original_daily_budget_cents: 8000 })
+  const childOn = await callManage('return_funding', { made_level: 'campaign', made_id: 'childCamp', source_level: 'campaign', source_id: 'cDown', restore_cents: 2000, original_daily_budget_cents: 8000 })
+  const unreadable = await callManage('return_funding', { made_level: 'campaign', made_id: 'noEdge', source_level: 'campaign', source_id: 'cDown', restore_cents: 2000, original_daily_budget_cents: 8000 })
+  const notTheirs = await callManage('return_funding', { made_level: 'campaign', made_id: 'otherPaused', source_level: 'campaign', source_id: 'cDown', restore_cents: 2000, original_daily_budget_cents: 8000 })
+  const setBack = await callManage('return_funding', { made_level: 'adset', made_id: 'emptySet', source_level: 'adset', source_id: 's1', restore_cents: 1000, original_daily_budget_cents: 6000 })
+  const stuck = await callManage('return_funding', { made_level: 'campaign', made_id: 'emptyCamp', source_level: 'campaign', source_id: 'cDown', restore_cents: 2000, original_daily_budget_cents: 8000 }, ['turn_on'])
+  check('RETURN FUNDING PUTS BACK THE LOGGED AMOUNT, NEVER ABOVE THE ORIGINAL, THEN DELETES THE EMPTY PAUSED OBJECT', [restored.status, restored.posts.map((p) => [p.post, p.form.daily_budget, p.form.status]), restored.body.source_before_cents, restored.body.source_after_cents, cappedAt.posts[0].form.daily_budget, already.posts.map((p) => [p.post, p.form.status, p.form.daily_budget]), higher.posts.length, higher.posts[0].form, setBack.posts.map((p) => [p.post, p.form.daily_budget, p.form.status])], [200, [['cDown', '8000', undefined], ['emptyCamp', undefined, 'DELETED']], 6000, 8000, '8000', [['emptyCamp', 'DELETED', undefined]], 1, { status: 'DELETED' }, [['s1', '6000', undefined], ['emptySet', undefined, 'DELETED']]])
+  check('RETURN FUNDING REFUSES A LIVE OBJECT, ADS, AN ACTIVE CHILD, ANOTHER ACCOUNT, OR AN UNREADABLE LIST, AND A FAILED DELETE KEEPS THE RESTORED BUDGET', [notPaused.status, notPaused.posts.length, /not paused/.test(notPaused.body.error), hasAds.status, hasAds.posts.length, /has ads/.test(hasAds.body.error), childOn.status, childOn.posts.length, /ad set that is on/.test(childOn.body.error), unreadable.status, unreadable.posts.length, notTheirs.status, notTheirs.posts.length, stuck.status, stuck.posts.map((p) => [p.post, p.form.daily_budget, p.form.status]), stuck.body.budget_restored, stuck.body.source_after_cents], [400, 0, true, 400, 0, true, 400, 0, true, 502, 0, 400, 0, 502, [['cDown', '8000', undefined], ['emptyCamp', undefined, 'DELETED']], true, 8000])
 }
 
 console.log(failures ? `\n${failures} FAILED` : '\nAll ad set copy checks pass')
