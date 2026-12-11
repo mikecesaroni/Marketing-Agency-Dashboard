@@ -1,9 +1,11 @@
 // Self-check for the ads shown in a CRM-updates Slack post.
 // Run: node scripts/check-ad-slack.mjs
 //
-// The rule: ONE POST PER EVENT, THE OLD SENTENCE FIRST, AND EACH AD IN IT
-// SO THE CHANNEL CAN SEE THE CREATIVE. A missing picture is left out. The
-// message stays inside Slack's 50 blocks and 3000 characters.
+// The rule: ONE POST PER EVENT, THE OLD SENTENCE FIRST. A publish or a
+// switch-on shows each ad so the channel can see the creative. A pause or
+// a switch-off is the sentence only: no image, and a link must not unfurl
+// a picture. A missing picture on a publish is left out. The message stays
+// inside Slack's 50 blocks and 3000 characters.
 
 import { adCreativeBlocks, adCreativeSlack, adsForStatus, adsManagerUrl, bestImage, decorateAds, publicFileUrl, slackHttps, slackImageUrl } from '../src/lib/adSlack.js'
 import { adsPublishedSlack } from '../src/lib/teamBrief.js'
@@ -62,6 +64,11 @@ const many = adCreativeSlack({ summary: 'Many.', ads: Array.from({ length: 30 },
 check('a long batch stays one message inside 50 blocks and says how many were left out', [many.blocks.length <= 50, many.blocks.filter((b) => b.type === 'image').length, many.blocks.at(-1).type, many.blocks.at(-1).elements[0].text, many.text], [true, 20, 'context', 'And 10 more ads in this same post.', 'Many.'])
 
 check('angles in the words are escaped, and a png is preferred to a webp', [adCreativeSlack({ summary: 'x', ads: [{ name: 'A <b> & co', client: 'Tom & Co', primaryText: '<script>' }] }).blocks[1].text.text.includes('<script>') === false && adCreativeSlack({ summary: 'x', ads: [{ name: 'A <b> & co' }] }).blocks[1].text.text.includes('A &lt;b&gt; &amp; co'), bestImage({ feed: 'https://cdn.example/a.webp', square: 'https://cdn.example/a.png' }), slackImageUrl('https://cdn.example/clip.mp4'), slackHttps('https://cdn.example/ok')], [true, 'https://cdn.example/a.png', '', 'https://cdn.example/ok'])
+
+const off = adCreativeSlack({ summary: 'Paused the ad "Winter static".', ads: [still, video], images: false })
+check('a pause or a switch-off is the sentence only: no image, and a link cannot unfurl a picture', [off.text, off.blocks, off.unfurl_links, off.unfurl_media, JSON.stringify(off).includes('image_url'), JSON.stringify(off).includes(still.imageUrl), JSON.stringify(off).includes(video.imageUrl)], ['Paused the ad "Winter static".', undefined, false, false, false, false, false])
+const switched = adCreativeSlack({ summary: 'Turned on.', ads: [still] })
+check('a publish or a switch-on still carries the picture, and does not turn unfurling off', [switched.blocks.some((b) => b.type === 'image' && b.image_url === still.imageUrl), switched.unfurl_links, switched.unfurl_media], [true, undefined, undefined])
 
 const filled = decorateAds(
   [{ ad_id: '120200000000000001', name: 'Winter video', client: 'Acme', adset: 'Homeowners' }, { ad_id: '120200000000000002', name: 'Winter static', client: 'Acme' }],

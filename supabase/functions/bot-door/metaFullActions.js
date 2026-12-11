@@ -605,13 +605,18 @@ export async function metaFullActions({ supabase, supabaseUrl = '', action, body
     if (!sent.ok) return { status: 502, body: { error: `Meta said no: ${clip(sent.error, 300)}` } }
     try {
       const summary = `:robot_face: *${bot}* ${after === 'on' ? 'turned on' : 'paused'} the ${level === 'ad' ? 'ad' : 'ad set'} *${name.replace(/[<>&]/g, '')}* for *${String(client.name).replace(/[<>&]/g, '')}*.`
-      let cards = adsForStatus({ level, id, name, ads: overview.ads, adsets: overview.adsets, clientName: client.name, accountId: client.meta_ad_account_id })
-      try {
-        cards = await storedCreatives({ supabase, supabaseUrl, clientId: client.id, clientName: client.name, accountId: client.meta_ad_account_id, ads: cards })
-      } catch {
-        // the names from the account read are enough when the CRM rows cannot be read
+      // A pause is the sentence alone. A switch-on keeps the picture.
+      if (after !== 'on') {
+        await post(adCreativeSlack({ summary, images: false }))
+      } else {
+        let cards = adsForStatus({ level, id, name, ads: overview.ads, adsets: overview.adsets, clientName: client.name, accountId: client.meta_ad_account_id })
+        try {
+          cards = await storedCreatives({ supabase, supabaseUrl, clientId: client.id, clientName: client.name, accountId: client.meta_ad_account_id, ads: cards })
+        } catch {
+          // the names from the account read are enough when the CRM rows cannot be read
+        }
+        await post(cards.length ? adCreativeSlack({ summary, ads: cards }) : summary)
       }
-      await post(cards.length ? adCreativeSlack({ summary, ads: cards }) : summary)
     } catch {
       // written down either way
     }

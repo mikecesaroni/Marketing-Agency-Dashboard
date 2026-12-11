@@ -923,18 +923,22 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
           }
         }
         // A string is the sentence alone, as every post has been. A message
-        // { text, blocks } is that same sentence plus each ad. One post,
-        // top level, never a thread. If Slack refuses the pictures, the
-        // sentence still goes out. A miss here never undoes the change.
+        // { text, blocks } is that same sentence plus each ad that was
+        // published or turned on. A pause or a switch-off sets unfurl_links
+        // and unfurl_media false and sends no blocks, so the Open Bots link
+        // cannot preview a picture. One post, top level, never a thread. If
+        // Slack refuses the pictures, the sentence still goes out. A miss
+        // here never undoes the change.
         const post = async (message) => {
           const { data: hook } = await supabase.rpc('slack_webhook')
           if (typeof hook !== 'string' || !hook) return
           const sentence = typeof message === 'string' ? message : String(message?.text || '')
           const text = `${sentence} · <${appUrl}/team|Open Bots>`
           const extra = message && typeof message === 'object' && Array.isArray(message.blocks) ? message.blocks : null
+          const quiet = message && typeof message === 'object' && message.unfurl_links === false ? { unfurl_links: false, unfurl_media: false } : {}
           const send = (payload) => call(hook, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
           if (!extra) {
-            await send({ text })
+            await send({ text, ...quiet })
             return
           }
           const first = extra[0]
@@ -944,13 +948,13 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
           ).slice(0, 50)
           let res
           try {
-            res = await send({ text, blocks })
+            res = await send({ text, blocks, ...quiet })
           } catch {
-            try { await send({ text }) } catch { /* the change is already made */ }
+            try { await send({ text, ...quiet }) } catch { /* the change is already made */ }
             return
           }
           if (res && res.ok === false) {
-            try { await send({ text }) } catch { /* the sentence is enough when the pictures are refused */ }
+            try { await send({ text, ...quiet }) } catch { /* the sentence is enough when the pictures are refused */ }
           }
         }
         const given = { supabase, supabaseUrl: env('SUPABASE_URL'), action, body, bot, key: holder, client, ask, post }
