@@ -4,6 +4,9 @@ import AdPreviewModal from './AdPreviewModal'
 import PlatformSplit, { PlatformTable } from './charts/PlatformSplit'
 import { byPlatform, byPosition, fetchPlatformRows } from '../lib/adPlatforms'
 import { buildDailySeries, daysAgo } from '../lib/dailySeries'
+import { fetchAllRows } from '../lib/pagedQuery'
+import { callTapWindows } from '../lib/metaContacts'
+import { supabase } from '../lib/supabaseClient'
 import {
   bucketByPeriod,
   fetchAdDaily,
@@ -302,6 +305,8 @@ export default function AdPerformanceSection({ clientId }) {
   // different table and only started being collected recently, so a client
   // with no rows yet has to read as "not collected yet" rather than as zero.
   const [platformRows, setPlatformRows] = useState(null)
+  // Call taps for every day on file. Not the range picker, and not leads.
+  const [callRows, setCallRows] = useState(null)
   const [showSplitTable, setShowSplitTable] = useState(false)
   const [range, setRange] = useState('30')
   const [scope, setScope] = useState('live')
@@ -333,6 +338,23 @@ export default function AdPerformanceSection({ clientId }) {
       .then(setPlatformRows)
       .catch(() => setPlatformRows([]))
   }, [clientId, since])
+
+  useEffect(() => {
+    let cancelled = false
+    fetchAllRows(() =>
+      supabase
+        .from('ad_daily')
+        .select('id, date, spend, contacts')
+        .eq('client_id', clientId)
+        .order('date', { ascending: true })
+        .order('id', { ascending: true })
+    )
+      .then((rows) => { if (!cancelled) setCallRows(rows) })
+      .catch(() => { if (!cancelled) setCallRows([]) })
+    return () => { cancelled = true }
+  }, [clientId])
+
+  const callTaps = useMemo(() => (callRows ? callTapWindows(callRows, daysAgo(0)) : null), [callRows])
 
   // One filter feeds the tiles, the chart and the tree, so the headline number
   // always matches what the table below it adds up to.
@@ -422,19 +444,32 @@ export default function AdPerformanceSection({ clientId }) {
       </div>
 
       {scoped.length === 0 ? (
-        <p className="text-slate-500 text-sm py-6 text-center">
-          {rows.length === 0
-            ? 'No ad data yet. It fills in on the next Meta sync.'
-            : 'No live ads in this range — switch to All ads to see paused history.'}
-        </p>
+        <div className="py-6 text-center">
+          {callTaps && (callTaps.last7.contacts > 0 || callTaps.allTime.contacts > 0) && (
+            <p className="mb-2 text-sm text-slate-600">
+              Call taps: {callTaps.last7.contacts} in the last 7 days
+              {callTaps.last7.cost ? ` ($${callTaps.last7.cost.toFixed(2)} each)` : ''}, {callTaps.allTime.contacts} all time. Phone-button taps, not leads.
+            </p>
+          )}
+          <p className="text-slate-500 text-sm">
+            {rows.length === 0
+              ? 'No ad data yet. It fills in on the next Meta sync.'
+              : 'No live ads in this range — switch to All ads to see paused history.'}
+          </p>
+        </div>
       ) : (
         <>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mb-5">
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-2 mb-5">
             <Tile label="Spend" value={`$${totals.spend.toFixed(2)}`} />
             <Tile
               label="Leads"
               value={totals.leads}
               sub={totals.cpl > 0 ? `$${totals.cpl.toFixed(2)} each` : null}
+            />
+            <Tile
+              label="Call taps"
+              value={callTaps ? callTaps.last7.contacts : '…'}
+              sub={callTaps ? `${callTaps.allTime.contacts} all time${callTaps.last7.cost ? ` · $${callTaps.last7.cost.toFixed(2)} each` : ''}` : null}
             />
             <Tile
               label="Impressions"

@@ -9,6 +9,14 @@
 //
 // v+: also pulls the video retention curve (2-second continuous views and the
 // 25/50/75/100% quartiles) into ad_daily's until-now-empty columns.
+//
+// Call taps (pixel Contact) and Meta call-ad calls are counted in contacts.js
+// and written only onto ad_daily. They are not added into leads, weekly_kpis,
+// or the platform rows. Deploy with JWT verification ON: the scheduled job
+// sends the anon key (supabase/meta-sync.sql), and this function uses the
+// service role for its own writes.
+
+import { callAdCallsFrom, contactsFrom } from './contacts.js'
 
 const META_API_VERSION = 'v21.0'
 
@@ -407,6 +415,9 @@ Deno.serve(async (req) => {
           // leads add up to the weekly KPI instead of reading zero on accounts
           // that only report the grouped action type.
           leads: leadsFrom({ actions }),
+          // Pixel Contact, and Meta call ads. Separate from leads. See contacts.js.
+          contacts: contactsFrom(actions),
+          call_ad_calls: callAdCallsFrom(actions),
           video_plays: firstActionValue(row.video_play_actions),
           video_thruplays: firstActionValue(row.video_thruplay_watched_actions),
           video_avg_watch_seconds: firstActionValue(row.video_avg_time_watched_actions),
@@ -426,11 +437,32 @@ Deno.serve(async (req) => {
   }
 
   if (adRows.length > 0) {
-    await fetch(`${supabaseUrl}/rest/v1/ad_daily?on_conflict=client_id,ad_id,date`, {
-      method: 'POST',
-      headers: { ...headers, Prefer: 'resolution=merge-duplicates,return=minimal' },
-      body: JSON.stringify(adRows),
-    })
+    // Sending contacts before the column exists would fail the whole upsert,
+    // and spend and leads would stop updating. Retry without the two new
+    // columns so the rest of the row still saves. Run
+    // supabase/ad-daily-contacts.sql to keep the counts.
+    const postAdDaily = (body: unknown) =>
+      fetch(`${supabaseUrl}/rest/v1/ad_daily?on_conflict=client_id,ad_id,date`, {
+        method: 'POST',
+        headers: { ...headers, Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify(body),
+      })
+    const saved = await postAdDaily(adRows)
+    if (!saved.ok) {
+      const detail = await saved.text()
+      const stripped = adRows.map((row) => {
+        const copy = { ...row }
+        delete copy.contacts
+        delete copy.call_ad_calls
+        return copy
+      })
+      const retry = await postAdDaily(stripped)
+      results.push({
+        error: retry.ok
+          ? `ad_daily is missing contacts or call_ad_calls, so those counts were skipped and spend and leads still saved. Run supabase/ad-daily-contacts.sql. ${detail.slice(0, 300)}`
+          : `ad detail upsert: ${detail.slice(0, 500)}`,
+      })
+    }
   }
 
   // Where each ad ran. Its own loop rather than folded into the one above,
