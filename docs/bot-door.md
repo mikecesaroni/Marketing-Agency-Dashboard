@@ -262,7 +262,7 @@ What holds it:
   door already logged, and it cannot go above that earlier budget.
 - **Turning on** an ad set or campaign whose budget is over the ceiling is
   refused.
-- **So many changes a day** (usual: 40), which stops a Bot stuck in a loop.
+- **So many changes a day** (usual: 40), which stops a Bot stuck in a loop. Any whole number up to 100,000; **No daily limit** under the box (2026-12-11, "can u allow bot to make unlimited changes") saves 100,000, which every action reads as its cap like any other number, so the count is lifted and nothing else is. The line under the key then reads "no daily limit on changes". Budgets, the raise and the once-every-3-days rule still hold, and one call still carries at most 10 changes. A refused save now says why beside the button that was clicked; it used to show at the top of the panel, off screen, and the click looked like it did nothing.
 - **Publishing never adds a budget.** A Bot publishes only what the team
   already made and dropped, into an ad set that already exists. The video
   or picture, its name and the lead form come from the CRM's records. The
