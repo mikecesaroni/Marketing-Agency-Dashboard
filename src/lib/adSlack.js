@@ -1,14 +1,15 @@
 // The ads inside a Slack post to the CRM updates channel.
 //
-// A publish, and a pause or a switch-on, used to be one sentence: how many
-// ads, which client, and whether they were on. The channel could not see the
-// ad. This builds the Block Kit that follows that sentence: each ad's name,
-// the client and the ad set, the picture (a video's thumbnail, with a link
-// to the file), the primary text and the headline, and a link to Ads Manager.
+// A publish or a switch-on follows the sentence with each ad: its name, the
+// client and the ad set, the picture (a video's thumbnail, with a link to
+// the file), the primary text and the headline, and a link to Ads Manager.
+// A pause or a switch-off is that sentence alone. No image block, and
+// unfurl_links and unfurl_media are false so a link in the line cannot
+// preview a picture.
 //
-// One message, not a thread. The sentence stays the first block and the
-// plain-text fallback. A missing picture is left out rather than failing the
-// post. Slack allows 50 blocks and 3000 characters in a text field.
+// One message, not a thread. The sentence stays the plain-text fallback.
+// A missing picture on a publish or a switch-on is left out rather than
+// failing the post. Slack allows 50 blocks and 3000 characters in a text field.
 
 const BLOCKS = 50
 const TEXT = 3000
@@ -154,10 +155,16 @@ export function adCreativeBlocks(ads, { room = 48 } = {}) {
 
 /**
  * One Slack message. `summary` is the sentence the channel already gets,
- * kept as `text` and as the first block. Each ad follows in the same message.
+ * kept as `text` and, when pictures are included, as the first block.
+ *
+ * `images` is true for a publish or a switch-on: each ad follows in the
+ * same message, picture included. It is false for a pause or a switch-off:
+ * the sentence only, with unfurling off, even when the ads passed in have
+ * a picture. The caller decides. Default true, so a publish stays as it was.
  */
-export function adCreativeSlack({ summary = '', ads = [] } = {}) {
+export function adCreativeSlack({ summary = '', ads = [], images = true } = {}) {
   const text = String(summary ?? '').trim()
+  if (!images) return { text, unfurl_links: false, unfurl_media: false }
   const blocks = []
   if (text) blocks.push({ type: 'section', text: { type: 'mrkdwn', text: text.slice(0, TEXT) } })
   blocks.push(...adCreativeBlocks(ads, { room: BLOCKS - blocks.length }))

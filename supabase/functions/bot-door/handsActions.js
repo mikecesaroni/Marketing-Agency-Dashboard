@@ -298,18 +298,24 @@ export async function handsActions({ supabase, supabaseUrl = '', action, body, b
   if (done.length) {
     try {
       const summary = `:robot_face: *${bot}* made ${plural(done.length, 'change')} for *${String(client.name).replace(/[<>&]/g, '')}* on its own: ${changesInWords(done)}.`
-      const cards = done
-        .filter((change) => (change.kind === 'pause' || change.kind === 'turn_on') && (change.level === 'ad' || change.level === 'adset'))
+      // Pictures only for what was turned on. A pause is the sentence alone,
+      // even when the CRM has the creative. A batch that does both shows
+      // the ads that were turned on and leaves the paused ones out of the cards.
+      const turnedOn = done
+        .filter((change) => change.kind === 'turn_on' && (change.level === 'ad' || change.level === 'adset'))
         .flatMap((change) => adsForStatus({ level: change.level, id: change.id, ads: account.ads, adsets: account.ad_sets, clientName: client.name, accountId: client.meta_ad_account_id }))
-      let shown = cards
-      if (cards.length) {
+      const paused = done.some((change) => change.kind === 'pause')
+      let shown = turnedOn
+      if (turnedOn.length) {
         try {
-          shown = await storedCreatives({ supabase, supabaseUrl, clientId: client.id, clientName: client.name, accountId: client.meta_ad_account_id, ads: cards })
+          shown = await storedCreatives({ supabase, supabaseUrl, clientId: client.id, clientName: client.name, accountId: client.meta_ad_account_id, ads: turnedOn })
         } catch {
-          shown = cards
+          shown = turnedOn
         }
       }
-      await post(shown.length ? adCreativeSlack({ summary, ads: shown }) : summary)
+      if (shown.length) await post(adCreativeSlack({ summary, ads: shown }))
+      else if (paused) await post(adCreativeSlack({ summary, images: false }))
+      else await post(summary)
     } catch {
       // the changes are made and written down either way
     }

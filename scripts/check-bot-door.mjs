@@ -730,6 +730,38 @@ function handDoor(opts = {}, crmOpts = {}) {
   ])
   const said = on.calls.filter((c) => c.fn === 'channel')
   check('the channel is told, in the CRM\'s own words: a count and the client, never the Bot\'s reasons', [said.map((c) => c.body.text), said[0].url, /212|Scale|Rested/.test(JSON.stringify(said))], [[':robot_face: *Grok Bot 2.0* made 3 changes for *Northside Heating  Air* on its own: paused 1, turned on 1, raised 1 budget. · <https://marketing-agency-dashboard.netlify.app/team|Open Bots>'], 'https://hooks.slack.test/services/T/B/x', false])
+
+  // The CRM already has both creatives. A pause must not attach either
+  // picture. A switch-on still does. A batch that does both shows only the
+  // ad that was turned on.
+  const withPics = () => {
+    const d = handDoor()
+    d.tables.published_ads.push(
+      { client_id: GID, ad_id: 'a1', ad_name: 'WC_Video | old', video_id: 'mv1', adset_name: 'Homeowners', ad_account_id: '123456' },
+      { client_id: GID, ad_id: 'a2', ad_name: 'WC_Static | rest', stamp: '1765000000001', adset_name: 'Homeowners', ad_account_id: '123456' },
+    )
+    return d
+  }
+  const feedPng = `https://x.supabase.co/storage/v1/object/public/client-files/ads/${GID}/1765000000001-feed.png`
+  const pausedPic = withPics()
+  await pausedPic.ask({ action: 'act', client_id: GID, changes: [{ do: 'pause', level: 'ad', id: 'a1', why: 'Off for the week.' }] })
+  const pauseSaid = pausedPic.calls.filter((c) => c.fn === 'channel')
+  const pauseBody = JSON.stringify(pauseSaid[0]?.body || {})
+  check('PAUSING AN AD IS A TEXT LINE: the picture the CRM has is not attached, and the link does not unfurl', [pauseSaid.length, pauseSaid[0].body.blocks, pauseSaid[0].body.unfurl_links, pauseSaid[0].body.unfurl_media, pauseBody.includes('https://thumb/1.jpg'), pauseBody.includes('image_url'), pauseSaid[0].body.text.includes('paused 1')], [1, undefined, false, false, false, false, true])
+  const setOff = withPics()
+  await setOff.ask({ action: 'act', client_id: GID, changes: [{ do: 'pause', level: 'adset', id: 's1', why: 'The set is off.' }] })
+  const setBody = JSON.stringify(setOff.calls.filter((c) => c.fn === 'channel')[0]?.body || {})
+  check('pausing an ad set is a text line too, with neither ad\'s picture', [setBody.includes('https://thumb/1.jpg'), setBody.includes(feedPng), setBody.includes('image_url'), JSON.parse(setBody).unfurl_links, JSON.parse(setBody).unfurl_media], [false, false, false, false, false])
+  const onPic = withPics()
+  await onPic.ask({ action: 'act', client_id: GID, changes: [{ do: 'turn_on', level: 'ad', id: 'a2', why: 'Back on.' }] })
+  const onSaid = onPic.calls.filter((c) => c.fn === 'channel')
+  const onShown = JSON.stringify(onSaid[0]?.body?.blocks || [])
+  check('TURNING AN AD ON STILL SHOWS THE PICTURE', [onSaid.length, onShown.includes(feedPng), onSaid[0].body.unfurl_links ?? null, onSaid[0].body.unfurl_media ?? null], [1, true, null, null])
+  const both = withPics()
+  await both.ask({ action: 'act', client_id: GID, changes: [{ do: 'pause', level: 'ad', id: 'a1', why: 'Off.' }, { do: 'turn_on', level: 'ad', id: 'a2', why: 'On.' }] })
+  const bothSaid = both.calls.filter((c) => c.fn === 'channel')
+  const bothShown = JSON.stringify(bothSaid[0]?.body || {})
+  check('a batch that pauses one and turns one on shows only the ad that was turned on', [bothSaid.length, bothShown.includes('https://thumb/1.jpg'), bothShown.includes(feedPng), bothSaid[0].body.text.includes('paused 1') && bothSaid[0].body.text.includes('turned on 1')], [1, false, true, true])
   const again = await on.ask({ action: 'act', client_id: GID, changes: [{ do: 'set_budget', level: 'adset', id: 's1', daily_budget: 35 }, { do: 'set_budget', level: 'adset', id: 's2', daily_budget: 25 }] })
   check('a budget that just went up cannot go up again, but one can always come down', [again.body.refused.map((r) => r.reason), again.body.done, on.tables.bot_actions.at(-1).summary], [['This budget went up in the last 3 days. One raise every 3 days, or Meta starts learning again.'], 1, 'Budget on the ad set "Lookalike": $50 a day to $25 a day'])
 
@@ -1115,6 +1147,8 @@ function handDoor(opts = {}, crmOpts = {}) {
   const quiet = handDoor()
   const paused = await quiet.ask({ action: 'publish', client_id: GID, adset_id: 's2', ads: [{ creative: 'video:v1' }] })
   check('without turn_on it stays paused, and a website ad set carries no form', [paused.body.ads[0].status, quiet.calls.filter((c) => c.body.action === 'update').length, 'lead_form_id' in quiet.calls.find((c) => c.body.action === 'publish_batch').body.ads[0], quiet.tables.bot_actions[0].summary], ['paused', 0, false, 'Published the video "tune-up.mp4" into the ad set "Lookalike", paused'])
+  const quietTold = quiet.calls.filter((c) => c.fn === 'channel')[0]?.body || {}
+  check('publishing, even when the new ad stays paused, still shows the picture', [JSON.stringify(quietTold).includes('https://thumb/1.jpg'), quietTold.unfurl_links ?? null, quietTold.unfurl_media ?? null], [true, null, null])
   const dry = handDoor()
   const tryIt = await dry.ask({ action: 'publish', client_id: GID, adset_id: 's1', dry_run: true, ads: [{ creative: 'video:v1' }] })
   check('a dry run has Meta check it and saves nothing, and names the link it would use', [tryIt.body.dry_run, tryIt.body.ok, tryIt.body.would_publish, tryIt.body.landing_page, dry.calls.find((c) => c.body.action === 'publish_batch').body.dry_run, dry.tables.bot_actions.length, dry.calls.filter((c) => c.fn === 'channel').length], [true, true, [{ creative: 'video:v1', ad_name: tryIt.body.would_publish[0].ad_name, link: 'https://northside.example/free-estimate', landing_page: { name: 'Free estimate', url: 'https://northside.example/free-estimate', purpose: 'meta' } }], { name: 'Free estimate', url: 'https://northside.example/free-estimate', purpose: 'meta' }, true, 0, 0])
@@ -2531,6 +2565,22 @@ check('reading the full EIN does not spend one of the day’s changes', [spendsA
   const again = await live.ask({ action: 'set_meta_status', client_id: GID, object_type: 'ad_set', object_id: 's8', status: 'PAUSED', why: 'It is already off.' })
   const statusRow = live.tables.bot_actions.find((a) => a.kind === 'set_meta_status')
   check('STATUS CHANGES AN AD OR AN AD SET ONLY, logs the before and after, and a campaign or a budget is refused with no call', [on.status, /created paused/.test(on.body.error), camp.status, /Campaigns and budgets/.test(camp.body.error), budgeted.status, /does not change a budget/.test(budgeted.body.error), paused.status, paused.body.before, paused.body.after, updates(live).map((c) => c.body), statusRow.before, statusRow.after, undoOf(statusRow), again.status, /already paused/.test(again.body.error), live.tables.bot_actions.filter((a) => a.kind === 'set_meta_status').length], [400, true, 400, true, 400, true, 200, { status: 'on' }, { status: 'paused' }, [{ action: 'update', client_id: GID, level: 'ad', object_id: 'ad9', status: 'PAUSED' }], { status: 'on' }, { status: 'paused' }, { fn: 'meta-manage', label: 'Turn it back on', body: { action: 'update', client_id: GID, level: 'ad', object_id: 'ad9', status: 'ACTIVE' }, done: 'Turned back on.' }, 400, true, 1])
+
+  const statusPics = reinsDoor()
+  statusPics.tables.published_ads.push({ client_id: GID, ad_id: 'ad9', stamp: '1765000000001', adset_name: 'Homeowners', ad_account_id: '123456' })
+  const statusOff = await statusPics.ask({ action: 'set_meta_status', client_id: GID, object_type: 'ad', object_id: 'ad9', status: 'PAUSED', why: 'The old static comes off.' })
+  const offPost = statusPics.calls.filter((c) => c.fn === 'channel').at(-1)?.body || {}
+  const statusFeed = `https://x.supabase.co/storage/v1/object/public/client-files/ads/${GID}/1765000000001-feed.png`
+  check('set_meta_status PAUSED is a text line with no picture', [statusOff.status, offPost.blocks, offPost.unfurl_links, offPost.unfurl_media, JSON.stringify(offPost).includes(statusFeed), JSON.stringify(offPost).includes('image_url')], [200, undefined, false, false, false, false])
+  const onMeta = { ...reinsMeta, ads: [...reinsMeta.ads, { id: 'ad8', name: 'Rested static', adset_id: 's8', campaign_id: 'c9', status: 'PAUSED', effective_status: 'PAUSED' }] }
+  const statusOn = handDoor({ can_act: true, limits: { ...LIMITS, run_meta_ads: true } }, { meta: onMeta, formsByClient: forms })
+  const statusClient = statusOn.tables.clients.find((c) => c.id === GID)
+  statusClient.bot_full_meta = true
+  statusClient.meta_page_id = 'p1'
+  statusOn.tables.published_ads.push({ client_id: GID, ad_id: 'ad8', stamp: '1765000000001', adset_name: 'Smaller', ad_account_id: '123456' })
+  const switchedOn = await statusOn.ask({ action: 'set_meta_status', client_id: GID, object_type: 'ad', object_id: 'ad8', status: 'ACTIVE', why: 'Bring the rested static back.' })
+  const onPost = JSON.stringify(statusOn.calls.filter((c) => c.fn === 'channel').at(-1)?.body || {})
+  check('set_meta_status ACTIVE still shows the picture', [switchedOn.status, onPost.includes(statusFeed), onPost.includes('"unfurl_links":false')], [200, true, false])
 
   const longWhy = reinsDoor()
   const missing = await longWhy.ask({ ...wantSet, why: '   ' })
