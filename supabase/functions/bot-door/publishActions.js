@@ -508,9 +508,16 @@ export async function publishActions({ supabase, action, body, bot, key, client,
       if (!t.ok) onNote = `Published, but Meta would not turn it on: ${clip(t.error, 300)}`
     }
     const summary = `Published the ${a.r.kind} "${clip(a.r.name, 120)}" into ${into}${on ? ' and turned it on' : ', paused'}`
-    const { error } = await supabase.from('bot_actions').insert({ client_id: client.id, bot, kind: 'publish', level: 'ad', object_id: adId, object_name: clip(a.ad.ad_name, 200), before: {}, after: { status: on ? 'on' : 'paused', adset_id: adsetId, creative: a.r.creative, link: a.ad.link_url }, summary, why: clip(body.why, 500) || null, status: 'done', result: onNote })
+    const placement = {
+      ...(Array.isArray(res.images_attached) ? { images_attached: res.images_attached } : {}),
+      ...(typeof res.per_placement === 'boolean' ? { per_placement: res.per_placement } : {}),
+      ...(res.fallback !== undefined ? { fallback: res.fallback } : {}),
+      ...(res.serves ? { serves: res.serves } : {}),
+      ...(res.placement_note ? { placement_note: res.placement_note } : {}),
+    }
+    const { error } = await supabase.from('bot_actions').insert({ client_id: client.id, bot, kind: 'publish', level: 'ad', object_id: adId, object_name: clip(a.ad.ad_name, 200), before: {}, after: { status: on ? 'on' : 'paused', adset_id: adsetId, creative: a.r.creative, link: a.ad.link_url, ...placement }, summary, why: clip(body.why, 500) || null, status: 'done', result: onNote })
     if (error) throw new Error(error.message)
-    published.push({ creative: a.r.creative, ad_id: adId, ad_name: a.ad.ad_name, status: on ? 'on' : 'paused', link: a.ad.link_url, landing_page: a.landing, ...(onNote ? { note: onNote } : {}) })
+    published.push({ creative: a.r.creative, ad_id: adId, ad_name: a.ad.ad_name, status: on ? 'on' : 'paused', link: a.ad.link_url, landing_page: a.landing, ...placement, ...(onNote ? { note: onNote } : {}) })
   }
 
   if (published.length) {

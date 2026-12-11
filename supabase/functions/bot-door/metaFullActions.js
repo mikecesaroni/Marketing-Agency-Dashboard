@@ -22,6 +22,10 @@
 // Any open key, including a paused client. It does not write bot_actions
 // and it does not count toward the day.
 //
+// ad_placement_assets only reads one ad's images and which placement each
+// one serves. Any open key, including a paused client. It does not write
+// bot_actions and it does not count toward the day.
+//
 // set_meta_status pauses or turns on an ad or an ad set in this client's
 // account. Campaigns and budgets are refused. Pausing an old ad is how
 // related media is turned off. Nothing is deleted.
@@ -466,6 +470,72 @@ async function usedToday(supabase, bot, now) {
   return (data || []).filter(spendsAChange).length
 }
 
+function sourceOf(image, found) {
+  const hash = String(image?.hash || '')
+  const byHash = hash
+    ? (found.rows || []).find((row) => {
+        const hashes = row?.meta_image_hashes
+        if (!hashes || typeof hashes !== 'object') return false
+        return Object.values(hashes).some((value) => String(value) === hash)
+      })
+    : null
+  const row = byHash || found.byStamp
+  if (!row) return null
+  return { static_id: String(row.id || ''), stamp: String(row.stamp || ''), title: String(row.hook || '') }
+}
+
+/** The CRM static this ad was published from, if one is on record. Read only. */
+async function staticForAd({ supabase, client, adId }) {
+  try {
+    const published = await supabase.from('published_ads').select('stamp, ad_id').eq('client_id', client.id).eq('ad_id', adId)
+    if (published.error) return { byStamp: null, rows: [] }
+    const stamp = (published.data || []).map((row) => String(row.stamp || '')).find(Boolean) || ''
+    const saved = await supabase.from('saved_ads').select('id, stamp, hook, meta_image_hashes').eq('client_id', client.id)
+    if (saved.error) return { byStamp: null, rows: [] }
+    const rows = saved.data || []
+    const byStamp = stamp ? rows.find((row) => String(row.stamp) === stamp) || null : null
+    return { byStamp, rows }
+  } catch {
+    return { byStamp: null, rows: [] }
+  }
+}
+
+/**
+ * Which image serves Stories, Reels and the feed. Any open key. Nothing is
+ * written and the day’s limit is not touched.
+ */
+async function readAdPlacementAssets({ supabase, client, body, ask }) {
+  if (!client.meta_ad_account_id) return { status: 400, body: { error: `${client.name} has no Meta ad account connected.` } }
+  const adId = String(body.ad_id || '').trim()
+  if (!adId || adId.length > 64) return { status: 400, body: { error: 'ad_id is needed: an ad from the account action, in this client’s ad account.' } }
+  const read = await ask('meta-manage', { action: 'overview', client_id: client.id })
+  if (!read.ok) return { status: 502, body: { error: `The CRM could not read this account from Meta: ${clip(read.error, 300)}` } }
+  const ad = (read.data?.ads || []).find((row) => String(row.id) === adId)
+  if (!ad) return { status: 400, body: { error: 'ad_id is not an ad in this client’s ad account.' } }
+  const detail = await ask('meta-manage', { action: 'ad_placement_assets', client_id: client.id, ad_id: adId })
+  if (!detail.ok) return { status: 502, body: { error: `The CRM could not read this ad’s placements: ${clip(detail.error, 300)}` } }
+  const data = detail.data || {}
+  const images = Array.isArray(data.images) ? data.images : []
+  const found = await staticForAd({ supabase, client, adId })
+  return {
+    status: 200,
+    body: {
+      ad_id: String(data.ad_id || adId),
+      name: String(data.name || ad.name || ''),
+      effective_status: String(data.effective_status || ''),
+      ad_set_id: String(data.ad_set_id || ad.adset_id || ''),
+      creative_id: data.creative_id ?? null,
+      per_placement: Boolean(data.per_placement),
+      placement_note: data.placement_note || null,
+      images: images.map((image) => ({ ...image, source: sourceOf(image, found) })),
+      videos: Array.isArray(data.videos) ? data.videos : [],
+      rules: Array.isArray(data.rules) ? data.rules : [],
+      serves: data.serves || { story: null, reels: null, feed: null },
+      note: 'Read only. Nothing was changed, and this does not count toward the day’s limit.',
+    },
+  }
+}
+
 const stateOf = (o) => {
   const s = String(o?.effective_status || o?.status || '').toUpperCase()
   if (s === 'ACTIVE') return 'on'
@@ -482,6 +552,7 @@ export async function metaFullActions({ supabase, supabaseUrl = '', action, body
   // including a paused client. Full reins and the daily limit are not involved.
   if (action === 'ad_set_targeting') return readAdSetTargeting({ client, body, ask })
   if (action === 'ad_lead_forms') return readAdLeadForms({ client, body, ask })
+  if (action === 'ad_placement_assets') return readAdPlacementAssets({ supabase, client, body, ask })
   const blocked = metaReinsBlock(key, client)
   if (blocked) return blocked
   const why = whyOf(body.why)

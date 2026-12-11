@@ -35,6 +35,9 @@
 //                                              -> each ad's lead form and destination. Read only.
 //                                                 ad_ids is 50 at most. With neither, up to 100 ads
 //                                                 in this client's account. Never writes.
+//   ad_placement_assets {client_id, ad_id}     -> one ad's images, placement rules and which
+//                                                 image serves Stories, Reels and the feed.
+//                                                 Read only. The ad has to be in this account.
 //   undo_funded_ad_set {client_id, ad_set_id, source_ad_set_id, source_daily_budget_cents}
 //                                              -> pause the new ad set and put the source budget back.
 //                                              -> a copy of an ad set in its own campaign,
@@ -49,6 +52,7 @@
 // also not created here -- that needs a composited image, which is the Ad
 // Studio's job.
 
+import { adImagesByHash, hashesFromCreative, placementFromCreative } from '../_shared/adPlacement.js'
 import { leadFormFromCreative } from '../_shared/adLeadForm.js'
 import { createCallerGuard } from '../_shared/callerGuard.js'
 
@@ -716,6 +720,60 @@ Deno.serve(async (req) => {
         }))
         .filter((row: { key: string; type: string; country_code: string }) => row.key && row.type === kind && row.country_code === 'US')
       return json({ locations })
+    }
+
+    // -----------------------------------------------------------------------
+    // AD PLACEMENT ASSETS — which image a creative serves to Stories, Reels
+    // and the feed. Read only. One ad, and it has to be in this account.
+    // Image URLs from adimages can carry the access token; that is stripped
+    // before anything is returned. Nothing is posted.
+    // -----------------------------------------------------------------------
+    if (action === 'ad_placement_assets') {
+      const adId = String(body.ad_id || '').trim()
+      if (!/^[A-Za-z0-9_]{1,40}$/.test(adId)) {
+        return json({ error: 'ad_id is needed: an ad in this client’s ad account.' }, 400)
+      }
+      const fields =
+        'id,name,effective_status,adset_id,campaign_id,account_id,creative{id,object_story_spec,asset_feed_spec}'
+      let ad: Record<string, any>
+      try {
+        ad = await graphGet(encodeURIComponent(adId), { fields }, token)
+      } catch (err) {
+        const status = err instanceof GraphError ? Number(err.detail?.status) : 0
+        if (status === 400 || status === 404) {
+          return json({ error: `The ad ${adId} is not in ${client.name}'s ad account.` }, 400)
+        }
+        throw err
+      }
+      if (actId(String(ad?.account_id || '')) !== account) {
+        return json({ error: `The ad ${adId} is not in ${client.name}'s ad account.` }, 400)
+      }
+      const creative = ad?.creative && typeof ad.creative === 'object' ? ad.creative : null
+      const hashes = hashesFromCreative(creative).map((row) => row.hash)
+      let byHash: Record<string, { width: number | null; height: number | null; url: string | null; name: string | null }> = {}
+      if (hashes.length) {
+        try {
+          const found = await graphGet(
+            `${account}/adimages`,
+            { hashes: JSON.stringify(hashes), fields: 'hash,width,height,url,name' },
+            token
+          )
+          byHash = adImagesByHash(found)
+        } catch {
+          // The creative is still readable without pixel sizes.
+        }
+      }
+      const parsed = placementFromCreative(creative, byHash)
+      return json({
+        ok: true,
+        ad_id: String(ad.id || adId),
+        name: String(ad.name || ''),
+        effective_status: String(ad.effective_status || ''),
+        ad_set_id: String(ad.adset_id || ''),
+        campaign_id: String(ad.campaign_id || ''),
+        creative_id: creative?.id ? String(creative.id) : null,
+        ...parsed,
+      })
     }
 
     // -----------------------------------------------------------------------

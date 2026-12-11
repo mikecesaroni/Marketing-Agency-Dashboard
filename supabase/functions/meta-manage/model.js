@@ -1,3 +1,218 @@
+//#region supabase/functions/_shared/adPlacement.js
+const text$1 = (v) => String(v ?? "").replace(/\s+/g, " ").trim();
+const KNOWN = [
+	{
+		label: "1:1",
+		ratio: 1
+	},
+	{
+		label: "4:5",
+		ratio: .8
+	},
+	{
+		label: "9:16",
+		ratio: .5625
+	},
+	{
+		label: "1.91:1",
+		ratio: 1.91
+	}
+];
+/** width/height → { aspect_ratio, label }. Unknown ratios are "other". */
+function aspectOf(width, height) {
+	const w = Number(width);
+	const h = Number(height);
+	if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return {
+		aspect_ratio: null,
+		label: "other"
+	};
+	const raw = w / h;
+	for (const known of KNOWN) if (Math.abs(raw - known.ratio) <= .02) return {
+		aspect_ratio: known.ratio,
+		label: known.label
+	};
+	return {
+		aspect_ratio: Math.round(raw * 1e4) / 1e4,
+		label: "other"
+	};
+}
+function namesStory(spec) {
+	const fb = spec.facebook_positions || [];
+	const ig = spec.instagram_positions || [];
+	const ms = spec.messenger_positions || [];
+	return fb.includes("story") || ig.includes("story") || ms.includes("story");
+}
+function namesReels(spec) {
+	const fb = spec.facebook_positions || [];
+	const ig = spec.instagram_positions || [];
+	return fb.includes("facebook_reels") || ig.includes("reels");
+}
+function namesFeed(spec) {
+	const fb = spec.facebook_positions || [];
+	const ig = spec.instagram_positions || [];
+	return fb.includes("feed") || ig.includes("stream");
+}
+/** Drop access_token from a Meta image URL before it leaves the function. */
+function publicImageUrl(url) {
+	const raw = text$1(url);
+	if (!raw) return null;
+	try {
+		const parsed = new URL(raw);
+		parsed.searchParams.delete("access_token");
+		return parsed.toString();
+	} catch {
+		return raw.replace(/([?&])access_token=[^&]*/g, "$1").replace(/[?&]$/, "").replace(/\?&/, "?") || null;
+	}
+}
+function labelNames(adlabels) {
+	const names = [];
+	for (const label of Array.isArray(adlabels) ? adlabels : []) {
+		const name = text$1(typeof label === "string" ? label : label?.name);
+		if (name && !names.includes(name)) names.push(name);
+	}
+	return names;
+}
+function pushHash(into, hash, adlabels) {
+	const id = text$1(hash);
+	if (!id) return;
+	const found = into.find((row) => row.hash === id);
+	const labels = labelNames(adlabels);
+	if (found) {
+		for (const name of labels) if (!found.adlabels.includes(name)) found.adlabels.push(name);
+		return;
+	}
+	into.push({
+		hash: id,
+		adlabels: labels
+	});
+}
+/** Image hashes on a creative, in the order they are trusted. */
+function hashesFromCreative(creative) {
+	const out = [];
+	const spec = creative?.object_story_spec || {};
+	const feed = creative?.asset_feed_spec || {};
+	const link = spec.link_data || {};
+	pushHash(out, link.image_hash, []);
+	for (const child of link.child_attachments || []) pushHash(out, child?.image_hash, []);
+	pushHash(out, spec.video_data?.image_hash, []);
+	for (const image of feed.images || []) pushHash(out, image?.hash, image?.adlabels);
+	return out;
+}
+function videosFromCreative(creative) {
+	const out = [];
+	const spec = creative?.object_story_spec || {};
+	const feed = creative?.asset_feed_spec || {};
+	const push = (videoId, thumbnail, adlabels) => {
+		const id = text$1(videoId);
+		if (!id || out.some((row) => row.video_id === id)) return;
+		out.push({
+			video_id: id,
+			thumbnail_hash: text$1(thumbnail) || null,
+			adlabels: labelNames(adlabels)
+		});
+	};
+	push(spec.video_data?.video_id, spec.video_data?.image_hash, []);
+	for (const video of feed.videos || []) push(video?.video_id, video?.thumbnail_hash, video?.adlabels);
+	return out;
+}
+const NO_PLACEMENT_NOTE = "This creative has no placement feed. One image serves every placement, and Meta crops or pads it to fit.";
+function imageRecord(row, byHash) {
+	const known = byHash[row.hash] || {};
+	const aspect = aspectOf(known.width, known.height);
+	return {
+		hash: row.hash,
+		adlabels: row.adlabels,
+		width: Number(known.width) > 0 ? Number(known.width) : null,
+		height: Number(known.height) > 0 ? Number(known.height) : null,
+		aspect_ratio: aspect.aspect_ratio,
+		label: aspect.label,
+		url: publicImageUrl(known.url)
+	};
+}
+function ruleImage(rule, images) {
+	const name = text$1(rule?.image_label?.name || rule?.image_label);
+	if (!name) return null;
+	return images.find((image) => image.adlabels.includes(name)) || null;
+}
+/**
+* creative: a Graph creative.
+* byHash: { [hash]: { width, height, url, name } } from adimages. Optional.
+* Returns the placement read: images, videos, rules, serves, per_placement.
+* Does not return the raw creative, so an access token on an image URL cannot
+* ride out inside it.
+*/
+function placementFromCreative(creative, byHash = {}) {
+	const images = hashesFromCreative(creative).map((row) => imageRecord(row, byHash));
+	const videos = videosFromCreative(creative);
+	const feed = creative?.asset_feed_spec;
+	const rules = (Array.isArray(feed?.asset_customization_rules) ? feed.asset_customization_rules : []).map((rule) => {
+		const image = ruleImage(rule, images);
+		const spec = rule?.customization_spec && typeof rule.customization_spec === "object" ? rule.customization_spec : {};
+		return {
+			customization_spec: spec,
+			image_label: text$1(rule?.image_label?.name || rule?.image_label) || null,
+			video_label: text$1(rule?.video_label?.name || rule?.video_label) || null,
+			is_default: Boolean(rule?.is_default) || Object.keys(spec).length === 0,
+			priority: Number.isFinite(Number(rule?.priority)) ? Number(rule.priority) : null,
+			hash: image?.hash || null,
+			label: image?.label || null
+		};
+	});
+	const placementRules = feed?.optimization_type === "PLACEMENT" && rules.some((rule) => !rule.is_default);
+	const byLabel = {};
+	for (const image of images) for (const name of image.adlabels) byLabel[name] = image;
+	const defaultRule = rules.find((rule) => rule.is_default) || null;
+	const defaultImage = defaultRule && images.find((image) => image.hash === defaultRule.hash) || images[0] || null;
+	const serves = {
+		story: serveBrief(defaultImage),
+		reels: serveBrief(defaultImage),
+		feed: serveBrief(defaultImage)
+	};
+	if (placementRules) for (const rule of rules) {
+		if (rule.is_default) continue;
+		const hit = serveBrief(images.find((row) => row.hash === rule.hash) || null);
+		if (!hit) continue;
+		if (namesStory(rule.customization_spec)) serves.story = hit;
+		if (namesReels(rule.customization_spec)) serves.reels = hit;
+		if (namesFeed(rule.customization_spec)) serves.feed = hit;
+	}
+	return {
+		per_placement: Boolean(placementRules),
+		placement_note: placementRules ? null : NO_PLACEMENT_NOTE,
+		images,
+		videos,
+		rules: placementRules ? rules : [],
+		serves
+	};
+}
+function serveBrief(image) {
+	if (!image?.hash) return null;
+	return {
+		hash: image.hash,
+		label: image.label || "other",
+		adlabels: image.adlabels || []
+	};
+}
+/** adimages GET body → { [hash]: { width, height, url, name } }. */
+function adImagesByHash(body) {
+	const rows = [];
+	if (Array.isArray(body?.data)) rows.push(...body.data);
+	const images = body?.images;
+	if (images && typeof images === "object" && !Array.isArray(images)) rows.push(...Object.values(images));
+	const out = {};
+	for (const row of rows) {
+		const hash = text$1(row?.hash);
+		if (!hash) continue;
+		out[hash] = {
+			width: Number(row.width) > 0 ? Number(row.width) : null,
+			height: Number(row.height) > 0 ? Number(row.height) : null,
+			url: publicImageUrl(row.url),
+			name: text$1(row.name) || null
+		};
+	}
+	return out;
+}
+//#endregion
 //#region supabase/functions/_shared/adLeadForm.js
 const text = (v) => String(v ?? "").replace(/\s+/g, " ").trim();
 function pushCta(out, cta) {
@@ -703,6 +918,40 @@ Deno.serve(async (req) => {
 				country_code: String(row.country_code || ""),
 				primary_city: String(row.primary_city || "")
 			})).filter((row) => row.key && row.type === kind && row.country_code === "US") });
+		}
+		if (action === "ad_placement_assets") {
+			const adId = String(body.ad_id || "").trim();
+			if (!/^[A-Za-z0-9_]{1,40}$/.test(adId)) return json({ error: "ad_id is needed: an ad in this client’s ad account." }, 400);
+			const fields = "id,name,effective_status,adset_id,campaign_id,account_id,creative{id,object_story_spec,asset_feed_spec}";
+			let ad;
+			try {
+				ad = await graphGet(encodeURIComponent(adId), { fields }, token);
+			} catch (err) {
+				const status = err instanceof GraphError ? Number(err.detail?.status) : 0;
+				if (status === 400 || status === 404) return json({ error: `The ad ${adId} is not in ${client.name}'s ad account.` }, 400);
+				throw err;
+			}
+			if (actId(String(ad?.account_id || "")) !== account) return json({ error: `The ad ${adId} is not in ${client.name}'s ad account.` }, 400);
+			const creative = ad?.creative && typeof ad.creative === "object" ? ad.creative : null;
+			const hashes = hashesFromCreative(creative).map((row) => row.hash);
+			let byHash = {};
+			if (hashes.length) try {
+				byHash = adImagesByHash(await graphGet(`${account}/adimages`, {
+					hashes: JSON.stringify(hashes),
+					fields: "hash,width,height,url,name"
+				}, token));
+			} catch {}
+			const parsed = placementFromCreative(creative, byHash);
+			return json({
+				ok: true,
+				ad_id: String(ad.id || adId),
+				name: String(ad.name || ""),
+				effective_status: String(ad.effective_status || ""),
+				ad_set_id: String(ad.adset_id || ""),
+				campaign_id: String(ad.campaign_id || ""),
+				creative_id: creative?.id ? String(creative.id) : null,
+				...parsed
+			});
 		}
 		if (action === "insights") {
 			const level = String(body.level || "campaign");

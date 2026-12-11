@@ -152,6 +152,228 @@ function resolveAdLink(explicit, pages = []) {
 	};
 }
 //#endregion
+//#region supabase/functions/_shared/adPlacement.js
+const text = (v) => String(v ?? "").replace(/\s+/g, " ").trim();
+const DEFAULT_SIZE_ORDER = [
+	"feed",
+	"square",
+	"story"
+];
+const STORY_SPEC = {
+	publisher_platforms: ["facebook", "instagram"],
+	facebook_positions: ["story"],
+	instagram_positions: ["story"]
+};
+const REELS_SPEC = {
+	publisher_platforms: ["facebook", "instagram"],
+	facebook_positions: ["facebook_reels"],
+	instagram_positions: ["reels"]
+};
+const SQUARE_SPEC = {
+	publisher_platforms: ["facebook", "instagram"],
+	facebook_positions: [
+		"right_hand_column",
+		"marketplace",
+		"search"
+	],
+	instagram_positions: ["explore", "explore_home"]
+};
+const KNOWN = [
+	{
+		label: "1:1",
+		ratio: 1
+	},
+	{
+		label: "4:5",
+		ratio: .8
+	},
+	{
+		label: "9:16",
+		ratio: .5625
+	},
+	{
+		label: "1.91:1",
+		ratio: 1.91
+	}
+];
+const SIZE_LABEL = {
+	square: {
+		label: "1:1",
+		aspect_ratio: 1
+	},
+	feed: {
+		label: "4:5",
+		aspect_ratio: .8
+	},
+	story: {
+		label: "9:16",
+		aspect_ratio: .5625
+	}
+};
+/** width/height → { aspect_ratio, label }. Unknown ratios are "other". */
+function aspectOf(width, height) {
+	const w = Number(width);
+	const h = Number(height);
+	if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return {
+		aspect_ratio: null,
+		label: "other"
+	};
+	const raw = w / h;
+	for (const known of KNOWN) if (Math.abs(raw - known.ratio) <= .02) return {
+		aspect_ratio: known.ratio,
+		label: known.label
+	};
+	return {
+		aspect_ratio: Math.round(raw * 1e4) / 1e4,
+		label: "other"
+	};
+}
+/** Measured pixels when they match a known ratio, otherwise the size key. */
+function labelFor(sizeKey, width, height) {
+	const measured = aspectOf(width, height);
+	if (measured.label !== "other") return measured;
+	if (SIZE_LABEL[sizeKey]) return { ...SIZE_LABEL[sizeKey] };
+	return measured;
+}
+function uniqueKeys(sizeKeys) {
+	const keys = [];
+	const seen = /* @__PURE__ */ new Set();
+	for (const key of sizeKeys || []) {
+		const name = text(key);
+		if (!name || seen.has(name)) continue;
+		seen.add(name);
+		keys.push(name);
+	}
+	return keys;
+}
+/**
+* The customization rules a multi-size creative sends.
+* Specific rules come first, priority 1 highest. The default is last, with
+* an empty customization_spec, is_default true, and the highest priority
+* number (lowest priority). Meta requires that default, and without a
+* priority the empty spec matches every placement, including Stories.
+* Returns { defaultSize, rules }. One size still returns a single default
+* rule; the publisher does not send that as a feed spec.
+*/
+function placementRulePlan(sizeKeys) {
+	const keys = uniqueKeys(sizeKeys);
+	const seen = new Set(keys);
+	const defaultSize = DEFAULT_SIZE_ORDER.find((key) => seen.has(key)) || keys[0] || null;
+	const specific = [];
+	if (seen.has("story") && defaultSize !== "story") {
+		specific.push({
+			size_key: "story",
+			customization_spec: STORY_SPEC
+		});
+		specific.push({
+			size_key: "story",
+			customization_spec: REELS_SPEC
+		});
+	}
+	if (seen.has("square") && defaultSize !== "square") specific.push({
+		size_key: "square",
+		customization_spec: SQUARE_SPEC
+	});
+	const rules = specific.map((rule, i) => ({
+		...rule,
+		is_default: false,
+		priority: i + 1
+	}));
+	if (defaultSize) rules.push({
+		size_key: defaultSize,
+		customization_spec: {},
+		is_default: true,
+		priority: rules.length + 1
+	});
+	return {
+		defaultSize,
+		rules
+	};
+}
+const ONLY_NOTE = {
+	feed: "Only the 4:5 image was provided, so that one image serves every placement.",
+	story: "Only the 9:16 image was provided, so that one image serves every placement.",
+	square: "Only the 1:1 image was provided, so that one image serves every placement."
+};
+/**
+* What a publish should say about the images it actually attached.
+* sizeKeys are the sizes on the creative, not the sizes that were dropped.
+* images are { size_key, hash, label }.
+* fallback is always null here: a single 4:5 is a normal one-image ad, and
+* a placement creative that cannot be built is refused before this runs.
+*/
+function publishPlacementReport(sizeKeys, images) {
+	const keys = uniqueKeys(sizeKeys);
+	const plan = placementRulePlan(keys);
+	const list = Array.isArray(images) ? images : [];
+	const byKey = {};
+	for (const image of list) byKey[image.size_key] = image;
+	const specific = plan.rules.some((rule) => !rule.is_default);
+	const perPlacement = keys.length > 1 && specific;
+	let placement_note;
+	if (!perPlacement) placement_note = ONLY_NOTE[keys[0]] || "One image was provided, so that image serves every placement.";
+	else if (keys.includes("feed") && keys.includes("story")) placement_note = "The 9:16 serves Facebook Stories, Instagram Stories, Facebook Reels and Instagram Reels. The 4:5 serves every other placement.";
+	else placement_note = "Each image serves the placements it is shaped for. The default image serves every placement that is not named.";
+	return {
+		per_placement: perPlacement,
+		fallback: null,
+		placement_note,
+		serves: servesFromRules(plan.rules, byKey, list[0] || null)
+	};
+}
+function brief(image) {
+	if (!image || !image.hash) return null;
+	return {
+		hash: image.hash,
+		label: image.label || "other",
+		size_key: image.size_key || null
+	};
+}
+function servesFromRules(rules, byKey, first) {
+	const def = (rules || []).find((rule) => rule.is_default);
+	const base = def && byKey[def.size_key] || first || null;
+	const serves = {
+		story: brief(base),
+		reels: brief(base),
+		feed: brief(base)
+	};
+	for (const rule of rules || []) {
+		if (rule.is_default) continue;
+		const image = byKey[rule.size_key];
+		if (!image) continue;
+		const hit = brief(image);
+		const spec = rule.customization_spec || {};
+		if (namesStory(spec)) serves.story = hit;
+		if (namesReels(spec)) serves.reels = hit;
+		if (namesFeed(spec)) serves.feed = hit;
+	}
+	return serves;
+}
+function namesStory(spec) {
+	const fb = spec.facebook_positions || [];
+	const ig = spec.instagram_positions || [];
+	const ms = spec.messenger_positions || [];
+	return fb.includes("story") || ig.includes("story") || ms.includes("story");
+}
+function namesReels(spec) {
+	const fb = spec.facebook_positions || [];
+	const ig = spec.instagram_positions || [];
+	return fb.includes("facebook_reels") || ig.includes("reels");
+}
+function namesFeed(spec) {
+	const fb = spec.facebook_positions || [];
+	const ig = spec.instagram_positions || [];
+	return fb.includes("feed") || ig.includes("stream");
+}
+/**
+* Said instead of publishing the 4:5 alone when a static has more than one
+* size and the placement creative cannot be created.
+*/
+function placementRefusalMessage(sizeKeys, reason) {
+	const keys = new Set(uniqueKeys(sizeKeys));
+	return `${keys.has("feed") && keys.has("story") ? "This static has a 4:5 and a 9:16, so it has to go out as a placement creative." : "This static has more than one image size, so it has to go out as a placement creative."} ${text(reason) || "The placement creative could not be created."} Nothing was published for this ad, and a single image was not used instead.`;
+}
+//#endregion
 //#region supabase/functions/_shared/callerGuard.js
 const same = (a, b) => {
 	if (a.length !== b.length) return false;
@@ -778,8 +1000,40 @@ async function graphPost(path, params, token, step, method = "POST") {
 	if (!res.ok) throw graphError(step, body, res.status);
 	return body;
 }
+/** PNG IHDR or JPEG SOF, so the publish report can name the aspect. */
+function imagePixels(bytes) {
+	if (bytes.length >= 24 && bytes[0] === 137 && bytes[1] === 80 && bytes[2] === 78 && bytes[3] === 71) {
+		const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+		return {
+			width: view.getUint32(16),
+			height: view.getUint32(20)
+		};
+	}
+	if (bytes.length > 4 && bytes[0] === 255 && bytes[1] === 216) {
+		let i = 2;
+		while (i + 9 < bytes.length) {
+			if (bytes[i] !== 255) {
+				i += 1;
+				continue;
+			}
+			const marker = bytes[i + 1];
+			if (marker === 192 || marker === 193 || marker === 194) return {
+				width: (bytes[i + 7] << 8) + bytes[i + 8],
+				height: (bytes[i + 5] << 8) + bytes[i + 6]
+			};
+			const len = (bytes[i + 2] << 8) + bytes[i + 3];
+			if (len < 2) break;
+			i += 2 + len;
+		}
+	}
+	return {
+		width: null,
+		height: null
+	};
+}
 /**
-* Gets the composited PNG into the ad account and returns its image hash.
+* Gets the composited PNG into the ad account and returns its image hash
+* plus the pixel size of the file that was uploaded.
 *
 * The bytes are re-uploaded rather than handed over as a URL. Meta can fetch a
 * picture URL itself, but then the ad's image is a live dependency on the
@@ -793,7 +1047,9 @@ async function uploadImage(accountId, imageUrl, token, filename = "ad.png") {
 		status: res.status,
 		url: imageUrl
 	});
-	const blob = await res.blob();
+	const bytes = new Uint8Array(await res.arrayBuffer());
+	const pixels = imagePixels(bytes);
+	const blob = new Blob([bytes], { type: res.headers.get("content-type") || "image/png" });
 	const form = new FormData();
 	form.append("source", blob, filename);
 	form.append("access_token", token);
@@ -808,7 +1064,11 @@ async function uploadImage(accountId, imageUrl, token, filename = "ad.png") {
 		step: "upload image",
 		body
 	});
-	return first.hash;
+	return {
+		hash: first.hash,
+		width: pixels.width || (Number(first.width) > 0 ? Number(first.width) : null),
+		height: pixels.height || (Number(first.height) > 0 ? Number(first.height) : null)
+	};
 }
 /** The same upload, from bytes the caller already has (a base64 picture). */
 async function uploadImageBytes(accountId, bytes, token, filename, mime) {
@@ -1002,41 +1262,6 @@ function buildTargeting(locations, ageMin, ageMax) {
 	};
 }
 /**
-* Which placements each artboard is actually shaped for.
-*
-* The Studio renders every ad at three aspect ratios, and until now publishing
-* threw two of them away: one publish sent one image, so covering feed and
-* Stories meant two separate ads, which means two sets of results to read and
-* a budget split across them. Meta's answer is placement asset customization —
-* one ad holding all three images, each mapped to the placements it fits.
-*
-* `feed` is deliberately absent: it is the default rule, so it catches every
-* placement the two entries below do not claim. That matters because the rules
-* have to cover everything the ad set can deliver to, and new placements keep
-* appearing — a default rule cannot go stale, an exhaustive list can.
-*/
-const PLACEMENTS = {
-	story: {
-		publisher_platforms: ["facebook", "instagram"],
-		facebook_positions: ["story", "facebook_reels"],
-		instagram_positions: ["story", "reels"]
-	},
-	square: {
-		publisher_platforms: ["facebook", "instagram"],
-		facebook_positions: [
-			"right_hand_column",
-			"marketplace",
-			"search"
-		],
-		instagram_positions: ["explore", "explore_home"]
-	}
-};
-const DEFAULT_SIZE_ORDER = [
-	"feed",
-	"square",
-	"story"
-];
-/**
 * Opting out of Meta's automatic image and text tweaks.
 *
 * The whole point of the Studio is a deliberately composited frame with the
@@ -1201,7 +1426,6 @@ function creativeParams(input) {
 		},
 		degrees_of_freedom_spec: NO_ENHANCEMENTS
 	};
-	const defaultSize = DEFAULT_SIZE_ORDER.find((k) => hashes[k]);
 	const images = sizeKeys.map((key) => ({
 		hash: hashes[key],
 		adlabels: [{ name: `img_${key}` }]
@@ -1213,28 +1437,16 @@ function creativeParams(input) {
 		text,
 		adlabels: [{ name }]
 	}));
-	const rules = [];
-	for (const key of sizeKeys) {
-		if (key === defaultSize) continue;
-		if (!PLACEMENTS[key]) continue;
-		rules.push({
-			customization_spec: PLACEMENTS[key],
-			image_label: { name: `img_${key}` },
-			body_label: { name: "body" },
-			title_label: titles.length ? { name: "title" } : void 0,
-			description_label: descs.length ? { name: "desc" } : void 0,
-			link_url_label: { name: "link" }
-		});
-	}
-	rules.push({
-		customization_spec: {},
-		is_default: true,
-		image_label: { name: `img_${defaultSize}` },
+	const rules = placementRulePlan(sizeKeys).rules.map((rule) => ({
+		customization_spec: rule.customization_spec,
+		...rule.is_default ? { is_default: true } : {},
+		priority: rule.priority,
+		image_label: { name: `img_${rule.size_key}` },
 		body_label: { name: "body" },
 		title_label: titles.length ? { name: "title" } : void 0,
 		description_label: descs.length ? { name: "desc" } : void 0,
 		link_url_label: { name: "link" }
-	});
+	}));
 	return {
 		name: input.name,
 		object_story_spec: {
@@ -1272,12 +1484,14 @@ function creativeParams(input) {
 */
 async function buildAd(input) {
 	let hashes = {};
+	let measured = {};
 	if (!input.video) {
 		const entries = Object.entries(input.images || {}).filter(([, url]) => Boolean(url));
 		if (entries.length === 0) throw new GraphError("No ad image was given to publish.", { step: "upload image" });
 		const uploaded = await Promise.all(entries.map(async ([key, url]) => [key, await uploadImage(input.account, url, input.token)]));
-		hashes = Object.fromEntries(uploaded);
-		if (input.into) input.into.image_hash = uploaded[0][1];
+		measured = Object.fromEntries(uploaded);
+		hashes = Object.fromEntries(uploaded.map(([key, image]) => [key, image.hash]));
+		if (input.into) input.into.image_hash = uploaded[0][1].hash;
 	} else {
 		if (!input.video.thumbUrl) throw new GraphError("That video has no cover frame yet, and Meta will not take a video ad without one. Re-check the video in the publish panel — Meta usually has thumbnails within a minute of finishing the upload.", {
 			step: "video thumbnail",
@@ -1317,7 +1531,20 @@ async function buildAd(input) {
 			validated: params
 		};
 	}
-	let creative = await graphPost(`${input.account}/adcreatives`, params, input.token, "create creative");
+	let creative;
+	try {
+		creative = await graphPost(`${input.account}/adcreatives`, params, input.token, "create creative");
+	} catch (err) {
+		if (!input.video && Object.keys(hashes).length > 1) {
+			const why = err instanceof Error ? err.message : String(err);
+			throw new GraphError(placementRefusalMessage(Object.keys(hashes), why), {
+				step: "create creative",
+				reason: "placement_creative_failed",
+				...err instanceof GraphError ? { detail: err.detail } : {}
+			});
+		}
+		throw err;
+	}
 	if (input.into) input.into.creative_id = creative.id;
 	const adParams = (creativeId) => ({
 		name: input.adName || `${input.client.name} — ${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}`,
@@ -1330,7 +1557,17 @@ async function buildAd(input) {
 	try {
 		ad = await graphPost(`${input.account}/ads`, adParams(creative.id), input.token, "create ad");
 	} catch (err) {
-		if (!(err instanceof GraphError && Number(err.detail?.subcode) === IG_IDENTITY_SUBCODE) || Object.keys(hashes).length <= 1 && !texts) throw err;
+		const igIdentity = err instanceof GraphError && Number(err.detail?.subcode) === IG_IDENTITY_SUBCODE;
+		if (!input.video && Object.keys(hashes).length > 1) {
+			await graphPost(String(creative.id), {}, input.token, "discard creative", "DELETE").catch(() => {});
+			const why = igIdentity ? "No Instagram account is linked, and Stories and Reels need one before a 9:16 can be assigned." : err instanceof Error ? err.message : String(err);
+			throw new GraphError(placementRefusalMessage(Object.keys(hashes), why), {
+				step: "create ad",
+				reason: igIdentity ? "needs_instagram" : "placement_creative_failed",
+				...err instanceof GraphError ? { detail: err.detail } : {}
+			});
+		}
+		if (!igIdentity || !texts) throw err;
 		const only = DEFAULT_SIZE_ORDER.find((k) => hashes[k]) || Object.keys(hashes)[0];
 		const fallback = creativeParams({
 			name: `${input.adName || input.client.name} — creative`,
@@ -1354,13 +1591,34 @@ async function buildAd(input) {
 		if (input.into) input.into.creative_id = plain.id;
 	}
 	if (input.into) input.into.ad_id = ad.id;
+	const sizes = (fellBack ? [DEFAULT_SIZE_ORDER.find((k) => hashes[k])] : Object.keys(hashes)).filter(Boolean);
+	const imagesAttached = sizes.map((key) => {
+		const image = measured[key];
+		const labeled = labelFor(key, image?.width, image?.height);
+		return {
+			hash: hashes[key],
+			width: image?.width ?? null,
+			height: image?.height ?? null,
+			aspect_ratio: labeled.aspect_ratio,
+			label: labeled.label,
+			size_key: key
+		};
+	});
+	const placement = imagesAttached.length ? publishPlacementReport(sizes, imagesAttached) : {
+		placement_note: null,
+		serves: null
+	};
 	return {
 		creative_id: creative.id,
 		ad_id: ad.id,
 		image_hashes: hashes,
-		sizes: (fellBack ? [DEFAULT_SIZE_ORDER.find((k) => hashes[k])] : Object.keys(hashes)).filter(Boolean),
+		sizes,
 		per_placement: Object.keys(hashes).length > 1 && !fellBack,
 		needs_instagram: fellBack,
+		fallback: fellBack ? "needs_instagram" : null,
+		placement_note: placement.placement_note,
+		images_attached: imagesAttached,
+		serves: placement.serves,
 		text_options: Boolean(texts) && !fellBack,
 		validated: void 0
 	};
@@ -1745,7 +2003,7 @@ Deno.serve(async (req) => {
 			].filter(Boolean).join("-");
 			const hashes = {};
 			for (const [key, path] of entries) {
-				hashes[key] = await uploadImage(account, bucketUrl(supabaseUrl, String(path)), token, `${stem}-${key}.png`);
+				hashes[key] = (await uploadImage(account, bucketUrl(supabaseUrl, String(path)), token, `${stem}-${key}.png`)).hash;
 				await new Promise((r) => setTimeout(r, 1200));
 			}
 			const sentAt = (/* @__PURE__ */ new Date()).toISOString();
@@ -2038,6 +2296,10 @@ Deno.serve(async (req) => {
 					sizes: built.sizes,
 					per_placement: built.per_placement,
 					needs_instagram: built.needs_instagram,
+					fallback: built.fallback,
+					placement_note: built.placement_note,
+					images_attached: built.images_attached,
+					serves: built.serves,
 					text_options: built.text_options,
 					recorded: await record(a, built)
 				});
@@ -2068,7 +2330,14 @@ Deno.serve(async (req) => {
 				results,
 				published: succeeded.length,
 				failed: results.length - succeeded.length
-			} : {},
+			} : {
+				per_placement: succeeded[0]?.per_placement ?? false,
+				fallback: succeeded[0]?.fallback ?? null,
+				placement_note: succeeded[0]?.placement_note ?? null,
+				images_attached: succeeded[0]?.images_attached ?? [],
+				serves: succeeded[0]?.serves ?? null,
+				sizes: succeeded[0]?.sizes ?? []
+			},
 			link: sameLink ? adLinks[0].link : null,
 			landing_page: samePage ? adLinks[0].landing_page : null,
 			link_source: sameLink ? adLinks[0].source : null,

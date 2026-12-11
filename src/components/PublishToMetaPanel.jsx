@@ -434,7 +434,18 @@ function Published({ result, onAnother }) {
   // A batch reports per ad; a single publish reports one set of IDs. Normalised
   // so the screen below does not have to know which it was.
   const rows = result.results || [
-    { ok: true, ad_name: null, creative_id: result.creative_id, ad_id: result.ad_id },
+    {
+      ok: true,
+      ad_name: null,
+      creative_id: result.creative_id,
+      ad_id: result.ad_id,
+      per_placement: result.per_placement,
+      placement_note: result.placement_note,
+      images_attached: result.images_attached,
+      serves: result.serves,
+      fallback: result.fallback,
+      needs_instagram: result.needs_instagram,
+    },
   ]
   const good = rows.filter((r) => r.ok)
   const bad = rows.filter((r) => !r.ok)
@@ -511,6 +522,17 @@ function Published({ result, onAnother }) {
           </div>
         ))}
       </dl>
+
+      {good.some((r) => r.placement_note) && (
+        <ul className="space-y-1">
+          {good.filter((r) => r.placement_note).map((r, i) => (
+            <li key={r.ad_id || i} className="text-[11px] text-green-900/80" data-placement-note>
+              {r.ad_name ? `${r.ad_name}: ` : ''}
+              {r.placement_note}
+            </li>
+          ))}
+        </ul>
+      )}
 
       {(result.needs_instagram || rows.some((r) => r.needs_instagram)) && (
         <div className="p-2 bg-white border border-amber-300 rounded">
