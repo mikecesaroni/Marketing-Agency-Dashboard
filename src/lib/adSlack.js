@@ -2,10 +2,14 @@
 //
 // A publish or a switch-on follows the sentence with each ad: its name, the
 // client and the ad set, the picture (a video's thumbnail, with a link to
-// the file), the primary text and the headline, and a link to Ads Manager.
-// A pause or a switch-off is that sentence alone. No image block, and
-// unfurl_links and unfurl_media are false so a link in the line cannot
-// preview a picture.
+// the file), and a link to Ads Manager. The body, the headline and the
+// description are left out of the blocks, the picture title and the
+// plain-text fallback. A pause or a switch-off is that sentence alone.
+// No image block.
+//
+// unfurl_links and unfurl_media are false on every one of these posts, so
+// a link in the line cannot preview a picture or pull the ad's words back
+// in. The thumbnail, when there is one, is an image block, not an unfurl.
 //
 // One message, not a thread. The sentence stays the plain-text fallback.
 // A missing picture on a publish or a switch-on is left out rather than
@@ -14,7 +18,6 @@
 const BLOCKS = 50
 const TEXT = 3000
 const ADS = 20
-const PRIMARY = 700
 
 const oneLine = (value) => String(value ?? '').replace(/\s+/g, ' ').trim()
 const esc = (value) => oneLine(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -81,8 +84,6 @@ function readAd(raw) {
     name: clip(ad.name || ad.ad_name || ad.adId || ad.ad_id || 'an ad', 200),
     client: clip(ad.client || ad.client_name || '', 200),
     adset: clip(ad.adset || ad.adset_name || '', 200),
-    primaryText: oneLine(ad.primaryText ?? ad.primary_text ?? ''),
-    headline: clip(ad.headline || '', 300),
     imageUrl: slackImageUrl(ad.imageUrl || ad.image_url),
     videoUrl: video ? slackHttps(ad.videoUrl || ad.video_url) : '',
     adId: String(ad.adId || ad.ad_id || '').trim(),
@@ -95,22 +96,10 @@ function adText(ad) {
   const lines = [`*${esc(ad.name)}*`]
   const where = [ad.client, ad.adset ? `ad set ${ad.adset}` : ''].filter(Boolean).join(' · ')
   if (where) lines.push(esc(where))
-  if (ad.headline) lines.push(`*Headline:* ${esc(ad.headline)}`)
   const links = [link(ad.previewUrl, 'Preview'), link(adsManagerUrl(ad.accountId, ad.adId), 'Open in Ads Manager'), link(ad.videoUrl, 'Watch the video')].filter(Boolean)
-  const head = lines.join('\n')
-  const tail = links.length ? `\n${links.join(' · ')}` : ''
-  let primary = ad.primaryText
-  let text = `${head}${tail}`
-  if (primary) {
-    const cap = Math.min(primary.length, PRIMARY)
-    for (let n = cap; n >= 0; n -= 40) {
-      const shown = n < primary.length ? `${primary.slice(0, n).trimEnd()}…` : primary
-      const mid = shown ? `\n${esc(shown)}` : ''
-      text = `${head}${mid}${tail}`
-      if (text.length <= TEXT) break
-    }
-  }
-  if (text.length > TEXT) text = `${head}${tail}`.slice(0, TEXT)
+  let text = lines.join('\n')
+  if (links.length) text += `\n${links.join(' · ')}`
+  if (text.length > TEXT) text = text.slice(0, TEXT)
   return text
 }
 
@@ -159,16 +148,20 @@ export function adCreativeBlocks(ads, { room = 48 } = {}) {
  *
  * `images` is true for a publish or a switch-on: each ad follows in the
  * same message, picture included. It is false for a pause or a switch-off:
- * the sentence only, with unfurling off, even when the ads passed in have
- * a picture. The caller decides. Default true, so a publish stays as it was.
+ * the sentence only, even when the ads passed in have a picture. The
+ * caller decides. Default true, so a publish stays as it was.
+ *
+ * Unfurling is off either way. The picture is the image block. A link in
+ * the line must not unfurl into the ad, which would put the words back.
  */
 export function adCreativeSlack({ summary = '', ads = [], images = true } = {}) {
   const text = String(summary ?? '').trim()
-  if (!images) return { text, unfurl_links: false, unfurl_media: false }
+  const quiet = { unfurl_links: false, unfurl_media: false }
+  if (!images) return { text, ...quiet }
   const blocks = []
   if (text) blocks.push({ type: 'section', text: { type: 'mrkdwn', text: text.slice(0, TEXT) } })
   blocks.push(...adCreativeBlocks(ads, { room: BLOCKS - blocks.length }))
-  return { text, blocks: blocks.slice(0, BLOCKS) }
+  return { text, blocks: blocks.slice(0, BLOCKS), ...quiet }
 }
 
 /**
