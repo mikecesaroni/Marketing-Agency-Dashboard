@@ -15,6 +15,6 @@
 // door checks it.
 
 import { createClient } from 'npm:@supabase/supabase-js@2'
-import { createBotDoorHandler } from 'https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@44e22b29c90e5d92e17b80a01318fe114ea44e7a/supabase/functions/bot-door/model.js'
+import { createBotDoorHandler } from 'https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@196ea2421d6cb25efbeeb5c52df36004aa3d7643/supabase/functions/bot-door/model.js'
 
 Deno.serve(createBotDoorHandler({ createClient, env: (name: string) => Deno.env.get(name) || '' }))
