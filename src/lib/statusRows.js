@@ -12,6 +12,7 @@ import { fetchPipelineRows, pipelineFromRows } from './pipelineRows.js'
 import { DROPS_RESET_KEY, syncedAdRows, videoDrops } from './videoLaunch.js'
 import { adDeliveryAlerts } from './adHealth.js'
 import { channelDays, clientStatus, leadTotals } from './clientStatus.js'
+import { callWindow } from './callLeads.js'
 import { waitingStatics } from './staticDrops.js'
 import { clientsLegacy, legacySet, withoutLegacy } from './ourAds.js'
 import { googleAdDays, ourLeadRows, payPerLeadWeek } from './pplDays.js'
@@ -26,7 +27,7 @@ import { googleAdDays, ourLeadRows, payPerLeadWeek } from './pplDays.js'
  * that is ours.
  */
 export async function fetchStatusRows(supabase, { internalColumn = true, day = today(), ours = false } = {}) {
-  const [pipeline, deliveryRes, metaRows, googleRows, published, videos, files, reset, newest, payments, legacy, starts, statics, lsaLeads] = await Promise.all([
+  const [pipeline, deliveryRes, metaRows, googleRows, published, videos, files, reset, newest, payments, legacy, starts, statics, lsaLeads, callRows, metaCallRows] = await Promise.all([
     fetchPipelineRows(supabase, { internalColumn, day, ours }),
     supabase.from('client_ad_delivery').select('client_id, last_spend_date, spend_7d, spend_30d'),
     fetchAllRows(() => supabase.from('ad_daily').select('id, client_id, campaign_id, date, leads, spend').gte('date', addDays(day, -13)).order('id')).catch(() => []),
@@ -51,6 +52,10 @@ export async function fetchStatusRows(supabase, { internalColumn = true, day = t
     // row a call, message or booking (src/lib/pplDays.js). A project without
     // the table reads as none.
     fetchAllRows(() => supabase.from('lsa_leads').select('id, client_id, created_date, lead_charged').gte('created_date', addDays(day, -13)).order('id')).catch(() => []),
+    // Qualified calls. A project that has not run call-leads.sql yet reads
+    // as none, and the form-lead numbers above are untouched.
+    fetchAllRows(() => supabase.from('call_leads').select('id, client_id, source, occurred_at, tally, counts_as_lead').eq('counts_as_lead', true).gte('occurred_at', `${addDays(day, -14)}T00:00:00Z`).order('id')).catch(() => []),
+    fetchAllRows(() => supabase.from('ad_daily').select('id, client_id, date, contacts, call_ad_calls').gte('date', addDays(day, -13)).order('id')).catch(() => []),
   ])
   return {
     day,
@@ -70,6 +75,8 @@ export async function fetchStatusRows(supabase, { internalColumn = true, day = t
     newest,
     payments,
     lsaLeads,
+    callRows,
+    metaCallRows,
   }
 }
 
@@ -142,13 +149,28 @@ export function statusFromRows(raw, { now = new Date() } = {}) {
   return pipeline.map(({ client, intake, result }) => {
     const rows = adDays.get(client.id) || []
     const start = starts.get(client.id) || {}
+    const form = leadTotals(rows, day)
+    const mine = (raw.callRows || []).filter((r) => r.client_id === client.id)
+    const taps = (raw.metaCallRows || []).filter((r) => r.client_id === client.id)
+    const calls14 = callWindow({ calls: mine, metaDays: taps, from: addDays(day, -13), to: day })
+    const calls7 = callWindow({ calls: mine, metaDays: taps, from: addDays(day, -6), to: day })
     return clientStatus({
       statics: staticFiles.has(client.id) ? waitingStatics({ files: staticFiles.get(client.id), ads: publishedBy.get(client.id) || [], now, resetAt: raw.reset || '' }) : [],
       client,
       intake,
       result,
       drop: drops.get(client.id) || null,
-      leads: leadTotals(rows, day),
+      leads: {
+        ...form,
+        formLeads7: form.leads7,
+        formLeads14: form.leads14,
+        leads7: form.leads7 + calls7.leads,
+        leads14: form.leads14 + calls14.leads,
+        callLeads7: calls7.leads,
+        callLeads14: calls14.leads,
+        calls7,
+        calls14,
+      },
       adsStart: start.first || null,
       // Days each channel spent this week, and whether it ever has, for the
       // why on the leads flags.

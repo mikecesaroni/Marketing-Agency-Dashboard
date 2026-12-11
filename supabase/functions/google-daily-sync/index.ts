@@ -1452,7 +1452,24 @@ async function serve(req: Request): Promise<Response> {
       }
     }
 
-    return json({ ok: true, window: { since: sinceStr, until: untilStr }, ...(discovered ? { discovered } : {}), results })
+    // Calls ride the same nightly run. A failure here does not undo the
+    // Google campaign sync above: the answer still says ok, and `calls`
+    // carries the reason. First run takes 30 days; later runs take 14,
+    // unless this call asked for a longer window.
+    let calls: unknown = null
+    try {
+      const res = await fetch(`${supabaseUrl}/functions/v1/sync-call-leads`, {
+        method: 'POST',
+        headers: db,
+        body: JSON.stringify({ days, ...(body.client_id ? { client_id: body.client_id } : {}) }),
+        signal: AbortSignal.timeout(120_000),
+      })
+      calls = await res.json().catch(() => ({ error: `call sync returned ${res.status}` }))
+    } catch (err) {
+      calls = { error: String(err instanceof Error ? err.message : err) }
+    }
+
+    return json({ ok: true, window: { since: sinceStr, until: untilStr }, ...(discovered ? { discovered } : {}), results, calls })
   } catch (err) {
     return json({ error: String(err instanceof Error ? err.message : err) }, 500)
   }

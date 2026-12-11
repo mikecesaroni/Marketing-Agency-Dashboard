@@ -66,10 +66,17 @@ export function rates(t) {
 
 export const between = (rows, from, to) => (rows || []).filter((r) => r.date >= from && r.date <= to)
 
-/** Totals for a set of day rows: all channels together, and each on its own. */
+/** Totals for a set of day rows: all channels together, and each on its own.
+ *  `leads` stays form leads (Meta forms plus Google conversions). Call leads
+ *  are counted beside them and are not folded into a channel's form leads.
+ */
 export function sumDays(rows) {
   const meta = { spend: 0, leads: 0, impressions: 0, clicks: 0 }
   const google = { spend: 0, leads: 0, impressions: 0, clicks: 0 }
+  let googleCalls = 0
+  let ghlCalls = 0
+  let metaTaps = 0
+  let metaCallAds = 0
   for (const r of rows || []) {
     meta.spend += num(r.meta_spend)
     meta.leads += num(r.meta_leads)
@@ -79,6 +86,10 @@ export function sumDays(rows) {
     google.leads += num(r.google_leads)
     google.impressions += num(r.google_impressions)
     google.clicks += num(r.google_clicks)
+    googleCalls += num(r.call_google)
+    ghlCalls += num(r.call_ghl)
+    metaTaps += num(r.meta_contacts)
+    metaCallAds += num(r.call_ad_calls)
   }
   const all = rates({
     spend: meta.spend + google.spend,
@@ -86,7 +97,16 @@ export function sumDays(rows) {
     impressions: meta.impressions + google.impressions,
     clicks: meta.clicks + google.clicks,
   })
-  return { ...all, meta: rates(meta), google: rates(google) }
+  return {
+    ...all,
+    meta: rates(meta),
+    google: rates(google),
+    googleCalls,
+    ghlCalls,
+    metaTaps,
+    metaCallAds,
+    callLeads: googleCalls + ghlCalls + metaTaps + metaCallAds,
+  }
 }
 
 /**
@@ -429,7 +449,7 @@ export const METRIC_GUIDE = [
   {
     key: 'leads',
     label: 'Leads',
-    what: 'People who called, filled in a form or sent a message because of an ad. One lead is one person, however many times they got in touch.',
+    what: 'Form leads plus call leads. Forms are Meta forms, Google conversions and Local Services leads. Calls are Google calls of 60 seconds or more, HighLevel answered calls of 60 seconds or more that were not already a contact, and Meta landing-page taps plus Meta call-ad clicks. A Meta tap is a tap, not a confirmed call.',
     why: 'Leads are the raw material for jobs. The number only pays off when the right people are reached and called back fast.',
     good: 'A steady flow you can keep up with, answered within minutes. Speed to call back is the biggest thing you control, and it decides who books.',
     we: 'We watch which ads and areas the leads come from and cut the ones that bring the wrong people.',

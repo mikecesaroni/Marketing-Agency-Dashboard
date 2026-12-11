@@ -79,8 +79,8 @@ const doorCode = code(door)
 const doorShim = read('supabase/functions/bot-door/index.ts')
 check('the key is the credential: shaped, hashed, looked up, and not shut', [doorCode.includes('if (!/^wcb_[0-9a-f]{48}$/.test(key)) return json('), /\.eq\('key_hash', await sha256\(key\)\)\.is\('revoked_at', null\)/.test(doorCode), (doorCode.match(/, 401\)/g) || []).length], [true, true, 2])
 const actions = [...doorCode.matchAll(/if \(action === '([a-z_]+)'\)/g)].map((m) => m[1])
-check('what a Bot can ask the door itself for (the rest is handed to the files beside it)', actions, ['guide', 'clients', 'contacts', 'ads', 'propose', 'report', 'drop_static', 'withdraw_static', 'onboarding_board', 'access_instructions', 'set_client_paused', 'set_google_customer_id'])
-check('and the guide it is handed lists the same five', (doorCode.match(/actions: \{\s*guide: \{\},\s*clients: \{\},\s*contacts: \{[^}]*\},\s*ads: \{[^}]*\},\s*propose: \{[\s\S]*?\},\s*report: \{/) || []).length, 1)
+check('what a Bot can ask the door itself for (the rest is handed to the files beside it)', actions, ['guide', 'clients', 'calls', 'contacts', 'ads', 'propose', 'report', 'drop_static', 'withdraw_static', 'onboarding_board', 'access_instructions', 'set_client_paused', 'set_google_customer_id'])
+check('and the guide it is handed lists the same five', (doorCode.match(/actions: \{\s*guide: \{\},\s*clients: \{\},\s*contacts: \{\},\s*calls: \{\},\s*ads: \{[^}]*\},\s*propose: \{[\s\S]*?\},\s*report: \{/) || []).length, 1)
 // IT NEVER TALKS TO AN AD PLATFORM AND NEVER HOLDS ITS KEY. A change goes to
 // the CRM's own functions (a Bot's hands, further down), and the door itself
 // writes three tables of its own and nothing else.
@@ -223,7 +223,7 @@ check('day one of their 90 days does not move from one run to the next: the day 
   const mod = code(read('supabase/functions/bot-door/roadmapActions.js'))
   check('handing out writes tasks and nothing else, and reaches no ad platform, no client and no other function', [[...mod.matchAll(/\.from\('([a-z_]+)'\)\s*\.(insert|update|upsert|delete)\(/g)].map((m) => `${m[1]}.${m[2]}`), /graph\.facebook\.com|googleads|meta-manage|functions\.invoke|\/functions\/v1\/|resend|fetch\(/.test(mod)], [['tasks.insert'], false])
   check('the task\'s title is the step\'s, never the Bot\'s', [mod.includes("insert({ title: step.title, description,"), /title: (a|raw|body)\./.test(mod)], [true, false])
-  check('the door hands the three new actions to that logic, and the guide lists them', [[...new Set([...doorCode.matchAll(/action === '([a-z_]+)'/g)].map((m) => m[1]))], /roadmap: \{ client_id: 'uuid from clients' \},\s*team: \{\},\s*delegate: \{ client_id: 'uuid', assignments:/.test(doorCode), doorCode.includes('const out = await roadmapActions({ supabase, action, body, bot, clientId: client?.id || \'\', post })'), doorCode.includes('roadmap: roadmaps.get(c.id) || { ready: false },')], [['guide', 'clients', 'contacts', 'ads', 'propose', 'my_proposals', 'withdraw_proposal', 'report', 'team', 'roadmap', 'delegate', 'drop_static', 'withdraw_static', 'onboarding_board', 'access_instructions', 'ghl_queue', 'ghl_job', 'update_ghl_job', 'set_client_paused', 'set_google_customer_id', 'add_landing_page', 'update_landing_page', 'create_campaign', 'create_ad_set', 'update_ad_set_targeting', 'set_meta_status', 'set_bid_strategy', 'return_funding', 'ad_set_targeting', 'ad_lead_forms', 'ad_placement_assets', 'ad_activity', 'intake', 'launch_gate', 'propose_intake', 'ghl_setup', 'landing_pages', 'link_drive_folder', 'account', 'act', 'google_account', 'google_act', 'trial_adset'], true, true, true])
+  check('the door hands the three new actions to that logic, and the guide lists them', [[...new Set([...doorCode.matchAll(/action === '([a-z_]+)'/g)].map((m) => m[1]))], /roadmap: \{ client_id: 'uuid from clients' \},\s*team: \{\},\s*delegate: \{ client_id: 'uuid', assignments:/.test(doorCode), doorCode.includes('const out = await roadmapActions({ supabase, action, body, bot, clientId: client?.id || \'\', post })'), doorCode.includes('roadmap: roadmaps.get(c.id) || { ready: false },')], [['guide', 'clients', 'calls', 'contacts', 'ads', 'propose', 'my_proposals', 'withdraw_proposal', 'report', 'team', 'roadmap', 'delegate', 'drop_static', 'withdraw_static', 'onboarding_board', 'access_instructions', 'ghl_queue', 'ghl_job', 'update_ghl_job', 'set_client_paused', 'set_google_customer_id', 'add_landing_page', 'update_landing_page', 'create_campaign', 'create_ad_set', 'update_ad_set_targeting', 'set_meta_status', 'set_bid_strategy', 'return_funding', 'ad_set_targeting', 'ad_lead_forms', 'ad_placement_assets', 'ad_activity', 'intake', 'launch_gate', 'propose_intake', 'ghl_setup', 'landing_pages', 'link_drive_folder', 'account', 'act', 'google_account', 'google_act', 'trial_adset'], true, true, true])
   check('the function is only the hand-over: the door, bundled, from a pinned commit of this repo, given its library', [/import \{ createBotDoorHandler \} from 'https:\/\/cdn\.jsdelivr\.net\/gh\/mikecesaroni\/Marketing-Agency-Dashboard@[0-9a-f]{40}\/supabase\/functions\/bot-door\/model\.js'/.test(doorShim), code(doorShim).includes("Deno.serve(createBotDoorHandler({ createClient, env: (name: string) => Deno.env.get(name) || '' }))"), /\.from\(|action ===/.test(code(doorShim)), /Deno\./.test(doorCode)], [true, true, false, false])
   check('the guide tells a Bot the hand-out rule, and never to write to a client', [doorCode.includes('Only steps the roadmap gives you, each one once, never one marked outside their plan.'), doorCode.includes('Never write to a client, and never promise one anything.')], [true, true])
   const bundle = await rolldown({ input: new URL('../supabase/functions/bot-door/model.entry.js', import.meta.url).pathname, platform: 'neutral', logLevel: 'silent' })
@@ -1363,7 +1363,7 @@ function handDoor(opts = {}, crmOpts = {}) {
   ]
   const split = await spendDoor.ask({ action: 'clients' })
   const northSpend = split.body.clients.find((c) => c.id === GID)
-  check('THE COMBINED SPEND STAYS, AND META AND GOOGLE ARE SPLIT on both windows', [split.status, northSpend.last_7_days, northSpend.the_7_days_before, northSpend.last_7_days.spend === northSpend.last_7_days.meta_spend + northSpend.last_7_days.google_spend, northSpend.the_7_days_before.spend === northSpend.the_7_days_before.meta_spend + northSpend.the_7_days_before.google_spend], [200, { spend: 690, leads: 12, cost_per_lead: 57.5, meta_spend: 40, google_spend: 650, meta_contacts: 4 }, { spend: 30, leads: 1, cost_per_lead: 30, meta_spend: 10, google_spend: 20, meta_contacts: 2 }, true, true])
+  check('THE COMBINED SPEND STAYS, AND META AND GOOGLE ARE SPLIT on both windows', [split.status, northSpend.last_7_days, northSpend.the_7_days_before, northSpend.last_7_days.spend === northSpend.last_7_days.meta_spend + northSpend.last_7_days.google_spend, northSpend.the_7_days_before.spend === northSpend.the_7_days_before.meta_spend + northSpend.the_7_days_before.google_spend], [200, { spend: 690, leads: 17, form_leads: 12, call_leads: 5, calls: { google: 0, highlevel: 0, meta: 5, meta_taps: 4, meta_call_ads: 1 }, cost_per_lead: 40.59, form_cost_per_lead: 57.5, meta_spend: 40, google_spend: 650, meta_contacts: 4, meta_note: 'Meta taps and call-ad clicks are not confirmed calls.' }, { spend: 30, leads: 3, form_leads: 1, call_leads: 2, calls: { google: 0, highlevel: 0, meta: 2, meta_taps: 2, meta_call_ads: 0 }, cost_per_lead: 10, form_cost_per_lead: 30, meta_spend: 10, google_spend: 20, meta_contacts: 2, meta_note: 'Meta taps and call-ad clicks are not confirmed calls.' }, true, true])
   spendDoor.tables.clients.push({ id: MID, name: 'Meta Only Plumbing', archived: false, paused_at: null, meta_ad_account_id: 'act_1', google_ads_customer_id: null })
   const tapRead = await spendDoor.ask({ action: 'contacts', client_id: GID })
   const tapBoth = await spendDoor.ask({ action: 'contacts', since: ago(14), until: ago(0) })
@@ -3154,6 +3154,26 @@ check('reading the full EIN does not spend one of the day’s changes', [spendsA
   const guide = (await askDoor(handler, { action: 'guide' })).body
   const topic = (await askDoor(handler, { action: 'guide', topic: 'optimize' })).body
   check('THE GUIDE NAMES THE CATEGORY AND STAYS UNDER THE LIMIT, and the topic has the request', [guide.actions.report.category, JSON.stringify(guide).length < 10000, topic.topic, topic.examples, JSON.stringify(topic).length < 10000], ['gbp or lsa + client_id', true, 'optimize', [{ action: 'report', category: 'gbp', client_id: 'uuid from clients', summary: 'Updated hours, services and the photos' }, { action: 'report', category: 'lsa', client_id: 'uuid from clients', items: ['Opened the service categories', 'Set the weekly budget'] }], true])
+}
+
+{
+  const door = handDoor({ can_act: false })
+  const day = new Date().toISOString().slice(0, 10)
+  door.tables.ad_daily = [
+    { id: 'd0', client_id: GID, date: day, spend: 0, leads: 0, contacts: 0, call_ad_calls: null },
+    { id: 'd1', client_id: GID, date: day, spend: 100, leads: 2, contacts: 3, call_ad_calls: 1 },
+  ]
+  door.tables.call_leads = [
+    { id: 'c1', client_id: GID, source: 'google_ads', occurred_at: new Date().toISOString(), tally: 1, counts_as_lead: true, duration_sec: 75, status: 'received', label: 'Google call, no caller number' },
+    { id: 'c2', client_id: GID, source: 'ghl', occurred_at: new Date().toISOString(), tally: 1, counts_as_lead: true, duration_sec: 90, status: 'answered' },
+    { id: 'c3', client_id: GID, source: 'ghl', occurred_at: new Date().toISOString(), tally: 1, counts_as_lead: false, skip_reason: 'existing_contact', duration_sec: 120, status: 'answered' },
+  ]
+  door.tables.call_sync_state = [{ client_id: GID, source: 'ghl', calls_source: 'no_phone', last_synced_at: new Date().toISOString(), last_error: null }]
+  const listed = await door.ask({ action: 'clients' })
+  const row = listed.body.clients.find((c) => c.id === GID)
+  const got = await door.ask({ action: 'calls', client_id: GID })
+  check('CLIENTS COUNTS CALLS WITH FORMS, and forms stay visible', [row.last_7_days.form_leads, row.last_7_days.call_leads, row.last_7_days.leads, row.last_7_days.calls, row.last_7_days.form_cost_per_lead, row.under_the_lead_standard], [2, 6, 8, { google: 1, highlevel: 1, meta: 4, meta_taps: 3, meta_call_ads: 1 }, 50, false])
+  check('THE CALLS READ names what counted, keeps a phone number out, and treats no_phone as a source rather than an error', [got.status, got.body.totals, got.body.calls.filter((c) => c.counts_as_lead).length, got.body.calls.some((c) => c.skip_reason === 'existing_contact'), got.body.meta_days, /caller_phone/.test(JSON.stringify(got.body)), got.body.sources[0].calls_source, /not confirmed phone calls/.test(got.body.note)], [200, { google: 1, highlevel: 1, meta: 4, meta_taps: 3, meta_call_ads: 1, call_leads: 6 }, 2, true, [{ client_id: GID, date: day, taps: 3, call_ads: 1 }], false, 'no_phone', true])
 }
 
 console.log(failures === 0 ? '\nAll Bot door checks pass' : `\n${failures} FAILED`)

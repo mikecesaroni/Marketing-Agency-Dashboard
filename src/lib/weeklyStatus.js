@@ -20,6 +20,7 @@ import { googleAdDays } from './pplDays.js'
 import { handWeeksWithoutSync } from './lsaWeeks.js'
 import { addDays, weekRangeLabel } from './dates.js'
 import { tierLabel } from './clientTiers.js'
+import { leadSplit, nyDate } from './callLeads.js'
 
 export const WEEKS = 4
 
@@ -166,7 +167,25 @@ export function weeklyOrder(a, b) {
  *   day         'YYYY-MM-DD' today
  *   weeksBack   0 for the last complete week, 1 for the one before, ...
  */
-export function buildWeeklyStatus({ statusRows = [], metaRows = [], googleRows = [], lsaRows = [], leadRows = [], day, weeksBack = 0 }) {
+function splitOf(days, monday) {
+  const end = addDays(monday, 6)
+  const out = { form: 0, google: 0, highlevel: 0, metaTaps: 0, metaCallAds: 0 }
+  for (const r of days) {
+    if (!r || r.date < monday || r.date > end) continue
+    const n = Number(r.leads) || 0
+    if (r.kind === 'google') out.google += n
+    else if (r.kind === 'ghl') out.highlevel += n
+    else if (r.kind === 'meta_tap') out.metaTaps += n
+    else if (r.kind === 'meta_call') out.metaCallAds += n
+    else out.form += n
+  }
+  out.meta = out.metaTaps + out.metaCallAds
+  out.callLeads = out.google + out.highlevel + out.meta
+  out.text = leadSplit({ formLeads: out.form, google: out.google, highlevel: out.highlevel, meta: out.meta }).text
+  return out
+}
+
+export function buildWeeklyStatus({ statusRows = [], metaRows = [], googleRows = [], lsaRows = [], leadRows = [], callRows = [], metaCallRows = [], day, weeksBack = 0 }) {
   const weeks = reportWeeks(day, weeksBack)
   const byClient = new Map()
   const push = (id, row) => {
@@ -180,6 +199,20 @@ export function buildWeeklyStatus({ statusRows = [], metaRows = [], googleRows =
   // number that is typed in once a week. A week that already has synced
   // Local Services (a campaign day or a lead record) is not added again.
   for (const r of handWeeksWithoutSync(lsaRows, googleRows, leadRows)) push(r.client_id, { date: r.week_of, leads: r.leads, spend: r.ad_spend })
+  for (const r of callRows || []) {
+    if (r.counts_as_lead === false) continue
+    const date = nyDate(r.occurred_at)
+    if (!date) continue
+    const kind = r.source === 'google_ads' ? 'google' : r.source === 'ghl' ? 'ghl' : ''
+    if (!kind) continue
+    push(r.client_id, { date, leads: Number(r.tally) || 1, spend: 0, kind })
+  }
+  for (const r of metaCallRows || []) {
+    const date = String(r.date || '').slice(0, 10)
+    if (!date) continue
+    if (Number(r.contacts) > 0) push(r.client_id, { date, leads: Number(r.contacts), spend: 0, kind: 'meta_tap' })
+    if (Number(r.call_ad_calls) > 0) push(r.client_id, { date, leads: Number(r.call_ad_calls), spend: 0, kind: 'meta_call' })
+  }
 
   const rows = statusRows
     // Whoever the roster holds: our own businesses too, since 2026-11-19.
@@ -187,6 +220,7 @@ export function buildWeeklyStatus({ statusRows = [], metaRows = [], googleRows =
     .map((s) => {
       const days = byClient.get(s.client.id) || []
       const totals = weeks.map((w) => weekTotals(days, w))
+      const calls = splitOf(days, weeks[weeks.length - 1])
       const now = totals[totals.length - 1]
       const prev = totals[totals.length - 2]
       const trend = trendOf(totals)
@@ -201,6 +235,7 @@ export function buildWeeklyStatus({ statusRows = [], metaRows = [], googleRows =
         status: s,
         weeks: totals,
         now,
+        calls,
         prev,
         change: { spend: pct(now.spend, prev.spend), leads: pct(now.leads, prev.leads), cpl: pct(now.cpl, prev.cpl) },
         trend,
@@ -220,6 +255,12 @@ export function agencyTotals(rows = []) {
   const sum = (pick) => rows.reduce((n, r) => n + (pick(r) || 0), 0)
   const spend = sum((r) => r.now.spend)
   const leads = sum((r) => r.now.leads)
+  const callLeads = sum((r) => r.calls?.callLeads)
+  const formLeads = sum((r) => r.calls?.form)
+  const googleCalls = sum((r) => r.calls?.google)
+  const highlevelCalls = sum((r) => r.calls?.highlevel)
+  const metaCalls = sum((r) => r.calls?.meta)
+  const callsText = callLeads > 0 ? leadSplit({ formLeads, google: googleCalls, highlevel: highlevelCalls, meta: metaCalls }).text : ''
   const prevSpend = sum((r) => r.prev.spend)
   const prevLeads = sum((r) => r.prev.leads)
   const cpl = leads > 0 ? spend / leads : 0
@@ -229,6 +270,9 @@ export function agencyTotals(rows = []) {
     running: rows.filter((r) => r.ads.key === 'running').length,
     spend,
     leads,
+    formLeads,
+    callLeads,
+    callsText,
     cpl,
     prevSpend,
     prevLeads,
@@ -255,6 +299,7 @@ const arrow = (change, lowerIsBetter = false) => {
 export function weeklyLine(r) {
   const nums = r.now.spend > 0 || r.now.leads > 0 ? `${money(r.now.spend)}${arrow(r.change.spend)}, ${r.now.leads} lead${r.now.leads === 1 ? '' : 's'}${arrow(r.change.leads)}${r.now.leads > 0 ? ` at ${money(r.now.cpl)}${arrow(r.change.cpl, true)}` : ''}` : 'no spend'
   const bits = [r.ads.label, nums]
+  if (r.calls?.callLeads > 0) bits.push(r.calls.text)
   if (r.trend.key === 'up' || r.trend.key === 'down' || r.trend.key === 'new') bits.push(r.trend.label.toLowerCase())
   if (r.creative.label) bits.push(r.creative.label)
   return `${r.client.name}: ${bits.join(' · ')}. ${r.points.join('. ')}.`
@@ -265,7 +310,7 @@ export function weeklyText(report, { appUrl = '' } = {}) {
   const t = report.totals
   const head = [
     `WEEKLY STATUS · ${report.label}`,
-    `${money(t.spend)} spent${arrow(t.change.spend)} · ${t.leads} leads${arrow(t.change.leads)} · ${t.leads > 0 ? `${money(t.cpl)} per lead${arrow(t.change.cpl, true)}` : 'no leads'} · ${t.running} of ${t.clients} running`,
+    `${money(t.spend)} spent${arrow(t.change.spend)} · ${t.leads} leads${arrow(t.change.leads)}${t.callsText ? ` · ${t.callsText}` : ''} · ${t.leads > 0 ? `${money(t.cpl)} per lead${arrow(t.change.cpl, true)}` : 'no leads'} · ${t.running} of ${t.clients} running`,
     `${t.up} trending up · ${t.down} down · ${t.needAds} need a new ad · ${t.adsOff} with ads off · ${t.needCall} need a call`,
   ]
   const groups = [
