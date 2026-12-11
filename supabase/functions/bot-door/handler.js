@@ -355,7 +355,7 @@ const CLIENTS_GUIDE = {
   rules: [
     'clients lists every client who is not archived, including paused ones, and each row says paused true or false. Use that to find who to resume.',
     'last_7_days.spend and the_7_days_before.spend are Meta and Google together. meta_spend and google_spend are that same window, split. The total is unchanged.',
-    'last_7_days and the_7_days_before also include meta_contacts: Meta call taps, a tap on a tel: button. They are not leads. cost_per_lead is still spend divided by leads. The contacts action reads the same taps by ad, and call_ad_calls (a Meta call ad) stays separate.',
+    'last_7_days and the_7_days_before include meta_contacts (call taps) and calls. leads and cost_per_lead add forms and calls. form_leads is forms only. The contacts action reads the same taps by ad. call_ad_calls is a Meta call ad. A zero is a real zero. Meta taps are not confirmed calls.',
     'A paused client stays readable on the reads that already allow it, including ads, intake, ghl_setup and the onboarding board. Writes that already refuse a paused client still do: upload_media, drive_files, drive_file, brand, link_drive_folder and make_lead_form.',
     'set_client_paused writes clients.paused_at, the same column the client page writes. paused true stores the time. paused false clears it. why is required, up to 500 characters.',
     'It needs you_may.pause_clients. Full access turns that on. The key’s hands have to be on.',
