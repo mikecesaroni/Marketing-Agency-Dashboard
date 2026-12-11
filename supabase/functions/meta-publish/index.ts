@@ -52,6 +52,13 @@
 // which Meta mixes per viewer. See textOptionsParams.
 
 import { NO_LANDING_PAGE, resolveAdLink } from '../../../src/lib/landingPages.js'
+import {
+  DEFAULT_SIZE_ORDER,
+  labelFor,
+  placementRefusalMessage,
+  placementRulePlan,
+  publishPlacementReport,
+} from '../_shared/adPlacement.js'
 import { createCallerGuard } from '../_shared/callerGuard.js'
 import { imageBytes, libraryFileName, prepareFiles } from '../_shared/mediaLibrary.js'
 
@@ -288,15 +295,46 @@ async function graphPost(
   return body
 }
 
+/** PNG IHDR or JPEG SOF, so the publish report can name the aspect. */
+function imagePixels(bytes: Uint8Array): { width: number | null; height: number | null } {
+  if (bytes.length >= 24 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    return { width: view.getUint32(16), height: view.getUint32(20) }
+  }
+  if (bytes.length > 4 && bytes[0] === 0xff && bytes[1] === 0xd8) {
+    let i = 2
+    while (i + 9 < bytes.length) {
+      if (bytes[i] !== 0xff) {
+        i += 1
+        continue
+      }
+      const marker = bytes[i + 1]
+      if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) {
+        return { width: (bytes[i + 7] << 8) + bytes[i + 8], height: (bytes[i + 5] << 8) + bytes[i + 6] }
+      }
+      const len = (bytes[i + 2] << 8) + bytes[i + 3]
+      if (len < 2) break
+      i += 2 + len
+    }
+  }
+  return { width: null, height: null }
+}
+
 /**
- * Gets the composited PNG into the ad account and returns its image hash.
+ * Gets the composited PNG into the ad account and returns its image hash
+ * plus the pixel size of the file that was uploaded.
  *
  * The bytes are re-uploaded rather than handed over as a URL. Meta can fetch a
  * picture URL itself, but then the ad's image is a live dependency on the
  * Supabase bucket staying public forever; an image_hash is a copy that lives in
  * the ad account and cannot break later.
  */
-async function uploadImage(accountId: string, imageUrl: string, token: string, filename = 'ad.png'): Promise<string> {
+async function uploadImage(
+  accountId: string,
+  imageUrl: string,
+  token: string,
+  filename = 'ad.png'
+): Promise<{ hash: string; width: number | null; height: number | null }> {
   const res = await fetch(imageUrl)
   if (!res.ok) {
     throw new GraphError(
@@ -304,7 +342,9 @@ async function uploadImage(accountId: string, imageUrl: string, token: string, f
       { step: 'fetch image', status: res.status, url: imageUrl }
     )
   }
-  const blob = await res.blob()
+  const bytes = new Uint8Array(await res.arrayBuffer())
+  const pixels = imagePixels(bytes)
+  const blob = new Blob([bytes], { type: res.headers.get('content-type') || 'image/png' })
 
   const form = new FormData()
   // The filename is what the Media Library shows, so a sent set is findable
@@ -318,11 +358,15 @@ async function uploadImage(accountId: string, imageUrl: string, token: string, f
 
   // Keyed by the field name the file was sent under, so read the first entry
   // rather than assuming Meta echoes 'source' back.
-  const first = Object.values(body?.images || {})[0] as { hash?: string } | undefined
+  const first = Object.values(body?.images || {})[0] as { hash?: string; width?: number; height?: number } | undefined
   if (!first?.hash) {
     throw new GraphError('Meta accepted the image but returned no hash.', { step: 'upload image', body })
   }
-  return first.hash
+  return {
+    hash: first.hash,
+    width: pixels.width || (Number(first.width) > 0 ? Number(first.width) : null),
+    height: pixels.height || (Number(first.height) > 0 ? Number(first.height) : null),
+  }
 }
 
 /** The same upload, from bytes the caller already has (a base64 picture). */
@@ -580,37 +624,24 @@ function buildTargeting(locations: any[], ageMin?: number, ageMax?: number) {
 /**
  * Which placements each artboard is actually shaped for.
  *
- * The Studio renders every ad at three aspect ratios, and until now publishing
- * threw two of them away: one publish sent one image, so covering feed and
- * Stories meant two separate ads, which means two sets of results to read and
- * a budget split across them. Meta's answer is placement asset customization —
- * one ad holding all three images, each mapped to the placements it fits.
+ * The Studio renders every ad at three aspect ratios. One ad holds all of
+ * them, and each image is mapped to the placements it fits
+ * (placementRulePlan in _shared/adPlacement.js).
  *
- * `feed` is deliberately absent: it is the default rule, so it catches every
- * placement the two entries below do not claim. That matters because the rules
- * have to cover everything the ad set can deliver to, and new placements keep
- * appearing — a default rule cannot go stale, an exhaustive list can.
+ * `feed` is the default rule, so it catches every placement the specific
+ * rules do not claim. The 9:16 is two rules that share one image: Stories,
+ * then Reels, each with its own priority. One spec that named story and
+ * reels together was what Express Home Services got on 2026-12-10: both
+ * files uploaded, the Instagram fallback did not run (published_ads.size_key
+ * is both sizes), and Stories still showed the 4:5 padded navy. The default
+ * rule's empty customization_spec matches every placement, and without a
+ * higher priority on the 9:16 rules it is what Stories received.
+ *
+ * Messenger Stories was retired on 27 Oct 2026. WhatsApp Status needs a
+ * WhatsApp identity and is not a destination an instant-form lead ad can
+ * use. Neither is on the rule: a bad position would fail the creative, and
+ * that failure is now a refusal rather than a quiet 4:5.
  */
-const PLACEMENTS: Record<string, Record<string, string[]>> = {
-  // 9:16. Both story surfaces and both reels surfaces, which since Meta's 2026
-  // unification share one safe area.
-  story: {
-    publisher_platforms: ['facebook', 'instagram'],
-    facebook_positions: ['story', 'facebook_reels'],
-    instagram_positions: ['story', 'reels'],
-  },
-  // 1:1. The placements that crop a tall image badly or refuse it outright —
-  // right column is the strict one, it has never accepted vertical.
-  square: {
-    publisher_platforms: ['facebook', 'instagram'],
-    facebook_positions: ['right_hand_column', 'marketplace', 'search'],
-    instagram_positions: ['explore', 'explore_home'],
-  },
-}
-
-// Which image stands in as the default rule, best first. 4:5 is Meta's own
-// recommendation for feed and is the least bad thing to show anywhere else.
-const DEFAULT_SIZE_ORDER = ['feed', 'square', 'story']
 
 type CreativeInput = {
   name: string
@@ -843,11 +874,6 @@ function creativeParams(input: CreativeInput): Record<string, unknown> {
     }
   }
 
-  // The default rule's image. Whichever of feed/square/story is present and
-  // highest in DEFAULT_SIZE_ORDER; there is always one, because two or more
-  // sizes got us here.
-  const defaultSize = DEFAULT_SIZE_ORDER.find((k) => hashes[k]) as string
-
   const images = sizeKeys.map((key) => ({
     hash: hashes[key],
     adlabels: [{ name: `img_${key}` }],
@@ -865,36 +891,24 @@ function creativeParams(input: CreativeInput): Record<string, unknown> {
   const descs = texts ? texts.descs.slice(0, 1) : description ? [description] : []
   const labelled = (list: string[], name: string) => list.map((text) => ({ text, adlabels: [{ name }] }))
 
-  const rules: Record<string, unknown>[] = []
-  for (const key of sizeKeys) {
-    // The default goes last, after every rule that claims specific placements,
-    // so it is unambiguous which one is the catch-all.
-    if (key === defaultSize) continue
-    if (!PLACEMENTS[key]) continue
-    rules.push({
-      customization_spec: PLACEMENTS[key],
-      image_label: { name: `img_${key}` },
-      body_label: { name: 'body' },
-      title_label: titles.length ? { name: 'title' } : undefined,
-      description_label: descs.length ? { name: 'desc' } : undefined,
-      link_url_label: { name: 'link' },
-    })
-  }
-  // The default rule, and Meta is exacting about its shape: `customization_spec`
-  // must be PRESENT and EMPTY, `is_default` must be true, and it must come last
-  // — "Default Asset Customization Rule (with lowest priority) with empty
-  // customization_spec is required". Omitting the key, filling it in, or moving
-  // the flag inside it all fail, and two of those fail with a generic "something
-  // went wrong" that names nothing. Verified against the live API.
-  rules.push({
-    customization_spec: {},
-    is_default: true,
-    image_label: { name: `img_${defaultSize}` },
+  // Specific rules first, each with a priority (1 is highest). The default
+  // is last: customization_spec present and empty, is_default true, and the
+  // highest priority number, which is the lowest priority. Meta's own words:
+  // "Default Asset Customization Rule (with lowest priority) with empty
+  // customization_spec is required". Omitting the key, filling it in, or
+  // leaving the priority off all let the empty spec win every placement,
+  // Stories included. Verified shape, with the priority now set.
+  const planned = placementRulePlan(sizeKeys)
+  const rules = planned.rules.map((rule) => ({
+    customization_spec: rule.customization_spec,
+    ...(rule.is_default ? { is_default: true } : {}),
+    priority: rule.priority,
+    image_label: { name: `img_${rule.size_key}` },
     body_label: { name: 'body' },
     title_label: titles.length ? { name: 'title' } : undefined,
     description_label: descs.length ? { name: 'desc' } : undefined,
     link_url_label: { name: 'link' },
-  })
+  }))
 
   return {
     name: input.name,
@@ -1006,6 +1020,7 @@ async function buildAd(input: BuildAdInput) {
   // put there by register_video, because Meta transcodes asynchronously and
   // that wait does not belong inside a publish.
   let hashes: Record<string, string> = {}
+  let measured: Record<string, { hash: string; width: number | null; height: number | null }> = {}
   if (!input.video) {
     const entries = Object.entries(input.images || {}).filter(([, url]) => Boolean(url))
     if (entries.length === 0) {
@@ -1017,8 +1032,9 @@ async function buildAd(input: BuildAdInput) {
     const uploaded = await Promise.all(
       entries.map(async ([key, url]) => [key, await uploadImage(input.account, url, input.token)] as const)
     )
-    hashes = Object.fromEntries(uploaded)
-    if (input.into) input.into.image_hash = uploaded[0][1]
+    measured = Object.fromEntries(uploaded)
+    hashes = Object.fromEntries(uploaded.map(([key, image]) => [key, image.hash]))
+    if (input.into) input.into.image_hash = uploaded[0][1].hash
   } else {
     // Meta requires a thumbnail on a video creative and says so with subcode
     // 1443226 after the request has already gone out. Verified against the
@@ -1071,12 +1087,28 @@ async function buildAd(input: BuildAdInput) {
     }
   }
 
-  let creative = await graphPost(
-    `${input.account}/adcreatives`,
-    params,
-    input.token,
-    'create creative'
-  )
+  let creative: Record<string, any>
+  try {
+    creative = await graphPost(
+      `${input.account}/adcreatives`,
+      params,
+      input.token,
+      'create creative'
+    )
+  } catch (err) {
+    // A static with a 4:5 and a 9:16 does not quietly become the 4:5. The
+    // placement creative has to be the one that is created, or this ad is
+    // refused and the reason is named.
+    if (!input.video && Object.keys(hashes).length > 1) {
+      const why = err instanceof Error ? err.message : String(err)
+      throw new GraphError(placementRefusalMessage(Object.keys(hashes), why), {
+        step: 'create creative',
+        reason: 'placement_creative_failed',
+        ...(err instanceof GraphError ? { detail: err.detail } : {}),
+      })
+    }
+    throw err
+  }
   if (input.into) input.into.creative_id = creative.id
 
   const adParams = (creativeId: string) => ({
@@ -1100,13 +1132,25 @@ async function buildAd(input: BuildAdInput) {
     // has no Instagram account linked, this is the error — and it arrives at
     // the AD step, after a perfectly valid creative already exists.
     //
-    // Failing the whole publish over it would be the wrong trade: the ad the
-    // user actually asked for can still be made, just without the per-placement
-    // crops. So it falls back to the default size alone and says so, and starts
-    // working by itself the day an Instagram account is connected.
+    // A static that has more than one size is refused here. Publishing the
+    // 4:5 alone used to be the fallback, and Stories then showed that 4:5
+    // padded. The unused creative is deleted so it does not pile up.
     const igIdentity =
       err instanceof GraphError && Number((err.detail as any)?.subcode) === IG_IDENTITY_SUBCODE
-    if (!igIdentity || (Object.keys(hashes).length <= 1 && !texts)) throw err
+    if (!input.video && Object.keys(hashes).length > 1) {
+      await graphPost(String(creative.id), {}, input.token, 'discard creative', 'DELETE').catch(() => {})
+      const why = igIdentity
+        ? 'No Instagram account is linked, and Stories and Reels need one before a 9:16 can be assigned.'
+        : err instanceof Error
+          ? err.message
+          : String(err)
+      throw new GraphError(placementRefusalMessage(Object.keys(hashes), why), {
+        step: 'create ad',
+        reason: igIdentity ? 'needs_instagram' : 'placement_creative_failed',
+        ...(err instanceof GraphError ? { detail: err.detail } : {}),
+      })
+    }
+    if (!igIdentity || !texts) throw err
 
     // The plain shape: one size (or the video) and one of each text. The text
     // options go with the crops, and the result says so.
@@ -1149,17 +1193,39 @@ async function buildAd(input: BuildAdInput) {
 
   if (input.into) input.into.ad_id = ad.id
 
+  // What the ad ACTUALLY carries, which after a fallback is one size, not
+  // three. This is what gets recorded, so it has to be the truth. Text
+  // options no longer cost the crops: every size goes, with the lists on
+  // each (creativeParams). A multi-size ad that cannot be built never
+  // reaches here: it is refused above, and the 4:5 is not used alone.
+  const sizes = (fellBack ? [DEFAULT_SIZE_ORDER.find((k) => hashes[k]) as string] : Object.keys(hashes)).filter(Boolean)
+  const imagesAttached = sizes.map((key) => {
+    const image = measured[key]
+    const labeled = labelFor(key, image?.width, image?.height)
+    return {
+      hash: hashes[key],
+      width: image?.width ?? null,
+      height: image?.height ?? null,
+      aspect_ratio: labeled.aspect_ratio,
+      label: labeled.label,
+      size_key: key,
+    }
+  })
+  const placement = imagesAttached.length
+    ? publishPlacementReport(sizes, imagesAttached)
+    : { placement_note: null as string | null, serves: null as Record<string, unknown> | null }
+
   return {
     creative_id: creative.id as string,
     ad_id: ad.id as string,
     image_hashes: hashes,
-    // What the ad ACTUALLY carries, which after a fallback is one size, not
-    // three. This is what gets recorded, so it has to be the truth. Text
-    // options no longer cost the crops: every size goes, with the lists on
-    // each (creativeParams).
-    sizes: (fellBack ? [DEFAULT_SIZE_ORDER.find((k) => hashes[k]) as string] : Object.keys(hashes)).filter(Boolean),
+    sizes,
     per_placement: Object.keys(hashes).length > 1 && !fellBack,
     needs_instagram: fellBack,
+    fallback: fellBack ? 'needs_instagram' : null,
+    placement_note: placement.placement_note,
+    images_attached: imagesAttached,
+    serves: placement.serves,
     text_options: Boolean(texts) && !fellBack,
     validated: undefined as Record<string, unknown> | undefined,
   }
@@ -1793,7 +1859,7 @@ Deno.serve(async (req) => {
       const stem = [season, day, slug || hhmm].filter(Boolean).join('-')
       const hashes: Record<string, string> = {}
       for (const [key, path] of entries) {
-        hashes[key] = await uploadImage(account, bucketUrl(supabaseUrl, String(path)), token, `${stem}-${key}.png`)
+        hashes[key] = (await uploadImage(account, bucketUrl(supabaseUrl, String(path)), token, `${stem}-${key}.png`)).hash
         // One upload, one breath. A burst of writes is the pattern Meta flags.
         await new Promise((r) => setTimeout(r, 1200))
       }
@@ -2361,6 +2427,10 @@ Deno.serve(async (req) => {
           // sizes must not read as an unqualified success.
           per_placement: built.per_placement,
           needs_instagram: built.needs_instagram,
+          fallback: built.fallback,
+          placement_note: built.placement_note,
+          images_attached: built.images_attached,
+          serves: built.serves,
           // Meta mixes the texts on this one (an image ad then carries its
           // default size alone; the sizes list is the truth).
           text_options: built.text_options,
@@ -2404,7 +2474,14 @@ Deno.serve(async (req) => {
       adset_id: adsetId,
       ...(batch
         ? { results, published: succeeded.length, failed: results.length - succeeded.length }
-        : {}),
+        : {
+            per_placement: succeeded[0]?.per_placement ?? false,
+            fallback: succeeded[0]?.fallback ?? null,
+            placement_note: succeeded[0]?.placement_note ?? null,
+            images_attached: succeeded[0]?.images_attached ?? [],
+            serves: succeeded[0]?.serves ?? null,
+            sizes: succeeded[0]?.sizes ?? [],
+          }),
       // Whether the ad landed in something that already existed. The success
       // screen says a very different thing in that case: the ad set may
       // already be live, so only the new ad is switched off.
