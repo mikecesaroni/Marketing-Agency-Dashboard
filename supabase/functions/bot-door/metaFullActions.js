@@ -43,6 +43,16 @@
 // account. Campaigns and budgets are refused. Pausing an old ad is how
 // related media is turned off. Nothing is deleted.
 //
+// set_bid_strategy sets LOWEST_COST_WITHOUT_CAP on a campaign or an ad set
+// in this account. That is the only strategy, and it clears a cap. The
+// value from before is written down.
+//
+// return_funding puts a logged lowering back and deletes the empty paused
+// campaign or ad set this door created with fund_from. The 20 percent raise
+// limit does not apply. The result cannot go above the budget from before
+// the lowering. An object this door did not create, one that is not still
+// paused, one with an active child, or one that has an ad, is refused.
+//
 // The lead form is checked through lead-forms, the CRM's own read of the
 // Page. Publishing attaches the form. The ad set names the Page.
 //
@@ -805,8 +815,8 @@ async function createCampaignAction({ supabase, client, body, bot, ask, post, wh
       funded_from: fundedAfter,
       changes_left_today: limits.max_per_day - used - slots,
       note: cbo
-        ? 'Created paused. The funding campaign or ad set was lowered by the same amount, and it kept at least $5. It stays paused until somebody turns it on. Ad sets in it are created paused too.'
-        : 'Created paused, with no campaign budget. Set each ad set’s budget when you create it, from fund_from, so the spend stays flat.',
+        ? 'Created paused, at lowest cost without a cap. The funding campaign or ad set was lowered by the same amount, and it kept at least $5. If the next ad set is not created, return_funding puts that budget back and deletes this campaign while it is still paused and has no ads. It stays paused until somebody turns it on.'
+        : 'Created paused, with no campaign budget. Set each ad set’s budget when you create it, from fund_from, so the spend stays flat. If that ad set is not created, return_funding puts the budget back.',
     },
   }
 }
@@ -967,8 +977,207 @@ async function createWebsiteAdSet({ supabase, client, body, bot, ask, post, why,
   }
 }
 
+function fundingOf(row) {
+  const from = row?.before?.funded_from
+  const before = Number(from?.daily_budget)
+  const after = Number(row?.after?.funded_from?.daily_budget)
+  if (!from?.id || !Number.isFinite(before) || !Number.isFinite(after) || before <= after) return null
+  return {
+    level: from.level === 'campaign' ? 'campaign' : 'ad_set',
+    id: String(from.id),
+    name: String(from.name || from.id),
+    originalCents: Math.round(before * 100),
+    restoreCents: Math.round((before - after) * 100),
+  }
+}
+
+async function fundedCreateRow(supabase, client, kind, objectId) {
+  const { data, error } = await supabase.from('bot_actions').select('before, after, object_id, status, kind, created_at').eq('client_id', client.id).eq('kind', kind).eq('object_id', objectId).eq('status', 'done')
+  if (error) throw new Error(error.message)
+  return (data || [])
+    .filter((row) => fundingOf(row))
+    .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))[0] || null
+}
+
 /**
- * create_ad_set, create_campaign and set_meta_status. Refused unless both gates are on.
+ * Lowest cost without a cap, on a campaign or an ad set in this account.
+ * A campaign that holds the budget owns the strategy, so an ad set under
+ * one is refused. The before value is what the Team page puts back.
+ */
+async function setBidStrategyAction({ supabase, client, body, bot, ask, post, why, limits, used }) {
+  const level = String(body.level || '').trim()
+  if (level !== 'campaign' && level !== 'ad_set') return { status: 400, body: { error: 'level has to be campaign or ad_set.' } }
+  if (String(body.bid_strategy || '').trim() !== 'LOWEST_COST_WITHOUT_CAP') {
+    return { status: 400, body: { error: 'bid_strategy has to be LOWEST_COST_WITHOUT_CAP. That clears a bid cap or a cost cap. Nothing else is set here.' } }
+  }
+  const id = String(body.id || '').trim()
+  if (!id || id.length > 64) return { status: 400, body: { error: 'id is needed: a campaign or an ad set from the account action, in this client’s ad account.' } }
+  const read = await ask('meta-manage', { action: 'overview', client_id: client.id })
+  if (!read.ok) return { status: 502, body: { error: `The CRM could not read this account from Meta: ${clip(read.error, 300)}` } }
+  const overview = read.data || {}
+  const list = level === 'campaign' ? overview.campaigns || [] : overview.adsets || []
+  const found = list.find((row) => String(row.id) === id)
+  if (!found) return { status: 400, body: { error: `id is not ${level === 'campaign' ? 'a campaign' : 'an ad set'} in this client’s ad account.` } }
+  if (level === 'ad_set') {
+    const parent = (overview.campaigns || []).find((row) => String(row.id) === String(found.campaign_id))
+    if (parent && (Number(parent.daily_budget) > 0 || Number(parent.lifetime_budget) > 0)) {
+      return { status: 400, body: { error: 'This campaign holds the budget, so the bid strategy is set on the campaign. Pass level "campaign" and that campaign’s id. Nothing was changed.' } }
+    }
+  }
+  const metaLevel = level === 'campaign' ? 'campaign' : 'adset'
+  const sent = await ask('meta-manage', { action: 'set_bid_strategy', client_id: client.id, level: metaLevel, object_id: id, bid_strategy: 'LOWEST_COST_WITHOUT_CAP' })
+  const before = sent.data?.before || {}
+  const beforeAmount = before.bid_amount_cents == null ? null : Math.round(Number(before.bid_amount_cents)) / 100
+  const name = String(sent.data?.name || found.name || id)
+  const summary = sent.ok
+    ? `Set the ${level === 'campaign' ? 'campaign' : 'ad set'} "${clip(name, 120)}" to lowest cost without a cap`
+    : `Tried to set the bid strategy on "${clip(name, 120)}"`
+  await logAction(supabase, {
+    client_id: client.id,
+    bot,
+    kind: 'set_bid_strategy',
+    level: metaLevel,
+    object_id: id,
+    object_name: clip(name, 200),
+    before: { bid_strategy: before.bid_strategy || null, bid_amount: Number.isFinite(beforeAmount) ? beforeAmount : null, ...(before.bid_constraints ? { bid_constraints: before.bid_constraints } : {}) },
+    after: { bid_strategy: 'LOWEST_COST_WITHOUT_CAP', bid_amount: null },
+    summary,
+    why,
+    status: sent.ok ? 'done' : 'failed',
+    result: sent.ok ? null : clip(sent.error, 500),
+  })
+  if (!sent.ok) return { status: 502, body: { error: `Meta said no: ${clip(sent.error, 300)}` } }
+  try {
+    await post(`:robot_face: *${bot}* set *${name.replace(/[<>&]/g, '')}* for *${String(client.name).replace(/[<>&]/g, '')}* to lowest cost without a cap.`)
+  } catch {
+    // written down either way
+  }
+  return {
+    status: 200,
+    body: {
+      level,
+      id,
+      name,
+      bid_strategy: 'LOWEST_COST_WITHOUT_CAP',
+      before: { bid_strategy: before.bid_strategy || null, bid_amount: Number.isFinite(beforeAmount) ? beforeAmount : null },
+      after: { bid_strategy: 'LOWEST_COST_WITHOUT_CAP' },
+      changes_left_today: limits.max_per_day - used - 1,
+      note: 'Lowest cost without a cap. No bid amount was sent, so a bid cap or a cost cap on this object is cleared.',
+    },
+  }
+}
+
+/**
+ * Put a logged lowering back and delete the empty paused object this door
+ * created. The raise limit is not applied: the result cannot go above the
+ * logged original, and meta-manage checks that against the live budget.
+ */
+async function returnFundingAction({ supabase, client, body, bot, ask, post, why, limits, used }) {
+  const campaignId = String(body.campaign_id || '').trim()
+  const adSetId = String(body.ad_set_id || '').trim()
+  if (Boolean(campaignId) === Boolean(adSetId)) {
+    return { status: 400, body: { error: 'Send campaign_id or ad_set_id, the one this door created with fund_from. Not both.' } }
+  }
+  const kind = campaignId ? 'create_campaign' : 'create_ad_set'
+  const objectId = campaignId || adSetId
+  const madeLevel = campaignId ? 'campaign' : 'ad_set'
+  const row = await fundedCreateRow(supabase, client, kind, objectId)
+  const fund = fundingOf(row)
+  if (!fund) return { status: 400, body: { error: 'This was not created by the Bot door with fund_from, so the budget was not put back and nothing was deleted.' } }
+  const read = await ask('meta-manage', { action: 'overview', client_id: client.id })
+  if (!read.ok) return { status: 502, body: { error: `The CRM could not read this account from Meta: ${clip(read.error, 300)}` } }
+  const overview = read.data || {}
+  const madeList = madeLevel === 'campaign' ? overview.campaigns || [] : overview.adsets || []
+  const made = madeList.find((item) => String(item.id) === objectId)
+  if (!made) return { status: 400, body: { error: `That ${madeLevel === 'campaign' ? 'campaign' : 'ad set'} is not in this client’s ad account.` } }
+  if (stateOf(made) !== 'paused') return { status: 400, body: { error: 'It is not paused, so the budget was not put back and nothing was deleted.' } }
+  const childSets = madeLevel === 'campaign' ? (overview.adsets || []).filter((item) => String(item.campaign_id) === objectId) : []
+  const childAds = (overview.ads || []).filter((item) => madeLevel === 'campaign'
+    ? String(item.campaign_id) === objectId || childSets.some((set) => String(set.id) === String(item.adset_id))
+    : String(item.adset_id) === objectId)
+  if (childSets.some((item) => stateOf(item) === 'on') || childAds.some((item) => stateOf(item) === 'on')) {
+    return { status: 400, body: { error: 'It has something on, so the budget was not put back and nothing was deleted.' } }
+  }
+  if (childAds.length) return { status: 400, body: { error: 'It has ads, so it was not deleted and the budget was not put back.' } }
+  const sourceList = fund.level === 'campaign' ? overview.campaigns || [] : overview.adsets || []
+  const source = sourceList.find((item) => String(item.id) === fund.id)
+  if (!source) return { status: 400, body: { error: 'The campaign or ad set the budget came from is not in this client’s ad account. Nothing was changed.' } }
+  const currentCents = Math.round(Number(source.daily_budget) || 0)
+  const willMove = currentCents < fund.originalCents
+  const slots = willMove ? 2 : 1
+  if (used + slots > limits.max_per_day) {
+    return { status: 400, body: { error: `This takes ${slots} ${slots === 1 ? 'change' : 'changes'} and you have ${limits.max_per_day - used} left today. Propose it instead.`, changes_left_today: limits.max_per_day - used } }
+  }
+  const sourceLevel = fund.level === 'campaign' ? 'campaign' : 'adset'
+  const sent = await ask('meta-manage', {
+    action: 'return_funding',
+    client_id: client.id,
+    made_level: madeLevel === 'campaign' ? 'campaign' : 'adset',
+    made_id: objectId,
+    source_level: sourceLevel,
+    source_id: fund.id,
+    restore_cents: fund.restoreCents,
+    original_daily_budget_cents: fund.originalCents,
+  })
+  const moved = Boolean(sent.data?.budget_changed || sent.data?.budget_restored)
+  const beforeDollars = moneyRow(sent.data?.source_before_cents ?? currentCents)
+  const afterDollars = moneyRow(sent.data?.source_after_cents ?? (willMove ? Math.min(currentCents + fund.restoreCents, fund.originalCents) : currentCents))
+  const sourceName = String(sent.data?.source_name || source.name || fund.name)
+  if (moved) {
+    await logAction(supabase, {
+      client_id: client.id,
+      bot,
+      kind: 'set_budget',
+      level: sourceLevel,
+      object_id: fund.id,
+      object_name: clip(sourceName, 200),
+      before: { daily_budget: beforeDollars },
+      after: { daily_budget: afterDollars },
+      summary: `Put the ${fund.level === 'campaign' ? 'campaign' : 'ad set'} "${clip(sourceName, 80)}" back to $${Number(afterDollars).toFixed(2)} a day`,
+      why,
+      status: 'done',
+    })
+  }
+  const madeName = String(sent.data?.name || made.name || objectId)
+  const deleted = sent.ok && sent.data?.status === 'DELETED'
+  await logAction(supabase, {
+    client_id: client.id,
+    bot,
+    kind: 'return_funding',
+    level: madeLevel === 'campaign' ? 'campaign' : 'adset',
+    object_id: objectId,
+    object_name: clip(madeName, 200),
+    before: { status: 'paused', funded_from: { level: fund.level, id: fund.id, name: sourceName, daily_budget: moneyRow(fund.originalCents) } },
+    after: { status: deleted ? 'deleted' : 'paused', funded_from: { level: fund.level, id: fund.id, daily_budget: afterDollars } },
+    summary: deleted
+      ? `Deleted the empty paused ${madeLevel === 'campaign' ? 'campaign' : 'ad set'} "${clip(madeName, 120)}" and put the funding back`
+      : `Tried to put the funding back on "${clip(madeName, 120)}"`,
+    why,
+    status: deleted ? 'done' : 'failed',
+    result: deleted ? null : clip(sent.error || 'It was not deleted.', 500),
+  })
+  if (!deleted) return { status: sent.status && sent.status < 500 ? sent.status : 502, body: { error: `Meta said no: ${clip(sent.error || 'the budget was not put back', 300)}` } }
+  try {
+    await post(`:robot_face: *${bot}* put the funding back and deleted the empty paused ${madeLevel === 'campaign' ? 'campaign' : 'ad set'} *${madeName.replace(/[<>&]/g, '')}* for *${String(client.name).replace(/[<>&]/g, '')}*.`)
+  } catch {
+    // written down either way
+  }
+  return {
+    status: 200,
+    body: {
+      [madeLevel === 'campaign' ? 'campaign_id' : 'ad_set_id']: objectId,
+      name: madeName,
+      status: 'deleted',
+      funded_from: { level: fund.level, id: fund.id, name: sourceName, before: beforeDollars, after: afterDollars },
+      changes_left_today: limits.max_per_day - used - (moved ? 2 : 1),
+      note: 'The logged lowering was put back, and it was not raised above the budget from before that lowering. The empty paused campaign or ad set was deleted.',
+    },
+  }
+}
+
+/**
+ * create_ad_set, create_campaign, set_meta_status, set_bid_strategy and
+ * return_funding. Refused unless both gates are on.
  */
 export async function metaFullActions({ supabase, supabaseUrl = '', action, body, bot, key, client, ask, post, now = new Date() }) {
   // A read of this client's own account. Same door as account: any open key,
@@ -1044,6 +1253,14 @@ export async function metaFullActions({ supabase, supabaseUrl = '', action, body
       // written down either way
     }
     return { status: 200, body: { object_type: type, object_id: id, name, before: { status: before }, after: { status: after }, changes_left_today: limits.max_per_day - used - 1 } }
+  }
+
+  if (action === 'set_bid_strategy') {
+    return setBidStrategyAction({ supabase, client, body, bot, ask, post, why: why.why, limits, used })
+  }
+
+  if (action === 'return_funding') {
+    return returnFundingAction({ supabase, client, body, bot, ask, post, why: why.why, limits, used })
   }
 
   if (action === 'create_campaign') {
