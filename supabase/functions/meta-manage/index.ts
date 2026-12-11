@@ -31,6 +31,10 @@
 //                                              -> Meta Targeting Search, US only. Read only.
 //   adset_targeting {client_id, ad_set_id}     -> one ad set's geo, age and gender. Read only.
 //                                                 The ad set has to be in this client's account.
+//   ad_lead_forms   {client_id, ad_set_id?, ad_ids?}
+//                                              -> each ad's lead form and destination. Read only.
+//                                                 ad_ids is 50 at most. With neither, up to 100 ads
+//                                                 in this client's account. Never writes.
 //   undo_funded_ad_set {client_id, ad_set_id, source_ad_set_id, source_daily_budget_cents}
 //                                              -> pause the new ad set and put the source budget back.
 //                                              -> a copy of an ad set in its own campaign,
@@ -45,6 +49,7 @@
 // also not created here -- that needs a composited image, which is the Ad
 // Studio's job.
 
+import { leadFormFromCreative } from '../_shared/adLeadForm.js'
 import { createCallerGuard } from '../_shared/callerGuard.js'
 
 const META_API_VERSION = 'v21.0'
@@ -551,6 +556,131 @@ Deno.serve(async (req) => {
         age_min: t.age_min ?? null,
         age_max: t.age_max ?? null,
         genders: Array.isArray(t.genders) ? t.genders : [],
+      })
+    }
+
+    // -----------------------------------------------------------------------
+    // AD LEAD FORMS — which instant form or website each ad uses. Read only.
+    // The creative's call_to_action.value.lead_gen_form_id, including
+    // link_data, video_data and asset_feed_spec. A form name is a best-effort
+    // Graph read and is left off when Meta will not name it. Nothing is posted.
+    // -----------------------------------------------------------------------
+    if (action === 'ad_lead_forms') {
+      const MAX_ADS = 100
+      const MAX_IDS = 50
+      const safeId = (value: unknown) => {
+        const id = String(value ?? '').trim()
+        return /^[A-Za-z0-9_]{1,40}$/.test(id) ? id : ''
+      }
+      const adSetId = body.ad_set_id == null || String(body.ad_set_id).trim() === '' ? '' : safeId(body.ad_set_id)
+      if (body.ad_set_id != null && String(body.ad_set_id).trim() !== '' && !adSetId) {
+        return json({ error: 'ad_set_id has to be an ad set id from this client’s account.' }, 400)
+      }
+      let adIds: string[] = []
+      if (body.ad_ids != null) {
+        if (!Array.isArray(body.ad_ids)) return json({ error: 'ad_ids has to be a list of ad ids, 50 at most.' }, 400)
+        if (body.ad_ids.length > MAX_IDS) return json({ error: 'ad_ids takes 50 ads at most.' }, 400)
+        if (!body.ad_ids.length) return json({ error: 'ad_ids needs at least one id, or leave it off to list the ads in the account.' }, 400)
+        const seen = new Set<string>()
+        for (const item of body.ad_ids) {
+          if (item == null || typeof item === 'object') return json({ error: 'Each entry in ad_ids has to be an ad id from this client’s account.' }, 400)
+          const id = safeId(item)
+          if (!id) return json({ error: 'Each entry in ad_ids has to be an ad id from this client’s account.' }, 400)
+          if (!seen.has(id)) {
+            seen.add(id)
+            adIds.push(id)
+          }
+        }
+      }
+
+      const fields =
+        'id,name,effective_status,adset_id,campaign_id,account_id,creative{id,object_url,call_to_action_type,call_to_action,object_story_spec,asset_feed_spec}'
+      let foundAds: Record<string, any>[] = []
+      let truncated = false
+      if (adIds.length) {
+        const loaded = await Promise.all(
+          adIds.map(async (id) => {
+            try {
+              return await graphGet(encodeURIComponent(id), { fields }, token)
+            } catch (err) {
+              // A missing id is not this client's ad. Anything else still fails the read.
+              const status = err instanceof GraphError ? Number(err.detail?.status) : 0
+              if (status === 400 || status === 404) return null
+              throw err
+            }
+          })
+        )
+        for (let i = 0; i < adIds.length; i++) {
+          const ad = loaded[i]
+          if (!ad || actId(String(ad.account_id || '')) !== account) {
+            return json({ error: `The ad ${adIds[i]} is not in ${client.name}'s ad account.` }, 400)
+          }
+          if (adSetId && String(ad.adset_id || '') !== adSetId) {
+            return json({ error: `The ad ${adIds[i]} is not in that ad set.` }, 400)
+          }
+          foundAds.push(ad)
+        }
+      } else if (adSetId) {
+        const adSet = await graphGet(encodeURIComponent(adSetId), { fields: 'id,account_id' }, token)
+        if (actId(String(adSet?.account_id || '')) !== account) {
+          return json({ error: `That ad set does not belong to ${client.name}'s ad account.` }, 400)
+        }
+        const found = await graphGet(`${encodeURIComponent(adSetId)}/ads`, { fields, limit: String(MAX_ADS) }, token)
+        foundAds = Array.isArray(found?.data) ? found.data : []
+        truncated = Boolean(found?.paging?.next)
+      } else {
+        const found = await graphGet(`${account}/ads`, { fields, limit: String(MAX_ADS) }, token)
+        foundAds = Array.isArray(found?.data) ? found.data : []
+        truncated = Boolean(found?.paging?.next)
+      }
+
+      if (!adIds.length && foundAds.length > MAX_ADS) {
+        foundAds = foundAds.slice(0, MAX_ADS)
+        truncated = true
+      }
+      const own = foundAds.filter((ad) => !ad?.account_id || actId(String(ad.account_id)) === account)
+      const rows = own.map((ad) => {
+        const creative = ad?.creative && typeof ad.creative === 'object' ? ad.creative : null
+        const parsed = leadFormFromCreative(creative)
+        return {
+          ad_id: String(ad.id || ''),
+          name: String(ad.name || ''),
+          effective_status: String(ad.effective_status || ''),
+          ad_set_id: String(ad.adset_id || ''),
+          campaign_id: String(ad.campaign_id || ''),
+          creative_id: creative?.id ? String(creative.id) : null,
+          lead_form_id: parsed.lead_form_id,
+          destination: parsed.destination,
+          link: parsed.link,
+          cta_type: parsed.cta_type,
+        }
+      })
+
+      // The form's name is optional. A miss here still returns the id.
+      const formIds = [...new Set(rows.map((row) => row.lead_form_id).filter(Boolean))] as string[]
+      const names = new Map<string, string>()
+      if (formIds.length) {
+        try {
+          const named =
+            formIds.length === 1
+              ? { [formIds[0]]: await graphGet(encodeURIComponent(formIds[0]), { fields: 'id,name' }, token) }
+              : await graphGet('', { ids: formIds.join(','), fields: 'id,name' }, token)
+          for (const id of formIds) {
+            const hit = named?.[id]
+            const name = hit && !hit.error ? String(hit.name || '').trim() : ''
+            if (name) names.set(id, name)
+          }
+        } catch {
+          // Best effort. The lead_form_id on each ad is the part that matters.
+        }
+      }
+      const ads = rows.map((row) => (row.lead_form_id && names.get(row.lead_form_id) ? { ...row, lead_form_name: names.get(row.lead_form_id) } : row))
+
+      return json({
+        ok: true,
+        ads,
+        limit: adIds.length ? adIds.length : MAX_ADS,
+        ...(truncated ? { truncated: true } : {}),
       })
     }
 
