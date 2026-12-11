@@ -270,6 +270,217 @@ function adImagesByHash(body) {
 	return out;
 }
 //#endregion
+//#region supabase/functions/_shared/adSetTargeting.js
+const LIVE_IN_ONLY = ["home"];
+const WRITABLE = ["home", "recent"];
+const POSITION = /^[a-z0-9_]{1,40}$/;
+function plainObject(value) {
+	return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+function judgeLocationTypes(raw) {
+	if (!Array.isArray(raw) || !raw.length) return { error: "location_types has to be a non-empty list of \"home\", \"recent\", or both. travel_in was removed. frequently_in is not sent: Meta may add it on a read when both home and recent are set." };
+	const seen = /* @__PURE__ */ new Set();
+	for (const item of raw) {
+		const name = typeof item === "string" ? item.trim() : "";
+		if (!WRITABLE.includes(name)) return { error: `location_types only takes "home" and "recent". "${name || (typeof item === "string" ? item : "that value")}" is not one Meta accepts here. travel_in was removed. frequently_in is not sent: Meta may add it on a read when both home and recent are set.` };
+		seen.add(name);
+	}
+	return { location_types: WRITABLE.filter((name) => seen.has(name)) };
+}
+function judgeAdvantage(raw) {
+	if (!plainObject(raw)) return { error: "targeting_automation has to be { advantage_audience: 0 or 1 }." };
+	const keys = Object.keys(raw);
+	if (keys.length !== 1 || keys[0] !== "advantage_audience") return { error: "targeting_automation has to be { advantage_audience: 0 or 1 } and nothing else." };
+	if (raw.advantage_audience !== 0 && raw.advantage_audience !== 1) return { error: "advantage_audience has to be 0 or 1." };
+	return { advantage_audience: raw.advantage_audience };
+}
+const AGE_RANGE_NOTE = "age_range was removed because Advantage audience is off. Meta refuses that field unless targeting_automation is on (error 1487079). age_min and age_max were kept, or taken from age_range when they were missing or Advantage had widened them to 18–65.";
+const FREQUENTLY_IN_NOTE = "Meta still reports location_types with frequently_in beside home. frequently_in is not a value the Marketing API accepts on a write (only home and recent). Advantage geo expansion (targeting_automation.individual_setting.geo) was turned off and frequently_in was not sent. Meta kept it, so it cannot be removed through the API.";
+function ageNumber(value) {
+	const n = Number(value);
+	return Number.isFinite(n) ? n : null;
+}
+/**
+* Drop age_range when Advantage audience is off. Keep age_min and age_max
+* when they are already set to something other than Advantage's widened
+* defaults. Otherwise take them from age_range. Mutates targeting.
+*/
+function settleAgeRange(targeting) {
+	if (!plainObject(targeting)) return { dropped: false };
+	if ((plainObject(targeting.targeting_automation) ? targeting.targeting_automation : {}).advantage_audience !== 0 || !("age_range" in targeting)) return { dropped: false };
+	const range = Array.isArray(targeting.age_range) ? targeting.age_range : [];
+	const low = ageNumber(range[0]);
+	const high = ageNumber(range[1]);
+	const valid = low != null && high != null && low >= 13 && high >= low && high <= 65;
+	const min = ageNumber(targeting.age_min);
+	const max = ageNumber(targeting.age_max);
+	const hasMin = min != null;
+	const hasMax = max != null;
+	const widened = hasMin && hasMax && min <= 25 && max >= 65 && valid && (low !== min || high !== max);
+	if (valid && (!hasMin || widened)) targeting.age_min = low;
+	if (valid && (!hasMax || widened)) targeting.age_max = high;
+	delete targeting.age_range;
+	return {
+		dropped: true,
+		age_min: targeting.age_min ?? null,
+		age_max: targeting.age_max ?? null
+	};
+}
+/** What to tell the caller when age_range was removed on this write. */
+function ageRangeNote(before, after) {
+	const had = plainObject(before) && "age_range" in before;
+	const still = plainObject(after) && "age_range" in after;
+	const off = plainObject(after?.targeting_automation) && after.targeting_automation.advantage_audience === 0;
+	return had && !still && off ? AGE_RANGE_NOTE : "";
+}
+/**
+* Opt out of Advantage geo expansion and drop frequently_in, which is not
+* a writable location type. Mutates targeting.
+*/
+function lockLocationExpansion(targeting) {
+	if (!plainObject(targeting)) return;
+	const auto = plainObject(targeting.targeting_automation) ? { ...targeting.targeting_automation } : {};
+	const individual = plainObject(auto.individual_setting) ? { ...auto.individual_setting } : {};
+	individual.geo = 0;
+	auto.individual_setting = individual;
+	targeting.targeting_automation = auto;
+	if (plainObject(targeting.geo_locations) && Array.isArray(targeting.geo_locations.location_types)) {
+		const kept = targeting.geo_locations.location_types.filter((name) => name !== "frequently_in");
+		if (kept.length) targeting.geo_locations.location_types = kept;
+		else delete targeting.geo_locations.location_types;
+	}
+}
+function judgePlacements(raw) {
+	if (!plainObject(raw)) return { error: "placements has to be an object of placement lists, the same fields a placement creative uses." };
+	const keys = Object.keys(raw);
+	if (!keys.length) return { error: "placements needs at least one field." };
+	const placements = {};
+	for (const key of keys) {
+		if (!PLACEMENT_SPEC_KEYS.includes(key)) return { error: `placements.${key} is not a placement field. The fields are ${PLACEMENT_SPEC_KEYS.join(", ")}.` };
+		const names = raw[key];
+		if (!Array.isArray(names) || !names.length || names.length > 20) return { error: `placements.${key} has to be a list of 1 to 20 placement names.` };
+		const seen = /* @__PURE__ */ new Set();
+		const clean = [];
+		for (const item of names) {
+			if (typeof item !== "string" || !POSITION.test(item)) return { error: `placements.${key} names have to be lowercase words like feed or stream.` };
+			if (seen.has(item)) return { error: `placements.${key} lists "${item}" twice.` };
+			seen.add(item);
+			clean.push(item);
+		}
+		placements[key] = clean;
+	}
+	return { placements };
+}
+/**
+* What a create should set. locationOn means a new place list was given.
+* Omitted location_types then becomes people who live there. Omitted with
+* no new places means leave the copy's values alone.
+*/
+function audienceForCreate(body, { locationOn = false } = {}) {
+	const out = {};
+	if (body.location_types != null) {
+		const judged = judgeLocationTypes(body.location_types);
+		if (judged.error) return judged;
+		out.location_types = judged.location_types;
+	} else if (locationOn) out.location_types = LIVE_IN_ONLY.slice();
+	if (body.targeting_automation != null) {
+		const judged = judgeAdvantage(body.targeting_automation);
+		if (judged.error) return judged;
+		out.advantage_audience = judged.advantage_audience;
+	}
+	return out;
+}
+/** Writes the create's audience onto a copied targeting object. Mutates it. */
+function applyCreateAudience(targeting, body, { replacingGeo = false } = {}) {
+	const judged = audienceForCreate(body, { locationOn: replacingGeo });
+	if (judged.error) return judged;
+	if (judged.location_types) {
+		if (!plainObject(targeting.geo_locations)) targeting.geo_locations = {};
+		targeting.geo_locations.location_types = judged.location_types;
+	}
+	if (judged.advantage_audience === 0 || judged.advantage_audience === 1) targeting.targeting_automation = {
+		...plainObject(targeting.targeting_automation) ? targeting.targeting_automation : {},
+		advantage_audience: judged.advantage_audience
+	};
+	settleAgeRange(targeting);
+	if (judged.location_types || judged.advantage_audience === 0) lockLocationExpansion(targeting);
+	return {};
+}
+/**
+* At least one of location, location_types, targeting_automation, or
+* placements. A location with no location_types means people who live there.
+* The places themselves are resolved by the caller; replace_geo carries the
+* Meta keys.
+*/
+function judgeUpdate(body) {
+	const sentTypes = body.location_types != null;
+	const sentAuto = body.targeting_automation != null;
+	const sentPlaces = body.placements != null;
+	const sentLocation = body.location != null;
+	const sentGeo = body.replace_geo === true || body.geo_locations != null;
+	if (!sentTypes && !sentAuto && !sentPlaces && !sentLocation && !sentGeo) return { error: "Say what to change: location, location_types, targeting_automation, or placements." };
+	const out = {};
+	if (sentTypes) {
+		const judged = judgeLocationTypes(body.location_types);
+		if (judged.error) return judged;
+		out.location_types = judged.location_types;
+	} else if (sentLocation || sentGeo) out.location_types = LIVE_IN_ONLY.slice();
+	if (sentGeo) out.replacingGeo = true;
+	if (sentAuto) {
+		const judged = judgeAdvantage(body.targeting_automation);
+		if (judged.error) return judged;
+		out.advantage_audience = judged.advantage_audience;
+	}
+	if (sentPlaces) {
+		const judged = judgePlacements(body.placements);
+		if (judged.error) return judged;
+		out.placements = judged.placements;
+	}
+	return out;
+}
+/** A copy of the current targeting with only the asked fields replaced. */
+function applyUpdate(targeting, change) {
+	const next = JSON.parse(JSON.stringify(plainObject(targeting) ? targeting : {}));
+	if (change.replacingGeo && plainObject(change.geo_locations)) {
+		const geo = JSON.parse(JSON.stringify(change.geo_locations));
+		if (Array.isArray(geo.cities) && geo.cities.length || Array.isArray(geo.regions) && geo.regions.length || Array.isArray(geo.zips) && geo.zips.length) delete geo.countries;
+		if (change.location_types) geo.location_types = change.location_types.slice();
+		next.geo_locations = geo;
+		if (plainObject(change.excluded_geo_locations) && Object.keys(change.excluded_geo_locations).length) next.excluded_geo_locations = JSON.parse(JSON.stringify(change.excluded_geo_locations));
+		else delete next.excluded_geo_locations;
+	} else if (change.location_types) {
+		if (!plainObject(next.geo_locations)) next.geo_locations = {};
+		next.geo_locations.location_types = change.location_types.slice();
+	}
+	if (change.advantage_audience === 0 || change.advantage_audience === 1) next.targeting_automation = {
+		...plainObject(next.targeting_automation) ? next.targeting_automation : {},
+		advantage_audience: change.advantage_audience
+	};
+	if (change.placements) for (const [key, names] of Object.entries(change.placements)) next[key] = names.slice();
+	settleAgeRange(next);
+	if (change.location_types || change.advantage_audience === 0) lockLocationExpansion(next);
+	return next;
+}
+const POSITION_FIELDS = [
+	"publisher_platforms",
+	"facebook_positions",
+	"instagram_positions",
+	"messenger_positions",
+	"audience_network_positions",
+	"whatsapp_positions"
+];
+/** The extra read fields, with empty lists when Meta left them off. */
+function readTargetingFields(targeting) {
+	const t = plainObject(targeting) ? targeting : {};
+	const advantage = (plainObject(t.targeting_automation) ? t.targeting_automation : {}).advantage_audience;
+	const out = {
+		targeting_automation: { advantage_audience: advantage === 0 || advantage === 1 ? advantage : null },
+		flexible_spec: Array.isArray(t.flexible_spec) ? t.flexible_spec : []
+	};
+	for (const key of POSITION_FIELDS) out[key] = Array.isArray(t[key]) ? t[key] : [];
+	return out;
+}
+//#endregion
 //#region supabase/functions/_shared/adLeadForm.js
 const text = (v) => String(v ?? "").replace(/\s+/g, " ").trim();
 function pushCta(out, cta) {
@@ -539,6 +750,32 @@ function graphError(step, body, status) {
 		subcode: err.error_subcode,
 		trace: err.fbtrace_id
 	});
+}
+async function targetingWriteNote(id, before, written, token) {
+	const parts = [];
+	const age = ageRangeNote(before, written);
+	if (age) parts.push(age);
+	if (!id) return parts.join(" ");
+	try {
+		const types = (await graphGet(encodeURIComponent(id), { fields: "targeting" }, token))?.targeting?.geo_locations?.location_types;
+		const sent = written?.geo_locations?.location_types;
+		const sentHas = Array.isArray(sent) && sent.includes("frequently_in");
+		if (Array.isArray(types) && types.includes("frequently_in") && !sentHas) parts.push(FREQUENTLY_IN_NOTE);
+	} catch {}
+	return parts.join(" ");
+}
+const LEAD_ACTION_TYPES = [
+	"lead",
+	"onsite_conversion.lead_grouped",
+	"offsite_conversion.fb_pixel_lead"
+];
+function leadsFromActions(actions) {
+	if (!Array.isArray(actions)) return 0;
+	for (const type of LEAD_ACTION_TYPES) {
+		const match = actions.find((row) => row && typeof row === "object" && row.action_type === type);
+		if (match) return Math.round(Number(match.value) || 0);
+	}
+	return 0;
 }
 async function graphGet(path, params, token) {
 	const url = new URL(`${GRAPH}/${path}`);
@@ -912,7 +1149,8 @@ Deno.serve(async (req) => {
 				excluded_geo_locations: t.excluded_geo_locations || {},
 				age_min: t.age_min ?? null,
 				age_max: t.age_max ?? null,
-				genders: Array.isArray(t.genders) ? t.genders : []
+				genders: Array.isArray(t.genders) ? t.genders : [],
+				...readTargetingFields(t)
 			});
 		}
 		if (action === "ad_lead_forms") {
@@ -1073,6 +1311,58 @@ Deno.serve(async (req) => {
 				...parsed
 			});
 		}
+		if (action === "ad_lifetime_leads") {
+			const adId = String(body.ad_id || "").trim();
+			if (!adId) return json({ error: "ad_id is required." }, 400);
+			const ad = await graphGet(encodeURIComponent(adId), { fields: "id,account_id" }, token);
+			if (actId(String(ad?.account_id || "")) !== account) return json({ error: `That ad does not belong to ${client.name}'s ad account.` }, 400);
+			const data = await graphGet(`${encodeURIComponent(adId)}/insights`, {
+				fields: "actions",
+				date_preset: "maximum",
+				limit: "100"
+			}, token);
+			const rows = Array.isArray(data?.data) ? data.data : [];
+			let leads = 0;
+			for (const row of rows) leads += leadsFromActions(row?.actions);
+			return json({
+				ok: true,
+				ad_id: adId,
+				leads
+			});
+		}
+		if (action === "ad_activity") {
+			const adId = String(body.ad_id || "").trim();
+			if (!adId) return json({ error: "ad_id is required." }, 400);
+			const ad = await graphGet(encodeURIComponent(adId), { fields: "id,account_id" }, token);
+			if (actId(String(ad?.account_id || "")) !== account) return json({ error: `That ad does not belong to ${client.name}'s ad account.` }, 400);
+			try {
+				const data = await graphGet(`${account}/activities`, {
+					fields: "event_type,event_time,actor_name,object_id",
+					oid: adId,
+					limit: "50"
+				}, token);
+				return json({
+					ok: true,
+					ad_id: adId,
+					activities: (Array.isArray(data?.data) ? data.data : []).filter((row) => String(row?.object_id || "") === adId).map((row) => ({
+						event_type: String(row?.event_type || ""),
+						event_time: row?.event_time ?? null,
+						actor_name: String(row?.actor_name || "")
+					}))
+				});
+			} catch (err) {
+				if (err instanceof GraphError) {
+					const code = Number(err.detail?.code);
+					if (code === 10 || code === 200 || code === 190) return json({
+						ok: true,
+						ad_id: adId,
+						activities: [],
+						note: "This token cannot read Meta’s activity log. The CRM’s own pause history is still on the account read."
+					});
+				}
+				throw err;
+			}
+		}
 		if (action === "insights") {
 			const level = String(body.level || "campaign");
 			if (!LEVELS.has(level)) return json({ error: `Unknown level "${level}".` }, 400);
@@ -1093,7 +1383,8 @@ Deno.serve(async (req) => {
 			const fields = {};
 			if (body.status !== void 0) {
 				const status = String(body.status).toUpperCase();
-				if (!STATUSES.has(status)) return json({ error: "status must be ACTIVE or PAUSED." }, 400);
+				if (status === "ARCHIVED" && level !== "ad") return json({ error: "Archive is only for an ad. An ad set or a campaign is left as it is." }, 400);
+				if (status !== "ARCHIVED" && !STATUSES.has(status)) return json({ error: "status must be ACTIVE or PAUSED." }, 400);
 				fields.status = status;
 			}
 			if (body.name !== void 0) fields.name = String(body.name);
@@ -1123,6 +1414,11 @@ Deno.serve(async (req) => {
 			}
 			for (const key of Object.keys(fields)) if (!allowed.has(key)) return json({ error: `${key} cannot be changed on a ${level}.` }, 400);
 			if (Object.keys(fields).length === 0) return json({ error: "Nothing to change — no editable field was given." }, 400);
+			if (fields.status === "ARCHIVED") {
+				const current = await graphGet(encodeURIComponent(objectId), { fields: "id,status,account_id" }, token);
+				if (actId(String(current?.account_id || "")) !== account) return json({ error: `That ad does not belong to ${client.name}'s ad account.` }, 400);
+				if (String(current?.status || "").toUpperCase() !== "PAUSED") return json({ error: "It has to be paused in Meta before it can be archived. Pause it first. Nothing was changed." }, 400);
+			}
 			await graphPost(encodeURIComponent(objectId), fields, token, `update ${level}`);
 			if (fields.status && level === "ad") await fetch(`${supabaseUrl}/rest/v1/ad_daily?client_id=eq.${encodeURIComponent(clientId)}&ad_id=eq.${encodeURIComponent(objectId)}`, {
 				method: "PATCH",
@@ -1492,6 +1788,54 @@ Deno.serve(async (req) => {
 				source_daily_budget_cents: back
 			});
 		}
+		if (action === "update_ad_set_targeting" || action === "restore_ad_set_targeting") {
+			const adSetId = String(body.ad_set_id || "").trim();
+			if (!adSetId) return json({ error: "ad_set_id is required." }, 400);
+			const restoring = action === "restore_ad_set_targeting";
+			const stored = body.targeting;
+			if (restoring && (!stored || typeof stored !== "object" || Array.isArray(stored) || !Object.keys(stored).length)) return json({ error: "targeting has to be the targeting that was stored before the change." }, 400);
+			const change = restoring ? null : judgeUpdate(body);
+			if (change?.error) return json({ error: change.error }, 400);
+			if (!restoring && change?.replacingGeo) {
+				const places = replacementGeo({
+					...body,
+					replace_geo: true
+				});
+				if (places.error || places.off) return json({ error: places.error || "geo_locations needs at least one city or ZIP." }, 400);
+				change.geo_locations = places.geo_locations;
+				change.excluded_geo_locations = places.excluded_geo_locations || null;
+			}
+			const found = await graphGet(encodeURIComponent(adSetId), { fields: "id,name,account_id,targeting" }, token);
+			if (actId(String(found?.account_id || "")) !== account) return json({ error: `That ad set does not belong to ${client.name}'s ad account.` }, 400);
+			if (restoring) {
+				await graphPost(encodeURIComponent(adSetId), { targeting: stored }, token, "restore ad set targeting");
+				return json({
+					ok: true,
+					ad_set_id: adSetId,
+					name: String(found?.name || adSetId)
+				});
+			}
+			const before = found?.targeting && typeof found.targeting === "object" && !Array.isArray(found.targeting) ? found.targeting : {};
+			const next = applyUpdate(before, change);
+			try {
+				await graphPost(encodeURIComponent(adSetId), { targeting: next }, token, "update ad set targeting");
+			} catch (err) {
+				if (err instanceof GraphError) return json({
+					error: err.message,
+					detail: err.detail,
+					before_targeting: before
+				}, 502);
+				throw err;
+			}
+			const note = await targetingWriteNote(adSetId, before, next, token);
+			return json({
+				ok: true,
+				ad_set_id: adSetId,
+				name: String(found?.name || adSetId),
+				before_targeting: before,
+				...note ? { note } : {}
+			});
+		}
 		if (action === "create_adset_copy" && String(body.destination || "") === "website") {
 			const campaignId = String(body.campaign_id || "").trim();
 			const sourceId = String(body.copy_targeting_from_ad_set_id || "").trim();
@@ -1509,6 +1853,8 @@ Deno.serve(async (req) => {
 			if (event !== "LEAD" && event !== "PURCHASE") return json({ error: "custom_event_type has to be LEAD or PURCHASE." }, 400);
 			const places = replacementGeo(body);
 			if (places.error) return json({ error: places.error }, 400);
+			const audience = audienceForCreate(body, { locationOn: !places.off });
+			if (audience.error) return json({ error: audience.error }, 400);
 			if (String(body.fund_from_ad_set_id || "").trim()) return json({ error: "A website ad set is funded with fund_from, not fund_from_ad_set_id." }, 400);
 			const source = await graphGet(encodeURIComponent(sourceId), { fields: "id,name,account_id,campaign_id,daily_budget,lifetime_budget,targeting,campaign{id,objective,daily_budget,lifetime_budget}" }, token);
 			if (actId(String(source?.account_id || "")) !== account) return json({ error: `That ad set does not belong to ${client.name}'s ad account.` }, 400);
@@ -1549,12 +1895,13 @@ Deno.serve(async (req) => {
 				fundAfter = fundBefore - want;
 			}
 			const targeting = dropBidFields(JSON.parse(JSON.stringify(source.targeting)));
-			for (const key of ["geo_locations", "excluded_geo_locations"]) if (targeting[key] && typeof targeting[key] === "object") delete targeting[key].location_types;
 			if (!places.off && places.geo_locations) {
 				targeting.geo_locations = places.geo_locations;
 				if (places.excluded_geo_locations) targeting.excluded_geo_locations = places.excluded_geo_locations;
 				else delete targeting.excluded_geo_locations;
 			}
+			const applied = applyCreateAudience(targeting, body, { replacingGeo: !places.off });
+			if (applied.error) return json({ error: applied.error }, 400);
 			const name = wcName(rawName).slice(0, 200);
 			if (fund && dailyBudget != null) await graphPost(encodeURIComponent(fund.id), { daily_budget: fundAfter }, token, "lower the budget the new ad set is funded from");
 			let made;
@@ -1592,6 +1939,7 @@ Deno.serve(async (req) => {
 				}
 				throw err;
 			}
+			const note = await targetingWriteNote(String(made?.id || ""), source.targeting, targeting, token);
 			return json({
 				ok: true,
 				adset_id: String(made?.id || ""),
@@ -1611,7 +1959,8 @@ Deno.serve(async (req) => {
 					name: String(fundRow?.name || fund.id),
 					before_cents: fundBefore,
 					after_cents: fundAfter
-				} } : {}
+				} } : {},
+				...note ? { note } : {}
 			});
 		}
 		if (action === "create_adset_copy") {
@@ -1626,6 +1975,8 @@ Deno.serve(async (req) => {
 			if (String(body.status || "PAUSED").toUpperCase() !== "PAUSED") return json({ error: "A new ad set is created paused. Turn it on afterwards." }, 400);
 			const places = replacementGeo(body);
 			if (places.error) return json({ error: places.error }, 400);
+			const audience = audienceForCreate(body, { locationOn: !places.off });
+			if (audience.error) return json({ error: audience.error }, 400);
 			const pageId = String(client.meta_page_id || "");
 			if (!pageId) return json({ error: `${client.name} has no Facebook Page set in the CRM.` }, 400);
 			const source = await graphGet(encodeURIComponent(sourceId), { fields: "id,name,account_id,campaign_id,daily_budget,lifetime_budget,targeting,bid_strategy,bid_amount,bid_constraints,campaign{id,daily_budget,lifetime_budget,bid_strategy}" }, token);
@@ -1664,12 +2015,13 @@ Deno.serve(async (req) => {
 			if (form?.page?.id && String(form.page.id) !== pageId) return json({ error: `That lead form is not on ${client.name}'s Facebook Page.` }, 400);
 			if (String(form?.status || "").toUpperCase() === "ARCHIVED") return json({ error: "That lead form is archived." }, 400);
 			const targeting = dropBidFields(JSON.parse(JSON.stringify(source.targeting)));
-			for (const key of ["geo_locations", "excluded_geo_locations"]) if (targeting[key] && typeof targeting[key] === "object") delete targeting[key].location_types;
 			if (!places.off && places.geo_locations) {
 				targeting.geo_locations = places.geo_locations;
 				if (places.excluded_geo_locations) targeting.excluded_geo_locations = places.excluded_geo_locations;
 				else delete targeting.excluded_geo_locations;
 			}
+			const applied = applyCreateAudience(targeting, body, { replacingGeo: !places.off });
+			if (applied.error) return json({ error: applied.error }, 400);
 			const name = wcName(rawName).slice(0, 200);
 			const fundAfter = dailyBudget == null ? null : fundBefore - dailyBudget;
 			if (fundSet && fundAfter != null) await graphPost(encodeURIComponent(fundId), { daily_budget: fundAfter }, token, "lower the ad set the budget comes from");
@@ -1704,6 +2056,7 @@ Deno.serve(async (req) => {
 				}
 				throw err;
 			}
+			const note = await targetingWriteNote(String(made?.id || ""), source.targeting, targeting, token);
 			return json({
 				ok: true,
 				adset_id: String(made?.id || ""),
@@ -1718,7 +2071,8 @@ Deno.serve(async (req) => {
 					name: String(fundSet.name || fundId),
 					before_cents: fundBefore,
 					after_cents: fundAfter
-				} } : {}
+				} } : {},
+				...note ? { note } : {}
 			});
 		}
 		if (action === "set_bid_strategy") {
@@ -1728,7 +2082,7 @@ Deno.serve(async (req) => {
 			if (!objectId) return json({ error: "object_id is required." }, 400);
 			const strategy = String(body.bid_strategy || "").trim();
 			if (!(strategy === "LOWEST_COST_WITHOUT_CAP" || CAP_BID_STRATEGIES.has(strategy))) return json({ error: "bid_strategy has to be LOWEST_COST_WITHOUT_CAP. That clears a cap. Nothing was changed." }, 400);
-			const row = await graphGet(encodeURIComponent(objectId), { fields: level === "campaign" ? "id,name,account_id,bid_strategy,bid_amount,bid_constraints,daily_budget,lifetime_budget" : "id,name,account_id,bid_strategy,bid_amount,bid_constraints,campaign{id,daily_budget,lifetime_budget}" }, token);
+			const row = await graphGet(encodeURIComponent(objectId), { fields: level === "campaign" ? "id,name,account_id,bid_strategy,daily_budget,lifetime_budget" : "id,name,account_id,bid_strategy,bid_amount,bid_constraints,campaign{id,daily_budget,lifetime_budget}" }, token);
 			if (actId(String(row?.account_id || "")) !== account) return json({ error: `That ${level === "campaign" ? "campaign" : "ad set"} does not belong to ${client.name}'s ad account.` }, 400);
 			if (level === "adset") {
 				if (Number(row?.campaign?.daily_budget) > 0 || Number(row?.campaign?.lifetime_budget) > 0) return json({ error: "This campaign holds the budget, so the bid strategy is set on the campaign. Nothing was changed." }, 400);

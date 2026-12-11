@@ -15,7 +15,12 @@
 // Actions:
 //   overview   {client_id}                    -> campaigns, ad sets and ads
 //   insights   {client_id, level, object_id?} -> spend/leads from Meta directly
+//   ad_lifetime_leads {client_id, ad_id}      -> that ad's lifetime lead count from insights. Read only.
+//   ad_activity {client_id, ad_id}            -> Meta's activity log for that ad. Read only.
+//                                                 A token that cannot read it returns an empty list and a note.
 //   update     {client_id, level, object_id, ...fields}
+//                                              -> status ARCHIVED is only for an ad, and only when
+//                                                 that ad is already PAUSED. Nothing is deleted.
 //   create_campaign {client_id, name, objective, ...}
 //   create_funded_campaign {client_id, name, objective, budget_mode, pixel_id?, daily_budget_cents?, fund_from?}
 //                                              -> one paused website campaign (leads or sales).
@@ -42,8 +47,15 @@
 //                                                 keeps at least $5. Put back if the create fails.
 //   search_geolocation {client_id, q, location_type: 'city' | 'zip'}
 //                                              -> Meta Targeting Search, US only. Read only.
-//   adset_targeting {client_id, ad_set_id}     -> one ad set's geo, age and gender. Read only.
-//                                                 The ad set has to be in this client's account.
+//   adset_targeting {client_id, ad_set_id}     -> one ad set's geo, age, gender, location_types,
+//                                                 advantage_audience, platforms and flexible_spec.
+//                                                 Read only. The ad set has to be in this account.
+//   update_ad_set_targeting {client_id, ad_set_id, location_types?, targeting_automation?, placements?, replace_geo?, geo_locations?, excluded_geo_locations?}
+//                                              -> read targeting, change only those fields, write it back.
+//                                                 replace_geo replaces the places. Cities are written
+//                                                 without countries. The before targeting is returned.
+//   restore_ad_set_targeting {client_id, ad_set_id, targeting}
+//                                              -> write a stored targeting back. Not a Bot door action.
 //   ad_lead_forms   {client_id, ad_set_id?, ad_ids?}
 //                                              -> each ad's lead form and destination. Read only.
 //                                                 ad_ids is 50 at most. With neither, up to 100 ads
@@ -80,6 +92,7 @@
 // is the Ad Studio's job.
 
 import { adImagesByHash, hashesFromCreative, placementFromCreative } from '../_shared/adPlacement.js'
+import { ageRangeNote, applyCreateAudience, applyUpdate, audienceForCreate, FREQUENTLY_IN_NOTE, judgeUpdate, readTargetingFields } from '../_shared/adSetTargeting.js'
 import { leadFormFromCreative } from '../_shared/adLeadForm.js'
 import { createCallerGuard } from '../_shared/callerGuard.js'
 
@@ -161,6 +174,38 @@ function graphError(step: string, body: Record<string, any>, status: number): Gr
     subcode: err.error_subcode,
     trace: err.fbtrace_id,
   })
+}
+
+// After a targeting write, say when age_range had to come off, and when Meta
+// still reports frequently_in even though the write did not send it.
+async function targetingWriteNote(id: string, before: unknown, written: unknown, token: string): Promise<string> {
+  const parts: string[] = []
+  const age = ageRangeNote(before, written)
+  if (age) parts.push(age)
+  if (!id) return parts.join(' ')
+  try {
+    const again = await graphGet(encodeURIComponent(id), { fields: 'targeting' }, token)
+    const types = again?.targeting?.geo_locations?.location_types
+    const sent = (written as { geo_locations?: { location_types?: unknown } } | null)?.geo_locations?.location_types
+    const sentHas = Array.isArray(sent) && sent.includes('frequently_in')
+    const readHas = Array.isArray(types) && types.includes('frequently_in')
+    if (readHas && !sentHas) parts.push(FREQUENTLY_IN_NOTE)
+  } catch {
+    // The write already landed. A failed re-read does not undo it.
+  }
+  return parts.join(' ')
+}
+
+// Same three lead action types as sync-meta-kpis. The first match wins:
+// the grouped type and the pixel type overlap, so they are not added.
+const LEAD_ACTION_TYPES = ['lead', 'onsite_conversion.lead_grouped', 'offsite_conversion.fb_pixel_lead']
+function leadsFromActions(actions: unknown): number {
+  if (!Array.isArray(actions)) return 0
+  for (const type of LEAD_ACTION_TYPES) {
+    const match = actions.find((row) => row && typeof row === 'object' && (row as { action_type?: string }).action_type === type)
+    if (match) return Math.round(Number((match as { value?: unknown }).value) || 0)
+  }
+  return 0
 }
 
 async function graphGet(path: string, params: Record<string, string>, token: string) {
@@ -654,6 +699,7 @@ Deno.serve(async (req) => {
         age_min: t.age_min ?? null,
         age_max: t.age_max ?? null,
         genders: Array.isArray(t.genders) ? t.genders : [],
+        ...readTargetingFields(t),
       })
     }
 
@@ -871,6 +917,67 @@ Deno.serve(async (req) => {
     }
 
     // -----------------------------------------------------------------------
+    // LIFETIME LEADS — one ad, date_preset maximum. Read only. The first
+    // matching lead action type wins, the same rule as the nightly sync.
+    // -----------------------------------------------------------------------
+    if (action === 'ad_lifetime_leads') {
+      const adId = String(body.ad_id || '').trim()
+      if (!adId) return json({ error: 'ad_id is required.' }, 400)
+      const ad = await graphGet(encodeURIComponent(adId), { fields: 'id,account_id' }, token)
+      if (actId(String(ad?.account_id || '')) !== account) {
+        return json({ error: `That ad does not belong to ${client.name}'s ad account.` }, 400)
+      }
+      const data = await graphGet(`${encodeURIComponent(adId)}/insights`, { fields: 'actions', date_preset: 'maximum', limit: '100' }, token)
+      const rows = Array.isArray(data?.data) ? data.data : []
+      let leads = 0
+      for (const row of rows) leads += leadsFromActions(row?.actions)
+      return json({ ok: true, ad_id: adId, leads })
+    }
+
+    // -----------------------------------------------------------------------
+    // AD ACTIVITY — Meta's account activity log, filtered to this ad.
+    // Read only. A token without ads_read of the activity log comes back
+    // as an empty list and a note, not a failure.
+    // -----------------------------------------------------------------------
+    if (action === 'ad_activity') {
+      const adId = String(body.ad_id || '').trim()
+      if (!adId) return json({ error: 'ad_id is required.' }, 400)
+      const ad = await graphGet(encodeURIComponent(adId), { fields: 'id,account_id' }, token)
+      if (actId(String(ad?.account_id || '')) !== account) {
+        return json({ error: `That ad does not belong to ${client.name}'s ad account.` }, 400)
+      }
+      try {
+        const data = await graphGet(`${account}/activities`, {
+          fields: 'event_type,event_time,actor_name,object_id',
+          oid: adId,
+          limit: '50',
+        }, token)
+        const rows = Array.isArray(data?.data) ? data.data : []
+        const activities = rows
+          .filter((row) => String(row?.object_id || '') === adId)
+          .map((row) => ({
+            event_type: String(row?.event_type || ''),
+            event_time: row?.event_time ?? null,
+            actor_name: String(row?.actor_name || ''),
+          }))
+        return json({ ok: true, ad_id: adId, activities })
+      } catch (err) {
+        if (err instanceof GraphError) {
+          const code = Number(err.detail?.code)
+          if (code === 10 || code === 200 || code === 190) {
+            return json({
+              ok: true,
+              ad_id: adId,
+              activities: [],
+              note: 'This token cannot read Meta’s activity log. The CRM’s own pause history is still on the account read.',
+            })
+          }
+        }
+        throw err
+      }
+    }
+
+    // -----------------------------------------------------------------------
     // INSIGHTS — numbers straight from Meta rather than the CRM's nightly copy,
     // so the chat can answer "how did yesterday go" without waiting for a sync.
     // -----------------------------------------------------------------------
@@ -908,7 +1015,10 @@ Deno.serve(async (req) => {
 
       if (body.status !== undefined) {
         const status = String(body.status).toUpperCase()
-        if (!STATUSES.has(status)) {
+        if (status === 'ARCHIVED' && level !== 'ad') {
+          return json({ error: 'Archive is only for an ad. An ad set or a campaign is left as it is.' }, 400)
+        }
+        if (status !== 'ARCHIVED' && !STATUSES.has(status)) {
           return json({ error: 'status must be ACTIVE or PAUSED.' }, 400)
         }
         fields.status = status
@@ -956,6 +1066,18 @@ Deno.serve(async (req) => {
       }
       if (Object.keys(fields).length === 0) {
         return json({ error: 'Nothing to change — no editable field was given.' }, 400)
+      }
+
+      // ARCHIVED cannot be undone in Meta, and it only comes off the 50-ad
+      // limit when the ad is already paused. A live ad is left alone.
+      if (fields.status === 'ARCHIVED') {
+        const current = await graphGet(encodeURIComponent(objectId), { fields: 'id,status,account_id' }, token)
+        if (actId(String(current?.account_id || '')) !== account) {
+          return json({ error: `That ad does not belong to ${client.name}'s ad account.` }, 400)
+        }
+        if (String(current?.status || '').toUpperCase() !== 'PAUSED') {
+          return json({ error: 'It has to be paused in Meta before it can be archived. Pause it first. Nothing was changed.' }, 400)
+        }
       }
 
       await graphPost(encodeURIComponent(objectId), fields, token, `update ${level}`)
@@ -1559,9 +1681,57 @@ Deno.serve(async (req) => {
     }
 
     // -----------------------------------------------------------------------
+    // UPDATE AD SET TARGETING — read the targeting, change only the fields
+    // that were sent, and write that object back. A place list replaces
+    // geo_locations. Cities are written without countries. Age, gender,
+    // interests and custom audiences stay. restore_ad_set_targeting writes
+    // a stored snapshot as it was, including a location_types value this
+    // door would not accept on a new write (frequently_in). Neither call
+    // changes a budget.
+    // -----------------------------------------------------------------------
+    if (action === 'update_ad_set_targeting' || action === 'restore_ad_set_targeting') {
+      const adSetId = String(body.ad_set_id || '').trim()
+      if (!adSetId) return json({ error: 'ad_set_id is required.' }, 400)
+      const restoring = action === 'restore_ad_set_targeting'
+      const stored = body.targeting
+      if (restoring && (!stored || typeof stored !== 'object' || Array.isArray(stored) || !Object.keys(stored).length)) {
+        return json({ error: 'targeting has to be the targeting that was stored before the change.' }, 400)
+      }
+      const change = restoring ? null : judgeUpdate(body)
+      if (change?.error) return json({ error: change.error }, 400)
+      if (!restoring && change?.replacingGeo) {
+        const places = replacementGeo({ ...body, replace_geo: true })
+        if (places.error || places.off) return json({ error: places.error || 'geo_locations needs at least one city or ZIP.' }, 400)
+        change.geo_locations = places.geo_locations
+        change.excluded_geo_locations = places.excluded_geo_locations || null
+      }
+      const found = await graphGet(encodeURIComponent(adSetId), { fields: 'id,name,account_id,targeting' }, token)
+      if (actId(String(found?.account_id || '')) !== account) {
+        return json({ error: `That ad set does not belong to ${client.name}'s ad account.` }, 400)
+      }
+      if (restoring) {
+        await graphPost(encodeURIComponent(adSetId), { targeting: stored }, token, 'restore ad set targeting')
+        return json({ ok: true, ad_set_id: adSetId, name: String(found?.name || adSetId) })
+      }
+      const before = found?.targeting && typeof found.targeting === 'object' && !Array.isArray(found.targeting) ? found.targeting : {}
+      const next = applyUpdate(before, change)
+      try {
+        await graphPost(encodeURIComponent(adSetId), { targeting: next }, token, 'update ad set targeting')
+      } catch (err) {
+        if (err instanceof GraphError) {
+          return json({ error: err.message, detail: err.detail, before_targeting: before }, 502)
+        }
+        throw err
+      }
+      const note = await targetingWriteNote(adSetId, before, next, token)
+      return json({ ok: true, ad_set_id: adSetId, name: String(found?.name || adSetId), before_targeting: before, ...(note ? { note } : {}) })
+    }
+
+    // -----------------------------------------------------------------------
     // CREATE AD SET COPY — a new paused lead ad set in a campaign that
-    // already exists. Targeting is copied off an ad set in that campaign
-    // (location_types stripped: Meta retired the field). The lead form is
+    // already exists. Targeting is copied, including location_types and
+    // advantage_audience, unless the caller sets them. A new place list
+    // with no location_types uses people who live there. The lead form is
     // checked on this client's Page. The ad set is always created PAUSED.
     //
     // Budget: when the campaign holds it, no ad set budget is sent and the
@@ -1591,6 +1761,8 @@ Deno.serve(async (req) => {
       if (event !== 'LEAD' && event !== 'PURCHASE') return json({ error: 'custom_event_type has to be LEAD or PURCHASE.' }, 400)
       const places = replacementGeo(body)
       if (places.error) return json({ error: places.error }, 400)
+      const audience = audienceForCreate(body, { locationOn: !places.off })
+      if (audience.error) return json({ error: audience.error }, 400)
       if (String(body.fund_from_ad_set_id || '').trim()) {
         return json({ error: 'A website ad set is funded with fund_from, not fund_from_ad_set_id.' }, 400)
       }
@@ -1669,14 +1841,15 @@ Deno.serve(async (req) => {
       }
 
       const targeting = dropBidFields(JSON.parse(JSON.stringify(source.targeting)))
-      for (const key of ['geo_locations', 'excluded_geo_locations']) {
-        if (targeting[key] && typeof targeting[key] === 'object') delete targeting[key].location_types
-      }
+      // location_types stays, unless the caller set it or sent a new place list.
+      // bid_strategy, bid_amount, bid_constraints and bid_adjustments are not copied.
       if (!places.off && places.geo_locations) {
         targeting.geo_locations = places.geo_locations
         if (places.excluded_geo_locations) targeting.excluded_geo_locations = places.excluded_geo_locations
         else delete targeting.excluded_geo_locations
       }
+      const applied = applyCreateAudience(targeting, body, { replacingGeo: !places.off })
+      if (applied.error) return json({ error: applied.error }, 400)
       const name = wcName(rawName).slice(0, 200)
       if (fund && dailyBudget != null) {
         await graphPost(encodeURIComponent(fund.id), { daily_budget: fundAfter }, token, 'lower the budget the new ad set is funded from')
@@ -1722,6 +1895,7 @@ Deno.serve(async (req) => {
         }
         throw err
       }
+      const note = await targetingWriteNote(String(made?.id || ''), source.targeting, targeting, token)
       return json({
         ok: true,
         adset_id: String(made?.id || ''),
@@ -1746,6 +1920,7 @@ Deno.serve(async (req) => {
               },
             }
           : {}),
+        ...(note ? { note } : {}),
       })
     }
 
@@ -1764,6 +1939,8 @@ Deno.serve(async (req) => {
       // Checked before any read or any budget move. A bad radius creates nothing.
       const places = replacementGeo(body)
       if (places.error) return json({ error: places.error }, 400)
+      const audience = audienceForCreate(body, { locationOn: !places.off })
+      if (audience.error) return json({ error: audience.error }, 400)
       const pageId = String(client.meta_page_id || '')
       if (!pageId) return json({ error: `${client.name} has no Facebook Page set in the CRM.` }, 400)
 
@@ -1838,17 +2015,16 @@ Deno.serve(async (req) => {
       }
 
       const targeting = dropBidFields(JSON.parse(JSON.stringify(source.targeting)))
-      for (const key of ['geo_locations', 'excluded_geo_locations']) {
-        if (targeting[key] && typeof targeting[key] === 'object') delete targeting[key].location_types
-      }
       // Places only. Age, gender and interests stay on the copied ad set.
-      // bid_strategy, bid_amount and bid_constraints are not copied. The
-      // payload below sets the strategy, or sends none when the campaign holds it.
+      // location_types stays too, unless the caller set it or sent a new place list.
+      // bid_strategy, bid_amount, bid_constraints and bid_adjustments are not copied.
       if (!places.off && places.geo_locations) {
         targeting.geo_locations = places.geo_locations
         if (places.excluded_geo_locations) targeting.excluded_geo_locations = places.excluded_geo_locations
         else delete targeting.excluded_geo_locations
       }
+      const applied = applyCreateAudience(targeting, body, { replacingGeo: !places.off })
+      if (applied.error) return json({ error: applied.error }, 400)
       const name = wcName(rawName).slice(0, 200)
       const fundAfter = dailyBudget == null ? null : fundBefore - dailyBudget
       if (fundSet && fundAfter != null) {
@@ -1889,6 +2065,7 @@ Deno.serve(async (req) => {
         }
         throw err
       }
+      const note = await targetingWriteNote(String(made?.id || ''), source.targeting, targeting, token)
       return json({
         ok: true,
         adset_id: String(made?.id || ''),
@@ -1901,6 +2078,7 @@ Deno.serve(async (req) => {
         ...(fundSet && fundAfter != null
           ? { funded_from: { id: fundId, name: String(fundSet.name || fundId), before_cents: fundBefore, after_cents: fundAfter } }
           : {}),
+        ...(note ? { note } : {}),
       })
     }
 
@@ -1919,8 +2097,13 @@ Deno.serve(async (req) => {
       const strategy = String(body.bid_strategy || '').trim()
       const known = strategy === 'LOWEST_COST_WITHOUT_CAP' || CAP_BID_STRATEGIES.has(strategy)
       if (!known) return json({ error: 'bid_strategy has to be LOWEST_COST_WITHOUT_CAP. That clears a cap. Nothing was changed.' }, 400)
+      // A campaign has bid_strategy, daily_budget and lifetime_budget. It does
+      // not have bid_amount or bid_constraints; those are on the ad set.
+      // Asking a campaign for bid_amount is Meta error 100: "Tried accessing
+      // nonexisting field (bid_amount)". Clearing a campaign sends only
+      // bid_strategy LOWEST_COST_WITHOUT_CAP, with no amount.
       const fields = level === 'campaign'
-        ? 'id,name,account_id,bid_strategy,bid_amount,bid_constraints,daily_budget,lifetime_budget'
+        ? 'id,name,account_id,bid_strategy,daily_budget,lifetime_budget'
         : 'id,name,account_id,bid_strategy,bid_amount,bid_constraints,campaign{id,daily_budget,lifetime_budget}'
       const row = await graphGet(encodeURIComponent(objectId), { fields }, token)
       if (actId(String(row?.account_id || '')) !== account) {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Badge, Button, Card } from './ui'
-import { ACTION_STATUS, PROPOSAL_KINDS, PROPOSAL_STATUS, botJobText, botLaunchJobText, botRoadmapJobText, doorUrl, handsLine, handsOf, handsProblem, keyNameProblem, keyStatus, powersProblem, proposalCounts, sortProposals, undoOf } from '../lib/bots'
+import { ACTION_STATUS, HANDS_USUAL, NO_DAILY_LIMIT, PROPOSAL_KINDS, PROPOSAL_STATUS, botJobText, botLaunchJobText, botRoadmapJobText, doorUrl, handsLine, handsOf, handsProblem, keyNameProblem, keyStatus, powersProblem, proposalCounts, sortProposals, undoOf } from '../lib/bots'
 import { approveProposal, createBotKey, declineProposal, listBotActions, listBotKeys, listBotRuns, listProposals, revokeBotKey, setBotFullAccess, setBotGhlJob, setBotEditLandingPages, setBotGoogleIds, setBotHands, setBotLeadForms, setBotLinkDrive, setBotPauseClients, setBotPowers, setBotProposeIntake, setBotReadFullEin, setBotRunMetaAds, setBotUploadMedia, setBotWake, setBotWithdrawProposals, undoBotAction } from '../lib/botsStore'
 import { grokStatus } from '../lib/roadmapStore'
 import { copyText } from '../lib/intakeSummary'
@@ -305,11 +305,13 @@ export default function BotsPanel({ by = '' }) {
                     </div>
                     <div className="flex items-center gap-2">
                       <Badge tone={st.tone}>{st.label}</Badge>
-                      {undo && (
+                      {undo?.cannot ? (
+                        <p className="max-w-48 text-right text-xs text-slate-500" data-bot-undo-blocked>{undo.label}</p>
+                      ) : undo ? (
                         <Button size="sm" variant="outline" disabled={busy === a.id} onClick={() => putBack(a)} data-bot-undo>
                           {busy === a.id ? 'Working…' : undo.label}
                         </Button>
-                      )}
+                      ) : null}
                     </div>
                   </div>
                 </li>
@@ -396,11 +398,25 @@ export default function BotsPanel({ by = '' }) {
                           Most a budget can go up at once (%)
                           <input type="number" min="1" max="100" value={hands.max_raise_pct} onChange={(e) => setHands({ ...hands, max_raise_pct: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" data-bot-hands-raise />
                         </label>
-                        <label className="block text-xs text-slate-600">
-                          Changes a day
-                          <input type="number" min="1" max="500" value={hands.max_per_day} onChange={(e) => setHands({ ...hands, max_per_day: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" data-bot-hands-day />
-                        </label>
+                        <div className="text-xs text-slate-600">
+                          <label className="block">
+                            Changes a day
+                            {Number(hands.max_per_day) >= NO_DAILY_LIMIT ? (
+                              <span className="mt-1 block w-full rounded-lg border border-slate-200 bg-white/60 px-3 py-2 text-sm text-slate-500">No limit</span>
+                            ) : (
+                              <input type="number" min="1" value={hands.max_per_day} onChange={(e) => setHands({ ...hands, max_per_day: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" data-bot-hands-day />
+                            )}
+                          </label>
+                          <label className="mt-1 flex items-center gap-1.5">
+                            <input type="checkbox" checked={Number(hands.max_per_day) >= NO_DAILY_LIMIT} onChange={(e) => setHands({ ...hands, max_per_day: e.target.checked ? NO_DAILY_LIMIT : HANDS_USUAL.max_per_day })} data-bot-hands-no-day-limit />
+                            No daily limit
+                          </label>
+                        </div>
                       </div>
+                      {/* The reason a save was refused, beside the button that was
+                          clicked: at the top of the panel it was off screen, and
+                          the click looked like it did nothing. */}
+                      {error && <p className="mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700" data-bot-hands-error>{error}</p>}
                       <div className="mt-2 flex flex-wrap gap-2">
                         <Button size="sm" disabled={busy === `hands-${k.id}`} onClick={() => saveHands(true)} data-bot-hands-on>
                           {busy === `hands-${k.id}` ? 'Saving…' : hands.on ? 'Save the limits' : 'Let it act on its own'}
@@ -514,6 +530,7 @@ export default function BotsPanel({ by = '' }) {
                           <Button size="sm" className="mt-2" disabled={busy === `powers-${k.id}`} onClick={savePowers} data-bot-powers-save>
                             {busy === `powers-${k.id}` ? 'Saving…' : 'Save these'}
                           </Button>
+                          {error && <p className="mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{error}</p>}
                         </div>
                       )}
                       {k.can_act && k.can_act_by && <p className="mt-2 text-xs text-slate-500">Turned on by {k.can_act_by}, {when(k.can_act_at)}.</p>}

@@ -109,8 +109,9 @@ begin
   if v_raise < 1 or v_raise > 100 then
     raise exception 'The most a budget can go up at once has to be between 1 and 100 percent.';
   end if;
-  if v_day < 1 or v_day > 500 then
-    raise exception 'Changes a day has to be between 1 and 500.';
+  -- 100000 is "No daily limit" on the Team page (2026-12-11).
+  if v_day < 1 or v_day > 100000 then
+    raise exception 'Changes a day has to be a whole number, at least 1. Tick No daily limit for no cap.';
   end if;
   v_limits := jsonb_build_object('max_budget', v_budget, 'max_raise_pct', v_raise, 'max_per_day', v_day);
   -- Turned on, the limits are set and what else the key may do is kept.

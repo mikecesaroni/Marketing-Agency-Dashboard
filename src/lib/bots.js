@@ -178,7 +178,7 @@ export function handsOf(key) {
 export function handsLine(key) {
   const h = handsOf(key)
   if (!h.on) return 'Proposes only'
-  const limits = `budgets up to ${usd(h.limits.max_budget)} a day, up ${h.limits.max_raise_pct}% at a time, ${h.limits.max_per_day} changes a day`
+  const limits = `budgets up to ${usd(h.limits.max_budget)} a day, up ${h.limits.max_raise_pct}% at a time, ${h.limits.max_per_day >= NO_DAILY_LIMIT ? 'no daily limit on changes' : `${h.limits.max_per_day} changes a day`}`
   if (h.powers.full_access) {
     const ein = h.powers.read_full_ein ? 'The full EIN tick is on.' : 'The full EIN stays off until that tick is on.'
     const meta = h.powers.run_meta_ads ? 'Running Meta ads end to end is on for clients with full reins.' : 'Running Meta ads end to end stays off until that tick is on.'
@@ -197,6 +197,15 @@ export function powersProblem({ max_adset_budget, max_adsets_week } = {}) {
   return ''
 }
 
+/**
+ * "No daily limit" (2026-12-11: "can u allow bot to make unlimited
+ * changes"). Saved as this many changes a day, the most the database
+ * takes, so every action in the Bot door, which compares against the key's
+ * own number, honors it with no change of its own. Budgets stay held to
+ * their limits; only the count of changes is lifted.
+ */
+export const NO_DAILY_LIMIT = 100000
+
 /** What is wrong with a set of limits, or '' (the same lines the database holds them to). */
 export function handsProblem({ max_budget, max_raise_pct, max_per_day } = {}) {
   const b = Number(max_budget)
@@ -204,7 +213,7 @@ export function handsProblem({ max_budget, max_raise_pct, max_per_day } = {}) {
   const d = Number(max_per_day)
   if (!Number.isFinite(b) || b < 1 || b > 5000) return 'The highest daily budget has to be between $1 and $5,000.'
   if (!Number.isInteger(r) || r < 1 || r > 100) return 'The most a budget can go up at once has to be a whole number from 1 to 100 percent.'
-  if (!Number.isInteger(d) || d < 1 || d > 500) return 'Changes a day has to be a whole number from 1 to 500.'
+  if (!Number.isInteger(d) || d < 1 || d > NO_DAILY_LIMIT) return 'Changes a day has to be a whole number, at least 1. Tick No daily limit for no cap.'
   return ''
 }
 
@@ -227,6 +236,8 @@ export function undoOf(a) {
   if (a.platform === 'google') return undoGoogle(a)
   const fn = 'meta-manage'
   const base = { action: 'update', client_id: a.client_id, level: a.level, object_id: a.object_id }
+  // Meta does not un-archive an ad. The button is the sentence, and nothing is sent.
+  if (a.kind === 'archive') return { cannot: true, label: 'Meta cannot un-archive an ad. This stays archived and cannot be put back.' }
   if (a.kind === 'pause') return { fn, label: 'Turn it back on', body: { ...base, status: 'ACTIVE' }, done: 'Turned back on.' }
   if (a.kind === 'turn_on') return { fn, label: 'Pause it again', body: { ...base, status: 'PAUSED' }, done: 'Paused again.' }
   if (a.kind === 'set_budget') {
@@ -243,6 +254,18 @@ export function undoOf(a) {
     if ((was !== 'on' && was !== 'paused') || !level) return null
     const back = was === 'on' ? 'ACTIVE' : 'PAUSED'
     return { fn, label: was === 'on' ? 'Turn it back on' : 'Pause it again', body: { ...base, level, status: back }, done: was === 'on' ? 'Turned back on.' : 'Paused again.' }
+  }
+  // Targeting this Bot changed. The log holds the targeting as Meta had it.
+  // Put that object back. The budget is not part of the change.
+  if (a.kind === 'update_ad_set_targeting') {
+    const targeting = a.before?.targeting
+    if (!targeting || typeof targeting !== 'object' || Array.isArray(targeting) || !Object.keys(targeting).length) return null
+    return {
+      fn,
+      label: 'Put the targeting back',
+      body: { action: 'restore_ad_set_targeting', client_id: a.client_id, ad_set_id: a.object_id, targeting },
+      done: 'The targeting was put back.',
+    }
   }
   // Lowest cost without a cap, which cleared a bid cap or a cost cap. Put the
   // previous strategy back only when the amount that went with it was logged.

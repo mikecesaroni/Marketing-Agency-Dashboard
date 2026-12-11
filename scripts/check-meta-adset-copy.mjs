@@ -26,7 +26,17 @@ const answer = (data, status = 200) => new Response(JSON.stringify(data), { stat
 
 // The client's account is 111. 999 is somebody else's.
 const THINGS = {
-  s1: { id: 's1', name: 'Homeowners', account_id: '111', campaign_id: 'c0', daily_budget: '5000', destination_type: 'ON_AD', bid_strategy: 'COST_CAP', bid_amount: '150', bid_constraints: { roas_average_floor: 100 }, campaign: { id: 'c0', name: 'WC_Leads', objective: 'OUTCOME_LEADS' }, targeting: { geo_locations: { countries: ['US'], location_types: ['home', 'recent'] }, age_min: 30, age_max: 65, bid_strategy: 'COST_CAP', bid_amount: 150, bid_constraints: { roas_average_floor: 100 }, bid_adjustments: { lookalike: 1 } } },
+  s1: { id: 's1', name: 'Homeowners', account_id: '111', campaign_id: 'c0', daily_budget: '5000', destination_type: 'ON_AD', bid_strategy: 'COST_CAP', bid_amount: '150', bid_constraints: { roas_average_floor: 100 }, campaign: { id: 'c0', name: 'WC_Leads', objective: 'OUTCOME_LEADS' }, targeting: { geo_locations: { countries: ['US'], location_types: ['home', 'recent'] }, age_min: 30, age_max: 65, targeting_automation: { advantage_audience: 1, individual_setting: { geo: 1 } }, publisher_platforms: ['facebook', 'instagram'], instagram_positions: ['stream'], flexible_spec: [{ interests: [{ id: '6003139266461', name: 'Homeownership' }] }], bid_strategy: 'COST_CAP', bid_amount: 150, bid_constraints: { roas_average_floor: 100 }, bid_adjustments: { lookalike: 1 } } },
+  sFreq: { id: 'sFreq', name: 'Wide', account_id: '111', campaign_id: 'c0', daily_budget: '8000', destination_type: 'ON_AD', campaign: { id: 'c0', name: 'WC_Leads', objective: 'OUTCOME_LEADS' }, targeting: { geo_locations: { countries: ['US'], location_types: ['frequently_in', 'home', 'recent'] }, age_min: 30, targeting_automation: { advantage_audience: 1, individual_setting: { geo: 1 } }, flexible_spec: [{ interests: [{ id: '1', name: 'Home' }] }] } },
+  sAge: { id: 'sAge', name: 'Widened', account_id: '111', campaign_id: 'c0', daily_budget: '5000', destination_type: 'ON_AD', campaign: { id: 'c0', name: 'WC_Leads', objective: 'OUTCOME_LEADS' }, targeting: { geo_locations: { countries: ['US'], location_types: ['home', 'recent'] }, age_min: 18, age_max: 65, age_range: [25, 54], targeting_automation: { advantage_audience: 1, individual_setting: { geo: 1 } } } },
+  sAgeKeep: { id: 'sAgeKeep', name: 'Real ages', account_id: '111', campaign_id: 'c0', daily_budget: '5000', destination_type: 'ON_AD', campaign: { id: 'c0', objective: 'OUTCOME_LEADS' }, targeting: { geo_locations: { countries: ['US'], location_types: ['home'] }, age_min: 30, age_max: 50, age_range: [25, 45], targeting_automation: { advantage_audience: 1 } } },
+  aPaused: { id: 'aPaused', name: 'Resting', account_id: '111', status: 'PAUSED' },
+  aLive: { id: 'aLive', name: 'Running', account_id: '111', status: 'ACTIVE' },
+  aLeads: { id: 'aLeads', name: 'Has leads', account_id: '111', status: 'PAUSED' },
+  'a-locked': { id: 'a-locked', name: 'No activity permission', account_id: '111', status: 'PAUSED' },
+  'aPaused/insights': { data: [{ actions: [{ action_type: 'link_click', value: '4' }] }] },
+  'aLeads/insights': { data: [{ actions: [{ action_type: 'onsite_conversion.lead_grouped', value: '3' }, { action_type: 'offsite_conversion.fb_pixel_lead', value: '3' }] }] },
+  sUS: { id: 'sUS', name: 'Whole country', account_id: '111', campaign_id: 'c0', daily_budget: '5000', destination_type: 'ON_AD', campaign: { id: 'c0', name: 'WC_Leads', objective: 'OUTCOME_LEADS' }, targeting: { geo_locations: { countries: ['US'], regions: [{ key: '3847' }], location_types: ['home', 'recent'] }, age_min: 25, age_max: 54, genders: [1], custom_audiences: [{ id: 'aud1' }], excluded_custom_audiences: [{ id: 'aud2' }], flexible_spec: [{ interests: [{ id: '1', name: 'Home' }] }], targeting_automation: { advantage_audience: 1, individual_setting: { geo: 1 } } } },
   s2: { id: 's2', name: 'In the campaign budget', account_id: '111', campaign_id: 'c1', destination_type: 'ON_AD', bid_strategy: 'COST_CAP', bid_amount: '200', campaign: { id: 'c1', name: 'WC_CBO', objective: 'OUTCOME_LEADS', daily_budget: '9000', bid_strategy: 'LOWEST_COST_WITHOUT_CAP' }, targeting: { geo_locations: { countries: ['US'], location_types: ['home'] }, age_min: 25, bid_strategy: 'LOWEST_COST_WITH_BID_CAP', bid_amount: 200 } },
   c0: { id: 'c0', name: 'WC_Leads', account_id: '111', objective: 'OUTCOME_LEADS' },
   c1: { id: 'c1', name: 'WC_CBO', account_id: '111', objective: 'OUTCOME_LEADS', daily_budget: '9000', bid_strategy: 'LOWEST_COST_WITHOUT_CAP' },
@@ -91,12 +101,23 @@ globalThis.fetch = async (url, init = {}) => {
       })
     }
     if (path === 'act_111/adsets') return answer({ data: [{ id: 's1', campaign_id: 'c0', daily_budget: '5000' }, { id: 's2', campaign_id: 'c0', daily_budget: '3000' }] })
+    if (path === 'act_111/activities') {
+      if (u.searchParams.get('oid') === 'a-locked') return answer({ error: { message: 'permission', code: 10 } }, 400)
+      const oid = u.searchParams.get('oid')
+      return answer({ data: [
+        { event_type: 'update_ad_run_status', event_time: '2026-12-01T00:00:00+0000', actor_name: 'Ada', object_id: oid },
+        { event_type: 'update_ad_run_status', event_time: '2026-12-02T00:00:00+0000', actor_name: 'Other', object_id: 'someone-else' },
+      ] })
+    }
     return THINGS[path] ? answer(THINGS[path]) : answer({ error: { message: 'Unsupported get request.', code: 100 } }, 400)
   }
   const form = Object.fromEntries(new URLSearchParams(String(init.body)))
   const token = form.access_token
   delete form.access_token
   sent.push({ post: path, form, token })
+  if (form.targeting && refuse.has('advantage')) {
+    return answer({ error: { message: 'This ad set has to keep Advantage+ audience on.', error_user_title: 'Advantage+ audience', code: 100, error_subcode: 1870194 } }, 400)
+  }
   const key = path.endsWith('/copies') ? 'copy' : path === 'act_111/adsets' ? 'create_adset' : path === 'act_111/campaigns' ? 'create_campaign' : path === 'act_111/ads' ? `ad:${JSON.parse(form.creative).creative_id}` : form.status && Object.keys(form).length === 1 ? 'turn_on' : 'daily_min_spend_target' in form ? 'share' : 'budget'
   if (refuse.has(key)) return answer({ error: { message: `Meta refused (${key})`, code: 100 } }, 400)
   if (key === 'copy') return answer({ copied_adset_id: 'new1', ad_object_ids: [] })
@@ -173,7 +194,7 @@ const callCopy = async (body, no = []) => {
   sent.length = 0
   refuse = new Set(no)
   const res = await handler(new Request(`${URL_}/functions/v1/meta-manage`, { method: 'POST', headers: { authorization: `Bearer ${SERVICE}`, 'content-type': 'application/json' }, body: JSON.stringify({ action: 'create_adset_copy', client_id: 'c1', ...body }) }))
-  return { status: res.status, body: await res.json().catch(() => null), posts: sent.filter((s) => s.post).map((s) => ({ ...s })) }
+  return { status: res.status, body: await res.json().catch(() => null), posts: sent.filter((s) => s.post).map((s) => ({ ...s })), gets: sent.filter((s) => s.get).map((s) => ({ ...s })) }
 }
 {
   const base = { campaign_id: 'c0', copy_targeting_from_ad_set_id: 's1', name: 'Winter leads', lead_form_id: '111111111111111', fund_from_ad_set_id: 's1', daily_budget_cents: 1000 }
@@ -191,20 +212,21 @@ const callCopy = async (body, no = []) => {
   const active = await callCopy({ ...base, status: 'ACTIVE' })
   const rolled = await callCopy(base, ['create_adset'])
   check('WITHOUT A SOURCE, OR FOR MORE THAN IT CAN GIVE, NOTHING IS POSTED', [missing.status, /fund_from_ad_set_id is required/.test(missing.body.error), missing.posts.length, raised.status, /more than this ad set can give/.test(raised.body.error), raised.posts.length, otherCampaign.status, /in campaign_id/.test(otherCampaign.body.error), otherCampaign.posts.length], [400, true, 0, 400, true, 0, 400, true, 0])
-  check('THE SOURCE IS LOWERED BY EXACTLY THE NEW BUDGET, location_types is dropped, and no campaign budget is sent', [matched.status, matched.body.status, matched.body.adset_id, matched.body.funded_from, matched.posts.map((p) => [p.post, p.form.daily_budget, p.form.status]), created.form.daily_budget, targeting.geo_locations.location_types, targeting.geo_locations.countries, targeting.age_min, JSON.parse(created.form.promoted_object).page_id, created.form.campaign_id, Number(matched.posts[0].form.daily_budget) + Number(created.form.daily_budget)], [200, 'PAUSED', 'new-set', { id: 's1', name: 'Homeowners', before_cents: 5000, after_cents: 4000 }, [['s1', '4000', undefined], ['act_111/adsets', '1000', 'PAUSED']], '1000', undefined, ['US'], 30, 'p1', 'c0', 5000])
+  check('THE SOURCE IS LOWERED BY EXACTLY THE NEW BUDGET, location_types is kept, and no campaign budget is sent', [matched.status, matched.body.status, matched.body.adset_id, matched.body.funded_from, matched.posts.map((p) => [p.post, p.form.daily_budget, p.form.status]), created.form.daily_budget, targeting.geo_locations.location_types, targeting.geo_locations.countries, targeting.age_min, JSON.parse(created.form.promoted_object).page_id, created.form.campaign_id, Number(matched.posts[0].form.daily_budget) + Number(created.form.daily_budget)], [200, 'PAUSED', 'new-set', { id: 's1', name: 'Homeowners', before_cents: 5000, after_cents: 4000 }, [['s1', '4000', undefined], ['act_111/adsets', '1000', 'PAUSED']], '1000', ['home', 'recent'], ['US'], 30, 'p1', 'c0', 5000])
   check('IF THE NEW AD SET IS NOT CREATED THE SOURCE BUDGET IS PUT BACK', [rolled.status, /was not created/.test(rolled.body.error) === false, rolled.posts.map((p) => [p.post, p.form.daily_budget]), rolled.body.budget_still_lowered], [502, true, [['s1', '4000'], ['act_111/adsets', '1000'], ['s1', '5000']], undefined])
   check('A CAMPAIGN THAT HOLDS THE BUDGET TAKES NO AD SET BUDGET, and another account or another Page’s form is refused', [cbo.status, cbo.posts.length, cboFund.status, cboFund.posts.length, cboNone.status, cboNone.posts[0].form.daily_budget, other.status, other.posts.length, wrongForm.status, wrongForm.posts.length, active.status, active.posts.length], [400, 0, 400, 0, 200, undefined, 400, 0, 400, 0, 400, 0])
 
-  const geo = { cities: [{ key: '2420605', radius: 20, distance_unit: 'mile' }], zips: [{ key: 'US:39301' }] }
+  const places = { cities: [{ key: '2420605', radius: 20, distance_unit: 'mile' }], zips: [{ key: 'US:39301' }] }
+  const geo = { ...places, location_types: ['home'] }
   const excluded = { zips: [{ key: 'US:39201' }] }
-  const located = await callCopy({ ...base, replace_geo: true, geo_locations: geo, excluded_geo_locations: excluded })
+  const located = await callCopy({ ...base, replace_geo: true, geo_locations: places, excluded_geo_locations: excluded })
   const placed = JSON.parse(located.posts.find((p) => p.post === 'act_111/adsets').form.targeting)
   const exact = await callCopy({ ...base, replace_geo: true, geo_locations: { cities: [{ key: '2420605', radius: 0 }] } })
   const exactTargeting = JSON.parse(exact.posts.find((p) => p.post === 'act_111/adsets').form.targeting)
   const short = await callCopy({ ...base, replace_geo: true, geo_locations: { cities: [{ key: '2420605', radius: 5, distance_unit: 'mile' }] } })
   const wide = await callCopy({ ...base, replace_geo: true, geo_locations: { cities: [{ key: '2420605', radius: 51 }] } })
   const zipRadius = await callCopy({ ...base, replace_geo: true, geo_locations: { zips: [{ key: 'US:39301', radius: 10 }] } })
-  check('A NEW PLACE LIST REPLACES ONLY THE PLACES, and the budget move is unchanged', [located.status, placed.geo_locations, placed.excluded_geo_locations, placed.geo_locations.location_types, placed.age_min, placed.age_max, located.posts.map((p) => [p.post, p.form.daily_budget]), Number(located.posts[0].form.daily_budget) + Number(located.posts[1].form.daily_budget)], [200, geo, excluded, undefined, 30, 65, [['s1', '4000'], ['act_111/adsets', '1000']], 5000])
+  check('A NEW PLACE LIST REPLACES ONLY THE PLACES, and the budget move is unchanged', [located.status, placed.geo_locations, placed.excluded_geo_locations, placed.geo_locations.location_types, placed.age_min, placed.age_max, located.posts.map((p) => [p.post, p.form.daily_budget]), Number(located.posts[0].form.daily_budget) + Number(located.posts[1].form.daily_budget)], [200, geo, excluded, ['home'], 30, 65, [['s1', '4000'], ['act_111/adsets', '1000']], 5000])
   check('A RADIUS OF 0 IS THE CITY ITSELF, and a radius out of range or a radius on a ZIP is refused before anything is posted', [exact.status, exactTargeting.cities || exactTargeting.geo_locations.cities, exactTargeting.excluded_geo_locations, exactTargeting.age_min, short.status, short.posts.length, /10 to 50/.test(short.body.error), wide.status, wide.posts.length, zipRadius.status, /ZIP has no radius/.test(zipRadius.body.error), zipRadius.posts.length], [200, [{ key: '2420605' }], undefined, 30, 400, 0, true, 400, 0, 400, true, 0])
 }
 
@@ -221,7 +243,7 @@ const callCopy = async (body, no = []) => {
   const otherSet = await handler(new Request(`${URL_}/functions/v1/meta-manage`, { method: 'POST', headers: { authorization: `Bearer ${SERVICE}`, 'content-type': 'application/json' }, body: JSON.stringify({ action: 'adset_targeting', client_id: 'c1', ad_set_id: 's9' }) }))
   const otherBody = await otherSet.json()
   check('PLACE SEARCH ASKS META FOR A US CITY OR A US ZIP AND DROPS ANYTHING ELSE', [res.status, get.type, get.location_types, get.q, get.country_code, body.locations, zipRes.status, zipGet.location_types, zipBody.locations], [200, 'adgeolocation', '["city"]', 'Meridian', 'US', [{ key: '2420605', name: 'Meridian', type: 'city', region: 'Mississippi', country_code: 'US', primary_city: '' }], 200, '["zip"]', [{ key: 'US:39301', name: '39301', type: 'zip', region: 'Mississippi', country_code: 'US', primary_city: 'Meridian' }]])
-  check('ONE AD SET’S PLACES ARE READ ONLY WHEN IT IS IN THIS CLIENT’S ACCOUNT', [one.status, oneBody.geo_locations.location_types, oneBody.geo_locations.countries, oneBody.age_min, oneBody.age_max, oneBody.genders, otherSet.status, /does not belong/.test(otherBody.error)], [200, ['home', 'recent'], ['US'], 30, 65, [], 400, true])
+  check('ONE AD SET’S PLACES ARE READ ONLY WHEN IT IS IN THIS CLIENT’S ACCOUNT', [one.status, oneBody.geo_locations.location_types, oneBody.geo_locations.countries, oneBody.age_min, oneBody.age_max, oneBody.genders, oneBody.targeting_automation, oneBody.publisher_platforms, oneBody.instagram_positions, oneBody.messenger_positions, oneBody.flexible_spec, otherSet.status, /does not belong/.test(otherBody.error)], [200, ['home', 'recent'], ['US'], 30, 65, [], { advantage_audience: 1 }, ['facebook', 'instagram'], ['stream'], [], [{ interests: [{ id: '6003139266461', name: 'Homeownership' }] }], 400, true])
 }
 
 {
@@ -255,7 +277,7 @@ const callCopy = async (body, no = []) => {
   const http = await callCopy({ ...web, link: 'http://example.com/offer' })
   const floor = await callCopy({ ...web, daily_budget_cents: 4600 })
   const onCampaign = await callCopy({ destination: 'website', campaign_id: 'c1', copy_targeting_from_ad_set_id: 's2', name: 'On the campaign', link: 'https://example.com/offer', promoted_pixel_id: '55555' })
-  check('A WEBSITE AD SET OPTIMISES OFFSITE, AND THE SOURCE KEEPS AT LEAST $5', [site.status, site.body.destination, site.body.funded_from.after_cents, siteAd.form.optimization_goal, siteAd.form.destination_type, siteAd.form.status, promoted, siteTargeting.geo_locations.location_types, site.posts.map((p) => [p.post, p.form.daily_budget])], [200, 'website', 4000, 'OFFSITE_CONVERSIONS', 'WEBSITE', 'PAUSED', { pixel_id: '55555', custom_event_type: 'LEAD' }, undefined, [['s1', '4000'], ['act_111/adsets', '1000']]])
+  check('A WEBSITE AD SET OPTIMISES OFFSITE, AND THE SOURCE KEEPS AT LEAST $5', [site.status, site.body.destination, site.body.funded_from.after_cents, siteAd.form.optimization_goal, siteAd.form.destination_type, siteAd.form.status, promoted, siteTargeting.geo_locations.location_types, site.posts.map((p) => [p.post, p.form.daily_budget])], [200, 'website', 4000, 'OFFSITE_CONVERSIONS', 'WEBSITE', 'PAUSED', { pixel_id: '55555', custom_event_type: 'LEAD' }, ['home', 'recent'], [['s1', '4000'], ['act_111/adsets', '1000']]])
   check('IF THE WEBSITE AD SET IS NOT CREATED THE SOURCE IS PUT BACK, AND PURCHASE NEEDS A SALES CAMPAIGN', [rolledSet.status, rolledSet.posts.map((p) => [p.post, p.form.daily_budget]), purchase.status, purchase.posts.length, bought.status, JSON.parse(bought.posts.find((p) => p.post === 'act_111/adsets').form.promoted_object).custom_event_type, http.status, http.posts.length, floor.status, floor.posts.length, onCampaign.status, onCampaign.posts.length, onCampaign.posts[0].form.daily_budget], [502, [['s1', '4000'], ['act_111/adsets', '1000'], ['s1', '5000']], 400, 0, 200, 'PURCHASE', 400, 0, 400, 0, 200, 1, undefined])
 
   const undo = async (body) => {
@@ -289,6 +311,9 @@ const callCopy = async (body, no = []) => {
   const bidKeys = (form, targeting) => ['bid_amount', 'bid_constraints', 'bid_adjustments'].every((key) => !(key in form) && !(key in targeting))
   check('A CBO CAMPAIGN IS LOWEST COST WITHOUT A CAP, AND AN ABO CAMPAIGN SETS NO BID STRATEGY', [created.form.bid_strategy, 'bid_strategy' in aboForm, aboForm.bid_amount], ['LOWEST_COST_WITHOUT_CAP', false, undefined])
   check('AN AD SET DOES NOT COPY BID FIELDS: ABO SETS LOWEST COST, CBO SENDS NONE, AND A CAP CAMPAIGN IS REFUSED BEFORE ANY POST', [webBid.bid_strategy, bidKeys(webBid, webTargeting), 'bid_strategy' in webTargeting, leadForm.bid_strategy, bidKeys(leadForm, leadTargeting), 'bid_strategy' in cboBid, 'bid_amount' in cboBid, 'bid_strategy' in cboLead, 'bid_amount' in cboLead, cappedWeb.status, cappedWeb.posts.length, /COST_CAP/.test(cappedWeb.body.error) && /Nothing was created/.test(cappedWeb.body.error), cappedLead.status, cappedLead.posts.length, /COST_CAP/.test(cappedLead.body.error)], ['LOWEST_COST_WITHOUT_CAP', true, false, 'LOWEST_COST_WITHOUT_CAP', true, false, false, false, false, 400, 0, true, 400, 0, true])
+  const parentFields = onCampaign.gets.filter((g) => g.get === 'c1').map((g) => g.fields)
+  const leadCampaign = (cboLeadCall.gets.find((g) => g.get === 's2')?.fields.match(/campaign\{([^}]*)\}/) || ['', ''])[1]
+  check('A PARENT CAMPAIGN READ ASKS FOR THE BID STRATEGY AND NOT BID AMOUNT', [parentFields.some((fields) => fields.split(',').includes('bid_amount')), parentFields.some((fields) => fields.split(',').includes('bid_strategy')), leadCampaign.split(',').includes('bid_amount'), leadCampaign.split(',').includes('bid_strategy')], [false, true, false, true])
 }
 
 {
@@ -296,7 +321,7 @@ const callCopy = async (body, no = []) => {
     sent.length = 0
     refuse = new Set(no)
     const res = await handler(new Request(`${URL_}/functions/v1/meta-manage`, { method: 'POST', headers: { authorization: `Bearer ${SERVICE}`, 'content-type': 'application/json' }, body: JSON.stringify({ action, client_id: 'c1', ...body }) }))
-    return { status: res.status, body: await res.json().catch(() => null), posts: sent.filter((s) => s.post).map((s) => ({ ...s })) }
+    return { status: res.status, body: await res.json().catch(() => null), posts: sent.filter((s) => s.post).map((s) => ({ ...s })), gets: sent.filter((s) => s.get).map((s) => ({ ...s })) }
   }
   const cleared = await callManage('set_bid_strategy', { level: 'campaign', object_id: 'cBid', bid_strategy: 'LOWEST_COST_WITHOUT_CAP' })
   const onSet = await callManage('set_bid_strategy', { level: 'adset', object_id: 'sBid', bid_strategy: 'LOWEST_COST_WITHOUT_CAP' })
@@ -307,6 +332,13 @@ const callCopy = async (body, no = []) => {
   const minRoas = await callManage('set_bid_strategy', { level: 'adset', object_id: 'sBid', bid_strategy: 'LOWEST_COST_WITH_MIN_ROAS' })
   const minBack = await callManage('set_bid_strategy', { level: 'adset', object_id: 'sBid', bid_strategy: 'LOWEST_COST_WITH_MIN_ROAS', bid_constraints: { roas_average_floor: 100 } })
   check('LOWEST COST WITHOUT A CAP SENDS NO BID AMOUNT, AND A CAP IS PUT BACK ONLY WITH THE LOGGED AMOUNT', [cleared.status, cleared.posts[0].form, cleared.body.before.bid_strategy, onSet.posts[0].form, under.status, under.posts.length, /holds the budget/.test(under.body.error), theirs.status, theirs.posts.length, other.status, other.posts.length, withAmount.status, withAmount.posts[0].form, minRoas.status, minRoas.posts.length, minBack.posts[0].form.bid_strategy, JSON.parse(minBack.posts[0].form.bid_constraints)], [200, { bid_strategy: 'LOWEST_COST_WITHOUT_CAP' }, 'COST_CAP', { bid_strategy: 'LOWEST_COST_WITHOUT_CAP' }, 400, 0, true, 400, 0, 400, 0, 200, { bid_strategy: 'COST_CAP', bid_amount: '250' }, 400, 0, 'LOWEST_COST_WITH_MIN_ROAS', { roas_average_floor: 100 }])
+  const campaignLists = (src) => {
+    const nested = [...src.matchAll(/campaign\{([^}]*)\}/g)].map((m) => m[1])
+    const branch = [...src.matchAll(/level === ['"]campaign['"]\s*\?\s*['"]([^'"]+)['"]/g)].map((m) => m[1])
+    return [...nested, ...branch].filter((list) => list.split(',').includes('bid_amount'))
+  }
+  const setFields = onSet.gets[0].fields
+  check('A CAMPAIGN READ DOES NOT ASK FOR BID AMOUNT', [cleared.gets.map((g) => g.fields), campaignLists(read('supabase/functions/meta-manage/index.ts')), campaignLists(read('supabase/functions/meta-manage/model.js')), setFields.includes('bid_strategy') && setFields.includes('bid_amount') && setFields.includes('bid_constraints') && !/campaign\{[^}]*\bbid_amount\b/.test(setFields)], [['id,name,account_id,bid_strategy,daily_budget,lifetime_budget'], [], [], true])
 
   const restored = await callManage('return_funding', { made_level: 'campaign', made_id: 'emptyCamp', source_level: 'campaign', source_id: 'cDown', restore_cents: 2000, original_daily_budget_cents: 8000 })
   const cappedAt = await callManage('return_funding', { made_level: 'campaign', made_id: 'emptyCamp', source_level: 'campaign', source_id: 'cMid', restore_cents: 2000, original_daily_budget_cents: 8000 })
@@ -321,6 +353,57 @@ const callCopy = async (body, no = []) => {
   const stuck = await callManage('return_funding', { made_level: 'campaign', made_id: 'emptyCamp', source_level: 'campaign', source_id: 'cDown', restore_cents: 2000, original_daily_budget_cents: 8000 }, ['turn_on'])
   check('RETURN FUNDING PUTS BACK THE LOGGED AMOUNT, NEVER ABOVE THE ORIGINAL, THEN DELETES THE EMPTY PAUSED OBJECT', [restored.status, restored.posts.map((p) => [p.post, p.form.daily_budget, p.form.status]), restored.body.source_before_cents, restored.body.source_after_cents, cappedAt.posts[0].form.daily_budget, already.posts.map((p) => [p.post, p.form.status, p.form.daily_budget]), higher.posts.length, higher.posts[0].form, setBack.posts.map((p) => [p.post, p.form.daily_budget, p.form.status])], [200, [['cDown', '8000', undefined], ['emptyCamp', undefined, 'DELETED']], 6000, 8000, '8000', [['emptyCamp', 'DELETED', undefined]], 1, { status: 'DELETED' }, [['s1', '6000', undefined], ['emptySet', undefined, 'DELETED']]])
   check('RETURN FUNDING REFUSES A LIVE OBJECT, ADS, AN ACTIVE CHILD, ANOTHER ACCOUNT, OR AN UNREADABLE LIST, AND A FAILED DELETE KEEPS THE RESTORED BUDGET', [notPaused.status, notPaused.posts.length, /not paused/.test(notPaused.body.error), hasAds.status, hasAds.posts.length, /has ads/.test(hasAds.body.error), childOn.status, childOn.posts.length, /ad set that is on/.test(childOn.body.error), unreadable.status, unreadable.posts.length, notTheirs.status, notTheirs.posts.length, stuck.status, stuck.posts.map((p) => [p.post, p.form.daily_budget, p.form.status]), stuck.body.budget_restored, stuck.body.source_after_cents], [400, 0, true, 400, 0, true, 400, 0, true, 502, 0, 400, 0, 502, [['cDown', '8000', undefined], ['emptyCamp', undefined, 'DELETED']], true, 8000])
+}
+
+{
+  const callTarget = async (body, no = []) => {
+    sent.length = 0
+    refuse = new Set(no)
+    const res = await handler(new Request(`${URL_}/functions/v1/meta-manage`, { method: 'POST', headers: { authorization: `Bearer ${SERVICE}`, 'content-type': 'application/json' }, body: JSON.stringify({ client_id: 'c1', ...body }) }))
+    return { status: res.status, body: await res.json().catch(() => null), posts: sent.filter((s) => s.post).map((s) => ({ ...s })), gets: sent.filter((s) => s.get).map((s) => s.get) }
+  }
+  const kept = await callCopy({ campaign_id: 'c0', copy_targeting_from_ad_set_id: 'sFreq', name: 'Wide copy', lead_form_id: '111111111111111', fund_from_ad_set_id: 'sFreq', daily_budget_cents: 1000 })
+  const keptTargeting = JSON.parse(kept.posts.find((p) => p.post === 'act_111/adsets').form.targeting)
+  const narrowed = await callCopy({ campaign_id: 'c0', copy_targeting_from_ad_set_id: 's1', name: 'Live there', lead_form_id: '111111111111111', fund_from_ad_set_id: 's1', daily_budget_cents: 1000, location_types: ['recent'], targeting_automation: { advantage_audience: 0 } })
+  const narrowTargeting = JSON.parse(narrowed.posts.find((p) => p.post === 'act_111/adsets').form.targeting)
+  const bad = await callCopy({ campaign_id: 'c0', copy_targeting_from_ad_set_id: 's1', name: 'Visitors', lead_form_id: '111111111111111', fund_from_ad_set_id: 's1', daily_budget_cents: 1000, location_types: ['travel_in'] })
+  check('A COPY KEEPS location_types AND ADVANTAGE AUDIENCE UNLESS THEY ARE SET', [kept.status, keptTargeting.geo_locations.location_types, keptTargeting.targeting_automation, keptTargeting.age_min, narrowTargeting.geo_locations.location_types, narrowTargeting.targeting_automation, narrowTargeting.age_min, narrowTargeting.flexible_spec, bad.status, bad.posts.length, /travel_in/.test(bad.body.error)], [200, ['frequently_in', 'home', 'recent'], { advantage_audience: 1, individual_setting: { geo: 1 } }, 30, ['recent'], { advantage_audience: 0, individual_setting: { geo: 0 } }, 30, [{ interests: [{ id: '6003139266461', name: 'Homeownership' }] }], 400, 0, true])
+
+  const updated = await callTarget({ action: 'update_ad_set_targeting', ad_set_id: 's1', location_types: ['home'], targeting_automation: { advantage_audience: 0 }, placements: { publisher_platforms: ['facebook'], facebook_positions: ['feed'] } })
+  const written = JSON.parse(updated.posts[0].form.targeting)
+  const onlyAdvantage = await callTarget({ action: 'update_ad_set_targeting', ad_set_id: 's1', targeting_automation: { advantage_audience: 0 } })
+  const advantageOnly = JSON.parse(onlyAdvantage.posts[0].form.targeting)
+  const refused = await callTarget({ action: 'update_ad_set_targeting', ad_set_id: 's1', targeting_automation: { advantage_audience: 0 } }, ['advantage'])
+  const stranger = await callTarget({ action: 'update_ad_set_targeting', ad_set_id: 's9', location_types: ['home'] })
+  const none = await callTarget({ action: 'update_ad_set_targeting', ad_set_id: 's1' })
+  const stored = { geo_locations: { countries: ['US'], location_types: ['frequently_in', 'home', 'recent'] }, age_min: 30, targeting_automation: { advantage_audience: 1 } }
+  const restored = await callTarget({ action: 'restore_ad_set_targeting', ad_set_id: 's1', targeting: stored })
+  const emptyRestore = await callTarget({ action: 'restore_ad_set_targeting', ad_set_id: 's1', targeting: {} })
+  check('AN UPDATE WRITES THE TARGETING BACK WITH ONLY THOSE FIELDS CHANGED', [updated.status, written.geo_locations, written.age_min, written.age_max, written.targeting_automation, written.publisher_platforms, written.facebook_positions, written.instagram_positions, written.flexible_spec, 'daily_budget' in updated.posts[0].form, advantageOnly.geo_locations.location_types, advantageOnly.targeting_automation, advantageOnly.instagram_positions], [200, { countries: ['US'], location_types: ['home'] }, 30, 65, { advantage_audience: 0, individual_setting: { geo: 0 } }, ['facebook'], ['feed'], ['stream'], [{ interests: [{ id: '6003139266461', name: 'Homeownership' }] }], false, ['home', 'recent'], { advantage_audience: 0, individual_setting: { geo: 0 } }, ['stream']])
+  check('META’S REFUSAL IS RETURNED WITH THE CODE, AND A STRANGER’S AD SET IS NOT WRITTEN', [refused.status, /Advantage\+ audience/.test(refused.body.error), refused.body.detail.subcode, refused.body.before_targeting.age_min, refused.posts.length, stranger.status, stranger.posts.length, none.status, none.posts.length, none.gets.length], [502, true, 1870194, 30, 1, 400, 0, 400, 0, 0])
+  check('PUTTING THE TARGETING BACK WRITES THE STORED OBJECT AND DOES NOT CHANGE THE BUDGET', [restored.status, JSON.parse(restored.posts[0].form.targeting), 'daily_budget' in restored.posts[0].form, restored.posts[0].form.status, emptyRestore.status, emptyRestore.posts.length], [200, stored, false, undefined, 400, 0])
+  const moved = await callTarget({ action: 'update_ad_set_targeting', ad_set_id: 'sUS', replace_geo: true, geo_locations: { cities: [{ key: '2524318', radius: 25, distance_unit: 'mile' }, { key: '2403962', radius: 25, distance_unit: 'mile' }] }, targeting_automation: { advantage_audience: 0 } })
+  const placed = JSON.parse(moved.posts[0].form.targeting)
+  check('A PLACE LIST REPLACES THE COUNTRY, AND CITIES DO NOT KEEP COUNTRIES', [moved.status, placed.geo_locations, 'countries' in placed.geo_locations, 'regions' in placed.geo_locations, placed.age_min, placed.age_max, placed.genders, placed.custom_audiences, placed.excluded_custom_audiences, placed.flexible_spec, placed.targeting_automation, 'daily_budget' in moved.posts[0].form], [200, { cities: [{ key: '2524318', radius: 25, distance_unit: 'mile' }, { key: '2403962', radius: 25, distance_unit: 'mile' }], location_types: ['home'] }, false, false, 25, 54, [1], [{ id: 'aud1' }], [{ id: 'aud2' }], [{ interests: [{ id: '1', name: 'Home' }] }], { advantage_audience: 0, individual_setting: { geo: 0 } }, false])
+
+  const aged = await callTarget({ action: 'update_ad_set_targeting', ad_set_id: 'sAge', targeting_automation: { advantage_audience: 0 } })
+  const agedTargeting = JSON.parse(aged.posts[0].form.targeting)
+  const keptAges = await callTarget({ action: 'update_ad_set_targeting', ad_set_id: 'sAgeKeep', targeting_automation: { advantage_audience: 0 } })
+  const keptAgeTargeting = JSON.parse(keptAges.posts[0].form.targeting)
+  const forced = await callTarget({ action: 'update_ad_set_targeting', ad_set_id: 'sFreq', location_types: ['home'], targeting_automation: { advantage_audience: 0 } })
+  const forcedTargeting = JSON.parse(forced.posts[0].form.targeting)
+  const agedCopy = await callCopy({ campaign_id: 'c0', copy_targeting_from_ad_set_id: 'sAge', name: 'Ages', lead_form_id: '111111111111111', fund_from_ad_set_id: 'sAge', daily_budget_cents: 1000, targeting_automation: { advantage_audience: 0 } })
+  const agedCopyTargeting = JSON.parse(agedCopy.posts.find((p) => p.post === 'act_111/adsets').form.targeting)
+  check('ADVANTAGE OFF DROPS age_range AND TURNS GEO EXPANSION OFF', [aged.status, 'age_range' in agedTargeting, agedTargeting.age_min, agedTargeting.age_max, agedTargeting.targeting_automation.individual_setting.geo, /1487079/.test(aged.body.note || ''), keptAgeTargeting.age_min, keptAgeTargeting.age_max, 'age_range' in keptAgeTargeting, forcedTargeting.geo_locations.location_types, forcedTargeting.targeting_automation, /frequently_in/.test(forced.body.note || ''), agedCopy.status, agedCopyTargeting.age_min, agedCopyTargeting.age_max, 'age_range' in agedCopyTargeting, /1487079/.test(agedCopy.body.note || '')], [200, false, 25, 54, 0, true, 30, 50, false, ['home'], { advantage_audience: 0, individual_setting: { geo: 0 } }, true, 200, 25, 54, false, true])
+
+  const archived = await callTarget({ action: 'update', level: 'ad', object_id: 'aPaused', status: 'ARCHIVED' })
+  const stillOn = await callTarget({ action: 'update', level: 'ad', object_id: 'aLive', status: 'ARCHIVED' })
+  const notAnAd = await callTarget({ action: 'update', level: 'adset', object_id: 's1', status: 'ARCHIVED' })
+  const leads = await callTarget({ action: 'ad_lifetime_leads', ad_id: 'aLeads' })
+  const quiet = await callTarget({ action: 'ad_lifetime_leads', ad_id: 'aPaused' })
+  const activity = await callTarget({ action: 'ad_activity', ad_id: 'aPaused' })
+  const locked = await callTarget({ action: 'ad_activity', ad_id: 'a-locked' })
+  check('AN AD CAN BE ARCHIVED ONLY WHILE IT IS PAUSED, AND THE READS STAY READS', [archived.status, archived.posts.at(-1).form.status, archived.posts.length, stillOn.status, stillOn.posts.length, /paused in Meta/.test(stillOn.body.error), notAnAd.status, /only for an ad/.test(notAnAd.body.error), leads.body.leads, quiet.body.leads, activity.body.activities, locked.body.activities, /cannot read/.test(locked.body.note || '')], [200, 'ARCHIVED', 1, 400, 0, true, 400, true, 3, 0, [{ event_type: 'update_ad_run_status', event_time: '2026-12-01T00:00:00+0000', actor_name: 'Ada' }], [], true])
 }
 
 console.log(failures ? `\n${failures} FAILED` : '\nAll ad set copy checks pass')
