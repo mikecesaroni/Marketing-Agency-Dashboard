@@ -164,20 +164,7 @@ function brief(image) {
 }
 
 function servesFromRules(rules, byKey, first) {
-  const def = (rules || []).find((rule) => rule.is_default)
-  const base = (def && byKey[def.size_key]) || first || null
-  const serves = { story: brief(base), reels: brief(base), feed: brief(base) }
-  for (const rule of rules || []) {
-    if (rule.is_default) continue
-    const image = byKey[rule.size_key]
-    if (!image) continue
-    const hit = brief(image)
-    const spec = rule.customization_spec || {}
-    if (namesStory(spec)) serves.story = hit
-    if (namesReels(spec)) serves.reels = hit
-    if (namesFeed(spec)) serves.feed = hit
-  }
-  return serves
+  return assignServes(rules, (rule) => brief(byKey[rule.size_key]), brief(first))
 }
 
 function namesStory(spec) {
@@ -197,6 +184,74 @@ function namesFeed(spec) {
   const fb = spec.facebook_positions || []
   const ig = spec.instagram_positions || []
   return fb.includes('feed') || ig.includes('stream')
+}
+
+// Positions and platforms choose a placement. Age, and every other audience
+// key, does not. A spec that only has age_min and age_max is the image for
+// the placements no rule named.
+const PLACEMENT_SPEC_KEYS = [
+  'publisher_platforms',
+  'facebook_positions',
+  'instagram_positions',
+  'messenger_positions',
+  'audience_network_positions',
+  'whatsapp_positions',
+]
+
+function hasPlacementKeys(spec) {
+  if (!spec || typeof spec !== 'object') return false
+  return PLACEMENT_SPEC_KEYS.some((key) => Array.isArray(spec[key]) && spec[key].length > 0)
+}
+
+function priorityOf(rule) {
+  const n = Number(rule?.priority)
+  return Number.isFinite(n) ? n : null
+}
+
+/** is_default, or the rule whose spec names no placement. Lowest priority wins when several do. */
+function fallbackRule(rules) {
+  const list = rules || []
+  const marked = list.find((rule) => rule.is_default)
+  if (marked) return marked
+  const bare = list.filter((rule) => !hasPlacementKeys(rule.customization_spec))
+  if (!bare.length) return null
+  return bare.reduce((best, rule) => {
+    const bp = priorityOf(best)
+    const rp = priorityOf(rule)
+    if (bp == null) return rule
+    if (rp == null) return best
+    return rp > bp ? rule : best
+  })
+}
+
+/**
+ * story, reels and feed. A rule that names positions fills only those
+ * positions. Feed (facebook feed, instagram stream) stays on the rule with
+ * no placement keys, or on is_default, unless a rule names the feed itself.
+ * A higher priority (a lower number) wins when two rules name the same group.
+ */
+function assignServes(rules, imageOf, baseImage) {
+  const fallback = fallbackRule(rules)
+  const base = (fallback && imageOf(fallback)) || baseImage || null
+  const serves = { story: base, reels: base, feed: base }
+  const specific = (rules || []).filter((rule) => rule !== fallback && hasPlacementKeys(rule.customization_spec))
+  specific.sort((a, b) => {
+    const ap = priorityOf(a)
+    const bp = priorityOf(b)
+    if (ap == null && bp == null) return 0
+    if (ap == null) return -1
+    if (bp == null) return 1
+    return bp - ap
+  })
+  for (const rule of specific) {
+    const hit = imageOf(rule)
+    if (!hit) continue
+    const spec = rule.customization_spec || {}
+    if (namesStory(spec)) serves.story = hit
+    if (namesReels(spec)) serves.reels = hit
+    if (namesFeed(spec)) serves.feed = hit
+  }
+  return serves
 }
 
 /**
@@ -328,22 +383,10 @@ export function placementFromCreative(creative, byHash = {}) {
   }
   const defaultRule = rules.find((rule) => rule.is_default) || null
   const defaultImage = (defaultRule && images.find((image) => image.hash === defaultRule.hash)) || images[0] || null
-  const serves = {
-    story: serveBrief(defaultImage),
-    reels: serveBrief(defaultImage),
-    feed: serveBrief(defaultImage),
-  }
-  if (placementRules) {
-    for (const rule of rules) {
-      if (rule.is_default) continue
-      const image = images.find((row) => row.hash === rule.hash) || null
-      const hit = serveBrief(image)
-      if (!hit) continue
-      if (namesStory(rule.customization_spec)) serves.story = hit
-      if (namesReels(rule.customization_spec)) serves.reels = hit
-      if (namesFeed(rule.customization_spec)) serves.feed = hit
-    }
-  }
+  const imageOf = (rule) => serveBrief(images.find((row) => row.hash === rule.hash))
+  const serves = placementRules
+    ? assignServes(rules, imageOf, serveBrief(images[0]))
+    : { story: serveBrief(defaultImage), reels: serveBrief(defaultImage), feed: serveBrief(defaultImage) }
   return {
     per_placement: Boolean(placementRules),
     placement_note: placementRules ? null : NO_PLACEMENT_NOTE,
