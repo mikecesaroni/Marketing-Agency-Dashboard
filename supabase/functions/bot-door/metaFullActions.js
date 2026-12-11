@@ -28,8 +28,16 @@
 // least $5). abo sets no campaign budget. Always paused. The pixel is the
 // one stored on the client, or pixel_id when none is stored.
 //
-// ad_set_targeting only reads one ad set’s places and age. Any open key.
+// ad_set_targeting only reads one ad set’s places, age, location types,
+// Advantage audience, platforms and interests. Any open key.
 // It does not write bot_actions and it does not count toward the day.
+//
+// update_ad_set_targeting changes location, location_types, advantage_audience
+// or placements. location is the same include and exclude as create_ad_set.
+// It replaces the places. With location and no location_types, it is ["home"].
+// Cities are written without a country list. Age, gender, interests and
+// custom audiences stay. The before targeting is stored on bot_actions.
+// The Team page puts it back. Meta can refuse advantage_audience 0.
 //
 // ad_lead_forms only reads which lead form and destination each ad uses.
 // Any open key, including a paused client. It does not write bot_actions
@@ -65,6 +73,7 @@
 
 import { adCreativeSlack, adsForStatus, storedCreatives } from '../../../src/lib/adSlack.js'
 import { checkPublishLink } from '../../../src/lib/landingPages.js'
+import { audienceForCreate, judgeUpdate } from '../_shared/adSetTargeting.js'
 import { MIN_BUDGET, handsLimits, handsPowers, spendsAChange } from './handsActions.js'
 
 const NOT_ON = 'This key can only propose. An admin turns on "Let it act on its own" for it on the Team page. Until then, use propose.'
@@ -436,9 +445,41 @@ async function readAdSetTargeting({ client, body, ask }) {
       excluded_geo_locations: data.excluded_geo_locations || {},
       age: { min: data.age_min ?? null, max: data.age_max ?? null, summary: ageSummary(data.age_min, data.age_max) },
       gender: { summary: genderSummary(data.genders) },
+      targeting_automation: {
+        advantage_audience: data.targeting_automation?.advantage_audience === 0 || data.targeting_automation?.advantage_audience === 1
+          ? data.targeting_automation.advantage_audience
+          : null,
+      },
+      publisher_platforms: Array.isArray(data.publisher_platforms) ? data.publisher_platforms : [],
+      facebook_positions: Array.isArray(data.facebook_positions) ? data.facebook_positions : [],
+      instagram_positions: Array.isArray(data.instagram_positions) ? data.instagram_positions : [],
+      messenger_positions: Array.isArray(data.messenger_positions) ? data.messenger_positions : [],
+      audience_network_positions: Array.isArray(data.audience_network_positions) ? data.audience_network_positions : [],
+      whatsapp_positions: Array.isArray(data.whatsapp_positions) ? data.whatsapp_positions : [],
+      flexible_spec: Array.isArray(data.flexible_spec) ? data.flexible_spec : [],
       note: 'Read only. Nothing was changed, and this does not count toward the day’s limit.',
     },
   }
+}
+
+/** location_types and advantage_audience for a create, or an error. */
+function audienceFields(body, location) {
+  if (body.placements != null) return { error: 'placements is set with update_ad_set_targeting, not on a new ad set.' }
+  const judged = audienceForCreate(body, { locationOn: location && !location.off })
+  if (judged.error) return judged
+  const fields = {}
+  if (judged.location_types) fields.location_types = judged.location_types
+  if (judged.advantage_audience === 0 || judged.advantage_audience === 1) {
+    fields.targeting_automation = { advantage_audience: judged.advantage_audience }
+  }
+  return { fields }
+}
+
+function metaSaid(sent) {
+  const detail = sent.data?.detail || {}
+  const code = [detail.code, detail.subcode].filter((n) => n !== undefined && n !== null && n !== '').join(' / ')
+  const message = sent.error || sent.data?.error || 'Meta refused the change.'
+  return code ? `Meta said no: ${message} (#${code})` : `Meta said no: ${message}`
 }
 
 const MAX_AD_IDS = 50
@@ -827,7 +868,7 @@ async function createCampaignAction({ supabase, client, body, bot, ask, post, wh
  * budget uses fund_from and keeps $5 on the source. A campaign that holds
  * the budget is not touched.
  */
-async function createWebsiteAdSet({ supabase, client, body, bot, ask, post, why, limits, used, campaign, source, sourceId, location, overview, sales, pixelHint }) {
+async function createWebsiteAdSet({ supabase, client, body, bot, ask, post, why, limits, used, campaign, source, sourceId, location, audience = {}, overview, sales, pixelHint }) {
   if (String(body.lead_form_id || '').trim()) {
     return { status: 400, body: { error: 'A website ad set does not take a lead form. Leave lead_form_id off.' } }
   }
@@ -888,6 +929,7 @@ async function createWebsiteAdSet({ supabase, client, body, bot, ask, post, why,
     custom_event_type: event,
     ...(judged.cbo ? {} : { fund_from: { level: fund.level, id: fund.id }, daily_budget_cents: judged.daily_budget_cents }),
     status: 'PAUSED',
+    ...audience,
     ...(located ? { replace_geo: true, geo_locations: located.geo_locations, excluded_geo_locations: located.excluded_geo_locations || {} } : {}),
   })
   const madeId = sent.ok ? String(sent.data?.adset_id || '') : ''
@@ -939,6 +981,7 @@ async function createWebsiteAdSet({ supabase, client, body, bot, ask, post, why,
       optimization_goal: 'OFFSITE_CONVERSIONS',
       ...(fundedAfter ? { funded_from: fundedAfter } : {}),
       ...(located ? { location: located } : {}),
+      ...audience,
     },
     summary,
     why,
@@ -967,6 +1010,7 @@ async function createWebsiteAdSet({ supabase, client, body, bot, ask, post, why,
         custom_event_type: event,
         ...(fundedAfter ? { funded_from: fundedAfter } : {}),
         ...(located ? { location: located } : {}),
+        ...audience,
       },
       funded_from: fundedAfter,
       changes_left_today: limits.max_per_day - used - slots,
@@ -997,6 +1041,114 @@ async function fundedCreateRow(supabase, client, kind, objectId) {
   return (data || [])
     .filter((row) => fundingOf(row))
     .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))[0] || null
+}
+
+/**
+ * Change the places, location types, Advantage audience, or placements on
+ * one ad set. The current targeting is read and only those fields are
+ * replaced. A location replaces the places. Cities are written without a
+ * country list, because Meta rejects the two together. Age, gender,
+ * interests and custom audiences stay. The before targeting is stored.
+ */
+async function updateAdSetTargeting({ supabase, client, body, bot, ask, post, why, limits, used }) {
+  const location = judgeLocation(body.location)
+  if (location.error) return { status: 400, body: { error: location.error } }
+  const change = judgeUpdate(body)
+  if (change.error) return { status: 400, body: { error: change.error } }
+  const id = String(body.ad_set_id || '').trim()
+  if (!id || id.length > 64) return { status: 400, body: { error: 'ad_set_id is needed: an ad set from the account action.' } }
+  const read = await ask('meta-manage', { action: 'overview', client_id: client.id })
+  if (!read.ok) return { status: 502, body: { error: `The CRM could not read this account from Meta: ${clip(read.error, 300)}` } }
+  const found = (read.data?.adsets || []).find((s) => String(s.id) === id)
+  if (!found) return { status: 400, body: { error: 'ad_set_id is not an ad set in this client’s ad account.' } }
+  let located = null
+  if (!location.off) {
+    const resolved = await resolveLocation({ ask, client, spec: location })
+    if (resolved.error) return { status: resolved.status || 400, body: { error: resolved.error, ...(resolved.candidates ? { candidates: resolved.candidates } : {}) } }
+    located = locatedFrom(resolved.resolved)
+  }
+  const payload = {
+    action: 'update_ad_set_targeting',
+    client_id: client.id,
+    ad_set_id: id,
+  }
+  if (change.location_types) payload.location_types = change.location_types
+  if (change.advantage_audience === 0 || change.advantage_audience === 1) {
+    payload.targeting_automation = { advantage_audience: change.advantage_audience }
+  }
+  if (change.placements) payload.placements = change.placements
+  if (located) {
+    payload.replace_geo = true
+    payload.geo_locations = located.geo_locations
+    if (located.excluded_geo_locations) payload.excluded_geo_locations = located.excluded_geo_locations
+  }
+  const sent = await ask('meta-manage', payload)
+  const beforeTargeting = sent.data?.before_targeting && typeof sent.data.before_targeting === 'object' && !Array.isArray(sent.data.before_targeting)
+    ? sent.data.before_targeting
+    : null
+  const after = {}
+  if (located) after.location = { include: located.include, exclude: located.exclude }
+  if (change.location_types) after.location_types = change.location_types
+  if (change.advantage_audience === 0 || change.advantage_audience === 1) after.targeting_automation = { advantage_audience: change.advantage_audience }
+  if (change.placements) after.placements = change.placements
+  const name = String(found.name || id)
+  const bits = []
+  if (located) bits.push(`places ${located.include.map((p) => (p.type === 'city' && p.radius_miles ? `${p.name} (${p.radius_miles} mi)` : p.name)).join(', ')}`)
+  if (change.location_types) bits.push(`location types ${change.location_types.join(' and ')}`)
+  if (change.advantage_audience === 0) bits.push('Advantage audience off')
+  if (change.advantage_audience === 1) bits.push('Advantage audience on')
+  if (change.placements) bits.push('placements')
+  const summary = sent.ok
+    ? `Set ${bits.join(', ')} on the ad set "${clip(name, 120)}"`
+    : `Tried to change targeting on the ad set "${clip(name, 120)}"`
+  const metaRefused = sent.data?.detail?.code != null || sent.data?.detail?.subcode != null
+  await logAction(supabase, {
+    client_id: client.id,
+    bot,
+    kind: 'update_ad_set_targeting',
+    level: 'adset',
+    object_id: id,
+    object_name: clip(name, 200),
+    before: { targeting: beforeTargeting },
+    after,
+    summary,
+    why,
+    status: sent.ok ? 'done' : 'failed',
+    result: sent.ok ? null : clip(sent.error || 'Meta refused the change.', 500),
+  })
+  if (!sent.ok) {
+    return {
+      status: metaRefused ? 502 : 400,
+      body: {
+        error: metaRefused ? metaSaid(sent) : clip(sent.error || 'That targeting was not changed.', 500),
+        ...(sent.data?.detail ? { detail: sent.data.detail } : {}),
+        ...(beforeTargeting ? { before: { targeting: beforeTargeting } } : {}),
+      },
+    }
+  }
+  try {
+    await post(`:robot_face: *${bot}* updated targeting on the ad set *${name.replace(/[<>&]/g, '')}* for *${String(client.name).replace(/[<>&]/g, '')}*.`)
+  } catch {
+    // written down either way
+  }
+  return {
+    status: 200,
+    body: {
+      ad_set: {
+        id,
+        name,
+        campaign_id: String(found.campaign_id || ''),
+        status: stateOf(found),
+        ...(located ? { location: { include: located.include, exclude: located.exclude }, location_types: change.location_types } : {}),
+      },
+      before: { targeting: beforeTargeting },
+      after,
+      changes_left_today: limits.max_per_day - used - 1,
+      note: located
+        ? 'The places were replaced. Age, gender, interests and custom audiences were left as they were. Cities are sent without a country list. The before targeting is in the log. Put it back from the Team page.'
+        : 'Only the fields you sent were changed. The rest of the targeting was left as it was. The before targeting is in the log. Put it back from the Team page.',
+    },
+  }
 }
 
 /**
@@ -1176,8 +1328,9 @@ async function returnFundingAction({ supabase, client, body, bot, ask, post, why
 }
 
 /**
- * create_ad_set, create_campaign, set_meta_status, set_bid_strategy and
- * return_funding. Refused unless both gates are on.
+ * create_ad_set, create_campaign, update_ad_set_targeting, set_meta_status,
+ * set_bid_strategy and return_funding. Refused unless both gates are on.
+ * The three reads above are not.
  */
 export async function metaFullActions({ supabase, supabaseUrl = '', action, body, bot, key, client, ask, post, now = new Date() }) {
   // A read of this client's own account. Same door as account: any open key,
@@ -1267,6 +1420,10 @@ export async function metaFullActions({ supabase, supabaseUrl = '', action, body
     return createCampaignAction({ supabase, client, body, bot, ask, post, why: why.why, limits, used })
   }
 
+  if (action === 'update_ad_set_targeting') {
+    return updateAdSetTargeting({ supabase, client, body, bot, ask, post, why: why.why, limits, used })
+  }
+
   // create_ad_set
   if (body.daily_budget_cents != null || body.lifetime_budget != null || body.lifetime_budget_cents != null) {
     return { status: 400, body: { error: 'daily_budget is dollars a day. A lifetime budget is not set here, and the campaign’s budget is not changed.' } }
@@ -1278,6 +1435,8 @@ export async function metaFullActions({ supabase, supabaseUrl = '', action, body
   // are resolved later, after the budget and the form check out.
   const location = judgeLocation(body.location)
   if (location.error) return { status: 400, body: { error: location.error } }
+  const audience = audienceFields(body, location)
+  if (audience.error) return { status: 400, body: { error: audience.error } }
   const campaignId = String(body.campaign_id || '').trim()
   const namedId = String(body.copy_targeting_from_ad_set_id || '').trim()
   const alias = String(body.copy_targeting || '').trim()
@@ -1308,7 +1467,7 @@ export async function metaFullActions({ supabase, supabaseUrl = '', action, body
   if (!mode.website && String(source.campaign_id || '') !== campaignId) return { status: 400, body: { error: 'copy_targeting_from_ad_set_id has to be an ad set in that campaign.' } }
   if (mode.website) {
     return createWebsiteAdSet({
-      supabase, client, body, bot, ask, post, why: why.why, limits, used, campaign, source, sourceId, location, overview, sales: mode.sales, pixelHint: mode.pixel_id,
+      supabase, client, body, bot, ask, post, why: why.why, limits, used, campaign, source, sourceId, location, audience: audience.fields, overview, sales: mode.sales, pixelHint: mode.pixel_id,
     })
   }
   const cbo = Number(campaign.daily_budget) > 0 || Number(campaign.lifetime_budget) > 0
@@ -1355,6 +1514,7 @@ export async function metaFullActions({ supabase, supabaseUrl = '', action, body
     lead_form_id: form.form.id,
     ...(judged.cbo ? {} : { fund_from_ad_set_id: fundId, daily_budget_cents: judged.daily_budget_cents }),
     status: 'PAUSED',
+    ...audience.fields,
     ...(located ? { replace_geo: true, geo_locations: located.geo_locations, excluded_geo_locations: located.excluded_geo_locations || {} } : {}),
   })
   const madeId = sent.ok ? String(sent.data?.adset_id || '') : ''
@@ -1397,7 +1557,7 @@ export async function metaFullActions({ supabase, supabaseUrl = '', action, body
     object_id: madeId || null,
     object_name: clip(sent.data?.name || name, 200),
     before: judged.cbo ? { status: null, daily_budget: null } : { status: null, daily_budget: null, funded_from: fundedBefore },
-    after: { status: 'paused', daily_budget: dollars(judged.daily_budget_cents), campaign_id: campaignId, copy_of: sourceId, lead_form_id: form.form.id, ...(fundedAfter ? { funded_from: fundedAfter } : {}), ...(located ? { location: located } : {}) },
+    after: { status: 'paused', daily_budget: dollars(judged.daily_budget_cents), campaign_id: campaignId, copy_of: sourceId, lead_form_id: form.form.id, ...(fundedAfter ? { funded_from: fundedAfter } : {}), ...(located ? { location: located } : {}), ...audience.fields },
     summary,
     why: why.why,
     status: sent.ok && madeId ? 'done' : 'failed',
@@ -1422,6 +1582,7 @@ export async function metaFullActions({ supabase, supabaseUrl = '', action, body
         lead_form_id: form.form.id,
         ...(fundedAfter ? { funded_from: fundedAfter } : {}),
         ...(located ? { location: located } : {}),
+        ...audience.fields,
       },
       changes_left_today: limits.max_per_day - used - slots,
       note: judged.cbo

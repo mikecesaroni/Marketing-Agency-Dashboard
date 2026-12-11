@@ -253,6 +253,18 @@ export function undoOf(a) {
     const back = was === 'on' ? 'ACTIVE' : 'PAUSED'
     return { fn, label: was === 'on' ? 'Turn it back on' : 'Pause it again', body: { ...base, level, status: back }, done: was === 'on' ? 'Turned back on.' : 'Paused again.' }
   }
+  // Targeting this Bot changed. The log holds the targeting as Meta had it.
+  // Put that object back. The budget is not part of the change.
+  if (a.kind === 'update_ad_set_targeting') {
+    const targeting = a.before?.targeting
+    if (!targeting || typeof targeting !== 'object' || Array.isArray(targeting) || !Object.keys(targeting).length) return null
+    return {
+      fn,
+      label: 'Put the targeting back',
+      body: { action: 'restore_ad_set_targeting', client_id: a.client_id, ad_set_id: a.object_id, targeting },
+      done: 'The targeting was put back.',
+    }
+  }
   // Lowest cost without a cap, which cleared a bid cap or a cost cap. Put the
   // previous strategy back only when the amount that went with it was logged.
   // A delete from return_funding is not undone here.

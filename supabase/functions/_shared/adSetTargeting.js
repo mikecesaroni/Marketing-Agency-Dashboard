@@ -1,0 +1,209 @@
+// Location types and Advantage audience on an ad set.
+//
+// Meta's documented list for geo_locations.location_types is home and recent.
+// Leaving the field off means both. travel_in was removed. frequently_in is
+// not a value you send: Meta may add it on a read when both home and recent
+// are stored. A write here accepts a non-empty subset of home and recent,
+// always in that order. ["home"] is allowed because a new place list with
+// no location_types means people who live there. Meta can still refuse that
+// subset; the refusal is returned as Meta said it.
+//
+// A copy keeps the source location_types and advantage_audience unless the
+// caller sets them. A new place list with neither set uses ["home"].
+// frequently_in already on a copy is left in place when location_types is
+// not sent, including on the way back from an undo.
+
+import { PLACEMENT_SPEC_KEYS } from './adPlacement.js'
+
+export const LIVE_IN_ONLY = ['home']
+
+const WRITABLE = ['home', 'recent']
+const POSITION = /^[a-z0-9_]{1,40}$/
+
+function plainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+export function judgeLocationTypes(raw) {
+  if (!Array.isArray(raw) || !raw.length) {
+    return { error: 'location_types has to be a non-empty list of "home", "recent", or both. travel_in was removed. frequently_in is not sent: Meta may add it on a read when both home and recent are set.' }
+  }
+  const seen = new Set()
+  for (const item of raw) {
+    const name = typeof item === 'string' ? item.trim() : ''
+    if (!WRITABLE.includes(name)) {
+      const shown = name || (typeof item === 'string' ? item : 'that value')
+      return { error: `location_types only takes "home" and "recent". "${shown}" is not one Meta accepts here. travel_in was removed. frequently_in is not sent: Meta may add it on a read when both home and recent are set.` }
+    }
+    seen.add(name)
+  }
+  return { location_types: WRITABLE.filter((name) => seen.has(name)) }
+}
+
+export function judgeAdvantage(raw) {
+  if (!plainObject(raw)) return { error: 'targeting_automation has to be { advantage_audience: 0 or 1 }.' }
+  const keys = Object.keys(raw)
+  if (keys.length !== 1 || keys[0] !== 'advantage_audience') {
+    return { error: 'targeting_automation has to be { advantage_audience: 0 or 1 } and nothing else.' }
+  }
+  if (raw.advantage_audience !== 0 && raw.advantage_audience !== 1) {
+    return { error: 'advantage_audience has to be 0 or 1.' }
+  }
+  return { advantage_audience: raw.advantage_audience }
+}
+
+export function judgePlacements(raw) {
+  if (!plainObject(raw)) {
+    return { error: 'placements has to be an object of placement lists, the same fields a placement creative uses.' }
+  }
+  const keys = Object.keys(raw)
+  if (!keys.length) return { error: 'placements needs at least one field.' }
+  const placements = {}
+  for (const key of keys) {
+    if (!PLACEMENT_SPEC_KEYS.includes(key)) {
+      return { error: `placements.${key} is not a placement field. The fields are ${PLACEMENT_SPEC_KEYS.join(', ')}.` }
+    }
+    const names = raw[key]
+    if (!Array.isArray(names) || !names.length || names.length > 20) {
+      return { error: `placements.${key} has to be a list of 1 to 20 placement names.` }
+    }
+    const seen = new Set()
+    const clean = []
+    for (const item of names) {
+      if (typeof item !== 'string' || !POSITION.test(item)) {
+        return { error: `placements.${key} names have to be lowercase words like feed or stream.` }
+      }
+      if (seen.has(item)) return { error: `placements.${key} lists "${item}" twice.` }
+      seen.add(item)
+      clean.push(item)
+    }
+    placements[key] = clean
+  }
+  return { placements }
+}
+
+/**
+ * What a create should set. locationOn means a new place list was given.
+ * Omitted location_types then becomes people who live there. Omitted with
+ * no new places means leave the copy's values alone.
+ */
+export function audienceForCreate(body, { locationOn = false } = {}) {
+  const out = {}
+  if (body.location_types != null) {
+    const judged = judgeLocationTypes(body.location_types)
+    if (judged.error) return judged
+    out.location_types = judged.location_types
+  } else if (locationOn) {
+    out.location_types = LIVE_IN_ONLY.slice()
+  }
+  if (body.targeting_automation != null) {
+    const judged = judgeAdvantage(body.targeting_automation)
+    if (judged.error) return judged
+    out.advantage_audience = judged.advantage_audience
+  }
+  return out
+}
+
+/** Writes the create's audience onto a copied targeting object. Mutates it. */
+export function applyCreateAudience(targeting, body, { replacingGeo = false } = {}) {
+  const judged = audienceForCreate(body, { locationOn: replacingGeo })
+  if (judged.error) return judged
+  if (judged.location_types) {
+    if (!plainObject(targeting.geo_locations)) targeting.geo_locations = {}
+    targeting.geo_locations.location_types = judged.location_types
+  }
+  if (judged.advantage_audience === 0 || judged.advantage_audience === 1) {
+    const prev = plainObject(targeting.targeting_automation) ? targeting.targeting_automation : {}
+    targeting.targeting_automation = { ...prev, advantage_audience: judged.advantage_audience }
+  }
+  return {}
+}
+
+/**
+ * At least one of location, location_types, targeting_automation, or
+ * placements. A location with no location_types means people who live there.
+ * The places themselves are resolved by the caller; replace_geo carries the
+ * Meta keys.
+ */
+export function judgeUpdate(body) {
+  const sentTypes = body.location_types != null
+  const sentAuto = body.targeting_automation != null
+  const sentPlaces = body.placements != null
+  const sentLocation = body.location != null
+  const sentGeo = body.replace_geo === true || body.geo_locations != null
+  if (!sentTypes && !sentAuto && !sentPlaces && !sentLocation && !sentGeo) {
+    return { error: 'Say what to change: location, location_types, targeting_automation, or placements.' }
+  }
+  const out = {}
+  if (sentTypes) {
+    const judged = judgeLocationTypes(body.location_types)
+    if (judged.error) return judged
+    out.location_types = judged.location_types
+  } else if (sentLocation || sentGeo) {
+    out.location_types = LIVE_IN_ONLY.slice()
+  }
+  if (sentGeo) out.replacingGeo = true
+  if (sentAuto) {
+    const judged = judgeAdvantage(body.targeting_automation)
+    if (judged.error) return judged
+    out.advantage_audience = judged.advantage_audience
+  }
+  if (sentPlaces) {
+    const judged = judgePlacements(body.placements)
+    if (judged.error) return judged
+    out.placements = judged.placements
+  }
+  return out
+}
+
+/** A copy of the current targeting with only the asked fields replaced. */
+export function applyUpdate(targeting, change) {
+  const next = JSON.parse(JSON.stringify(plainObject(targeting) ? targeting : {}))
+  if (change.replacingGeo && plainObject(change.geo_locations)) {
+    const geo = JSON.parse(JSON.stringify(change.geo_locations))
+    // Meta rejects a country list overlapping cities, regions or zips.
+    if ((Array.isArray(geo.cities) && geo.cities.length) || (Array.isArray(geo.regions) && geo.regions.length) || (Array.isArray(geo.zips) && geo.zips.length)) {
+      delete geo.countries
+    }
+    if (change.location_types) geo.location_types = change.location_types.slice()
+    next.geo_locations = geo
+    if (plainObject(change.excluded_geo_locations) && Object.keys(change.excluded_geo_locations).length) {
+      next.excluded_geo_locations = JSON.parse(JSON.stringify(change.excluded_geo_locations))
+    } else {
+      delete next.excluded_geo_locations
+    }
+  } else if (change.location_types) {
+    if (!plainObject(next.geo_locations)) next.geo_locations = {}
+    next.geo_locations.location_types = change.location_types.slice()
+  }
+  if (change.advantage_audience === 0 || change.advantage_audience === 1) {
+    const prev = plainObject(next.targeting_automation) ? next.targeting_automation : {}
+    next.targeting_automation = { ...prev, advantage_audience: change.advantage_audience }
+  }
+  if (change.placements) {
+    for (const [key, names] of Object.entries(change.placements)) next[key] = names.slice()
+  }
+  return next
+}
+
+const POSITION_FIELDS = [
+  'publisher_platforms',
+  'facebook_positions',
+  'instagram_positions',
+  'messenger_positions',
+  'audience_network_positions',
+  'whatsapp_positions',
+]
+
+/** The extra read fields, with empty lists when Meta left them off. */
+export function readTargetingFields(targeting) {
+  const t = plainObject(targeting) ? targeting : {}
+  const auto = plainObject(t.targeting_automation) ? t.targeting_automation : {}
+  const advantage = auto.advantage_audience
+  const out = {
+    targeting_automation: { advantage_audience: advantage === 0 || advantage === 1 ? advantage : null },
+    flexible_spec: Array.isArray(t.flexible_spec) ? t.flexible_spec : [],
+  }
+  for (const key of POSITION_FIELDS) out[key] = Array.isArray(t[key]) ? t[key] : []
+  return out
+}
