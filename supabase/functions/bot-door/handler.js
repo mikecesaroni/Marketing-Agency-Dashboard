@@ -39,6 +39,7 @@
 // POST { action, ... } with "Authorization: Bearer <key>":
 //   guide                         what this door is and how to use it
 //   clients                       every active client, the last two weeks
+//   contacts { client_id?, since?, until? }   Meta call taps, by client and by ad
 //   ads      { client_id }        every live Meta ad with its verdict, and their Google
 //   propose  { client_id, proposals: [{ kind, ad_id?, summary, why }] }
 //   my_proposals { status?, limit? }   this key's own proposals. Read only.
@@ -350,6 +351,7 @@ const CLIENTS_GUIDE = {
   rules: [
     'clients lists every client who is not archived, including paused ones, and each row says paused true or false. Use that to find who to resume.',
     'last_7_days.spend and the_7_days_before.spend are Meta and Google together. meta_spend and google_spend are that same window, split. The total is unchanged.',
+    'last_7_days and the_7_days_before also include meta_contacts: Meta call taps, a tap on a tel: button. They are not leads. cost_per_lead is still spend divided by leads. The contacts action reads the same taps by ad, and call_ad_calls (a Meta call ad) stays separate.',
     'A paused client stays readable on the reads that already allow it, including ads, intake, ghl_setup and the onboarding board. Writes that already refuse a paused client still do: upload_media, drive_files, drive_file, brand, link_drive_folder and make_lead_form.',
     'set_client_paused writes clients.paused_at, the same column the client page writes. paused true stores the time. paused false clears it. why is required, up to 500 characters.',
     'It needs you_may.pause_clients. Full access turns that on. The key’s hands have to be on.',
@@ -592,6 +594,7 @@ const GUIDE = {
     'you_can_act says what your key may do. false: you propose, and a person decides. true: an admin has let you make changes yourself with act and publish, inside your_limits. full_access true means every you_may is true, except read_full_ein and run_meta_ads, which stay off until each is ticked, and you_can_act is true. Say why on every change. What is over a limit, propose instead.',
     'Use the verdict the CRM gives for each ad. kill: pause it (act when you can, else propose). scale: say so in a note, or raise its ad set’s budget inside your limits. watch and learning: leave it.',
     `The agency standard is at least ${LEADS_A_WEEK} leads a week per client. Call out any client under it.`,
+    'contacts reads call taps, not leads.',
     'One proposal per ad. Say why in plain words with the numbers you were given. No guesses.',
     'my_proposals and withdraw_proposal: topic "proposals". Taking one back needs you_may.withdraw_proposals. Full access turns that on.',
     'A client on Google has a "google" part in the ads answer: a flag on any running campaign that is spending with nothing to show, and the search terms to block. If you_may.change_google_ads is true, act on it with google_act: pause a flagged campaign or take its budget down, and block the search terms listed. Otherwise propose one note for that client.',
@@ -616,6 +619,7 @@ const GUIDE = {
   actions: {
     guide: {},
     clients: {},
+    contacts: {},
     ads: { client_id: 'uuid from clients' },
     propose: { client_id: 'uuid', proposals: [{ kind: 'pause_ad | note', ad_id: 'needed for pause_ad, exactly as given by ads', summary: 'one line, up to 300 characters', why: 'the reason and the numbers, up to 1500 characters' }] },
     my_proposals: { topic: 'proposals' },
@@ -730,25 +734,27 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
         const week = daysAgo(7)
         const [{ data: clients, error }, meta, google, setups, linkStamps] = await Promise.all([
           supabase.from('clients').select('id, name, tier, foundation, monthly_fee, paused_at, is_internal, meta_ad_account_id, google_ads_customer_id, google_ads_extra_customer_ids, lsa_customer_id, bot_full_meta').eq('archived', false).order('name'),
-          all(() => supabase.from('ad_daily').select('client_id, date, spend, leads').gte('date', since).order('id')),
+          all(() => supabase.from('ad_daily').select('client_id, date, spend, leads, contacts').gte('date', since).order('id')),
           all(() => supabase.from('google_campaign_daily').select('client_id, date, cost, conversions').gte('date', since).order('id')),
           all(() => supabase.from('ghl_setup').select('client_id, completed_at').order('id')),
           all(() => supabase.from('onboarding_links').select('client_id, ghl_submitted_at').order('id')),
         ])
         if (error) throw new Error(error.message)
         const sums = new Map()
-        const emptyWindow = () => ({ spend: 0, leads: 0, meta_spend: 0, google_spend: 0 })
-        const add = (id, date, spend, leads, channel) => {
+        const emptyWindow = () => ({ spend: 0, leads: 0, meta_spend: 0, google_spend: 0, contacts: 0 })
+        const add = (id, date, spend, leads, channel, contacts) => {
           const s = sums.get(id) || { now: emptyWindow(), before: emptyWindow() }
           const side = String(date) >= week ? s.now : s.before
           const amount = Number(spend) || 0
           side.spend += amount
           side.leads += Number(leads) || 0
-          if (channel === 'meta') side.meta_spend += amount
-          else side.google_spend += amount
+          if (channel === 'meta') {
+            side.meta_spend += amount
+            side.contacts += Number(contacts) || 0
+          } else side.google_spend += amount
           sums.set(id, s)
         }
-        for (const r of meta) add(r.client_id, r.date, r.spend, r.leads, 'meta')
+        for (const r of meta) add(r.client_id, r.date, r.spend, r.leads, 'meta', r.contacts)
         for (const r of google) add(r.client_id, r.date, r.cost, r.conversions, 'google')
         // Where each client's 90-day roadmap stands: ready or not, and how many steps are still to hand out.
         const roadmaps = await roadmapFlags({ supabase, clients: clients || [] })
@@ -761,7 +767,7 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
           linksBy.set(link.client_id, list)
         }
         const PLANS = { 1: '$1,500 plan (Meta)', 2: '$2,500 plan (Meta and Google)', 3: '$3,500 plan (Meta, Google and AI)' }
-        const side = (s) => ({ spend: round(s.spend), leads: round(s.leads, 1), cost_per_lead: s.leads > 0 ? round(s.spend / s.leads) : null, meta_spend: round(s.meta_spend), google_spend: round(s.google_spend) })
+        const side = (s) => ({ spend: round(s.spend), leads: round(s.leads, 1), cost_per_lead: s.leads > 0 ? round(s.spend / s.leads) : null, meta_spend: round(s.meta_spend), google_spend: round(s.google_spend), meta_contacts: Math.round(s.contacts || 0) })
         return json({
           bot,
           standard: `${LEADS_A_WEEK} leads a week or more`,
@@ -805,6 +811,83 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
             .gte('date', daysAgo(30))
             .order('id')
         )
+
+      if (action === 'contacts') {
+        const dayOk = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v)
+        const since = body.since == null || body.since === '' ? daysAgo(7) : String(body.since)
+        const until = body.until == null || body.until === '' ? isoDay(new Date()) : String(body.until)
+        if (!dayOk(since) || !dayOk(until) || since > until) {
+          return json({ error: 'since and until are dates like 2026-12-01, and since is on or before until. Leave them off for the last 7 days.' }, 400)
+        }
+        let only = null
+        if (body.client_id != null && body.client_id !== '') {
+          only = await clientFor()
+          if (!only) return json({ error: 'client_id is needed: the id of an active client, from the clients action.' }, 400)
+        }
+        const names = only
+          ? [only]
+          : (await supabase.from('clients').select('id, name').eq('archived', false).order('name')).data || []
+        const raw = await all(() => {
+          let q = supabase.from('ad_daily').select('client_id, ad_id, ad_name, date, spend, contacts, call_ad_calls').gte('date', since).order('id')
+          if (only) q = q.eq('client_id', only.id)
+          return q
+        })
+        const nameOf = new Map(names.map((c) => [c.id, c.name]))
+        const byClient = new Map()
+        const ensure = (id, name) => {
+          if (!byClient.has(id)) byClient.set(id, { id, name: name || '', contacts: 0, spend: 0, call_ad_calls: 0, ads: new Map() })
+          return byClient.get(id)
+        }
+        if (only) ensure(only.id, only.name)
+        for (const r of raw.filter((row) => String(row.date) <= until)) {
+          if (!only && !nameOf.has(r.client_id)) continue
+          const c = ensure(r.client_id, nameOf.get(r.client_id) || '')
+          const contacts = Math.round(Number(r.contacts) || 0)
+          const calls = Math.round(Number(r.call_ad_calls) || 0)
+          const spent = Number(r.spend) || 0
+          c.contacts += contacts
+          c.call_ad_calls += calls
+          c.spend += spent
+          const adId = String(r.ad_id || '')
+          if (!adId) continue
+          const ad = c.ads.get(adId) || { ad_id: adId, name: String(r.ad_name || adId), contacts: 0, spend: 0, call_ad_calls: 0 }
+          if (r.ad_name) ad.name = String(r.ad_name)
+          ad.contacts += contacts
+          ad.call_ad_calls += calls
+          ad.spend += spent
+          c.ads.set(adId, ad)
+        }
+        const cost = (spent, contacts) => (contacts > 0 ? round(spent / contacts) : null)
+        const clientsOut = [...byClient.values()]
+          .filter((c) => only || c.contacts > 0 || c.call_ad_calls > 0)
+          .map((c) => ({
+            id: c.id,
+            name: c.name,
+            contacts: c.contacts,
+            spend: round(c.spend),
+            cost_per_call_tap: cost(c.spend, c.contacts),
+            call_ad_calls: c.call_ad_calls,
+            ads: [...c.ads.values()]
+              .filter((a) => a.contacts > 0 || a.call_ad_calls > 0)
+              .sort((a, b) => b.contacts - a.contacts || b.call_ad_calls - a.call_ad_calls || a.name.localeCompare(b.name))
+              .map((a) => ({
+                ad_id: a.ad_id,
+                name: a.name,
+                contacts: a.contacts,
+                spend: round(a.spend),
+                cost_per_call_tap: cost(a.spend, a.contacts),
+                call_ad_calls: a.call_ad_calls,
+              })),
+          }))
+          .sort((a, b) => b.contacts - a.contacts || b.call_ad_calls - a.call_ad_calls || a.name.localeCompare(b.name))
+        return json({
+          bot,
+          since,
+          until,
+          note: 'Call taps are Meta pixel Contact events, a tap on a tel: button. They are not leads. Cost per lead is still spend divided by leads. call_ad_calls is a Meta call ad (a call placed, or a confirmation click when no placed call was reported) and is not part of call taps or leads.',
+          clients: clientsOut,
+        })
+      }
 
       if (action === 'ads') {
         const client = await clientFor()
