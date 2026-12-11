@@ -630,12 +630,9 @@ function buildTargeting(locations: any[], ageMin?: number, ageMax?: number) {
  *
  * `feed` is the default rule, so it catches every placement the specific
  * rules do not claim. The 9:16 is two rules that share one image: Stories,
- * then Reels, each with its own priority. One spec that named story and
- * reels together was what Express Home Services got on 2026-12-10: both
- * files uploaded, the Instagram fallback did not run (published_ads.size_key
- * is both sizes), and Stories still showed the 4:5 padded navy. The default
- * rule's empty customization_spec matches every placement, and without a
- * higher priority on the 9:16 rules it is what Stories received.
+ * then Reels, each with its own priority. A rule that names positions fills
+ * only those positions. The publish report uses the same matching as the
+ * placement read.
  *
  * Messenger Stories was retired on 27 Oct 2026. WhatsApp Status needs a
  * WhatsApp identity and is not a destination an instant-form lead ad can

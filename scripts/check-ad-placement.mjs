@@ -177,6 +177,53 @@ check('no placement feed: one image serves every placement, and the answer says 
   hash: 'feedhash',
   label: '4:5',
 })
+
+// The live Express ad 120250594632850694. The 9:16 rule names Stories and
+// Reels together. The 4:5 rule has only age_min and age_max, and is_default
+// is false. The 9:16 is listed first, which is what used to fill the feed.
+const liveCreative = {
+  id: 'cr-live',
+  asset_feed_spec: {
+    optimization_type: 'PLACEMENT',
+    images: [
+      { hash: 'storyhash', adlabels: [{ name: 'img_story' }] },
+      { hash: 'feedhash', adlabels: [{ name: 'img_feed' }] },
+    ],
+    asset_customization_rules: [
+      {
+        priority: 1,
+        image_label: { name: 'img_story' },
+        customization_spec: {
+          publisher_platforms: ['facebook', 'instagram'],
+          facebook_positions: ['story', 'facebook_reels'],
+          instagram_positions: ['story', 'reels'],
+        },
+      },
+      {
+        priority: 2,
+        is_default: false,
+        image_label: { name: 'img_feed' },
+        customization_spec: { age_min: 18, age_max: 65 },
+      },
+    ],
+  },
+}
+const liveRead = placementFromCreative(liveCreative, byHash)
+check('a rule that names Stories and Reels does not take the feed; the age-only rule does', {
+  per_placement: liveRead.per_placement,
+  story: liveRead.serves.story,
+  reels: liveRead.serves.reels,
+  feed: liveRead.serves.feed,
+  is_default: liveRead.rules.map((rule) => rule.is_default),
+  age: liveRead.rules[1].customization_spec,
+}, {
+  per_placement: true,
+  story: { hash: 'storyhash', label: '9:16', adlabels: ['img_story'] },
+  reels: { hash: 'storyhash', label: '9:16', adlabels: ['img_story'] },
+  feed: { hash: 'feedhash', label: '4:5', adlabels: ['img_feed'] },
+  is_default: [false, false],
+  age: { age_min: 18, age_max: 65 },
+})
 check('the raw creative is not returned, so a token inside it cannot ride along', ['asset_feed_spec' in readPlacement, JSON.stringify(readPlacement).includes('secret-token')], [false, false])
 
 // ---------------------------------------------------------------- the read
@@ -215,6 +262,17 @@ globalThis.fetch = async (url, init = {}) => {
       campaign_id: '900',
       account_id: '111',
       creative: { ...placementCreative, id: '1143762681898217' },
+    })
+  }
+  if (path === '120250594632850695') {
+    return answer({
+      id: '120250594632850695',
+      name: 'No hot water, full house?',
+      effective_status: 'ACTIVE',
+      adset_id: '120250261283760694',
+      campaign_id: '900',
+      account_id: '111',
+      creative: liveCreative,
     })
   }
   if (path === '120250000000000001') {
@@ -273,6 +331,24 @@ const call = async (body, { key = SERVICE } = {}) => {
     ['4:5', '9:16'],
     false,
     true,
+  ])
+}
+{
+  const live = await call({ ad_id: '120250594632850695' })
+  check('THE LIVE RULE SET: STORIES AND REELS ARE THE 9:16, AND THE FEED IS THE 4:5', [
+    live.status,
+    live.posts.length,
+    live.body.serves.story,
+    live.body.serves.reels,
+    live.body.serves.feed,
+    live.body.rules.map((rule) => rule.is_default),
+  ], [
+    200,
+    0,
+    { hash: 'storyhash', label: '9:16', adlabels: ['img_story'] },
+    { hash: 'storyhash', label: '9:16', adlabels: ['img_story'] },
+    { hash: 'feedhash', label: '4:5', adlabels: ['img_feed'] },
+    [false, false],
   ])
 }
 {
