@@ -327,6 +327,9 @@ export function undoOf(a) {
   // A static this Bot approved. The log names the key. There is no generic
   // undo for that mark.
   if (a.kind === 'approve_static') return null
+  // A static this Bot took off the Content page board. The files stay in
+  // the bucket with drop_dismissed_at set. There is no Put back button.
+  if (a.kind === 'withdraw_static') return null
   // The 3/3/3 this Bot saved on a static. Put the previous columns back.
   // The picture is not touched. before is the four columns the publish page uses.
   if (a.kind === 'save_static_copy') {

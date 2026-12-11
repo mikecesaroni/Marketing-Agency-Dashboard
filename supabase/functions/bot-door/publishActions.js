@@ -438,8 +438,8 @@ export async function publishActions({ supabase, action, body, bot, key, client,
   const storedLink = await storedAdSetLink(supabase, client.id, adsetId)
   const fallback = resolveAdLink(storedLink, pages)
 
-  // A copy ask, a full-EIN read, and taking back a proposal are not changes to an account. A failed try still counts.
-  const used = (await today()).filter((a) => a.kind !== 'write_copy' && a.kind !== 'read_ein' && a.kind !== 'withdraw_proposal').length
+  // A copy ask, a full-EIN read, taking back a proposal, and taking a static off the board are not changes to an account. A failed try still counts.
+  const used = (await today()).filter((a) => a.kind !== 'write_copy' && a.kind !== 'read_ein' && a.kind !== 'withdraw_proposal' && a.kind !== 'withdraw_static').length
   let room = limits.max_per_day - used
   const ads = []
   const refused = []
@@ -495,7 +495,12 @@ export async function publishActions({ supabase, action, body, bot, key, client,
   }
 
   const sent = await ask('meta-publish', { action: 'publish_batch', client_id: client.id, adset_id: adsetId, campaign_id: adset.campaign_id, published_by: bot, ads: ads.map((a) => a.ad), ...(dry ? { dry_run: true } : {}) })
-  if (dry) return { status: sent.ok ? 200 : 502, body: sent.ok ? { dry_run: true, ok: true, would_publish: ads.map((a) => ({ creative: a.r.creative, ad_name: a.ad.ad_name, link: a.ad.link_url, landing_page: a.landing })), ...(wouldApprove.length ? { would_approve: wouldApprove } : {}), landing_page: fallback.landing_page || null, into: String(adset.name || adsetId), refused, note: `Meta checked it and nothing was saved. ${ads.map((a) => `${a.r.creative} would go to ${wentTo(a)}`).join(' ')}` } : { dry_run: true, ok: false, error: `It would not publish: ${clip(sent.error, 400)}`, refused } }
+  if (dry) {
+    const checks = Array.isArray(sent.data?.checks) ? sent.data.checks : []
+    const facebookNotes = [...new Set(checks.map((c) => (c?.fallback === 'facebook_only' ? clean(c.note) || clean(c.placement_note) : '')).filter(Boolean))]
+    const checked = `Meta checked it and nothing was saved. ${ads.map((a) => `${a.r.creative} would go to ${wentTo(a)}`).join(' ')}`
+    return { status: sent.ok ? 200 : 502, body: sent.ok ? { dry_run: true, ok: true, would_publish: ads.map((a) => ({ creative: a.r.creative, ad_name: a.ad.ad_name, link: a.ad.link_url, landing_page: a.landing })), ...(wouldApprove.length ? { would_approve: wouldApprove } : {}), landing_page: fallback.landing_page || null, into: String(adset.name || adsetId), refused, ...(facebookNotes.length ? { fallback: 'facebook_only' } : {}), note: [checked, ...facebookNotes].join(' ') } : { dry_run: true, ok: false, error: `It would not publish: ${clip(sent.error, 400)}`, refused } }
+  }
 
   const results = Array.isArray(sent.data?.results) ? sent.data.results : []
   const into = `the ad set "${clip(adset.name || adsetId, 120)}"`
@@ -520,16 +525,19 @@ export async function publishActions({ supabase, action, body, bot, key, client,
       if (!t.ok) onNote = `Published, but Meta would not turn it on: ${clip(t.error, 300)}`
     }
     const summary = `Published the ${a.r.kind} "${clip(a.r.name, 120)}" into ${into}${on ? ' and turned it on' : ', paused'}`
+    const facebookNote = clean(res.note)
     const placement = {
       ...(Array.isArray(res.images_attached) ? { images_attached: res.images_attached } : {}),
       ...(typeof res.per_placement === 'boolean' ? { per_placement: res.per_placement } : {}),
       ...(res.fallback !== undefined ? { fallback: res.fallback } : {}),
       ...(res.serves ? { serves: res.serves } : {}),
       ...(res.placement_note ? { placement_note: res.placement_note } : {}),
+      ...(facebookNote ? { note: facebookNote } : {}),
     }
+    const said = [facebookNote, onNote].filter(Boolean).join(' ')
     const { error } = await supabase.from('bot_actions').insert({ client_id: client.id, bot, kind: 'publish', level: 'ad', object_id: adId, object_name: clip(a.ad.ad_name, 200), before: {}, after: { status: on ? 'on' : 'paused', adset_id: adsetId, creative: a.r.creative, link: a.ad.link_url, ...placement }, summary, why: clip(body.why, 500) || null, status: 'done', result: onNote })
     if (error) throw new Error(error.message)
-    published.push({ creative: a.r.creative, ad_id: adId, ad_name: a.ad.ad_name, status: on ? 'on' : 'paused', link: a.ad.link_url, landing_page: a.landing, ...placement, ...(onNote ? { note: onNote } : {}) })
+    published.push({ creative: a.r.creative, ad_id: adId, ad_name: a.ad.ad_name, status: on ? 'on' : 'paused', link: a.ad.link_url, landing_page: a.landing, ...placement, ...(said ? { note: said } : {}) })
   }
 
   if (published.length) {
@@ -549,7 +557,8 @@ export async function publishActions({ supabase, action, body, bot, key, client,
   const where = ads.every((a) => a.source === 'landing_page' && a.landing)
     ? `Each ad goes to ${wentTo(ads[0])}, this client’s landing page.`
     : `Each ad’s link is named on it.${fallback.landing_page ? ` The landing page is ${fallback.landing_page.name} (${fallback.landing_page.url}).` : ''}`
-  return { status: 200, body: { published: published.length, ads: published, refused, failed, into: String(adset.name || adsetId), landing_page: fallback.landing_page || null, note: `${where} Each ad is in Meta and written down in the CRM, where a person can pause it.` } }
+  const facebookNotes = [...new Set(published.filter((p) => p.fallback === 'facebook_only').map((p) => clean(p.placement_note) || clean(p.note)).filter(Boolean))]
+  return { status: 200, body: { published: published.length, ads: published, refused, failed, into: String(adset.name || adsetId), landing_page: fallback.landing_page || null, ...(facebookNotes.length ? { fallback: 'facebook_only' } : {}), note: [`${where} Each ad is in Meta and written down in the CRM, where a person can pause it.`, ...facebookNotes].join(' ') } }
 }
 
 const copyCount = (n, one, many) => `${n} ${n === 1 ? one : many}`
@@ -582,7 +591,7 @@ async function saveStaticCopy({ supabase, body, bot, key, client, now = new Date
   const { data: acts, error: actErr } = await supabase.from('bot_actions').select('kind, status').eq('bot', bot).gte('created_at', since)
   if (actErr) throw new Error(actErr.message)
   const limits = handsLimits(key)
-  const used = (acts || []).filter((a) => a.status !== 'failed' && a.kind !== 'write_copy' && a.kind !== 'read_ein' && a.kind !== 'withdraw_proposal').length
+  const used = (acts || []).filter((a) => a.status !== 'failed' && a.kind !== 'write_copy' && a.kind !== 'read_ein' && a.kind !== 'withdraw_proposal' && a.kind !== 'withdraw_static').length
   if (used >= limits.max_per_day) return { status: 400, body: { error: `You have made ${plural(limits.max_per_day, 'change')} in the last day, which is your limit. Propose the rest.` } }
   const upd = await supabase.from('saved_ads').update(judged.row).eq('client_id', client.id).eq('id', found.id)
   if (upd.error) throw new Error(upd.error.message)
