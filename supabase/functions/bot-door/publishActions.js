@@ -61,6 +61,15 @@ const NOT_ON = 'This key can only propose. An admin turns on "Let it act on its 
 
 const clean = (v) => String(v ?? '').trim()
 const clip = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n)
+
+/** The https page a website ad set was made for, when one was stored. */
+async function storedAdSetLink(supabase, clientId, adsetId) {
+  const { data, error } = await supabase.from('bot_actions').select('object_id, status, kind, after, created_at').eq('client_id', clientId).eq('kind', 'create_ad_set').eq('object_id', adsetId).eq('status', 'done').order('created_at', { ascending: false }).limit(50)
+  if (error) throw new Error(error.message)
+  const rows = (data || []).filter((row) => String(row.object_id || '') === String(adsetId) && row.after && row.after.link)
+  rows.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
+  return String(rows[0]?.after?.link || '')
+}
 const three = (list) => (Array.isArray(list) ? list.map(clean).filter(Boolean).slice(0, 3) : [])
 
 // The house 3/3/3, and the same caps the old single fields were clipped to.
@@ -423,8 +432,11 @@ export async function publishActions({ supabase, action, body, bot, key, client,
 
   // Where each ad sends people, read now from landing_pages. The website
   // on the Meta card is not a stand-in. An ad may pass its own https link.
+  // A website ad set can also have stored the landing page it was made for.
+  // That is used only when this ad names no link of its own.
   const pages = await readLandingPages(supabase, client.id)
-  const fallback = resolveAdLink('', pages)
+  const storedLink = await storedAdSetLink(supabase, client.id, adsetId)
+  const fallback = resolveAdLink(storedLink, pages)
 
   // A copy ask, a full-EIN read, and taking back a proposal are not changes to an account. A failed try still counts.
   const used = (await today()).filter((a) => a.kind !== 'write_copy' && a.kind !== 'read_ein' && a.kind !== 'withdraw_proposal').length
