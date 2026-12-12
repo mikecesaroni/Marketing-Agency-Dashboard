@@ -86,10 +86,13 @@
 //   set_google_customer_id { client_id, customer_id, kind, why, replace? }   save a Google Ads or LSA customer id. Needs you_may.set_google_ids. Topic "google_ids".
 //   add_landing_page { client_id, name, url, primary?, why }   add a landing page. Needs you_may.edit_landing_pages. Topic "landing_pages".
 //   update_landing_page { client_id, landing_page_id, name?, url?, primary?, why }   edit one. Same tick. No delete.
-//   create_campaign { client_id, name, objective, budget_mode, daily_budget?, fund_from?, pixel_id?, why }
-//                                one paused website campaign. cbo takes daily_budget from fund_from and that source keeps at least $5. abo sets no campaign budget. Needs full Meta reins and you_may.run_meta_ads. Topic "meta_full_reins".
-//   create_ad_set { client_id, campaign_id, name, lead_form_id, copy_targeting_from_ad_set_id, fund_from_ad_set_id?, daily_budget?, location?, location_types?, targeting_automation?, why }
-//                                one paused lead ad set. Needs full Meta reins and you_may.run_meta_ads.
+//   create_campaign { client_id, name, objective, budget_mode, daily_budget?, fund_from?, pixel_id?, new_daily_budget?, why }
+//                                one paused website campaign. cbo takes daily_budget from fund_from and that source keeps at least $5. abo sets no campaign budget.
+//                                new_daily_budget (dollars, $1 to $50) instead of fund_from makes one paused lead campaign on its own budget. $50 per client per Eastern day.
+//                                Needs full Meta reins and you_may.run_meta_ads. Topic "meta_full_reins".
+//   create_ad_set { client_id, campaign_id, name, lead_form_id, copy_targeting_from_ad_set_id, fund_from_ad_set_id?, daily_budget?, new_daily_budget?, location?, location_types?, targeting_automation?, why }
+//                                one paused lead ad set. copy_targeting_from_ad_set_id is any ad set in this account. form_id is the same as lead_form_id.
+//                                new_daily_budget on an abo lead ad set is new spend, $1 to $50, same Eastern-day cap. Needs full Meta reins and you_may.run_meta_ads.
 //                                destination "website" makes a landing-page ad set instead: link (https), no lead form, fund_from keeps $5.
 //                                location is optional: { include: [{ city: 'Meridian, MS', radius_miles: 20 } | { zip: '39301' }], exclude: [...] }.
 //                                It replaces only the places. Age and interests still come from the copied ad set.
@@ -488,26 +491,27 @@ const META_FULL_GUIDE = {
   what: 'Meta end to end, on a client an admin has given full reins. Needs you_may.run_meta_ads as well. Full access does not turn that switch on. full_meta_reins on the clients list is the client flag. The Bot door cannot set it.',
   rules: [
     'publish with approve: true approves a static this same key dropped, then publishes it. why is required. Another key’s static still waits for a person.',
-    'create_ad_set makes one paused ad set. A lead form copies an ad set in that campaign. A website ad set can copy any ad set in this account. location does not replace age, gender or interests, so the copy source stays required. location_types is "home", "recent", or both. With location and none sent, it is ["home"]. Otherwise the copy’s location_types and advantage_audience stay. advantage_audience is 0 or 1, alone or in targeting_automation, and they must match. age_min and the like are refused. travel_in is refused. frequently_in is not sent.',
+    'create_ad_set makes one paused ad set. A lead form copies any ad set in this account, including another campaign. form_id is lead_form_id. A website ad set can copy any ad set in this account. location does not replace age, gender or interests. location_types is "home", "recent", or both. With location and none sent, it is ["home"]. Otherwise the copy’s location_types and advantage_audience stay. advantage_audience is 0 or 1. age_min and travel_in are refused. frequently_in is not sent.',
     'location is include and exclude. A city radius is 10 to 50 miles, or 0 or left off for the city itself. A ZIP has no radius. An ambiguous place is refused.',
     'When the ad set holds the budget, fund_from_ad_set_id is required and daily_budget (dollars, at least $1) is taken from it. The source keeps at least $1. If the create fails, it is put back. When the campaign holds the budget, leave both off. No call raises a budget.',
-    'create_campaign makes one paused website campaign. objective is leads or sales. budget_mode cbo sets daily_budget (dollars) and takes it from fund_from { level: "campaign" or "ad_set", id }. That source keeps at least $5. If the create fails, it is put back. abo sets no campaign budget. pixel_id is the stored pixel, or required when none is stored. special_ad_categories stays []. The example on this page is the call.',
+    'create_campaign makes one paused website campaign. objective is leads or sales. budget_mode cbo sets daily_budget (dollars) and takes it from fund_from { level: "campaign" or "ad_set", id }. That source keeps at least $5. If the create fails, it is put back. abo sets no campaign budget. pixel_id is the stored pixel, or required when none is stored. special_ad_categories stays [].',
+    'new_daily_budget is dollars, $1 to $50, instead of fund_from. why or reason is required. create_campaign (objective leads, budget_mode cbo) makes one paused lead campaign on its own budget. No pixel. $50 of new daily budget per client per Eastern day. The 20 percent raise cap does not apply. Pause it from the Team page. A duplicate name is refused. On an abo lead ad set it replaces fund_from_ad_set_id. Off when the campaign holds the budget.',
     'destination "website" is a landing-page ad set. No lead form on it. The copy source is any ad set in this account. An ad set budget uses fund_from and keeps at least $5. A lead form still uses fund_from_ad_set_id and keeps $1. Created paused.',
     'ad_set_targeting reads one ad set: places, location_types, age, gender, advantage_audience, platforms and flexible_spec. Any open key. It writes nothing.',
-    'update_ad_set_targeting changes location, location_types, advantage_audience or placements. location replaces the places. With location and no location_types, it is ["home"]. Cities are sent without countries. Age, gender, interests and custom audiences stay. The before targeting is on bot_actions. advantage_audience 0 removes age_range (error 1487079). age_min and age_max stay, or come from age_range. That, or location_types, sets individual_setting.geo to 0. frequently_in is not sent. If Meta keeps it, note says so.',
+    'update_ad_set_targeting changes location, location_types, advantage_audience or placements. With location and no location_types, it is ["home"]. Age, gender and interests stay. advantage_audience 0 removes age_range (error 1487079). frequently_in is not sent.',
     'Archive is act, do "archive", level "ad", with why. The ad must be paused, with 0 lifetime leads in the CRM and in Meta. It sets ARCHIVED and never deletes. Meta cannot un-archive it. It then does not count toward the 50 ads in its ad set.',
     'A paused ad on account has paused_by, paused_at and paused_why from bot_actions. ad_activity reads that plus Meta’s activity log: event_type, event_time, actor_name. Read only.',
     'ad_lead_forms reads the lead form and the destination on each ad. destination is instant_form, website, other or unknown. Any open key. It writes nothing.',
     'ad_placement_assets reads one ad’s images and which image serves Stories, Reels and the feed. per_placement is false when one image serves every placement. Any open key. It writes nothing.',
     'The lead form has to be on this client’s Facebook Page. The ad set is created for that Page. The form is attached when you publish.',
-    'set_meta_status sets an ad or an ad set to ACTIVE or PAUSED. object_type is ad or ad_set. The id has to be in this client’s ad account. Campaigns and budgets are refused. Pausing an old ad turns related media off. Nothing is deleted.',
+    'set_meta_status sets an ad or an ad set to ACTIVE or PAUSED. object_type is ad or ad_set. Campaigns and budgets are refused.',
     'A cbo campaign is created at LOWEST_COST_WITHOUT_CAP. An ad set does not copy bid fields. A cap is refused until set_bid_strategy.',
     'set_bid_strategy sets only LOWEST_COST_WITHOUT_CAP. level is campaign or ad_set. A campaign that holds the budget is set on the campaign.',
     'return_funding puts a logged lowering back and deletes that empty paused object. If create_ad_set fails after create_campaign, return_funding is how that budget goes back.',
     'A change writes bot_actions, with what it was before, and counts toward the daily limit. ad_set_targeting, ad_lead_forms, ad_placement_assets and ad_activity only read, so they do neither. A paused client is refused for a change. why is required on a change, 500 characters or fewer.',
     'save_static_copy writes 1 to 3 primary texts, 1 to 3 headlines and 0 to 3 descriptions onto one static. It does not publish and it does not approve. The previous words are in bot_actions.',
-    'write_copy can ask for words on a static a Bot dropped before a person approves it, only while both gates are on. It still saves nothing. Without both gates that static is refused, the same as before.',
-    'publish with the copy fields left off sends the saved 3/3/3. Pass primary_texts, headlines and descriptions on an ad to replace a part. A list left off keeps the saved one. The old primary_text, headline and description fields, with no lists, send one of each and drop the saved extras.',
+    'write_copy can ask for words on a static this key dropped, only while both gates are on. It saves nothing.',
+    'publish with the copy fields left off sends the saved 3/3/3. Pass primary_texts, headlines or descriptions to replace that part.',
   ],
   save_static_copy: {
     client_id: 'uuid',
@@ -533,6 +537,8 @@ const META_FULL_GUIDE = {
     budget_mode: 'cbo or abo',
     daily_budget: 'dollars, required for cbo, taken from fund_from. Off for abo',
     fund_from: { level: 'campaign or ad_set', id: 'required for cbo. Lowered by daily_budget, keeps at least $5' },
+    new_daily_budget: '$1 to $50 instead of fund_from. Lead campaign, cbo. $50 per client per Eastern day',
+    reason: 'same as why when new_daily_budget is set and why is off',
     pixel_id: 'digits, or off when one is stored on the client',
     why: 'required, 500 characters or fewer',
   },
@@ -541,15 +547,18 @@ const META_FULL_GUIDE = {
     campaign_id: 'from account',
     name: 'the ad set name',
     lead_form_id: 'from lead_forms. Off for a website ad set',
+    form_id: 'same as lead_form_id',
     destination: 'website, or off for the lead form',
     link: 'https, required for a website ad set',
     pixel_id: 'digits, or off when one is stored. Website ad sets',
     custom_event_type: 'LEAD, or PURCHASE on sales',
-    copy_targeting_from_ad_set_id: 'an ad set in this account. A lead form needs one in that campaign. Required even with location',
+    copy_targeting_from_ad_set_id: 'any ad set in this account. Required even with location',
     copy_targeting: 'that ad set’s id, or its unique name',
     fund_from_ad_set_id: 'lead-form ad set budget source, same campaign. Lowered by daily_budget, keeps at least $1',
     fund_from: { level: 'campaign or ad_set', id: 'website ad set budget source. Keeps at least $5' },
     daily_budget: 'dollars from the source, at least $1. Off when the campaign holds the budget',
+    new_daily_budget: '$1 to $50 on an abo lead ad set, instead of fund_from_ad_set_id. Off on cbo',
+    reason: 'same as why when new_daily_budget is set and why is off',
     location: {
       include: [{ city: 'Meridian, MS', radius_miles: 20 }, { zip: '39301' }],
       exclude: [{ city: 'Jackson, MS' }, { zip: '39201' }],

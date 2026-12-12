@@ -16,7 +16,7 @@ import { createBotDoorHandler } from '../supabase/functions/bot-door/handler.js'
 import { MAX_GOOGLE_CHANGES, googleAccountForBot, googleChangesInWords, judgeGoogleChange } from '../supabase/functions/bot-door/googleHands.js'
 import { einLast4, ghlSetupFlag, setupForBot } from '../supabase/functions/bot-door/ghlSetupActions.js'
 import { HANDS_USUAL, MAX_CHANGES, POWERS_USUAL, RAISE_EVERY_DAYS, YOU_MAY, accountForBot, changesInWords, handsLimits, handsPowers, judgeChange, spendsAChange, youMay } from '../supabase/functions/bot-door/handsActions.js'
-import { judgeNewAdSet, judgeSpendFlat } from '../supabase/functions/bot-door/metaFullActions.js'
+import { etDateKey, judgeNewAdSet, judgeNewBudget, judgeSpendFlat } from '../supabase/functions/bot-door/metaFullActions.js'
 import { NO_LANDING_PAGE, pickPublishPage } from '../src/lib/landingPages.js'
 import { MAX_COPY_A_DAY, MAX_PUBLISH, READY_DAYS, adSetsForBot, copyFacts, copyForPublish, staticCopySnapshot, staticCopyToSave } from '../supabase/functions/bot-door/publishActions.js'
 import { MAX_ASSIGNMENTS, dayOne, roadmapActions, roadmapFlags } from '../supabase/functions/bot-door/roadmapActions.js'
@@ -2599,6 +2599,12 @@ check('reading the full EIN does not spend one of the day’s changes', [spendsA
   const flatCeiling = judgeSpendFlat({ dailyBudget: 101, sourceDailyCents: 20000, maxBudget: 100 })
   const flatNone = judgeSpendFlat({ dailyBudget: 10, sourceDailyCents: 0, maxBudget: 100 })
   check('SPEND FLAT KEEPS $5 ON THE SOURCE, and the new amount stays inside the key’s ceiling', [flat.daily_budget_cents, flat.source_before_cents - flat.source_after_cents, flat.source_after_cents, Boolean(flatFloor.refused) && /keep \$5/.test(flatFloor.refused), Boolean(flatCeiling.refused) && /over your limit/.test(flatCeiling.refused), Boolean(flatNone.refused) && /no daily budget/.test(flatNone.refused)], [2000, 2000, 2000, true, true, true])
+  const freshOk = judgeNewBudget(20, { alreadyCents: 0, maxBudget: 100 })
+  const freshCap = judgeNewBudget(51, { alreadyCents: 0, maxBudget: 100 })
+  const freshDay = judgeNewBudget(30, { alreadyCents: 3000, maxBudget: 100 })
+  const freshKey = judgeNewBudget(40, { alreadyCents: 0, maxBudget: 30 })
+  const freshLow = judgeNewBudget(0.5, { alreadyCents: 0, maxBudget: 100 })
+  check('NEW DAILY BUDGET IS AT MOST $50 A CALL AND $50 AN EASTERN DAY, and the key ceiling still applies', [freshOk.daily_budget_cents, /over the \$50 cap/.test(freshCap.refused || ''), /Eastern time/.test(freshDay.refused || '') && /\$20\.00 is left/.test(freshDay.refused || ''), /over your limit of \$30\.00/.test(freshKey.refused || ''), /at least \$1/.test(freshLow.refused || ''), etDateKey(new Date('2026-12-13T04:30:00Z')), etDateKey(new Date('2026-12-13T05:30:00Z'))], [2000, true, true, true, true, '2026-12-12', '2026-12-13'])
 
   const FORM = '1185000000000001'
   const reinsMeta = {
@@ -3026,8 +3032,9 @@ check('reading the full EIN does not spend one of the day’s changes', [spendsA
   const keptForm = await formOnSales.ask({ action: 'create_ad_set', client_id: GID, campaign_id: 'cs', name: 'Form on sales', lead_form_id: FORM, copy_targeting_from_ad_set_id: 'ss', fund_from_ad_set_id: 'ss', daily_budget: 10, why: 'Instant form on a sales campaign, as before.' })
   const keptSent = formOnSales.calls.find((c) => c.body?.action === 'create_adset_copy').body
   const leadElsewhere = reinsDoor()
-  const refusedLead = await leadElsewhere.ask({ ...wantSet, copy_targeting_from_ad_set_id: 'sc' })
-  check('A LEAD FORM ON A SALES CAMPAIGN STAYS A LEAD FORM, and it still has to copy from that campaign', [keptForm.status, keptForm.body.ad_set.lead_form_id, keptSent.destination, keptSent.lead_form_id, refusedLead.status, /in that campaign/.test(refusedLead.body.error), creates(leadElsewhere).length], [200, FORM, undefined, FORM, 400, true, 0])
+  const copiedAcross = await leadElsewhere.ask({ ...wantSet, copy_targeting_from_ad_set_id: 'sc' })
+  const acrossLead = leadElsewhere.calls.find((c) => c.body?.action === 'create_adset_copy').body
+  check('A LEAD FORM ON A SALES CAMPAIGN STAYS A LEAD FORM, and a lead form can copy targeting from another campaign in this account', [keptForm.status, keptForm.body.ad_set.lead_form_id, keptSent.destination, keptSent.lead_form_id, copiedAcross.status, copiedAcross.body.ad_set.copy_of, acrossLead.copy_targeting_from_ad_set_id, acrossLead.campaign_id, acrossLead.fund_from_ad_set_id], [200, FORM, undefined, FORM, 200, 'sc', 'sc', 'c9', 's9'])
 
   const crossMeta = {
     campaigns: [{ id: 'c9', name: 'WC_Leads', status: 'ACTIVE', effective_status: 'ACTIVE' }],
@@ -3126,12 +3133,57 @@ check('reading the full EIN does not spend one of the day’s changes', [spendsA
   const setFund = await setDoor.ask({ action: 'return_funding', client_id: GID, ad_set_id: madeSet.body.ad_set.id, why: 'The new ad set is still empty, so put its budget back.' })
   check('RETURN FUNDING ALSO DELETES AN EMPTY PAUSED AD SET THIS DOOR CREATED', [madeSet.status, setFund.status, setFund.body.ad_set_id, setFund.body.funded_from.before, setFund.body.funded_from.after, setDoor.calls.filter((c) => c.body?.action === 'return_funding').at(-1).body.made_level], [200, 200, 'new-set', 20, 40, 'adset'])
 
+  {
+  const HORIZON_CAMP = '120255210474490154'
+  const HORIZON_SET = '120252947249080154'
+  const HORIZON_FORM = '3269629166570002'
+  const horizonMeta = () => ({
+    campaigns: [
+      { id: HORIZON_CAMP, name: 'WC_Horizon website', status: 'PAUSED', effective_status: 'PAUSED', objective: 'OUTCOME_TRAFFIC' },
+      { id: 'live-camp', name: 'WC_Live', status: 'ACTIVE', effective_status: 'ACTIVE', daily_budget: '9000' },
+    ],
+    adsets: [{ id: HORIZON_SET, name: 'Adv+_Broad', campaign_id: 'live-camp', status: 'ACTIVE', effective_status: 'ACTIVE' }],
+    ads: [],
+  })
+  const horizonForms = { [GID]: [{ id: HORIZON_FORM, name: 'Horizon quote', status: 'ACTIVE' }] }
+  const openHorizon = (limits) => {
+    const d = handDoor({ can_act: true, limits: limits || { ...LIMITS, run_meta_ads: true } }, { meta: horizonMeta(), formsByClient: horizonForms })
+    const client = d.tables.clients.find((c) => c.id === GID)
+    client.bot_full_meta = true
+    client.meta_page_id = 'p1'
+    return d
+  }
+  const horizon = openHorizon()
+  const noWhy = await horizon.ask({ action: 'create_campaign', client_id: GID, name: 'Horizon leads', objective: 'leads', budget_mode: 'cbo', new_daily_budget: 20 })
+  const tooHigh = await horizon.ask({ action: 'create_campaign', client_id: GID, name: 'Horizon leads', objective: 'leads', budget_mode: 'cbo', new_daily_budget: 51, why: 'Over the cap.' })
+  const mixed = await horizon.ask({ action: 'create_campaign', client_id: GID, name: 'Horizon leads', objective: 'leads', budget_mode: 'cbo', new_daily_budget: 20, fund_from: { level: 'campaign', id: HORIZON_CAMP }, daily_budget: 20, why: 'Both.' })
+  const made = await horizon.ask({ action: 'create_campaign', client_id: GID, name: 'Horizon leads', objective: 'leads', budget_mode: 'cbo', new_daily_budget: 20, reason: 'Horizon instant form, $20 a day, new budget.' })
+  const dup = await horizon.ask({ action: 'create_campaign', client_id: GID, name: 'Horizon leads', objective: 'leads', budget_mode: 'cbo', new_daily_budget: 20, why: 'Same name again.' })
+  const set = await horizon.ask({ action: 'create_ad_set', client_id: GID, campaign_id: made.body.campaign_id, name: 'Horizon form', form_id: HORIZON_FORM, copy_targeting_from_ad_set_id: HORIZON_SET, why: 'Copy Adv+_Broad into the new lead campaign and attach the form.' })
+  const overDay = await horizon.ask({ action: 'create_campaign', client_id: GID, name: 'Horizon extra', objective: 'leads', budget_mode: 'cbo', new_daily_budget: 31, why: 'Another $31 would pass $50 today.' })
+  const campCall = horizon.calls.find((c) => c.body?.action === 'create_funded_campaign' && c.body.new_budget === true).body
+  const setCall = horizon.calls.find((c) => c.body?.action === 'create_adset_copy').body
+  const campRow = horizon.tables.bot_actions.find((a) => a.kind === 'create_campaign' && a.status === 'done')
+  const shut = openHorizon()
+  shut.tables.clients.find((c) => c.id === GID).bot_full_meta = false
+  const noReins = await shut.ask({ action: 'create_campaign', client_id: GID, name: 'Horizon leads', objective: 'leads', budget_mode: 'cbo', new_daily_budget: 20, why: 'No reins.' })
+  const abo = openHorizon()
+  const aboSet = await abo.ask({ action: 'create_ad_set', client_id: GID, campaign_id: HORIZON_CAMP, name: 'Horizon on the empty one', form_id: HORIZON_FORM, copy_targeting_from_ad_set_id: HORIZON_SET, new_daily_budget: 20, why: 'Lead form on the empty campaign, new $20, targeting from Adv+_Broad.' })
+  const aboAgain = await abo.ask({ action: 'create_ad_set', client_id: GID, campaign_id: HORIZON_CAMP, name: 'Horizon on the empty one', form_id: HORIZON_FORM, copy_targeting_from_ad_set_id: HORIZON_SET, new_daily_budget: 20, why: 'Same ad set name again.' })
+  const aboCall = abo.calls.find((c) => c.body?.action === 'create_adset_copy').body
+  const aboRow = abo.tables.bot_actions.find((a) => a.kind === 'create_ad_set' && a.status === 'done')
+  const tight = openHorizon({ ...LIMITS, run_meta_ads: true, max_budget: 30 })
+  const overKey = await tight.ask({ action: 'create_campaign', client_id: GID, name: 'Tight', objective: 'leads', budget_mode: 'cbo', new_daily_budget: 40, why: 'Over the key ceiling.' })
+  const onCbo = await horizon.ask({ action: 'create_ad_set', client_id: GID, campaign_id: 'live-camp', name: 'On live', form_id: HORIZON_FORM, copy_targeting_from_ad_set_id: HORIZON_SET, new_daily_budget: 10, why: 'The live campaign holds the budget.' })
+  check('HORIZON: A PAUSED LEAD CAMPAIGN AT $20 OF NEW BUDGET, THEN A LEAD AD SET THAT COPIES ANOTHER CAMPAIGN', [noWhy.status, /why is needed/.test(noWhy.body.error), tooHigh.status, /\$50 cap/.test(tooHigh.body.error), mixed.status, /not both/.test(mixed.body.error), made.status, made.body.campaign.destination, made.body.campaign.daily_budget, made.body.campaign.status, made.body.funded_from, campCall.daily_budget_cents, campCall.fund_from, campCall.objective, campCall.pixel_id, dup.status, /already in this account/.test(dup.body.error), set.status, set.body.ad_set.lead_form_id, set.body.ad_set.copy_of, set.body.ad_set.daily_budget, setCall.fund_from_ad_set_id, setCall.daily_budget_cents, setCall.lead_form_id, campRow.after.new_budget, campRow.after.destination, campRow.after.undo, undoOf(campRow).body, overDay.status, /Eastern time/.test(overDay.body.error), noReins.status, aboSet.status, aboSet.body.ad_set.daily_budget, aboCall.new_budget, aboCall.daily_budget_cents, aboCall.copy_targeting_from_ad_set_id, 'fund_from_ad_set_id' in aboCall, undoOf(aboRow).label, aboAgain.status, /already in this account/.test(aboAgain.body.error), overKey.status, /over your limit/.test(overKey.body.error), onCbo.status, /holds the budget/.test(onCbo.body.error)], [400, true, 400, true, 400, true, 200, 'instant_form', 20, 'paused', undefined, 2000, undefined, 'OUTCOME_LEADS', undefined, 400, true, 200, HORIZON_FORM, HORIZON_SET, null, undefined, undefined, HORIZON_FORM, true, 'instant_form', 'pause', { action: 'update', client_id: GID, level: 'campaign', object_id: 'new-camp', status: 'PAUSED' }, 400, true, 403, 200, 20, true, 2000, HORIZON_SET, false, 'Pause the new ad set', 400, true, 400, true, 400, true])
+  }
+
   const sql = read('supabase/bot-full-meta.sql')
   const metaSrc = code(read('supabase/functions/bot-door/metaFullActions.js'))
   const plain = handDoor({ can_act: true })
   const topic = await plain.ask({ action: 'guide', topic: 'meta_full_reins' })
   const whole = await plain.ask({ action: 'guide' })
-  check('THE GUIDE TOPIC NAMES THE CALLS, the default guide stays under 10,000 characters, and the waiting cap is still 6', [topic.body.topic, Boolean(topic.body.create_ad_set.lead_form_id) && Boolean(topic.body.set_meta_status.object_type) && Boolean(topic.body.ad_set_targeting.ad_set_id) && Boolean(topic.body.ad_lead_forms.example.ad_set_id) && Boolean(topic.body.ad_placement_assets.ad_id) && Boolean(topic.body.ad_activity.ad_id) && Boolean(topic.body.archive.changes) && /ad_placement_assets/.test(topic.body.rules.join(' ')) && /per_placement/.test(topic.body.rules.join(' ')) && /ad_lead_forms/.test(topic.body.rules.join(' ')) && /instant_form/.test(topic.body.rules.join(' ')) && /approve/.test(topic.body.rules.join(' ')) && /Meridian, MS/.test(JSON.stringify(topic.body.create_ad_set.location)) && /radius_miles.:20|radius_miles": 20|radius_miles: 20/.test(JSON.stringify(topic.body.create_ad_set.location)) && /10 to 50/.test(topic.body.rules.join(' ')) && /ad_set_targeting/.test(topic.body.rules.join(' ')) && Boolean(topic.body.update_ad_set_targeting.example.location_types) && /advantage_audience/.test(topic.body.rules.join(' ')) && /Fort Myers/.test(JSON.stringify(topic.body.update_ad_set_targeting)) && Boolean(topic.body.set_bid_strategy.bid_strategy) && Boolean(topic.body.return_funding.example.campaign_id) && /return_funding is how that budget goes back/.test(topic.body.rules.join(' ')) && /LOWEST_COST_WITHOUT_CAP/.test(topic.body.rules.join(' ')) && /do "archive"/.test(topic.body.rules.join(' ')) && /1487079/.test(topic.body.rules.join(' ')) && /paused_by/.test(topic.body.rules.join(' ')), JSON.stringify(topic.body).length < 10000, JSON.stringify(whole.body).length < 10000, whole.body.actions.ad_set_targeting, whole.body.actions.ad_lead_forms, whole.body.actions.ad_placement_assets, whole.body.actions.ad_activity, whole.body.actions.update_ad_set_targeting, whole.body.actions.set_bid_strategy, whole.body.actions.return_funding, whole.body.you_may.run_meta_ads, MAX_BOT_WAITING], ['meta_full_reins', true, true, true, { topic: 'meta_full_reins' }, { topic: 'meta_full_reins' }, { topic: 'meta_full_reins' }, { topic: 'meta_full_reins' }, { topic: 'meta_full_reins' }, { topic: 'meta_full_reins' }, { topic: 'meta_full_reins' }, false, 6])
+  check('THE GUIDE TOPIC NAMES THE CALLS, the default guide stays under 10,000 characters, and the waiting cap is still 6', [topic.body.topic, Boolean(topic.body.create_ad_set.lead_form_id) && Boolean(topic.body.set_meta_status.object_type) && Boolean(topic.body.ad_set_targeting.ad_set_id) && Boolean(topic.body.ad_lead_forms.example.ad_set_id) && Boolean(topic.body.ad_placement_assets.ad_id) && Boolean(topic.body.ad_activity.ad_id) && Boolean(topic.body.archive.changes) && /ad_placement_assets/.test(topic.body.rules.join(' ')) && /per_placement/.test(topic.body.rules.join(' ')) && /ad_lead_forms/.test(topic.body.rules.join(' ')) && /instant_form/.test(topic.body.rules.join(' ')) && /approve/.test(topic.body.rules.join(' ')) && /Meridian, MS/.test(JSON.stringify(topic.body.create_ad_set.location)) && /radius_miles.:20|radius_miles": 20|radius_miles: 20/.test(JSON.stringify(topic.body.create_ad_set.location)) && /10 to 50/.test(topic.body.rules.join(' ')) && /ad_set_targeting/.test(topic.body.rules.join(' ')) && Boolean(topic.body.update_ad_set_targeting.example.location_types) && /advantage_audience/.test(topic.body.rules.join(' ')) && /Fort Myers/.test(JSON.stringify(topic.body.update_ad_set_targeting)) && Boolean(topic.body.set_bid_strategy.bid_strategy) && Boolean(topic.body.return_funding.example.campaign_id) && /return_funding is how that budget goes back/.test(topic.body.rules.join(' ')) && /LOWEST_COST_WITHOUT_CAP/.test(topic.body.rules.join(' ')) && /do "archive"/.test(topic.body.rules.join(' ')) && /1487079/.test(topic.body.rules.join(' ')) && /paused_by/.test(topic.body.rules.join(' ')) && /new_daily_budget/.test(topic.body.rules.join(' ')) && /Eastern day/.test(topic.body.rules.join(' ')) && Boolean(topic.body.create_ad_set.form_id) && Boolean(topic.body.create_campaign.new_daily_budget), JSON.stringify(topic.body).length < 10000, JSON.stringify(whole.body).length < 10000, whole.body.actions.ad_set_targeting, whole.body.actions.ad_lead_forms, whole.body.actions.ad_placement_assets, whole.body.actions.ad_activity, whole.body.actions.update_ad_set_targeting, whole.body.actions.set_bid_strategy, whole.body.actions.return_funding, whole.body.you_may.run_meta_ads, MAX_BOT_WAITING], ['meta_full_reins', true, true, true, { topic: 'meta_full_reins' }, { topic: 'meta_full_reins' }, { topic: 'meta_full_reins' }, { topic: 'meta_full_reins' }, { topic: 'meta_full_reins' }, { topic: 'meta_full_reins' }, { topic: 'meta_full_reins' }, false, 6])
   check('THE FLAG AND THE SWITCH ARE ADMIN-ONLY, off by default, and this file turns neither on', [/bot_full_meta boolean not null default false/.test(sql), /set search_path = ''/.test(sql), (sql.match(/if not public\.is_admin\(\)/g) || []).length >= 2, /revoke all on function public\.bot_full_meta_set\(uuid, boolean\) from public, anon, service_role/.test(sql), /revoke all on function public\.bot_run_meta_ads_set\(uuid, boolean\) from public, anon, service_role/.test(sql), /current_user in \('postgres', 'supabase_admin'\)/.test(sql), /^\s*update public\.clients[\s\S]*bot_full_meta = true/i.test(sql), panel.includes('data-bot-power-run-meta-ads'), panel.includes('checked={Boolean(hands.run_meta_ads)}'), panel.includes('hands.full_access || hands.run_meta_ads'), store.includes("supabase.rpc('bot_run_meta_ads_set', { p_id: id, p_on: Boolean(on) })"), store.includes("supabase.rpc('bot_full_meta_set', { p_client_id: clientId, p_on: Boolean(on) })"), /graph\.facebook|META_ACCESS_TOKEN/.test(metaSrc), metaSrc.indexOf('metaReinsBlock') < metaSrc.indexOf('bot_approved_at:'), metaSrc.includes('bot_approved_by: bot')], [true, true, true, true, true, true, false, true, true, false, true, true, false, true, true])
 }
 

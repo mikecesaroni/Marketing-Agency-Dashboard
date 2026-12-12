@@ -286,6 +286,13 @@ export function undoOf(a) {
     } else return null
     return { fn, label: 'Put the bid strategy back', body, done: 'The bid strategy was put back.' }
   }
+  // A lead ad set this Bot created on new daily budget. It is already paused.
+  // Pausing it again is the undo if somebody later turns it on. Nothing
+  // was taken from another ad set, so there is no budget to put back.
+  // Archive stays ads-only.
+  if (a.kind === 'create_ad_set' && a.after?.new_budget === true) {
+    return { fn, label: 'Pause the new ad set', body: { action: 'update', client_id: a.client_id, level: 'adset', object_id: a.object_id, status: 'PAUSED' }, done: 'Paused.' }
+  }
   // A lead ad set this Bot created, paused, funded by lowering another ad set.
   // Put the source budget back and pause the new one. A campaign that holds
   // the budget has nothing to put back: the new ad set is already paused.
@@ -307,6 +314,11 @@ export function undoOf(a) {
       body: { action: 'undo_funded_ad_set', client_id: a.client_id, ad_set_id: a.object_id, source_ad_set_id: String(from.id), source_daily_budget_cents: Math.round(was * 100) },
       done: `Paused the new ad set and put the budget back to ${usd(was)} a day.`,
     }
+  }
+  // A lead campaign this Bot created on new daily budget. Pause it. Nothing
+  // was taken from another campaign, so there is no budget to put back.
+  if (a.kind === 'create_campaign' && a.after?.new_budget === true) {
+    return { fn, label: 'Pause the new campaign', body: { action: 'update', client_id: a.client_id, level: 'campaign', object_id: a.object_id, status: 'PAUSED' }, done: 'Paused.' }
   }
   // A website campaign this Bot created, paused, funded by lowering a campaign
   // or an ad set. Pause the new one and put that daily budget back. An abo
