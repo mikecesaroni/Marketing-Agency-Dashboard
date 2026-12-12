@@ -24,7 +24,8 @@
 // it would count app and offline contacts, and would count website contacts
 // again.
 //
-// Call ads. Stored on ad_daily.call_ad_calls. Not a call tap and not a lead.
+// Call ads. Stored on ad_daily.call_ad_calls. Not a call tap. The dashboard
+// and the brief count this number as a lead. This function only counts it.
 //
 //   click_to_call_native_call_placed   Calls placed. Used when Meta reports it.
 //   click_to_call_call_confirm         Estimated call confirmation clicks.

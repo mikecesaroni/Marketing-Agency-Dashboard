@@ -7,8 +7,9 @@
 -- contact already existed. Meta taps and Meta call-ad calls are already
 -- stored on ad_daily.contacts and ad_daily.call_ad_calls
 -- (supabase/ad-daily-contacts.sql). This file reads those columns and does
--- not add them. Meta sends no phone number and no duration. A zero is a
--- real zero.
+-- not add them. Call taps (contacts) are not leads. Meta call-ad calls are,
+-- the same as a qualified call. Meta sends no phone number and no duration,
+-- so a call-ad call cannot be deduped by phone. A zero is a real zero.
 --
 -- Run this whole file in the SQL editor after supabase/lsa-weekly-kpis.sql
 -- and supabase/ad-daily-contacts.sql. Safe to run more than once. It does
@@ -121,6 +122,37 @@ $$;
 
 revoke all on function public.ghl_location_token_set(uuid, text, text) from public, anon;
 grant execute on function public.ghl_location_token_set(uuid, text, text) to authenticated;
+
+-- Whether a token is saved, and when. The token itself is not selected.
+-- Admin only. The table stays unreadable: this does not add a policy.
+create or replace function public.ghl_location_token_status(p_client_id uuid)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_location text;
+  v_updated timestamptz;
+begin
+  if not public.is_admin() then
+    raise exception 'Only an admin can see whether a HighLevel location token is saved.';
+  end if;
+  select location_id, updated_at into v_location, v_updated
+  from public.ghl_location_tokens
+  where client_id = p_client_id
+  order by updated_at desc
+  limit 1;
+  if v_location is null then
+    return jsonb_build_object('token_set', false, 'location_id', null, 'updated_at', null);
+  end if;
+  return jsonb_build_object('token_set', true, 'location_id', v_location, 'updated_at', v_updated);
+end;
+$$;
+
+revoke all on function public.ghl_location_token_status(uuid) from public, anon;
+grant execute on function public.ghl_location_token_status(uuid) to authenticated;
 
 -- The client dashboard. Same as lsa-weekly-kpis.sql, plus call counts on
 -- each day and in the month tracker. A call's phone number is not returned.
@@ -288,36 +320,41 @@ as $$
     where week_of >= current_date - 180
   ),
   mo as (
-    select date_trunc('month', x.date::timestamp)::date as month, sum(x.spend) as spend, sum(x.leads) as leads
+    select date_trunc('month', x.date::timestamp)::date as month, sum(x.spend) as spend, sum(x.leads) as leads, sum(x.taps) as taps
     from (
-      select date, spend, leads::numeric as leads
+      select date, spend, leads::numeric as leads, 0::numeric as taps
       from public.ad_daily
       where client_id = (select id from c)
       union all
-      select date, cost, conversions
+      select date, cost, conversions, 0::numeric
       from public.google_campaign_daily
       where client_id = (select id from c)
         and not public.is_lsa_campaign(campaign_type, campaign_name)
       union all
       select g.date, g.cost,
-        case when (select n from lead_count) > 0 then 0::numeric else g.conversions end
+        case when (select n from lead_count) > 0 then 0::numeric else g.conversions end,
+        0::numeric
       from public.google_campaign_daily g
       where g.client_id = (select id from c)
         and public.is_lsa_campaign(g.campaign_type, g.campaign_name)
       union all
-      select l.created_date, 0::numeric, 1::numeric
+      select l.created_date, 0::numeric, 1::numeric, 0::numeric
       from public.lsa_leads l
       where l.client_id = (select id from c)
         and (select n from lead_count) > 0
       union all
-      select h.week_of, h.spend, h.leads
+      select h.week_of, h.spend, h.leads, 0::numeric
       from lsa_hand h
       union all
-      select date, 0::numeric, (coalesce(contacts, 0) + coalesce(call_ad_calls, 0))::numeric
+      select date, 0::numeric, coalesce(call_ad_calls, 0)::numeric, 0::numeric
       from public.ad_daily
       where client_id = (select id from c)
       union all
-      select (occurred_at at time zone 'America/New_York')::date, 0::numeric, tally::numeric
+      select date, 0::numeric, 0::numeric, coalesce(contacts, 0)::numeric
+      from public.ad_daily
+      where client_id = (select id from c)
+      union all
+      select (occurred_at at time zone 'America/New_York')::date, 0::numeric, tally::numeric, 0::numeric
       from public.call_leads
       where client_id = (select id from c) and counts_as_lead
     ) x
@@ -334,7 +371,7 @@ as $$
   ),
   months as (
     select k.month,
-      coalesce(mo.spend, 0) as spend, coalesce(mo.leads, 0) as leads,
+      coalesce(mo.spend, 0) as spend, coalesce(mo.leads, 0) as leads, coalesce(mo.taps, 0) as taps,
       coalesce(rev.jobs, wk.jobs) as jobs, coalesce(rev.revenue, wk.revenue) as revenue,
       case when rev.month is not null then 'month' when wk.month is not null then 'weeks' end as source
     from (select month from mo union select month from rev union select month from wk) k

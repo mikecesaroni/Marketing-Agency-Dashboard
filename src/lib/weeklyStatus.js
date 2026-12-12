@@ -175,13 +175,13 @@ function splitOf(days, monday) {
     const n = Number(r.leads) || 0
     if (r.kind === 'google') out.google += n
     else if (r.kind === 'ghl') out.highlevel += n
-    else if (r.kind === 'meta_tap') out.metaTaps += n
+    else if (r.kind === 'meta_tap') out.metaTaps += Number(r.taps) || 0
     else if (r.kind === 'meta_call') out.metaCallAds += n
     else out.form += n
   }
-  out.meta = out.metaTaps + out.metaCallAds
+  out.meta = out.metaCallAds
   out.callLeads = out.google + out.highlevel + out.meta
-  out.text = leadSplit({ formLeads: out.form, google: out.google, highlevel: out.highlevel, meta: out.meta }).text
+  out.text = leadSplit({ formLeads: out.form, google: out.google, highlevel: out.highlevel, meta: out.meta, taps: out.metaTaps }).text
   return out
 }
 
@@ -210,7 +210,9 @@ export function buildWeeklyStatus({ statusRows = [], metaRows = [], googleRows =
   for (const r of metaCallRows || []) {
     const date = String(r.date || '').slice(0, 10)
     if (!date) continue
-    if (Number(r.contacts) > 0) push(r.client_id, { date, leads: Number(r.contacts), spend: 0, kind: 'meta_tap' })
+    // Taps are kept on the row so the line can name them. leads stays 0 so
+    // weekTotals does not count a tap as a lead. Call-ad calls do count.
+    if (Number(r.contacts) > 0) push(r.client_id, { date, leads: 0, taps: Number(r.contacts), spend: 0, kind: 'meta_tap' })
     if (Number(r.call_ad_calls) > 0) push(r.client_id, { date, leads: Number(r.call_ad_calls), spend: 0, kind: 'meta_call' })
   }
 
@@ -260,7 +262,8 @@ export function agencyTotals(rows = []) {
   const googleCalls = sum((r) => r.calls?.google)
   const highlevelCalls = sum((r) => r.calls?.highlevel)
   const metaCalls = sum((r) => r.calls?.meta)
-  const callsText = callLeads > 0 ? leadSplit({ formLeads, google: googleCalls, highlevel: highlevelCalls, meta: metaCalls }).text : ''
+  const metaTaps = sum((r) => r.calls?.metaTaps)
+  const callsText = callLeads > 0 || metaTaps > 0 ? leadSplit({ formLeads, google: googleCalls, highlevel: highlevelCalls, meta: metaCalls, taps: metaTaps }).text : ''
   const prevSpend = sum((r) => r.prev.spend)
   const prevLeads = sum((r) => r.prev.leads)
   const cpl = leads > 0 ? spend / leads : 0
@@ -300,6 +303,7 @@ export function weeklyLine(r) {
   const nums = r.now.spend > 0 || r.now.leads > 0 ? `${money(r.now.spend)}${arrow(r.change.spend)}, ${r.now.leads} lead${r.now.leads === 1 ? '' : 's'}${arrow(r.change.leads)}${r.now.leads > 0 ? ` at ${money(r.now.cpl)}${arrow(r.change.cpl, true)}` : ''}` : 'no spend'
   const bits = [r.ads.label, nums]
   if (r.calls?.callLeads > 0) bits.push(r.calls.text)
+  else if (r.calls?.metaTaps > 0) bits.push(`Call taps ${r.calls.metaTaps} (not leads)`)
   if (r.trend.key === 'up' || r.trend.key === 'down' || r.trend.key === 'new') bits.push(r.trend.label.toLowerCase())
   if (r.creative.label) bits.push(r.creative.label)
   return `${r.client.name}: ${bits.join(' · ')}. ${r.points.join('. ')}.`

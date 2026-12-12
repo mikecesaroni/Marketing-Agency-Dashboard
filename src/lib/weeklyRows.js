@@ -27,6 +27,7 @@ export async function fetchWeeklyRows(supabase, { day = today(), weeksBack = 0 }
     // Google pay per lead: the leads Google reported (src/lib/pplDays.js).
     fetchAllRows(() => supabase.from('lsa_leads').select('id, client_id, created_date, lead_charged').gte('created_date', from).lte('created_date', to).order('id')).catch(() => []),
     fetchAllRows(() => supabase.from('call_leads').select('id, client_id, source, occurred_at, tally, counts_as_lead').eq('counts_as_lead', true).gte('occurred_at', `${from}T00:00:00Z`).lte('occurred_at', `${to}T23:59:59Z`).order('id')).catch(() => []),
+    // contacts are call taps (not leads). call_ad_calls are Meta call-ad calls and do count.
     fetchAllRows(() => supabase.from('ad_daily').select('id, client_id, date, contacts, call_ad_calls').gte('date', from).lte('date', to).order('id')).catch(() => []),
   ])
   // Our ads only (src/lib/ourAds.js): a campaign the client was running

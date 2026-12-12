@@ -25,6 +25,7 @@ import LogKPIsForm from '../components/LogKPIsForm'
 import { weeklyKpiLines } from '../lib/lsaWeeks'
 import ClientFilesSection from '../components/ClientFilesSection'
 import PaymentTracker from '../components/PaymentTracker'
+import GhlLocationTokenPanel from '../components/GhlLocationTokenPanel'
 import ClientFormsPanel from '../components/ClientFormsPanel'
 import OnboardingCallPanel from '../components/OnboardingCallPanel'
 import CallSheetPanel from '../components/CallSheetPanel'
@@ -100,7 +101,7 @@ export default function ClientDetailPage() {
     { id: 'google-search', label: 'Google' },
     { id: 'landing-pages', label: 'Landing pages' },
     { id: 'files', label: 'Files' },
-    ...(admin ? [{ id: 'payments', label: 'Payments' }] : []),
+    ...(admin ? [{ id: 'ghl-token', label: 'HighLevel' }, { id: 'payments', label: 'Payments' }] : []),
   ], [admin])
   const [client, setClient] = useState(null)
   // A client on The Foundation has a scorecard card above the KPIs, and a
@@ -803,7 +804,9 @@ export default function ClientDetailPage() {
         {/* PAYMENTS. Admin only: the database would hand a VA an empty tracker
             anyway (row-level security on payments), and an empty money panel
             reads as "this client has never paid". */}
-        {isAdmin(role) && (
+        {admin && <GhlLocationTokenPanel key={clientId} clientId={clientId} />}
+
+        {admin && (
           <div id="payments" className="mb-6 md:mb-8 scroll-mt-28 md:scroll-mt-32">
             <PaymentTracker client={client} onClientUpdate={loadClientData} />
           </div>

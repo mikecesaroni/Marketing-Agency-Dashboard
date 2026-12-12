@@ -75,6 +75,7 @@ const days = [
 ]
 const t = sumDays(between(days, '2026-10-01', '2026-10-02'))
 check('totals across both channels', [t.spend, t.leads, t.impressions, t.clicks, t.cpl, t.ctr], [250, 5, 2500, 50, 50, 2])
+check('call taps are not added to leads, and call-ad calls are', sumDays([{ meta_leads: 2, google_leads: 1, meta_contacts: 7, call_ad_calls: 4, call_google: 1, call_ghl: 0 }]).callLeads, 5)
 check('each channel on its own', [t.meta.spend, t.meta.leads, t.google.spend, t.google.leads], [200, 4, 50, 1])
 check('between keeps the range only', between(days, '2026-10-02', '2026-10-09').map((d) => d.date), ['2026-10-02', '2026-10-05'])
 const series = dailySeries(days, '2026-09-30', '2026-10-02', 'leads')

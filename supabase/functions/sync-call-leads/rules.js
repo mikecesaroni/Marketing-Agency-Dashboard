@@ -11,14 +11,15 @@
 //     the caller's number. Almost all of them are someone who already filled
 //     in a form calling back, so a number that already belonged to a contact
 //     does not count again.
-//   Meta: ad_daily.contacts (a landing-page Contact tap) and
-//     ad_daily.call_ad_calls (a Meta call ad). sync-meta-kpis writes both.
-//     Meta does not send a phone number or a per-call duration. A tap is
-//     not a confirmed call. Zero is a real zero, not a missing sync.
+//   Meta call ads: ad_daily.call_ad_calls. Counted as leads, beside a
+//     qualified Google or HighLevel call. Meta does not send a phone number
+//     or a duration, so these cannot be deduped against the other two.
+//   Meta call taps: ad_daily.contacts, a landing-page Contact event. Not a
+//     lead. Shown beside the totals and labeled. Zero is a real zero.
 //
-// A landing-page tap that becomes a 60-second Google call is counted twice.
-// Meta and Google do not share a phone number, so there is nothing honest to
-// match them on. The dashboard says so instead of pretending they were one lead.
+// A tap that becomes a 60-second Google call is one lead (the call) plus a
+// labeled tap. A Meta call-ad call and a Google call from the same person
+// can both count: Meta and Google do not share a phone number.
 
 export const CALL_SECONDS = 60
 
@@ -27,7 +28,7 @@ export const CALL_SECONDS = 60
 export const CONTACT_GRACE_MS = 5 * 60 * 1000
 
 export const META_CALL_NOTE =
-  'Meta numbers are landing-page taps and call-ad clicks, not confirmed phone calls. Meta does not send a phone number or a duration, so a tap cannot be matched to a Google or HighLevel call. A person who taps the landing page and then talks for a minute can be counted in both.'
+  'Call taps are a tap on a phone button. They are not leads. Meta call-ad calls are counted as leads. Meta does not send a phone number, so a call-ad call cannot be matched to a Google or HighLevel call and can be counted in both.'
 
 const FORM_SOURCE = /form|lead[\s_-]?ad|instant[\s_-]?form|facebook|instagram|\bmeta\b|fb[\s_-]?lead|google[\s_-]?ads|landing/i
 
@@ -148,21 +149,28 @@ export function qualifyGoogleCall(call) {
 
 const num = (v) => Number(v) || 0
 
-/** The line under the lead count: Forms X · Calls Y (Google A · HighLevel B · Meta C). */
-export function leadSplit({ formLeads = 0, google = 0, highlevel = 0, meta = 0 } = {}) {
+/**
+ * The line under the lead count: Forms X · Calls Y (Google A · HighLevel B · Meta C).
+ * `meta` is Meta call-ad calls, which count. `taps` are Contact events. They
+ * are labeled and are not in the total.
+ */
+export function leadSplit({ formLeads = 0, google = 0, highlevel = 0, meta = 0, taps = 0 } = {}) {
   const forms = num(formLeads)
   const g = num(google)
   const h = num(highlevel)
   const m = num(meta)
+  const tapCount = num(taps)
   const calls = g + h + m
+  const tapBit = tapCount > 0 ? ` · Call taps ${trimNum(tapCount)} (not leads)` : ''
   return {
     formLeads: forms,
     google: g,
     highlevel: h,
     meta: m,
+    taps: tapCount,
     callLeads: calls,
     total: forms + calls,
-    text: `Forms ${trimNum(forms)} · Calls ${trimNum(calls)} (Google ${trimNum(g)} · HighLevel ${trimNum(h)} · Meta ${trimNum(m)})`,
+    text: `Forms ${trimNum(forms)} · Calls ${trimNum(calls)} (Google ${trimNum(g)} · HighLevel ${trimNum(h)} · Meta ${trimNum(m)})${tapBit}`,
   }
 }
 
@@ -193,7 +201,39 @@ export function callWindow({ calls = [], metaDays = [], from, to } = {}) {
     out.metaTaps += num(row.contacts)
     out.metaCallAds += num(row.call_ad_calls)
   }
-  out.meta = out.metaTaps + out.metaCallAds
-  out.leads = out.google + out.highlevel + out.meta
+  // Call taps are not leads. Call-ad calls are.
+  out.meta = out.metaCallAds
+  out.leads = out.google + out.highlevel + out.metaCallAds
   return out
+}
+
+/**
+ * login-customer-id headers to try, in the same order as the campaign sync
+ * (google-daily-sync gaqlEither). Digits only: a dashed id is refused.
+ * The manager first, then the customer id itself when it is a different
+ * account (a client who added our email as a user, rather than linking to
+ * the manager). An empty string means send no login-customer-id header.
+ */
+export function googleLoginHeaders(customerId, managerId) {
+  const customer = phoneDigits(customerId)
+  const manager = phoneDigits(managerId)
+  const headers = [manager]
+  if (customer && customer !== manager) headers.push(customer)
+  return headers
+}
+
+/**
+ * What to store when Google says the caller does not have permission.
+ * The customer id and every login-customer-id header that was sent.
+ * No token, no developer token.
+ */
+export function permissionRecord({ customerId, loginCustomerIds } = {}) {
+  const customer = phoneDigits(customerId)
+  const logins = (Array.isArray(loginCustomerIds) ? loginCustomerIds : [loginCustomerIds]).map((id) => phoneDigits(id) || '(not set)')
+  const login = logins.join(', ') || '(not set)'
+  return {
+    customer_id: customer,
+    login_customer_id: login,
+    error: `The caller does not have permission. customer_id=${customer || '(not set)'} login-customer-id=${login}`,
+  }
 }
