@@ -22,22 +22,27 @@
 //                                              -> status ARCHIVED is only for an ad, and only when
 //                                                 that ad is already PAUSED. Nothing is deleted.
 //   create_campaign {client_id, name, objective, ...}
-//   create_funded_campaign {client_id, name, objective, budget_mode, pixel_id?, daily_budget_cents?, fund_from?}
+//   create_funded_campaign {client_id, name, objective, budget_mode, pixel_id?, daily_budget_cents?, fund_from?, new_budget?}
 //                                              -> one paused website campaign (leads or sales).
 //                                                 cbo takes daily_budget_cents from fund_from first.
 //                                                 That campaign or ad set keeps at least $5.
 //                                                 abo sets no campaign budget. Never raised.
 //                                                 If the create fails, the budget is put back.
+//                                                 new_budget true is a paused lead campaign on its
+//                                                 own daily_budget_cents ($1 to $50). No fund_from.
 //   create_adset    {client_id, campaign_id, name, daily_budget_cents, ...}
 //   duplicate_ad    {client_id, ad_id, adset_id, name?}
 //   duplicate_adset {client_id, adset_id, ad_ids, daily_budget_cents, name?, status?, validate_only?}
-//   create_adset_copy {client_id, campaign_id, copy_targeting_from_ad_set_id, name, lead_form_id, fund_from_ad_set_id?, daily_budget_cents?, replace_geo?, geo_locations?, excluded_geo_locations?}
-//                                              -> a new paused lead ad set. Targeting copied.
+//   create_adset_copy {client_id, campaign_id, copy_targeting_from_ad_set_id, name, lead_form_id, fund_from_ad_set_id?, daily_budget_cents?, new_budget?, replace_geo?, geo_locations?, excluded_geo_locations?}
+//                                              -> a new paused lead ad set. Targeting copied
+//                                                 from any ad set in this account.
 //                                                 replace_geo swaps only geo_locations and
 //                                                 excluded_geo_locations. Age and interests stay.
 //                                                 When the ad set holds the budget, that amount is
-//                                                 taken from fund_from_ad_set_id first (it keeps $1).
-//                                                 None when the campaign holds the budget. Never raised.
+//                                                 taken from fund_from_ad_set_id first (it keeps $1),
+//                                                 or new_budget sets daily_budget_cents ($1 to $50)
+//                                                 without lowering another ad set.
+//                                                 None when the campaign holds the budget. fund_from is never a raise.
 //                     destination: 'website'   -> the same copy, for a landing page.
 //                                                 No lead form. The copy source can be any ad
 //                                                 set in this client's account. OFFSITE_CONVERSIONS,
@@ -1171,6 +1176,41 @@ Deno.serve(async (req) => {
       if (body.special_ad_categories != null && !(Array.isArray(body.special_ad_categories) && body.special_ad_categories.length === 0)) {
         return json({ error: 'special_ad_categories is left empty. Nothing was created.' }, 400)
       }
+      // New spend, not moved from another campaign. $1 to $50. No pixel:
+      // an instant form uses the Page. fund_from below is unchanged.
+      if (body.new_budget === true) {
+        if (mode !== 'cbo') return json({ error: 'new_budget sits on the campaign, so budget_mode has to be cbo. Nothing was created.' }, 400)
+        if (objective !== 'OUTCOME_LEADS') return json({ error: 'new_budget creates a lead campaign. objective has to be OUTCOME_LEADS. Nothing was created.' }, 400)
+        if (body.fund_from) return json({ error: 'new_budget does not take fund_from. Leave it off. Nothing was created.' }, 400)
+        const want = Math.round(Number(body.daily_budget_cents))
+        if (!Number.isFinite(want) || want < 100 || want > 5000) {
+          return json({ error: 'daily_budget_cents for a new budget has to be from 100 ($1) to 5000 ($50). Nothing was created.' }, 400)
+        }
+        const made = await graphPost(
+          `${account}/campaigns`,
+          {
+            name,
+            objective,
+            status: 'PAUSED',
+            special_ad_categories: [],
+            daily_budget: want,
+            bid_strategy: 'LOWEST_COST_WITHOUT_CAP',
+          },
+          token,
+          'create campaign'
+        )
+        return json({
+          ok: true,
+          campaign_id: String(made?.id || ''),
+          name,
+          status: 'PAUSED',
+          objective,
+          destination: 'instant_form',
+          budget_mode: mode,
+          new_budget: true,
+          daily_budget_cents: want,
+        })
+      }
       const pixel = String(body.pixel_id || client.meta_pixel_id || '').trim()
       if (!/^\d{5,20}$/.test(pixel)) {
         return json({ error: `${client.name} has no pixel set in the CRM. Pass pixel_id, the pixel that reports the conversion.` }, 400)
@@ -1750,7 +1790,7 @@ Deno.serve(async (req) => {
       if (!campaignId) return json({ error: 'campaign_id is required.' }, 400)
       if (!sourceId) return json({ error: 'copy_targeting_from_ad_set_id is required.' }, 400)
       if (!rawName) return json({ error: 'name is required.' }, 400)
-      if (String(body.lead_form_id || '').trim()) return json({ error: 'A website ad set does not take a lead form. Leave lead_form_id off.' }, 400)
+      if (String(body.lead_form_id || body.form_id || '').trim()) return json({ error: 'A website ad set does not take a lead form. Leave lead_form_id off.' }, 400)
       if (String(body.status || 'PAUSED').toUpperCase() !== 'PAUSED') {
         return json({ error: 'A new ad set is created paused. Turn it on afterwards.' }, 400)
       }
@@ -1927,7 +1967,12 @@ Deno.serve(async (req) => {
     if (action === 'create_adset_copy') {
       const campaignId = String(body.campaign_id || '').trim()
       const sourceId = String(body.copy_targeting_from_ad_set_id || '').trim()
-      const formId = String(body.lead_form_id || '').trim()
+      const leadSent = String(body.lead_form_id || '').trim()
+      const formAlias = String(body.form_id || '').trim()
+      if (leadSent && formAlias && leadSent !== formAlias) {
+        return json({ error: 'lead_form_id and form_id name different forms. Send one.' }, 400)
+      }
+      const formId = leadSent || formAlias
       const rawName = String(body.name || '').trim()
       if (!campaignId) return json({ error: 'campaign_id is required.' }, 400)
       if (!sourceId) return json({ error: 'copy_targeting_from_ad_set_id is required.' }, 400)
@@ -1952,17 +1997,28 @@ Deno.serve(async (req) => {
       if (actId(String(source?.account_id || '')) !== account) {
         return json({ error: `That ad set does not belong to ${client.name}'s ad account.` }, 400)
       }
-      if (String(source?.campaign_id || '') !== campaignId) {
-        return json({ error: 'copy_targeting_from_ad_set_id has to be an ad set in campaign_id.' }, 400)
-      }
       if (!source?.targeting || typeof source.targeting !== 'object') {
         return json({ error: 'That ad set has no targeting to copy.' }, 400)
       }
+      // Same campaign: the nested campaign on the source read. Another
+      // campaign in this account: read that campaign. The budget follows
+      // campaign_id, not the copy source.
+      let parent = source?.campaign as { daily_budget?: string; lifetime_budget?: string; bid_strategy?: string; account_id?: string } | undefined
+      if (String(source?.campaign_id || '') !== campaignId) {
+        parent = await graphGet(
+          encodeURIComponent(campaignId),
+          { fields: 'id,account_id,daily_budget,lifetime_budget,bid_strategy' },
+          token
+        )
+        if (actId(String(parent?.account_id || '')) !== account) {
+          return json({ error: `That campaign does not belong to ${client.name}'s ad account.` }, 400)
+        }
+      }
 
-      const campaignDaily = Number(source?.campaign?.daily_budget) || 0
-      const campaignLife = Number(source?.campaign?.lifetime_budget) || 0
+      const campaignDaily = Number(parent?.daily_budget) || 0
+      const campaignLife = Number(parent?.lifetime_budget) || 0
       const cbo = campaignDaily > 0 || campaignLife > 0
-      const bids = adSetBidFields(cbo, source?.campaign?.bid_strategy)
+      const bids = adSetBidFields(cbo, parent?.bid_strategy)
       if (bids.error) return json({ error: bids.error }, 400)
       const asked = body.daily_budget_cents
       const askedSet = asked !== undefined && asked !== null && asked !== ''
@@ -1971,9 +2027,16 @@ Deno.serve(async (req) => {
       let fundSet: { id?: string; name?: string; account_id?: string; campaign_id?: string; daily_budget?: string } | null = null
       let fundBefore = 0
       if (cbo) {
-        if (askedSet || fundId) {
-          return json({ error: 'This campaign holds the budget. Leave daily_budget_cents and fund_from_ad_set_id off. The campaign’s budget is not changed.' }, 400)
+        if (askedSet || fundId || body.new_budget === true) {
+          return json({ error: 'This campaign holds the budget. Leave daily_budget_cents, fund_from_ad_set_id and new_budget off. The campaign’s budget is not changed.' }, 400)
         }
+      } else if (body.new_budget === true) {
+        if (fundId) return json({ error: 'new_budget does not take fund_from_ad_set_id. Leave it off. Nothing was created.' }, 400)
+        const want = Math.round(Number(asked))
+        if (!Number.isFinite(want) || want < 100 || want > 5000) {
+          return json({ error: 'daily_budget_cents for a new budget has to be from 100 ($1) to 5000 ($50). Nothing was created.' }, 400)
+        }
+        dailyBudget = want
       } else {
         const want = Math.round(Number(asked))
         if (!fundId) {
@@ -2075,6 +2138,7 @@ Deno.serve(async (req) => {
         copy_of: sourceId,
         lead_form_id: formId,
         daily_budget_cents: dailyBudget,
+        ...(body.new_budget === true && dailyBudget != null ? { new_budget: true } : {}),
         ...(fundSet && fundAfter != null
           ? { funded_from: { id: fundId, name: String(fundSet.name || fundId), before_cents: fundBefore, after_cents: fundAfter } }
           : {}),
