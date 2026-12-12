@@ -128,6 +128,7 @@ export default function RevenueTracker({ months, token, onSaved, example = '' })
             {ask.leads > 0
               ? `${fmtLeads(ask.leads)} ${plural(ask.leads, 'lead', 'leads')} came in from ${money(ask.spend)} in ads. How many became jobs, and what were those jobs worth?`
               : `You spent ${money(ask.spend)} on ads. How many jobs came from them, and what were those jobs worth?`}
+            {ask.taps > 0 ? ` ${fmtLeads(ask.taps)} call ${ask.taps === 1 ? 'tap is' : 'taps are'} not included. A tap is not a lead.` : ''}
           </p>
           <div className="mt-3">
             <EntryForm key={ask.month} row={ask} onSave={save} />
@@ -202,6 +203,7 @@ export default function RevenueTracker({ months, token, onSaved, example = '' })
               <div>
                 <span className="block text-slate-500">Leads</span>
                 <span className="text-slate-200">{fmtLeads(row.leads)}</span>
+                {row.taps > 0 && <span className="mt-0.5 block text-slate-400" data-call-taps>{fmtLeads(row.taps)} call {row.taps === 1 ? 'tap' : 'taps'}, not leads</span>}
               </div>
               <div>
                 <span className="block text-slate-500">Jobs</span>
@@ -253,7 +255,10 @@ export default function RevenueTracker({ months, token, onSaved, example = '' })
                   {row.current && <span className="ml-1.5 text-xs font-normal text-slate-400">so far</span>}
                 </DTd>
                 <DTd numeric>{money(row.spend)}</DTd>
-                <DTd numeric>{fmtLeads(row.leads)}</DTd>
+                <DTd numeric>
+                  {fmtLeads(row.leads)}
+                  {row.taps > 0 && <span className="mt-0.5 block text-xs font-normal text-slate-400" data-call-taps>{fmtLeads(row.taps)} call {row.taps === 1 ? 'tap' : 'taps'}, not leads</span>}
+                </DTd>
                 <DTd numeric muted={!row.logged}>
                   {row.logged ? row.jobs : ''}
                   {row.closeRate !== null && row.jobs > 0 && <span className="ml-1 text-xs text-slate-500">({row.closeRate}%)</span>}
@@ -296,7 +301,7 @@ export default function RevenueTracker({ months, token, onSaved, example = '' })
         )}
       </div>
       <p className="mt-3 text-xs leading-relaxed text-slate-500">
-        Count only jobs that came from these leads. Totals use the months you have logged, against the ad spend for those same months.
+        Count only jobs that came from these leads. Totals use the months you have logged, against the ad spend for those same months. Leads here are form leads plus qualified calls, including Meta call-ad calls. Call taps, a tap on a phone button, are labeled beside the month and are not counted as leads.
       </p>
     </Panel>
   )

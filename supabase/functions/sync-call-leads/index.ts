@@ -26,7 +26,7 @@
 // successful read still takes 30 days.
 
 import { createCallerGuard } from '../_shared/callerGuard.js'
-import { qualifyGhlCall, qualifyGoogleCall, toE164 } from './rules.js'
+import { googleLoginHeaders, permissionRecord, qualifyGhlCall, qualifyGoogleCall, toE164 } from './rules.js'
 
 const GHL = 'https://services.leadconnectorhq.com'
 const GHL_VERSION = '2021-07-28'
@@ -136,10 +136,27 @@ async function googleApiVersion(token: string): Promise<string> {
   throw new Error('Google Ads API version could not be found')
 }
 
-async function gaql(customerId: string, query: string, token: string): Promise<any[]> {
+class GoogleAdsError extends Error {
+  customerId: string
+  loginCustomerId: string
+  permission: boolean
+  tried: string[]
+  constructor(message: string, customerId: string, loginCustomerId: string, permission: boolean) {
+    super(message)
+    this.name = 'GoogleAdsError'
+    this.customerId = customerId
+    this.loginCustomerId = loginCustomerId
+    this.permission = permission
+    this.tried = []
+  }
+}
+
+async function gaql(customerId: string, query: string, token: string, loginAs?: string): Promise<any[]> {
   const version = await googleApiVersion(token)
   const headers: Record<string, string> = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }
-  const login = bareId(Deno.env.get('GOOGLE_ADS_LOGIN_CUSTOMER_ID'))
+  // Digits only, same as the campaign sync. loginAs '' means no header
+  // (?? so an empty string is not replaced by the manager env).
+  const login = (loginAs ?? bareId(Deno.env.get('GOOGLE_ADS_LOGIN_CUSTOMER_ID'))) || ''
   if (login) headers['login-customer-id'] = login
   const dev = Deno.env.get('GOOGLE_ADS_DEVELOPER_TOKEN')
   if (dev) headers['developer-token'] = dev
@@ -154,13 +171,43 @@ async function gaql(customerId: string, query: string, token: string): Promise<a
     const body = await res.json().catch(() => null)
     if (!res.ok) {
       const message = body?.error?.message || `Google Ads returned ${res.status}`
-      throw new Error(safeError(message))
+      const detail = JSON.stringify(body?.error?.details || '')
+      // Same cases the campaign sync retries: a refusal, or the account is
+      // not under the manager. The next header is the customer id itself.
+      const permission = res.status === 403 || res.status === 404 || /permission|USER_PERMISSION_DENIED|not found/i.test(`${message} ${detail}`)
+      throw new GoogleAdsError(safeError(message), customerId, login, permission)
     }
     for (const row of body?.results || []) out.push(row)
     pageToken = body?.nextPageToken || ''
     if (!pageToken) break
   }
   return out
+}
+
+/**
+ * The campaign sync asks through the manager, and if Google refuses, asks
+ * again as the customer itself. Accounts that added our email as a user
+ * work that way. The call report used to stop after the manager header.
+ */
+async function gaqlEither(customerId: string, query: string, token: string): Promise<{ rows: any[]; loginCustomerId: string; refusedLoginCustomerId: string }> {
+  const manager = bareId(Deno.env.get('GOOGLE_ADS_LOGIN_CUSTOMER_ID'))
+  const headers = googleLoginHeaders(customerId, manager)
+  let refused = ''
+  for (let i = 0; i < headers.length; i++) {
+    const login = headers[i]
+    try {
+      const rows = await gaql(customerId, query, token, login)
+      return { rows, loginCustomerId: login, refusedLoginCustomerId: refused }
+    } catch (err) {
+      const permission = err instanceof GoogleAdsError && err.permission
+      if (!permission || i === headers.length - 1) {
+        if (err instanceof GoogleAdsError) err.tried = headers.slice(0, i + 1)
+        throw err
+      }
+      refused = login || '(not set)'
+    }
+  }
+  throw new Error('Google Ads returned no rows')
 }
 
 function googleWhen(raw: string): string {
@@ -184,13 +231,20 @@ async function pullGoogle(db: Db, client: any, since: string, until: string, bac
   }
   const rows: Record<string, unknown>[] = []
   const check: Record<string, number> = {}
+  const accounts: { customer_id: string; login_customer_id: string; refused_login_customer_id?: string }[] = []
   try {
     for (const customerId of ids) {
-      const calls = await gaql(
+      const got = await gaqlEither(
         customerId,
         `SELECT call_view.resource_name, call_view.call_duration_seconds, call_view.call_status, call_view.caller_area_code, call_view.start_call_date_time, call_view.type FROM call_view WHERE call_view.start_call_date_time >= '${since}' AND call_view.start_call_date_time <= '${until} 23:59:59'`,
         token
       )
+      accounts.push({
+        customer_id: customerId,
+        login_customer_id: got.loginCustomerId || '(not set)',
+        ...(got.refusedLoginCustomerId ? { refused_login_customer_id: got.refusedLoginCustomerId } : {}),
+      })
+      const calls = got.rows
       for (const hit of calls) {
         const view = hit.callView || hit.call_view || {}
         const qualified = qualifyGoogleCall({
@@ -220,11 +274,11 @@ async function pullGoogle(db: Db, client: any, since: string, until: string, bac
       // of these rows are stored: call_view is the record, and adding the
       // conversion totals would count the same call twice.
       try {
-        const conv = await gaql(
+        const conv = (await gaqlEither(
           customerId,
           `SELECT conversion_action.type, metrics.conversions FROM campaign WHERE segments.date BETWEEN '${since}' AND '${until}' AND conversion_action.type IN ('AD_CALL', 'WEBSITE_CALL', 'CLICK_TO_CALL')`,
           token
-        )
+        )).rows
         for (const hit of conv) {
           const type = String(hit.conversionAction?.type || hit.conversion_action?.type || 'OTHER')
           check[type] = (check[type] || 0) + Number(hit.metrics?.conversions || 0)
@@ -235,8 +289,14 @@ async function pullGoogle(db: Db, client: any, since: string, until: string, bac
       }
     }
   } catch (err) {
-    await stamp(db, client.id, 'google_ads', 'error', { error: String(err instanceof Error ? err.message : err) })
-    return { calls_source: 'error', error: safeError(err) }
+    if (err instanceof GoogleAdsError && err.permission) {
+      const rec = permissionRecord({ customerId: err.customerId, loginCustomerIds: err.tried.length ? err.tried : [err.loginCustomerId] })
+      await stamp(db, client.id, 'google_ads', 'error', { error: rec.error })
+      return { calls_source: 'error', error: safeError(rec.error), customer_id: rec.customer_id, login_customer_id: rec.login_customer_id }
+    }
+    const note = String(err instanceof Error ? err.message : err)
+    await stamp(db, client.id, 'google_ads', 'error', { error: note })
+    return { calls_source: 'error', error: safeError(note) }
   }
   if (rows.length) {
     await rest(db, 'call_leads?on_conflict=source,external_id', { method: 'POST', prefer: 'resolution=merge-duplicates,return=minimal', body: rows })
@@ -246,6 +306,7 @@ async function pullGoogle(db: Db, client: any, since: string, until: string, bac
     calls_source: 'connected',
     pulled: rows.length,
     counted: rows.filter((r) => r.counts_as_lead).length,
+    accounts,
     ...(Object.keys(check).length ? { conversion_check: check, conversion_check_note: 'Logged only. click_to_call is a click, not a 60 second call, and these totals are not added to call leads.' } : {}),
   }
 }

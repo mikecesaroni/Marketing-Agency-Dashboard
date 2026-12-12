@@ -164,6 +164,7 @@ export function statusFromRows(raw, { now = new Date() } = {}) {
         ...form,
         formLeads7: form.leads7,
         formLeads14: form.leads14,
+        // calls.leads is qualified calls plus Meta call-ad calls. Call taps are on calls.metaTaps and are not added here.
         leads7: form.leads7 + calls7.leads,
         leads14: form.leads14 + calls14.leads,
         callLeads7: calls7.leads,

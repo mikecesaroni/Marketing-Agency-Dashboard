@@ -604,7 +604,9 @@ export function briefSections(model) {
       const fresh = g.isNew ? ' (new this week)' : ''
       // The breakdown is only added when calls counted, so a week of form
       // leads still reads exactly as it always has.
-      const split = g.callLeads7 > 0 ? ` ${leadSplit({ formLeads: g.formLeads7, google: g.calls7?.google, highlevel: g.calls7?.highlevel, meta: g.calls7?.meta }).text}` : ''
+      const split = g.callLeads7 > 0
+        ? ` ${leadSplit({ formLeads: g.formLeads7, google: g.calls7?.google, highlevel: g.calls7?.highlevel, meta: g.calls7?.meta, taps: g.calls7?.metaTaps }).text}`
+        : (g.calls7?.metaTaps > 0 ? ` Call taps ${g.calls7.metaTaps} (not leads)` : '')
       return `${g.client.name} ${g.leads7}${arrow}${fresh}${split}`
     }).join(', ')
     out.push({ key: 'green', title: `Running clean (${model.green.length}), leads this week (standard is 5 to 7)`, lines: [{ emoji: EMOJI.green, text: names, href: '/status' }] })

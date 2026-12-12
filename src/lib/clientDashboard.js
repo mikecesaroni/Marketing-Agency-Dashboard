@@ -68,7 +68,8 @@ export const between = (rows, from, to) => (rows || []).filter((r) => r.date >= 
 
 /** Totals for a set of day rows: all channels together, and each on its own.
  *  `leads` stays form leads (Meta forms plus Google conversions). Call leads
- *  are counted beside them and are not folded into a channel's form leads.
+ *  are Google calls, HighLevel calls and Meta call-ad calls. Call taps
+ *  (meta_contacts) are counted beside them and are not leads.
  */
 export function sumDays(rows) {
   const meta = { spend: 0, leads: 0, impressions: 0, clicks: 0 }
@@ -105,7 +106,7 @@ export function sumDays(rows) {
     ghlCalls,
     metaTaps,
     metaCallAds,
-    callLeads: googleCalls + ghlCalls + metaTaps + metaCallAds,
+    callLeads: googleCalls + ghlCalls + metaCallAds,
   }
 }
 
@@ -269,6 +270,7 @@ export function revenueMonths(months, today = new Date()) {
     const logged = Boolean(row.source)
     const spend = r2(num(row.spend))
     const leads = Math.round(num(row.leads) * 10) / 10
+    const taps = Math.round(num(row.taps))
     const jobs = logged ? Math.round(num(row.jobs)) : null
     const revenue = logged ? r2(num(row.revenue)) : null
     out.push({
@@ -277,6 +279,7 @@ export function revenueMonths(months, today = new Date()) {
       current: k === thisMonth,
       spend,
       leads,
+      taps,
       logged,
       source: row.source || null,
       jobs,
@@ -449,7 +452,7 @@ export const METRIC_GUIDE = [
   {
     key: 'leads',
     label: 'Leads',
-    what: 'Form leads plus call leads. Forms are Meta forms, Google conversions and Local Services leads. Calls are Google calls of 60 seconds or more, HighLevel answered calls of 60 seconds or more that were not already a contact, and Meta landing-page taps plus Meta call-ad clicks. A Meta tap is a tap, not a confirmed call.',
+    what: 'Form leads plus call leads. Forms are Meta forms, Google conversions and Local Services leads. Calls are Google calls of 60 seconds or more, HighLevel answered calls of 60 seconds or more from a new caller, and Meta call-ad calls. A Meta call tap (a tap on a phone button) is shown beside this number and is not a lead.',
     why: 'Leads are the raw material for jobs. The number only pays off when the right people are reached and called back fast.',
     good: 'A steady flow you can keep up with, answered within minutes. Speed to call back is the biggest thing you control, and it decides who books.',
     we: 'We watch which ads and areas the leads come from and cut the ones that bring the wrong people.',

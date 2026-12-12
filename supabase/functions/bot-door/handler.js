@@ -366,7 +366,7 @@ const CLIENTS_GUIDE = {
   rules: [
     'clients lists every client who is not archived, including paused ones, and each row says paused true or false. Use that to find who to resume.',
     'last_7_days.spend and the_7_days_before.spend are Meta and Google together. meta_spend and google_spend are that same window, split. The total is unchanged.',
-    'last_7_days and the_7_days_before include meta_contacts (call taps) and calls. leads and cost_per_lead add forms and calls. form_leads is forms only. The contacts action reads the same taps by ad. call_ad_calls is a Meta call ad. A zero is a real zero. Meta taps are not confirmed calls.',
+    'last_7_days and the_7_days_before include meta_contacts (call taps) and calls. leads and cost_per_lead add forms and calls. Call taps are not in that total. Meta call-ad calls are. form_leads is forms only. The contacts action reads the same taps by ad. call_ad_calls is a Meta call ad. A zero is a real zero.',
     'A paused client stays readable on the reads that already allow it, including ads, intake, ghl_setup and the onboarding board. Writes that already refuse a paused client still do: upload_media, drive_files, drive_file, brand, link_drive_folder and make_lead_form.',
     'set_client_paused writes clients.paused_at, the same column the client page writes. paused true stores the time. paused false clears it. why is required, up to 500 characters.',
     'It needs you_may.pause_clients. Full access turns that on. The key’s hands have to be on.',
@@ -801,7 +801,7 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
           const s = sums.get(id) || { now: emptyWindow(), before: emptyWindow() }
           const side = String(date).slice(0, 10) >= week ? s.now : s.before
           side.calls[bucket] += count
-          if (bucket === 'meta_taps' || bucket === 'meta_call_ads') side.calls.meta += count
+          if (bucket === 'meta_call_ads') side.calls.meta += count
           sums.set(id, s)
         }
         for (const r of meta) {
@@ -842,7 +842,7 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
             meta_spend: round(s.meta_spend),
             google_spend: round(s.google_spend),
             meta_contacts: Math.round(s.contacts || 0),
-            ...(calls.meta > 0 ? { meta_note: 'Meta taps and call-ad clicks are not confirmed calls.' } : {}),
+            ...(calls.meta_taps > 0 || calls.meta_call_ads > 0 ? { meta_note: 'Call taps are not leads. Meta call-ad calls are counted as leads.' } : {}),
           }
         }
         return json({
@@ -919,12 +919,12 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
         const highlevel = counted.filter((r) => r.source === 'ghl').reduce((n, r) => n + (Number(r.tally) || 1), 0)
         const metaTaps = taps.reduce((n, r) => n + (Number(r.contacts) || 0), 0)
         const metaCallAds = taps.reduce((n, r) => n + (Number(r.call_ad_calls) || 0), 0)
-        const split = leadSplit({ formLeads: 0, google, highlevel, meta: metaTaps + metaCallAds })
+        const split = leadSplit({ formLeads: 0, google, highlevel, meta: metaCallAds, taps: metaTaps })
         return json({
           bot,
           window: { since, until },
           note: META_CALL_NOTE,
-          dedupe: 'HighLevel counts a caller once per client, and not when that number was already a HighLevel contact from a form or lead form, or a contact created more than 5 minutes before the call. Google calls have no phone number, so each received call of 60 seconds or more counts on its own. Meta taps and call-ad clicks have no phone number and no duration, so they cannot be matched to a Google or HighLevel call. A landing-page tap that becomes a long Google call can count in both.',
+          dedupe: 'HighLevel counts a caller once per client, and not when that number was already a HighLevel contact from a form or lead form, or a contact created more than 5 minutes before the call. Google calls have no phone number, so each received call of 60 seconds or more counts on its own. Call taps are not leads. Meta call-ad calls have no phone number, so they cannot be matched to a Google or HighLevel call and can be counted in both.',
           totals: { google: split.google, highlevel: split.highlevel, meta: split.meta, meta_taps: metaTaps, meta_call_ads: metaCallAds, call_leads: split.callLeads },
           sources: sources.map((s) => ({ client_id: s.client_id, source: s.source, calls_source: s.calls_source, last_synced_at: s.last_synced_at, last_error: s.last_error || null })),
           calls: rows.slice(0, 200).map((r) => ({
@@ -1031,7 +1031,7 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
           bot,
           since,
           until,
-          note: 'Call taps are Meta pixel Contact events, a tap on a tel: button. They are not leads. Cost per lead is still spend divided by leads. call_ad_calls is a Meta call ad (a call placed, or a confirmation click when no placed call was reported) and is not part of call taps or leads.',
+          note: 'Call taps are Meta pixel Contact events, a tap on a tel: button. They are not leads. Cost per lead is still spend divided by leads. call_ad_calls is a Meta call ad (a call placed, or a confirmation click when no placed call was reported). It is counted as a lead on the clients list and the calls total, and it is not a call tap.',
           clients: clientsOut,
         })
       }

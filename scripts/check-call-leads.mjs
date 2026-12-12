@@ -7,11 +7,16 @@ import {
   META_CALL_NOTE,
   callWindow,
   contactBlocksCall,
+  googleLoginHeaders,
   leadSplit,
+  permissionRecord,
   qualifyGhlCall,
   qualifyGoogleCall,
   toE164,
 } from '../src/lib/callLeads.js'
+import { sumDays } from '../src/lib/clientDashboard.js'
+import { buildWeeklyStatus } from '../src/lib/weeklyStatus.js'
+import { briefSections, buildBrief } from '../src/lib/teamBrief.js'
 
 let failures = 0
 const check = (name, got, want) => {
@@ -62,9 +67,11 @@ check('none of the call-ad actions is zero', callAdCallsFrom([{ action_type: 'le
 
 const split = leadSplit({ formLeads: 10, google: 7, highlevel: 1, meta: 4 })
 check('the split names forms, then calls, then each source', [split.total, split.callLeads, split.text], [22, 12, 'Forms 10 · Calls 12 (Google 7 · HighLevel 1 · Meta 4)'])
+const withTaps = leadSplit({ formLeads: 10, google: 7, highlevel: 1, meta: 4, taps: 9 })
+check('call taps are labeled and left out of the total', [withTaps.total, withTaps.callLeads, withTaps.taps, withTaps.text], [22, 12, 9, 'Forms 10 · Calls 12 (Google 7 · HighLevel 1 · Meta 4) · Call taps 9 (not leads)'])
 const zeros = leadSplit({ formLeads: 8, google: 7, highlevel: 0, meta: 0 })
 check('a client with no Meta taps still shows Meta 0', zeros.text, 'Forms 8 · Calls 7 (Google 7 · HighLevel 0 · Meta 0)')
-check('the Meta note says a tap is not a confirmed call', /not confirmed phone calls/.test(META_CALL_NOTE) && /can be counted in both/.test(META_CALL_NOTE), true)
+check('the Meta note says a tap is not a lead, and a call-ad call can be counted in both', /not leads/.test(META_CALL_NOTE) && /can be counted in both/.test(META_CALL_NOTE), true)
 
 const window = callWindow({
   calls: [{ source: 'google_ads', occurred_at: '2026-12-10T16:00:00.000Z', tally: 1, counts_as_lead: true }],
@@ -73,6 +80,40 @@ const window = callWindow({
   to: '2026-12-10',
 })
 check('a window adds stored Meta columns, and a zero day stays zero', window, { google: 1, highlevel: 0, metaTaps: 0, metaCallAds: 18, meta: 18, leads: 19 })
+const tapped = callWindow({
+  calls: [{ source: 'google_ads', occurred_at: '2026-12-10T16:00:00.000Z', tally: 1, counts_as_lead: true }],
+  metaDays: [{ date: '2026-12-10', contacts: 6, call_ad_calls: 2 }],
+  from: '2026-12-04',
+  to: '2026-12-10',
+})
+check('call taps stay out of the lead total and call-ad calls stay in', tapped, { google: 1, highlevel: 0, metaTaps: 6, metaCallAds: 2, meta: 2, leads: 3 })
+const days = sumDays([{ date: '2026-12-10', meta_spend: 40, meta_leads: 2, meta_contacts: 8, call_ad_calls: 3, call_google: 1, call_ghl: 1, google_spend: 10, google_leads: 1 }])
+check('the dashboard total counts call-ad calls and not call taps', [days.leads, days.callLeads, days.metaTaps, days.metaCallAds], [3, 5, 8, 3])
+const week = buildWeeklyStatus({
+  statusRows: [{ client: { id: 'c', name: 'Tap Co', archived: false, paused_at: null, meta_ads_active: true }, flags: [], result: { launched: true }, drop: null, tier: 1 }],
+  metaRows: [{ client_id: 'c', date: '2026-12-10', leads: 2, spend: 40 }],
+  metaCallRows: [{ client_id: 'c', date: '2026-12-10', contacts: 9, call_ad_calls: 3 }],
+  day: '2026-12-11',
+})
+const weekRow = week.rows[0]
+check('weekly status counts call-ad calls and labels taps', [weekRow.now.leads, weekRow.calls.callLeads, weekRow.calls.meta, weekRow.calls.metaTaps, weekRow.calls.text.includes('Call taps 9 (not leads)')], [5, 3, 3, 9, true])
+const brief = buildBrief({
+  statusRows: [{
+    client: { id: 'c', name: 'Tap Co', meta_ads_active: true, paused_at: null, archived: false, is_internal: false },
+    flags: [],
+    result: { launched: true, next: null },
+    drop: { hasMeta: true, state: 'done', behind: false, daysSince: 3, waiting: [] },
+    leads: { leads7: 5, leads14: 5, spend7: 40, spend14: 40, formLeads7: 2, callLeads7: 3, calls7: { google: 0, highlevel: 0, meta: 3, metaTaps: 9 } },
+    needsContact: false,
+    tier: 1,
+  }],
+  day: '2026-12-11',
+})
+const green = briefSections(brief).find((s) => s.key === 'green').lines[0].text
+check('the morning brief keeps taps out of the lead count and labels them', [brief.green[0].leads7, green.includes('Tap Co 5'), green.includes('Call taps 9 (not leads)'), green.includes('Meta 3')], [5, true, true, true])
+check('the call report tries the manager login, then the customer itself, and strips dashes', [googleLoginHeaders('123-456-7890', '999-000-1111'), googleLoginHeaders('9990001111', '999-000-1111'), googleLoginHeaders('1234567890', '')], [['9990001111', '1234567890'], ['9990001111'], ['', '1234567890']])
+const refused = permissionRecord({ customerId: '123-456-7890', loginCustomerIds: ['999-000-1111', '1234567890'] })
+check('a permission refusal names the customer and every login-customer-id that was sent', [refused.customer_id, refused.login_customer_id, refused.error], ['1234567890', '9990001111, 1234567890', 'The caller does not have permission. customer_id=1234567890 login-customer-id=9990001111, 1234567890'])
 
 const sql = readFileSync(new URL('../supabase/call-leads.sql', import.meta.url), 'utf8')
 const sync = readFileSync(new URL('../supabase/functions/sync-call-leads/index.ts', import.meta.url), 'utf8')
@@ -80,6 +121,15 @@ const meta = readFileSync(new URL('../supabase/functions/sync-meta-kpis/index.ts
 check('the table turns row security on and does not hand the token table to the browser', [/alter table public\.call_leads enable row level security/.test(sql), /alter table public\.ghl_location_tokens enable row level security/.test(sql), /revoke all on public\.ghl_location_tokens from public, anon, authenticated/.test(sql), /create policy \w+ on public\.ghl_location_tokens/i.test(sql), /pit-|eyJ/.test(sql)], [true, true, true, false, false])
 check('this file reads the columns the other change added, and does not add them again', [/add column if not exists contacts/.test(sql), /add column if not exists call_ad_calls/.test(sql), /meta_calls/.test(sql), sql.includes('call_ad_calls'), sql.includes('sum(leads)') && sql.includes('meta_contacts')], [false, false, false, true, true])
 check('the token save checks the admin and does not return the token', [/if not public\.is_admin\(\)/.test(sql), /'saved', true/.test(sql), /return[^;]*v_token/.test(sql)], [true, true, false])
+const statusFn = sql.slice(sql.indexOf('function public.ghl_location_token_status'), sql.indexOf('revoke all on function public.ghl_location_token_status'))
+check('the status read is admin only and does not return the token', [/if not public\.is_admin\(\)/.test(statusFn), /select location_id, updated_at/.test(statusFn), /select[^;]*\btoken\b/.test(statusFn), /'token'/.test(statusFn)], [true, true, false, false])
+check('the month tracker counts call-ad calls as leads and call taps on their own', [/coalesce\(contacts, 0\) \+ coalesce\(call_ad_calls/.test(sql), /coalesce\(call_ad_calls, 0\)::numeric, 0::numeric/.test(sql), /0::numeric, coalesce\(contacts, 0\)::numeric/.test(sql)], [false, true, true])
+check('the call sync matches the campaign sync login fallback and records the ids', [sync.includes('googleLoginHeaders'), sync.includes('permissionRecord'), sync.includes("headers['login-customer-id'] = login"), sync.includes('customer_id: rec.customer_id'), sync.includes('login_customer_id: rec.login_customer_id')], [true, true, true, true, true])
+const campaign = readFileSync(new URL('../supabase/functions/google-daily-sync/index.ts', import.meta.url), 'utf8')
+check('customer ids are digits only in both the call report and the campaign sync', [sync.includes("replace(/\\D/g, '')"), campaign.includes("replace(/\\D/g, '')")], [true, true])
+const panel = readFileSync(new URL('../src/components/GhlLocationTokenPanel.jsx', import.meta.url), 'utf8')
+const detail = readFileSync(new URL('../src/pages/ClientDetailPage.jsx', import.meta.url), 'utf8')
+check('the token screen is admin only, saves through the existing function, and does not put a saved token back in the box', [detail.includes('{admin && <GhlLocationTokenPanel'), panel.includes("rpc('ghl_location_token_set'"), panel.includes("rpc('ghl_location_token_status'"), panel.includes('type="password"'), panel.includes('value={draft}'), /setDraft\([^)]*token/.test(panel), panel.includes('data.token'), panel.includes('status.token')], [true, true, true, true, true, false, false, false])
 check('no_phone is a result, not a failure', [/calls_source: 'no_phone'/.test(sync), /not a failure/i.test(sql)], [true, true])
 check('the nightly Meta sync writes the two columns, and the call sync only reads them', [meta.includes('contacts: contactsFrom(actions)'), meta.includes('call_ad_calls: callAdCallsFrom(actions)'), meta.includes('leads: leadsFrom({ actions })'), sync.includes('select=contacts,call_ad_calls'), /ad_daily\?on_conflict/.test(sync)], [true, true, true, true, false])
 
