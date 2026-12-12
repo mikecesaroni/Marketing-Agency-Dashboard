@@ -132,6 +132,489 @@ function createCallerGuard({ env, fetch: call = fetch, cron = false }) {
 	};
 }
 //#endregion
+//#region supabase/functions/lead-forms/formLeadQuery.js
+const LEAD_FIELDS = "id,created_time,field_data,ad_id,ad_name,adset_id,adset_name,campaign_id,form_id,is_organic,platform";
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const FORM_ID = /^\d{5,30}$/;
+function limitOf(raw) {
+	if (raw == null || raw === "") return { n: 100 };
+	const n = Number(raw);
+	if (!Number.isInteger(n) || n < 1 || n > 500) return { error: `limit is a whole number from 1 to 500. Leave it off for 100.` };
+	return { n };
+}
+/** A date or a time, as milliseconds. A bare date is the start of that UTC day. */
+function instantOf(raw, name) {
+	const s = String(raw ?? "").trim();
+	if (!s) return null;
+	if (DAY.test(s)) {
+		const ms = Date.parse(`${s}T00:00:00Z`);
+		if (Number.isNaN(ms)) return { error: `${name} is not a date. Use 2026-12-01.` };
+		return {
+			ms,
+			day: true
+		};
+	}
+	const ms = Date.parse(s);
+	if (Number.isNaN(ms)) return { error: `${name} is not a date. Use 2026-12-01, or a time like 2026-12-01T00:00:00Z.` };
+	return {
+		ms,
+		day: false
+	};
+}
+/**
+* Meta's leads edge filters on time_created (unix seconds), not created_time.
+* since is inclusive. until as a date covers that whole day. until as a time
+* is inclusive of that second.
+*/
+function timeFilters(since, until) {
+	const start = instantOf(since, "since");
+	if (start?.error) return start;
+	const end = instantOf(until, "until");
+	if (end?.error) return end;
+	if (start && end) {
+		const endMs = end.day ? end.ms + 864e5 - 1 : end.ms;
+		if (start.ms > endMs) return { error: "since is after until. Use dates like 2026-12-01, or leave them off." };
+	}
+	const filtering = [];
+	if (start) filtering.push({
+		field: "time_created",
+		operator: "GREATER_THAN_OR_EQUAL",
+		value: Math.floor(start.ms / 1e3)
+	});
+	if (end) if (end.day) filtering.push({
+		field: "time_created",
+		operator: "LESS_THAN",
+		value: Math.floor((end.ms + 864e5) / 1e3)
+	});
+	else filtering.push({
+		field: "time_created",
+		operator: "LESS_THAN_OR_EQUAL",
+		value: Math.floor(end.ms / 1e3)
+	});
+	return { filtering: filtering.length ? filtering : null };
+}
+function formIdOf(raw) {
+	const id = String(raw ?? "").trim();
+	if (!FORM_ID.test(id)) return { error: "form_id is needed: a form id from lead_forms." };
+	return { id };
+}
+/** Meta's field_data list into { name: [values] }. Values stay lists, as Meta sends them. */
+function fieldDataOf(raw) {
+	const out = {};
+	const fields = Array.isArray(raw?.field_data) ? raw.field_data : [];
+	for (const field of fields) {
+		const name = String(field?.name ?? "").trim();
+		if (!name) continue;
+		out[name] = (Array.isArray(field.values) ? field.values : field.values == null ? [] : [field.values]).map((value) => String(value ?? ""));
+	}
+	return out;
+}
+const textOrNull = (value) => {
+	if (value == null || value === "") return null;
+	return String(value);
+};
+/** One lead, as the door hands it back. No extra personal fields beyond the answers. */
+function leadForBot(raw) {
+	const row = raw || {};
+	const organic = row.is_organic;
+	return {
+		id: String(row.id || ""),
+		created_time: textOrNull(row.created_time),
+		field_data: fieldDataOf(row),
+		ad_id: textOrNull(row.ad_id),
+		ad_name: textOrNull(row.ad_name),
+		adset_id: textOrNull(row.adset_id),
+		adset_name: textOrNull(row.adset_name),
+		campaign_id: textOrNull(row.campaign_id),
+		is_organic: organic == null || organic === "" ? null : organic === true || organic === "true"
+	};
+}
+/**
+* ok: the form is on this client's Page, or on an ad in their ad account.
+* refuse: we could see where it lives, and it is not theirs.
+* blocked: Meta would not let us check, so the leads are not read.
+*/
+function judgeOwnership({ pageId, formPageId, inAccount, formRead, accountChecked, accountTruncated }) {
+	const page = String(pageId || "");
+	const formPage = String(formPageId || "");
+	if (page && formPage && formPage === page || inAccount) return { ok: true };
+	if (accountChecked && !accountTruncated && !inAccount && (formRead || !page)) return { refuse: true };
+	if (formRead && page && formPage !== page && !accountChecked) return { refuse: true };
+	if (!formRead && accountChecked && !accountTruncated && !inAccount) return { refuse: true };
+	return { blocked: true };
+}
+function cleanMeta(message) {
+	return String(message || "").replace(/access_token=[^&\s]+/gi, "access_token=(hidden)").replace(/input_token=[^&\s]+/gi, "input_token=(hidden)").replace(/\s+/g, " ").trim().slice(0, 400);
+}
+const LEADS_HINT = "Grant the token leads_retrieval, and in Business Settings > Integrations > Leads Access (Lead Access Manager) give it access to this Page's leads.";
+function accessDenied(err) {
+	const msg = String(err?.message || err || "");
+	return [
+		10,
+		190,
+		200,
+		294
+	].includes(Number(err?.code)) || /permission|leads_retrieval|not authorized|lead access/i.test(msg);
+}
+/** Meta's own words, plus what to grant when the refusal is access. */
+function refusalText(err) {
+	const msg = cleanMeta(err?.message || "Meta refused the read.") || "Meta refused the read.";
+	if (!accessDenied(err) || msg.includes("Grant the token leads_retrieval, and in Business Settings > Integrations > Leads Access (Lead Access Manager) give it access to this Page's leads.")) return msg;
+	return `${msg} ${LEADS_HINT}`;
+}
+//#endregion
+//#region supabase/functions/lead-forms/formLeads.js
+const GRAPH$1 = "https://graph.facebook.com/v21.0";
+const PAGE_SIZE = 100;
+const MAX_PAGES = 8;
+async function graphGet(path, params, token, fetchImpl) {
+	const url = new URL(`${GRAPH$1}/${path}`);
+	for (const [key, value] of Object.entries(params || {})) {
+		if (value == null || value === "") continue;
+		url.searchParams.set(key, value);
+	}
+	url.searchParams.set("access_token", token);
+	const res = await fetchImpl(url);
+	const body = await res.json().catch(() => null);
+	if (!res.ok) {
+		const meta = body?.error || {};
+		const err = new Error(meta.error_user_msg || meta.message || `Meta returned ${res.status}`);
+		err.code = Number(meta.code);
+		err.subcode = Number(meta.error_subcode);
+		throw err;
+	}
+	return body;
+}
+async function firstOk(path, params, tokens, fetchImpl) {
+	let last = null;
+	const tried = /* @__PURE__ */ new Set();
+	for (const token of tokens) {
+		if (!token || tried.has(token)) continue;
+		tried.add(token);
+		try {
+			return {
+				ok: true,
+				body: await graphGet(path, params, token, fetchImpl)
+			};
+		} catch (err) {
+			last = err;
+		}
+	}
+	return {
+		ok: false,
+		error: last
+	};
+}
+/** Follow cursors ourselves. paging.next carries the token, so it is never fetched. */
+async function listLeads({ formId, token, filtering, limit, fetchImpl }) {
+	const leads = [];
+	let after = "";
+	let more = false;
+	for (let page = 0; page < MAX_PAGES; page++) {
+		const want = Math.min(PAGE_SIZE, limit - leads.length);
+		const params = {
+			fields: LEAD_FIELDS,
+			limit: String(want)
+		};
+		if (filtering) params.filtering = JSON.stringify(filtering);
+		if (after) params.after = after;
+		const body = await graphGet(`${formId}/leads`, params, token, fetchImpl);
+		const rows = Array.isArray(body?.data) ? body.data : [];
+		for (const row of rows) {
+			if (leads.length >= limit) break;
+			leads.push(leadForBot(row));
+		}
+		after = body?.paging?.cursors?.after || "";
+		const next = Boolean(body?.paging?.next) && Boolean(after);
+		if (leads.length >= limit) {
+			more = next;
+			break;
+		}
+		if (!next) {
+			more = false;
+			break;
+		}
+		if (page === MAX_PAGES - 1) more = true;
+	}
+	return {
+		leads,
+		count: leads.length,
+		more
+	};
+}
+async function formOnAccount({ accountId, formId, token, fetchImpl }) {
+	const act = String(accountId || "").replace(/\D/g, "");
+	if (!act) return {
+		checked: false,
+		found: false,
+		truncated: false
+	};
+	let after = "";
+	for (let page = 0; page < 5; page++) {
+		const params = {
+			fields: "id",
+			limit: "100"
+		};
+		if (after) params.after = after;
+		const body = await graphGet(`act_${act}/leadgen_forms`, params, token, fetchImpl);
+		if ((Array.isArray(body?.data) ? body.data : []).some((form) => String(form?.id) === String(formId))) return {
+			checked: true,
+			found: true,
+			truncated: false
+		};
+		after = body?.paging?.cursors?.after || "";
+		if (!body?.paging?.next || !after) return {
+			checked: true,
+			found: false,
+			truncated: false
+		};
+	}
+	return {
+		checked: true,
+		found: false,
+		truncated: true
+	};
+}
+function usersOf(body) {
+	return (Array.isArray(body?.data) ? body.data : []).map((row) => ({
+		id: String(row?.id || ""),
+		name: row?.name ? String(row.name) : null
+	}));
+}
+/**
+* Best effort. A miss here does not fail the lead read.
+* leads_retrieval: GET /me/permissions, then debug_token if that is not readable.
+* Lead Access Manager: GET /{page_id}/leadgen_whitelisted_users, then the Page's
+* assigned users if that edge is not readable.
+*/
+async function readLeadAccess({ pageId, userToken, pageToken, fetchImpl }) {
+	let leadsRetrieval;
+	const perms = await firstOk("me/permissions", {}, [userToken], fetchImpl);
+	if (perms.ok) {
+		const row = (perms.body?.data || []).find((item) => item?.permission === "leads_retrieval");
+		leadsRetrieval = {
+			checked: true,
+			granted: row?.status === "granted",
+			status: row?.status ? String(row.status) : "not_listed"
+		};
+	} else {
+		const debug = await firstOk("debug_token", { input_token: userToken }, [userToken], fetchImpl);
+		if (debug.ok) {
+			const data = debug.body?.data || {};
+			const scopes = Array.isArray(data.scopes) ? data.scopes.map(String) : [];
+			const granular = Array.isArray(data.granular_scopes) ? data.granular_scopes.map((item) => String(item?.scope || "")) : [];
+			const granted = scopes.includes("leads_retrieval") || granular.includes("leads_retrieval");
+			leadsRetrieval = {
+				checked: true,
+				granted,
+				status: granted ? "granted" : "not_listed",
+				via: "debug_token"
+			};
+		} else leadsRetrieval = {
+			checked: false,
+			note: cleanMeta(perms.error?.message || "Could not read /me/permissions.") || "Could not read /me/permissions."
+		};
+	}
+	let manager;
+	if (!pageId) manager = {
+		checked: false,
+		note: "This client has no Facebook Page id on file, so Lead Access Manager was not read."
+	};
+	else {
+		const listed = await firstOk(`${pageId}/leadgen_whitelisted_users`, {
+			fields: "id,name",
+			limit: "100"
+		}, [pageToken, userToken], fetchImpl);
+		if (listed.ok) manager = {
+			checked: true,
+			users: usersOf(listed.body)
+		};
+		else {
+			const assigned = await firstOk(`${pageId}/assigned_users`, {
+				fields: "id,name",
+				limit: "50"
+			}, [pageToken, userToken], fetchImpl);
+			if (assigned.ok) manager = {
+				checked: true,
+				via: "assigned_users",
+				note: "Lead Access Manager (leadgen_whitelisted_users) was not readable. This is who is assigned to the Page, which is the closest list Meta returned.",
+				users: usersOf(assigned.body)
+			};
+			else manager = {
+				checked: false,
+				note: cleanMeta(listed.error?.message || "Lead Access Manager was not readable.") || "Lead Access Manager was not readable."
+			};
+		}
+	}
+	return {
+		leads_retrieval: leadsRetrieval,
+		lead_access_manager: manager
+	};
+}
+/**
+* The leads on one form, or a refusal. status and body are what lead-forms returns.
+* fetchImpl is for the check. The token is never put in the body.
+*/
+async function readFormLeads({ client, formId, since, until, limit, userToken, pageToken, fetchImpl = fetch }) {
+	const id = formIdOf(formId);
+	if (id.error) return {
+		status: 400,
+		body: { error: id.error }
+	};
+	const capped = limitOf(limit);
+	if (capped.error) return {
+		status: 400,
+		body: { error: capped.error }
+	};
+	const range = timeFilters(since, until);
+	if (range.error) return {
+		status: 400,
+		body: { error: range.error }
+	};
+	const pageId = String(client?.meta_page_id || "").trim();
+	const accountId = String(client?.meta_ad_account_id || "").replace(/\D/g, "");
+	const name = client?.name || "This client";
+	if (!pageId && !accountId) return {
+		status: 400,
+		body: { error: `${name} has no Facebook Page and no Meta ad account, so there is no form to read.` }
+	};
+	if (!userToken) return {
+		status: 500,
+		body: { error: "META_ACCESS_TOKEN is not set on this project." }
+	};
+	const token = pageToken || userToken;
+	let formPageId = "";
+	let formRead = false;
+	let formError = null;
+	try {
+		const form = await graphGet(id.id, { fields: "id,page" }, token, fetchImpl);
+		formRead = Boolean(form?.id);
+		formPageId = String(form?.page?.id || "");
+	} catch (err) {
+		if (token !== userToken) try {
+			const form = await graphGet(id.id, { fields: "id,page" }, userToken, fetchImpl);
+			formRead = Boolean(form?.id);
+			formPageId = String(form?.page?.id || "");
+		} catch (again) {
+			formError = again;
+		}
+		else formError = err;
+	}
+	const onPage = Boolean(pageId && formPageId && formPageId === pageId);
+	let account = {
+		checked: false,
+		found: false,
+		truncated: false
+	};
+	let accountError = null;
+	if (!onPage && accountId) try {
+		account = await formOnAccount({
+			accountId,
+			formId: id.id,
+			token: userToken,
+			fetchImpl
+		});
+	} catch (err) {
+		accountError = err;
+	}
+	const owned = judgeOwnership({
+		pageId,
+		formPageId,
+		inAccount: account.found,
+		formRead,
+		accountChecked: Boolean(accountId) && account.checked && !accountError,
+		accountTruncated: account.truncated
+	});
+	if (!owned.ok) {
+		if (owned.refuse) return {
+			status: 400,
+			body: { error: `That form is not on ${name}'s Page or ad account. Nothing was read.` }
+		};
+		const err = formError || accountError;
+		if (err) return {
+			status: accessStatus(err),
+			body: { error: refusalText(err) }
+		};
+		return {
+			status: 502,
+			body: { error: `Could not confirm that form is on ${name}'s Page or ad account, so its leads were not read.` }
+		};
+	}
+	const leadToken = pageToken || userToken;
+	let leadAccess;
+	try {
+		leadAccess = await readLeadAccess({
+			pageId,
+			userToken,
+			pageToken: leadToken,
+			fetchImpl
+		});
+	} catch (err) {
+		const note = cleanMeta(err?.message || "Lead access could not be read.") || "Lead access could not be read.";
+		leadAccess = {
+			leads_retrieval: {
+				checked: false,
+				note
+			},
+			lead_access_manager: {
+				checked: false,
+				note
+			}
+		};
+	}
+	try {
+		const page = await readLeads({
+			formId: id.id,
+			leadToken,
+			userToken,
+			filtering: range.filtering,
+			limit: capped.n,
+			fetchImpl
+		});
+		return {
+			status: 200,
+			body: {
+				form_id: id.id,
+				leads: page.leads,
+				count: page.count,
+				more: page.more,
+				lead_access: leadAccess,
+				note: "Read only. These are the people who submitted this form. Nothing was stored."
+			}
+		};
+	} catch (err) {
+		return {
+			status: accessStatus(err),
+			body: {
+				error: refusalText(err),
+				lead_access: leadAccess
+			}
+		};
+	}
+}
+/** Page token first. If Meta refuses that one for access, try the system user token once. */
+async function readLeads({ formId, leadToken, userToken, filtering, limit, fetchImpl }) {
+	try {
+		return await listLeads({
+			formId,
+			token: leadToken,
+			filtering,
+			limit,
+			fetchImpl
+		});
+	} catch (err) {
+		if (!userToken || userToken === leadToken || !accessDenied(err)) throw err;
+		return await listLeads({
+			formId,
+			token: userToken,
+			filtering,
+			limit,
+			fetchImpl
+		});
+	}
+}
+const accessStatus = (err) => accessDenied(err) ? 403 : 502;
+//#endregion
 //#region supabase/functions/lead-forms/index.ts
 const GRAPH = "https://graph.facebook.com/v21.0";
 const STANDARD_QUESTIONS = /* @__PURE__ */ new Set([
@@ -351,8 +834,25 @@ Deno.serve(async (req) => {
 	if (!clientId) return json({ error: "client_id is required." }, 400);
 	const action = body.action || "list";
 	try {
-		const client = await fetch(`${supabaseUrl}/rest/v1/clients?id=eq.${encodeURIComponent(clientId)}&select=id,name,meta_page_id,privacy_policy_url,website_url`, { headers: db }).then((r) => r.json()).then((rows) => rows?.[0]);
+		const client = await fetch(`${supabaseUrl}/rest/v1/clients?id=eq.${encodeURIComponent(clientId)}&select=id,name,meta_page_id,meta_ad_account_id,privacy_policy_url,website_url`, { headers: db }).then((r) => r.json()).then((rows) => rows?.[0]);
 		if (!client) return json({ error: "That client was not found." }, 400);
+		if (action === "leads") {
+			const pageTok = client.meta_page_id ? await pageToken(client.meta_page_id, token) : {
+				token,
+				page: false
+			};
+			const out = await readFormLeads({
+				client,
+				formId: body.form_id,
+				since: body.since,
+				until: body.until,
+				limit: body.limit,
+				userToken: token,
+				pageToken: pageTok.page ? pageTok.token : token
+			});
+			if (out.status !== 200) console.error("lead-forms leads refused", client.name, String(body.form_id || "").replace(/\D/g, ""), out.status);
+			return json(out.body, out.status);
+		}
 		if (!client.meta_page_id) return json({ error: `${client.name} has no Facebook Page ID set. Instant forms live on the Page, so there is nowhere to put one yet.` }, 400);
 		const { token: pToken, page: hasPageToken, tasks: pageTasks } = await pageToken(client.meta_page_id, token);
 		if (action === "list") {

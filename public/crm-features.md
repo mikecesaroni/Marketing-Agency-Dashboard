@@ -241,7 +241,7 @@ A bot calls one web address with its key. It never signs in to Meta, Google or S
 - Read what is waiting to publish and which ad sets it can go into (`ready`).
 - Read a client's 90-day roadmap and the team (`roadmap`, `team`).
 - Read what has been put in a client's Meta ad library (`media_uploads`).
-- Read a client's instant forms (`lead_forms`) and onboarding answers (`intake`; revenue figures and the team's call notes are held back).
+- Read a client's instant forms (`lead_forms`) and who submitted one form (`form_leads`; the form has to be on that client's Page or ad account, and the answers are not stored). Onboarding answers (`intake`; revenue figures and the team's call notes are held back).
 - Read a client's linked Google Drive folder, one folder at a time, and get a short-lived download link for a file in it (`drive_files`, `drive_file`). Read their saved logo and brand colours (`brand`). A paused client's Drive is not opened.
 - Propose a change for a person to approve (`propose`).
 - Hand out roadmap steps as tasks (`delegate`).

@@ -1653,7 +1653,7 @@ const SOURCE_FORM = {
   check('a spec and a copy in one call is refused, why has a limit, and a form id has to be one', [both.status, /not both/.test(both.body.error), longWhy.status, missing.status], [400, true, 400, 400])
 
   const src = code(read('supabase/functions/bot-door/leadFormActions.js'))
-  check('THE DOOR DOES NOT TALK TO META: it asks lead-forms, holds no token, and never archives', [/META_ACCESS_TOKEN/.test(src), /\bfetch\(/.test(src), [...new Set([...src.matchAll(/ask\('([a-z-]+)'/g)].map((m) => m[1]))], [...new Set([...src.matchAll(/action: '([a-z_]+)'/g)].map((m) => m[1]))], /action: 'archive'|status: 'ARCHIVED'/.test(src)], [false, false, ['lead-forms'], ['list', 'create_prepared'], false])
+  check('THE DOOR DOES NOT TALK TO META: it asks lead-forms, holds no token, and never archives', [/META_ACCESS_TOKEN/.test(src), /\bfetch\(/.test(src), [...new Set([...src.matchAll(/ask\('([a-z-]+)'/g)].map((m) => m[1]))], [...new Set([...src.matchAll(/action: '([a-z_]+)'/g)].map((m) => m[1]))], /action: 'archive'|status: 'ARCHIVED'/.test(src)], [false, false, ['lead-forms'], ['list', 'leads', 'create_prepared'], false])
   const sqlF = read('supabase/bot-lead-forms.sql')
   check('THE TICK IS AN ADMIN\'S, on a key whose hands are already on, and the file adds no column', [/create or replace function public\.bot_lead_forms_set\(/.test(sqlF), /if not k\.can_act then/.test(sqlF), /Only an admin can change what a Bot may do/.test(sqlF), /revoke all on function public\.bot_lead_forms_set\(uuid, boolean\) from public, anon/.test(sqlF), /alter table/.test(sqlF), /\bdrop\b/i.test(sqlF)], [true, true, true, true, false, false])
   const panel = read('src/components/BotsPanel.jsx')
