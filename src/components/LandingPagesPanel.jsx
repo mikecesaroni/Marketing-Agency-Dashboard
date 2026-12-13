@@ -3,6 +3,7 @@ import { Card, Input, Select } from './ui'
 import { copyText } from '../lib/intakeSummary'
 import { PURPOSES, guessPurpose, labelFromUrl, normalizeUrl, pageTitle, pagesText, purposeMeta, shortUrl, sortPages } from '../lib/landingPages'
 import { addLandingPage, fetchLandingPages, removeLandingPage, updateLandingPage } from '../lib/landingPagesStore'
+import { readMe } from '../lib/tasksData'
 
 // Where this client's ads send people. One list, every page, each with a
 // copy button, so nobody has to dig through Slack for "what was the Reliable
@@ -44,7 +45,7 @@ function CopyButton({ text, label = 'Copy' }) {
 /** The list and the add form, fed its rows. The panel below loads them. */
 export function LandingPagesList({ clientId, clientName, pages, onChange, compact = false }) {
   const [adding, setAdding] = useState(false)
-  const [draft, setDraft] = useState({ url: '', label: '', purpose: '', notes: '' })
+  const [draft, setDraft] = useState({ url: '', label: '', purpose: '', notes: '', offer: '' })
   const [editing, setEditing] = useState(null) // a row id
   const [edit, setEdit] = useState(null)
   const [removing, setRemoving] = useState('')
@@ -68,8 +69,8 @@ export function LandingPagesList({ clientId, clientName, pages, onChange, compac
     setBusy(true)
     setError('')
     try {
-      await addLandingPage(clientId, { url: draft.url, label: draft.label, purpose: draft.purpose || 'other', notes: draft.notes })
-      setDraft({ url: '', label: '', purpose: '', notes: '' })
+      await addLandingPage(clientId, { url: draft.url, label: draft.label, purpose: draft.purpose || 'other', notes: draft.notes, offer: draft.offer, addedBy: readMe() || null })
+      setDraft({ url: '', label: '', purpose: '', notes: '', offer: '' })
       setAdding(false)
       onChange?.()
     } catch (err) {
@@ -83,7 +84,7 @@ export function LandingPagesList({ clientId, clientName, pages, onChange, compac
     setBusy(true)
     setError('')
     try {
-      await updateLandingPage(editing, { url: edit.url, label: edit.label.trim(), purpose: edit.purpose, notes: edit.notes.trim() })
+      await updateLandingPage(editing, { url: edit.url, label: edit.label.trim(), purpose: edit.purpose, notes: edit.notes.trim(), offer: edit.offer })
       setEditing(null)
       onChange?.()
     } catch (err) {
@@ -140,6 +141,7 @@ export function LandingPagesList({ clientId, clientName, pages, onChange, compac
                   <a href={p.url} target="_blank" rel="noreferrer" className="block truncate text-xs text-blue-700 hover:underline" title={p.url}>
                     {shortUrl(p.url)}
                   </a>
+                  {p.offer && !compact && <p className="mt-0.5 text-xs text-slate-600">{p.offer}</p>}
                   {p.notes && !compact && <p className="mt-0.5 text-xs text-slate-500">{p.notes}</p>}
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
@@ -151,7 +153,7 @@ export function LandingPagesList({ clientId, clientName, pages, onChange, compac
                     type="button"
                     onClick={() => {
                       setEditing(p.id)
-                      setEdit({ url: p.url, label: p.label || '', purpose: p.purpose || 'other', notes: p.notes || '' })
+                      setEdit({ url: p.url, label: p.label || '', purpose: p.purpose || 'other', notes: p.notes || '', offer: p.offer || '' })
                       setRemoving('')
                     }}
                     className="px-1 text-xs text-slate-500 hover:text-slate-900 hover:underline"
@@ -231,6 +233,7 @@ function PageForm({ value, onChange, onUrl, autoFocus = false }) {
       </Select>
       <Input size="sm" value={value.label} onChange={(e) => set('label', e.target.value)} placeholder="Name (filled in from the link)" aria-label="Page name" />
       <Input size="sm" value={value.notes} onChange={(e) => set('notes', e.target.value)} placeholder="Note, optional" aria-label="Note" className="sm:col-span-1" />
+      <Input size="sm" value={value.offer || ''} onChange={(e) => set('offer', e.target.value)} placeholder="Offer, optional (Save $500 on a new install)" aria-label="Offer" className="sm:col-span-2" />
     </div>
   )
 }

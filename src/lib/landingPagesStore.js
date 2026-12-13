@@ -3,7 +3,7 @@ import { normalizeUrl } from './landingPages'
 
 // Reads and writes for landing_pages. The arithmetic is in landingPages.js.
 
-const COLS = 'id,client_id,url,label,purpose,notes,added_by,is_primary,created_at,updated_at'
+const COLS = 'id,client_id,url,label,purpose,notes,offer,added_by,is_primary,created_at,updated_at'
 
 /** Every page for one client, oldest first (the page sorts by purpose). */
 export async function fetchLandingPages(clientId) {
@@ -20,12 +20,12 @@ export async function fetchAllLandingPages() {
 }
 
 /** Saves a page. Throws in plain words when the address is not one. */
-export async function addLandingPage(clientId, { url, label = '', purpose = 'other', notes = '', addedBy = null }) {
+export async function addLandingPage(clientId, { url, label = '', purpose = 'other', notes = '', offer = '', addedBy = null }) {
   const clean = normalizeUrl(url)
   if (!clean) throw new Error('That does not look like a web address. Paste the full link, like https://workingclassgroup.com/your-page.')
   const { data, error } = await supabase
     .from('landing_pages')
-    .insert({ client_id: clientId, url: clean, label: label.trim(), purpose, notes: notes.trim(), added_by: addedBy })
+    .insert({ client_id: clientId, url: clean, label: label.trim(), purpose, notes: notes.trim(), offer: String(offer || '').trim() || null, added_by: addedBy })
     .select(COLS)
     .single()
   if (error) throw new Error(error.message)
@@ -35,6 +35,7 @@ export async function addLandingPage(clientId, { url, label = '', purpose = 'oth
 /** Changes label, purpose, notes or the address. */
 export async function updateLandingPage(id, patch) {
   const next = { ...patch, updated_at: new Date().toISOString() }
+  if ('offer' in next) next.offer = String(next.offer || '').trim() || null
   if ('url' in next) {
     const clean = normalizeUrl(next.url)
     if (!clean) throw new Error('That does not look like a web address.')
