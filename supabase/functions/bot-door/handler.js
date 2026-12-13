@@ -84,8 +84,8 @@
 //   access_instructions { platform?, client_id?, version? }   the CRM's copy-paste access messages. Read only. Topic "access".
 //   set_client_paused { client_id, paused, why }   CRM paused_at only. Needs you_may.pause_clients. Topic "clients".
 //   set_google_customer_id { client_id, customer_id, kind, why, replace? }   save a Google Ads or LSA customer id. Needs you_may.set_google_ids. Topic "google_ids".
-//   add_landing_page { client_id, name, url, primary?, why }   add a landing page. Needs you_may.edit_landing_pages. Topic "landing_pages".
-//   update_landing_page { client_id, landing_page_id, name?, url?, primary?, why }   edit one. Same tick. No delete.
+//   add_landing_page { client_id, name, url, primary?, offer?, why }   add a landing page. Needs you_may.edit_landing_pages. Topic "landing_pages".
+//   update_landing_page { client_id, landing_page_id, name?, url?, primary?, offer?, why }   edit one. Same tick. No delete.
 //   create_campaign { client_id, name, objective, budget_mode, daily_budget?, fund_from?, pixel_id?, new_daily_budget?, why }
 //                                one paused website campaign. cbo takes daily_budget from fund_from and that source keeps at least $5. abo sets no campaign budget.
 //                                new_daily_budget (dollars, $1 to $50) instead of fund_from makes one paused lead campaign on its own budget. $50 per client per Eastern day.
@@ -437,11 +437,11 @@ const LANDING_PAGES_GUIDE = {
   what: 'Read, add and edit a client’s landing pages. The rows are Content > Landing pages. There is no delete.',
   rules: [
     'landing_pages reads one client. Each page has id, name, url, purpose and primary. primary true is the page publish uses. Use that id with update_landing_page.',
-    'add_landing_page needs client_id, name (up to 200 characters), url and why (up to 500). url has to be https, a real address. A bare host and http are refused. purpose is optional: meta, google, booking, site or other. Leave it off for other, which is what the form saves when nobody picks one. notes stays empty. primary defaults to false.',
+    'add_landing_page needs client_id, name (up to 200 characters), url and why (up to 500). url has to be https, a real address. A bare host and http are refused. purpose is optional: meta, google, booking, site or other. Leave it off for other, which is what the form saves when nobody picks one. notes stays empty. offer is optional, up to 200 characters: the headline on the page. primary defaults to false.',
     'The same url on that client, ignoring a trailing slash, is not added again. changed is false and landing_page is the row already saved. Nothing is written.',
     'primary true sets is_primary on that row and clears it on the row that had it. One client, one marked page. Both writes are logged when the old flag was on.',
     'When primary is not true and no row is marked, the page publish uses right now is marked is_primary before the write, in that same change. A newer page, or a url or purpose change on another page, does not take its place. The note names the pinned page. before and after record it under pinned. It does not count as a second change.',
-    'update_landing_page needs client_id, landing_page_id (the id from landing_pages) and why. name, url, purpose and primary are optional. Only the ones you send change. purpose is meta, google, booking, site or other. The same values come back changed false.',
+    'update_landing_page needs client_id, landing_page_id (the id from landing_pages) and why. name, url, purpose, primary and offer are optional. Only the ones you send change. purpose is meta, google, booking, site or other. offer is the headline, up to 200 characters. The same values come back changed false.',
     'A url already on another of this client’s pages is refused. changed is false and landing_page is the row that already has it. The page you named is left as it is.',
     'It needs you_may.edit_landing_pages. Full access turns that on. The key’s hands have to be on. Each real change writes one bot_actions row (kind add_landing_page or update_landing_page, platform crm, level landing_page) with before, after and why, and counts as one of the day’s changes. Clearing the old primary is its own row.',
     'There is no Put back button and no delete. Call update_landing_page with the previous name, url and primary. A person removes an added page under Content > Landing pages. The hosted page is not touched.',
@@ -453,6 +453,7 @@ const LANDING_PAGES_GUIDE = {
     url: 'required. https only, a valid URL',
     purpose: 'optional: meta, google, booking, site or other. Off means other',
     primary: 'optional, true or false. Off means false',
+    offer: 'optional, up to 200 characters. The headline offer on the page',
     why: 'required, up to 500 characters',
   },
   update_landing_page: {
@@ -462,6 +463,7 @@ const LANDING_PAGES_GUIDE = {
     url: 'optional. https only, a valid URL',
     purpose: 'optional: meta, google, booking, site or other',
     primary: 'optional, true or false',
+    offer: 'optional, up to 200 characters. The headline offer on the page',
     why: 'required, up to 500 characters',
   },
 }

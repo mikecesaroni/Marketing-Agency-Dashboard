@@ -1,12 +1,14 @@
 // The Bot door: add and edit a client's landing pages.
 //
-// add_landing_page { client_id, name, url, purpose?, primary?, why }
-// update_landing_page { client_id, landing_page_id, name?, url?, purpose?, primary?, why }
+// add_landing_page { client_id, name, url, purpose?, primary?, offer?, why }
+// update_landing_page { client_id, landing_page_id, name?, url?, purpose?, primary?, offer?, why }
 //
 // The rows are landing_pages, the same table Content > Landing pages writes.
 // name is the label. url is stored as an https address. purpose on a new
 // row is other when nobody sends one, which is what the form saves when
-// nobody picks one. notes stays empty. added_by is the Bot. There is no delete.
+// nobody picks one. notes stays empty. offer is optional: the headline on
+// the page. added_by is the Bot. There is no delete. The channel post is
+// the database trigger, not this door.
 //
 // primary true sets is_primary. Publish uses a marked row ahead of the
 // newest Meta page (src/lib/landingPages.js). One client has one marked
@@ -76,6 +78,21 @@ function cleanPrimary(raw) {
   return { primary: raw }
 }
 
+/** The headline offer. Left off means unchanged. Blank clears it. */
+function cleanOffer(raw) {
+  if (raw === undefined || raw === null) return { missing: true }
+  if (typeof raw !== 'string') return { error: 'offer has to be text, up to 200 characters.' }
+  const offer = raw.replace(/\s+/g, ' ').trim()
+  if (!offer) return { offer: null }
+  if (offer.length > 200) return { error: 'offer has to be 200 characters or fewer.' }
+  return { offer }
+}
+
+function offerField(value) {
+  const text = String(value ?? '').replace(/\s+/g, ' ').trim()
+  return text ? { offer: text } : {}
+}
+
 const PURPOSE_KEYS = new Set(PURPOSES.map((p) => p.key))
 
 /** A purpose the form offers, or an error. Blank counts as left off. */
@@ -88,7 +105,7 @@ function cleanPurpose(raw) {
 }
 
 function snapshot(row, primary) {
-  return { id: row.id, name: pageTitle(row), url: String(row.url || '').trim(), purpose: row.purpose || 'other', primary: primary === true }
+  return { id: row.id, name: pageTitle(row), url: String(row.url || '').trim(), purpose: row.purpose || 'other', primary: primary === true, ...offerField(row?.offer) }
 }
 
 /** The pin rides in the same before/after. It is not its own log row. */
@@ -130,6 +147,9 @@ export async function landingPageActions({ supabase, action, body, bot, key, cli
   const purpose = cleanPurpose(body.purpose)
   if (purpose.error) return { status: 400, body: { error: purpose.error } }
 
+  const offer = cleanOffer(body.offer)
+  if (offer.error) return { status: 400, body: { error: offer.error } }
+
   let url = null
   if (adding || body.url !== undefined) {
     const checked = httpsUrl(body.url)
@@ -142,7 +162,7 @@ export async function landingPageActions({ supabase, action, body, bot, key, cli
   const current = adding ? null : pages.find((p) => String(p.id) === pageId)
   if (!adding && !pageId) return { status: 400, body: { error: 'landing_page_id is needed: the id from the landing_pages action.' } }
   if (!adding && !current) return { status: 400, body: { error: 'That landing page is not on this client. Nothing was written.' } }
-  if (!adding && name.missing && url === null && purpose.missing && wantPrimary === undefined) return { status: 400, body: { error: 'Say what to change: name, url, purpose or primary.' } }
+  if (!adding && name.missing && url === null && purpose.missing && wantPrimary === undefined && offer.missing) return { status: 400, body: { error: 'Say what to change: name, url, purpose, primary or offer.' } }
 
   const duplicate = pages.find((p) => url && samePage(p, url) && String(p.id) !== String(current?.id || ''))
   if (duplicate) {
@@ -160,16 +180,19 @@ export async function landingPageActions({ supabase, action, body, bot, key, cli
   }
 
   const storedName = current ? String(current.label || '').replace(/\s+/g, ' ').trim() : ''
+  const storedOffer = current ? String(current.offer || '').replace(/\s+/g, ' ').trim() : ''
   const nextName = name.missing ? pageTitle(current) : name.name
   const nextUrl = url || String(current.url)
   const nextPurpose = purpose.missing ? (adding ? 'other' : current.purpose || 'other') : purpose.purpose
+  const nextOffer = offer.missing ? (adding ? null : storedOffer || null) : offer.offer
   let nextPrimary = wantPrimary === undefined ? current.is_primary === true : wantPrimary
   const wasPrimary = current ? current.is_primary === true : false
   const nameChanged = !adding && !name.missing && name.name !== storedName
   const urlChanged = !adding && url !== null && addressKey(url) !== addressKey(current.url)
   const purposeChanged = !adding && !purpose.missing && nextPurpose !== (current.purpose || 'other')
   const primaryChanged = adding ? nextPrimary : nextPrimary !== wasPrimary
-  if (!adding && !nameChanged && !urlChanged && !purposeChanged && !primaryChanged) {
+  const offerChanged = !adding && !offer.missing && (nextOffer || '') !== storedOffer
+  if (!adding && !nameChanged && !urlChanged && !purposeChanged && !primaryChanged && !offerChanged) {
     return {
       status: 200,
       body: {
@@ -260,11 +283,12 @@ export async function landingPageActions({ supabase, action, body, bot, key, cli
 
   const id = adding ? crypto.randomUUID() : current.id
   const before = withPin(adding ? {} : snapshot(current, wasPrimary), pinBefore)
-  const after = withPin({ id, name: nextName, url: nextUrl, purpose: nextPurpose, primary: nextPrimary }, pinAfter)
+  const afterOffer = nextOffer ? { offer: nextOffer } : offerChanged ? { offer: null } : {}
+  const after = withPin({ id, name: nextName, url: nextUrl, purpose: nextPurpose, primary: nextPrimary, ...afterOffer }, pinAfter)
   const pinClause = pinnedName ? ` and pinned "${pinnedName}"` : ''
   const patch = adding
-    ? { id, client_id: client.id, url: nextUrl, label: nextName, purpose: nextPurpose, notes: '', added_by: bot, is_primary: nextPrimary, created_at: stamp, updated_at: stamp }
-    : { ...(nameChanged ? { label: nextName } : {}), ...(urlChanged ? { url: nextUrl } : {}), ...(purposeChanged ? { purpose: nextPurpose } : {}), ...((pinSelf || primaryChanged) && nextPrimary !== wasPrimary ? { is_primary: nextPrimary } : {}), updated_at: stamp }
+    ? { id, client_id: client.id, url: nextUrl, label: nextName, purpose: nextPurpose, notes: '', added_by: bot, is_primary: nextPrimary, created_at: stamp, updated_at: stamp, ...(nextOffer ? { offer: nextOffer } : {}) }
+    : { ...(nameChanged ? { label: nextName } : {}), ...(urlChanged ? { url: nextUrl } : {}), ...(purposeChanged ? { purpose: nextPurpose } : {}), ...(offerChanged ? { offer: nextOffer } : {}), ...((pinSelf || primaryChanged) && nextPrimary !== wasPrimary ? { is_primary: nextPrimary } : {}), updated_at: stamp }
   const saved = adding
     ? await supabase.from('landing_pages').insert(patch)
     : await patchPage(current.id, patch)
