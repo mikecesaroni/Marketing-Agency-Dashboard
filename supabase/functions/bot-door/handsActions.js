@@ -152,16 +152,106 @@ export function mayAct(key) {
 }
 
 const state = (o) => (String(o.status || '').toUpperCase() === 'ACTIVE' ? 'on' : String(o.status || '').toUpperCase() === 'PAUSED' ? 'paused' : String(o.status || 'unknown').toLowerCase())
-const row = (o, extra = {}) => ({ id: String(o.id), name: String(o.name || o.id), status: state(o), delivering: String(o.effective_status || '').toUpperCase() === 'ACTIVE', ...extra })
+
+/**
+ * Whether Meta says this object itself can deliver, from effective_status.
+ * null means that field was not on the read, so the caller rolls delivery up
+ * from the ads (or the ad sets) instead of trusting a missing value.
+ * ACTIVE is the only effective_status this door treats as delivering. A
+ * parent that is on while every ad under it is paused still comes back
+ * ACTIVE from Meta, and that case is handled by the rollup below.
+ */
+function effectiveDelivering(o) {
+  if (o.effective_status == null || o.effective_status === '') return null
+  return String(o.effective_status).toUpperCase() === 'ACTIVE'
+}
+
+/** Why an object whose effective_status is present is not delivering. */
+function ownOffReason(o) {
+  const e = String(o.effective_status || '').toUpperCase()
+  if (e === 'PAUSED') return 'paused'
+  if (e === 'CAMPAIGN_PAUSED') return 'campaign paused'
+  if (e === 'ADSET_PAUSED') return 'ad set paused'
+  if (e === 'ARCHIVED') return 'archived'
+  if (e === 'DELETED') return 'deleted'
+  if (e === 'DISAPPROVED') return 'disapproved'
+  if (e === 'WITH_ISSUES') return 'with issues'
+  if (e === 'PENDING_REVIEW' || e === 'IN_PROCESS') return 'pending review'
+  if (e === 'PENDING_BILLING_INFO') return 'pending billing'
+  if (!e) return null
+  return e.toLowerCase().replace(/_/g, ' ')
+}
+
+/**
+ * delivering for a campaign or ad set.
+ * Meta's effective_status wins when it says this object is off (paused,
+ * campaign paused, and the rest). When it says on, or was not fetched, an
+ * ad set is delivering only if one of its ads is, and a campaign only if
+ * one of its ad sets is. No children on the read, and an effective_status
+ * of ACTIVE, stays delivering: nothing on the read contradicts Meta.
+ */
+function rollupDelivering(object, children, { emptyReason, noneReason, allPausedReason, isAllPaused }) {
+  const own = effectiveDelivering(object)
+  if (own === false) return { delivering: false, because: ownOffReason(object) }
+  if (children == null) return { delivering: own === true, because: null }
+  if (!children.length) {
+    if (own === true) return { delivering: true, because: null }
+    return { delivering: false, because: emptyReason }
+  }
+  if (children.some((child) => child.delivering)) return { delivering: true, because: null }
+  const allPaused = typeof isAllPaused === 'function' && isAllPaused(children)
+  return { delivering: false, because: allPaused ? allPausedReason : noneReason }
+}
+
+const withReason = (row, because) => (row.delivering || !because ? row : { ...row, not_delivering_because: because })
 
 /** A client's Meta account as it stands, from meta-manage's overview, as a Bot is handed it. */
 export function accountForBot(overview) {
   const o = overview || {}
-  return {
-    campaigns: (o.campaigns || []).map((c) => row(c, { daily_budget: dollars(cents(c.daily_budget)) })),
-    ad_sets: (o.adsets || []).map((s) => row(s, { campaign_id: String(s.campaign_id || ''), daily_budget: dollars(cents(s.daily_budget)) })),
-    ads: (o.ads || []).map((a) => row(a, { ad_set_id: String(a.adset_id || ''), campaign_id: String(a.campaign_id || '') })),
-  }
+  const adsKnown = Array.isArray(o.ads)
+  const setsKnown = Array.isArray(o.adsets)
+  const ads = (o.ads || []).map((a) => ({
+    id: String(a.id),
+    name: String(a.name || a.id),
+    status: state(a),
+    delivering: String(a.effective_status || '').toUpperCase() === 'ACTIVE',
+    ad_set_id: String(a.adset_id || ''),
+    campaign_id: String(a.campaign_id || ''),
+  }))
+  const adSets = (o.adsets || []).map((s) => {
+    const id = String(s.id)
+    const rolled = rollupDelivering(s, adsKnown ? ads.filter((a) => a.ad_set_id === id) : null, {
+      emptyReason: 'no ads delivering',
+      noneReason: 'no ads delivering',
+      allPausedReason: 'all ads paused',
+      isAllPaused: (list) => list.every((a) => a.status === 'paused'),
+    })
+    return withReason({
+      id,
+      name: String(s.name || s.id),
+      status: state(s),
+      delivering: rolled.delivering,
+      campaign_id: String(s.campaign_id || ''),
+      daily_budget: dollars(cents(s.daily_budget)),
+    }, rolled.because)
+  })
+  const campaigns = (o.campaigns || []).map((c) => {
+    const id = String(c.id)
+    const rolled = rollupDelivering(c, setsKnown ? adSets.filter((s) => s.campaign_id === id) : null, {
+      emptyReason: 'no ad sets delivering',
+      noneReason: 'no ad sets delivering',
+      allPausedReason: 'all ads paused',
+      isAllPaused: (list) => list.every((s) => s.not_delivering_because === 'all ads paused'),
+    })
+    return withReason({
+      id,
+      name: String(c.name || c.id),
+      status: state(c),
+      delivering: rolled.delivering,
+      daily_budget: dollars(cents(c.daily_budget)),
+    }, rolled.because)
+  })
+  return { campaigns, ad_sets: adSets, ads }
 }
 
 /**

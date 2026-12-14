@@ -40,7 +40,8 @@
 //   guide                         what this door is and how to use it
 //   clients                       every active client, the last two weeks
 //   contacts { client_id?, since?, until? }   Meta call taps, by client and by ad
-//   ads      { client_id }        every live Meta ad with its verdict, and their Google
+//   ads      { client_id }        Meta ads over 30 days with a verdict, paused ones
+//                                that spent, got a lead or were shown included, and Google
 //   propose  { client_id, proposals: [{ kind, ad_id?, summary, why }] }
 //   my_proposals { status?, limit? }   this key's own proposals. Read only.
 //   withdraw_proposal { ids } or { all_waiting: true, why? }   take back its own waiting ones.
@@ -52,7 +53,8 @@
 //   roadmap  { client_id }        their 90-day roadmap, step by step, and the team
 //   team                          who a step can be given to
 //   delegate { client_id, assignments: [{ step, to, due?, note? }] }
-//   account  { client_id }        their Meta account as it stands: on, paused, budgets
+//   account  { client_id }        their Meta account as it stands: on, paused, budgets.
+//                                delivering is false when no ad under it is delivering.
 //   ready    { client_id }        what is waiting on the drop boards, and the ad sets
 //   write_copy { client_id, creative, angle? }   the CRM's copy system writes
 //   save_static_copy { client_id, static_id, primary_texts, headlines, descriptions, why }   full Meta reins only
@@ -1054,15 +1056,46 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
         const google = client.google_ads_customer_id ? await googleAds({ supabase, clientId: client.id }) : { connected: false }
         const rows = await adRows(client.id)
         if (!rows.length) return json({ bot, client: { id: client.id, name: client.name, paused: Boolean(client.paused_at) }, note: 'No Meta ad numbers in the last 30 days.', ads: [], google })
-        const result = diagnoseAds(rows)
+        // ad_daily already holds paused ads. The nightly insights read does not
+        // filter on status, and neither does adRows. A paused ad that spent,
+        // got a lead or was shown stays in the answer, with status and delivering.
+        const result = diagnoseAds(rows, { includeInactive: true })
         const money = (n) => (n === null || n === undefined ? null : round(n))
+        const latestStatus = new Map()
+        for (const r of rows) {
+          const id = String(r.ad_id || '')
+          if (!id) continue
+          const prev = latestStatus.get(id)
+          if (!prev || String(r.date) >= prev.date) latestStatus.set(id, r)
+        }
+        const deliveryWord = (status) => {
+          const s = String(status || '').toUpperCase()
+          if (s === 'ACTIVE' || s === 'WITH_ISSUES') return 'on'
+          if (s === 'PAUSED' || s === 'CAMPAIGN_PAUSED' || s === 'ADSET_PAUSED') return 'paused'
+          if (s === 'ARCHIVED') return 'archived'
+          if (s === 'DELETED') return 'deleted'
+          if (!s) return 'unknown'
+          return s.toLowerCase()
+        }
+        const hadResults = (v) => v.spend > 0 || v.leads > 0 || v.ctr !== null
+        const shown = result.verdicts.filter((v) => v.verdict !== 'paused' || hadResults(v))
+        const liveNow = (s) => result.verdicts.some((v) => String(v.adsetId || '') === String(s.adsetId) && v.live)
+        const sets = [...result.adsets.filter(liveNow), ...result.adsets.filter((s) => !liveNow(s))]
         return json({
           bot,
           client: { id: client.id, name: client.name, paused: Boolean(client.paused_at) },
           window: 'the last 30 days, Meta',
           account: { spend: money(result.account.spend), leads: result.account.leads, cost_per_lead: money(result.account.cpl), live_ads: result.account.liveAds, the_bar: `$${round(result.medianCpl, 0)} a lead${result.usingFallback ? ' (the industry figure: this account has no leads yet)' : ' (this account’s median)'}` },
-          ad_sets: result.adsets.map((s) => ({ name: s.name, note: s.note })),
-          ads: result.verdicts.filter((v) => v.verdict !== 'paused').map((v) => ({
+          ad_sets: sets.map((s) => {
+            const mine = result.verdicts.filter((v) => String(v.adsetId || '') === String(s.adsetId))
+            const words = mine.map((v) => deliveryWord(latestStatus.get(String(v.adId))?.effective_status))
+            const delivering = mine.some((v) => v.live)
+            const status = delivering ? 'on' : words.length && words.every((w) => w === words[0]) ? words[0] : 'paused'
+            const row = { name: s.name, note: s.note, id: String(s.adsetId), status, delivering }
+            if (!delivering) row.not_delivering_because = words.length && words.every((w) => w === 'paused') ? 'all ads paused' : 'no ads delivering'
+            return row
+          }),
+          ads: shown.map((v) => ({
             ad_id: v.adId,
             name: v.name,
             campaign: v.campaign,
@@ -1077,6 +1110,8 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
             leads: v.leads,
             cost_per_lead: money(v.cpl),
             click_rate_pct: v.ctr === null ? null : round(v.ctr * 100),
+            status: deliveryWord(latestStatus.get(String(v.adId))?.effective_status),
+            delivering: Boolean(v.live),
           })),
           google,
         })
