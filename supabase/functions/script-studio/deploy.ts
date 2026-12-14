@@ -12,4 +12,4 @@
 // Deploy with JWT verification ON, as it has been: the client's page calls
 // it with the anon key, and the token in the body names the client.
 
-import 'https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@9c1965ff67f00b09d650ba6a54c773fc9ab79af1/supabase/functions/script-studio/model.js'
+import 'https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@269cb0d79dba7d85855f53e87f661188a4df5620/supabase/functions/script-studio/model.js'

@@ -11,4 +11,4 @@
 //
 // Deploy with JWT verification ON, as it has been.
 
-import 'https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@COMMIT/supabase/functions/ad-copy/model.js'
+import 'https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@269cb0d79dba7d85855f53e87f661188a4df5620/supabase/functions/ad-copy/model.js'
