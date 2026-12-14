@@ -152,7 +152,8 @@ export async function setBotEditLandingPages(id, on) {
 /**
  * Ticks or unticks dropping a finished video onto the Content page, on a
  * key whose hands are on (supabase/bot-video-drops.sql). Only an admin; the
- * database checks. Full access turns this on without the tick.
+ * database checks. Full access turns this on without the tick, unless the
+ * key has drop_videos set to false, which overrides full access.
  */
 export async function setBotDropVideos(id, on) {
   const { data, error } = await supabase.rpc('bot_drop_videos_set', { p_id: id, p_on: Boolean(on) })
