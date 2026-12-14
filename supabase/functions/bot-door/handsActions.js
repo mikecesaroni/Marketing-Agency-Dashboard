@@ -118,6 +118,9 @@ export function spendsAChange(row) {
  * unless the key may act. Full access (act_limits.full_access) turns every
  * switch on, including ones added to YOU_MAY later, except read_full_ein
  * and run_meta_ads, which stay off until each tick is stored on the key.
+ * drop_videos stays on with full access when the key does not say, or says
+ * true. An explicit act_limits.drop_videos === false wins over full access
+ * and keeps that one switch off. No other switch works that way.
  * Full access also
  * means the key may act on its own even when the can_act column is still
  * off. A shut key may do none of it. The numbers (how big a trial ad set,
@@ -131,7 +134,10 @@ export function handsPowers(key) {
   const on = !revoked && (Boolean(key && key.can_act) || full)
   const n = (v, usual) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : usual)
   const powers = {}
-  for (const [, stored] of YOU_MAY) powers[stored] = on && ((full && !NOT_IN_FULL_ACCESS.has(stored)) || l[stored] === true)
+  for (const [, stored] of YOU_MAY) {
+    const granted = on && ((full && !NOT_IN_FULL_ACCESS.has(stored)) || l[stored] === true)
+    powers[stored] = stored === 'drop_videos' && l.drop_videos === false ? false : granted
+  }
   powers.full_access = full
   powers.acting = on
   powers.max_adset_budget = n(l.max_adset_budget, POWERS_USUAL.max_adset_budget)

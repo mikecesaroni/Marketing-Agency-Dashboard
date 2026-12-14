@@ -23,8 +23,9 @@
 //     hand-in is (uploaded_by and made_by_bot). One bot_actions row, and
 //     one of the day's changes.
 //
-// Needs you_may.drop_videos. Full access turns that on. The key's hands
-// have to be on. A paused or archived client is refused. Undo, from the
+// Needs you_may.drop_videos. Full access turns that on unless the key has
+// drop_videos set to false: an explicit off overrides full access. The key's
+// hands have to be on. A paused or archived client is refused. Undo, from the
 // Team page, removes the queue row before the clip is published.
 //
 // Plain JavaScript with what it needs handed in, bundled into model.js
@@ -53,7 +54,7 @@ export const VIDEOS_GUIDE = {
     waiting: '3 uploads may be waiting at once. Each address lasts 15 minutes.',
   },
   rules: [
-    'you_may.drop_videos has to be true. Full access turns it on. The key’s hands have to be on. A paused or archived client is refused.',
+    'you_may.drop_videos has to be true. An explicit off on the key overrides full access. The key’s hands have to be on. A paused or archived client is refused.',
     'Do not send the file in this call. prepare_video_drop returns signed_url. PUT the raw bytes there with Content-Type: video/mp4. Then confirm_video_drop with the upload_id.',
     'The size you declare has to be the size that lands. The shape and the length are read from the file, not from what you declared.',
     'The queue row is marked with this key’s name (uploaded_by and made_by_bot), the same way a static hand-in is.',
