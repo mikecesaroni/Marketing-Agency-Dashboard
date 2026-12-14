@@ -150,28 +150,98 @@ export function qualifyGoogleCall(call) {
 const num = (v) => Number(v) || 0
 
 /**
- * The line under the lead count: Forms X · Calls Y (Google A · HighLevel B · Meta C).
- * `meta` is Meta call-ad calls, which count. `taps` are Contact events. They
- * are labeled and are not in the total.
+ * The line under the lead count.
+ * Forms N (Meta A · Google B · Other C) · Calls M (Google D · HighLevel E · Meta F).
+ *
+ * `forms` is the form total split by where those leads were counted:
+ * Meta ad days, Google conversions and Local Services, or anything else.
+ * A source left out of `forms` is not guessed. The gap between the named
+ * sources and `formLeads` is Other, so the parts add up to the total.
+ * With no `forms` at all, the whole form total is Other.
+ *
+ * A source that is 0 in a breakdown is left out of that breakdown. One
+ * source is still written in brackets when it is the whole total
+ * ("Forms 10 (Meta 10)"). An empty breakdown has no brackets.
+ *
+ * `meta` is Meta call-ad calls, which count. `taps` are Contact events.
+ * They are labeled and are not in the total.
  */
-export function leadSplit({ formLeads = 0, google = 0, highlevel = 0, meta = 0, taps = 0 } = {}) {
-  const forms = num(formLeads)
+export function leadSplit({ formLeads = 0, forms, google = 0, highlevel = 0, meta = 0, taps = 0 } = {}) {
   const g = num(google)
   const h = num(highlevel)
   const m = num(meta)
   const tapCount = num(taps)
   const calls = g + h + m
+  const given = forms != null && typeof forms === 'object'
+  const formMeta = given ? num(forms.meta) : 0
+  const formGoogle = given ? num(forms.google) : 0
+  const formHighlevel = given ? num(forms.highlevel) : 0
+  let formOther = given ? num(forms.other) : 0
+  const named = formMeta + formGoogle + formHighlevel + formOther
+  const formTotal = given ? Math.max(num(formLeads), named) : num(formLeads)
+  if (!given) formOther = formTotal
+  else if (formTotal > named) formOther += formTotal - named
+  const formBits = sourceBits(
+    [
+      ['Meta', formMeta],
+      ['Google', formGoogle],
+      ['HighLevel', formHighlevel],
+      ['Other', formOther],
+    ],
+    formTotal,
+  )
+  const callBits = sourceBits(
+    [
+      ['Google', g],
+      ['HighLevel', h],
+      ['Meta', m],
+    ],
+    calls,
+  )
   const tapBit = tapCount > 0 ? ` · Call taps ${trimNum(tapCount)} (not leads)` : ''
   return {
-    formLeads: forms,
+    formLeads: formTotal,
+    formMeta,
+    formGoogle,
+    formHighlevel,
+    formOther,
     google: g,
     highlevel: h,
     meta: m,
     taps: tapCount,
     callLeads: calls,
-    total: forms + calls,
-    text: `Forms ${trimNum(forms)} · Calls ${trimNum(calls)} (Google ${trimNum(g)} · HighLevel ${trimNum(h)} · Meta ${trimNum(m)})${tapBit}`,
+    total: formTotal + calls,
+    text: `Forms ${trimNum(formTotal)}${formBits} · Calls ${trimNum(calls)}${callBits}${tapBit}`,
   }
+}
+
+/** "(Meta 4 · Google 2)", or "" when every source is 0. Parts use tenths and sum to the total. */
+function sourceBits(pairs, totalRaw) {
+  const totalT = Math.round(num(totalRaw) * 10)
+  const items = pairs.map(([label, value]) => ({ label, t: Math.round(num(value) * 10) }))
+  let drift = totalT - items.reduce((sum, item) => sum + item.t, 0)
+  if (drift !== 0) {
+    const order = [...items].sort((a, b) => (a.label === 'Other' ? -1 : b.label === 'Other' ? 1 : b.t - a.t))
+    for (const item of order) {
+      if (drift === 0) break
+      const next = item.t + drift
+      if (next < 0) {
+        drift = next
+        item.t = 0
+      } else {
+        item.t = next
+        drift = 0
+      }
+    }
+  }
+  const shown = items.filter((item) => item.t > 0)
+  if (!shown.length) return ''
+  return ` (${shown.map((item) => `${item.label} ${fromTenths(item.t)}`).join(' · ')})`
+}
+
+function fromTenths(t) {
+  const x = t / 10
+  return Number.isInteger(x) ? String(x) : x.toFixed(1)
 }
 
 function trimNum(n) {

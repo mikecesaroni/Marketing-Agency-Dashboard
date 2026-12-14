@@ -347,10 +347,14 @@ export default function ClientDashboardPage() {
   // per lead but not the showings and clicks. Form leads stay visible beside
   // the total, which adds qualified calls and Meta call-ad calls. Call taps
   // are labeled on the split and are not in the total.
-  const formLeads = now.leads + lsa.leads
-  const formBefore = before.leads + lsaBefore.leads
-  const calls = leadSplit({ formLeads, google: now.googleCalls, highlevel: now.ghlCalls, meta: now.metaCallAds, taps: now.metaTaps })
-  const callsBefore = leadSplit({ formLeads: formBefore, google: before.googleCalls, highlevel: before.ghlCalls, meta: before.metaCallAds, taps: before.metaTaps })
+  // Same sentence as the morning brief. Meta form leads are the Meta ad
+  // days. Google form leads are Search conversions plus Local Services.
+  const formMeta = now.meta.leads
+  const formGoogle = now.google.leads + lsa.leads
+  const formLeads = formMeta + formGoogle
+  const formBefore = before.meta.leads + before.google.leads + lsaBefore.leads
+  const calls = leadSplit({ formLeads, forms: { meta: formMeta, google: formGoogle }, google: now.googleCalls, highlevel: now.ghlCalls, meta: now.metaCallAds, taps: now.metaTaps })
+  const callsBefore = leadSplit({ formLeads: formBefore, forms: { meta: before.meta.leads, google: before.google.leads + lsaBefore.leads }, google: before.googleCalls, highlevel: before.ghlCalls, meta: before.metaCallAds, taps: before.metaTaps })
   const all = { spend: now.spend + lsa.spend, leads: calls.total, formLeads, callLeads: calls.callLeads }
   all.cpl = all.leads > 0 ? all.spend / all.leads : 0
   all.formCpl = formLeads > 0 ? all.spend / formLeads : 0

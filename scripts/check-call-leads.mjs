@@ -65,12 +65,16 @@ check('a placed call wins, and the longer connects inside it are not added', cal
 check('a confirmation click is used only when no placed call came back', callAdCallsFrom([{ action_type: 'click_to_call_call_confirm', value: '3' }]), 3)
 check('none of the call-ad actions is zero', callAdCallsFrom([{ action_type: 'lead', value: '3' }]), 0)
 
-const split = leadSplit({ formLeads: 10, google: 7, highlevel: 1, meta: 4 })
-check('the split names forms, then calls, then each source', [split.total, split.callLeads, split.text], [22, 12, 'Forms 10 · Calls 12 (Google 7 · HighLevel 1 · Meta 4)'])
-const withTaps = leadSplit({ formLeads: 10, google: 7, highlevel: 1, meta: 4, taps: 9 })
-check('call taps are labeled and left out of the total', [withTaps.total, withTaps.callLeads, withTaps.taps, withTaps.text], [22, 12, 9, 'Forms 10 · Calls 12 (Google 7 · HighLevel 1 · Meta 4) · Call taps 9 (not leads)'])
-const zeros = leadSplit({ formLeads: 8, google: 7, highlevel: 0, meta: 0 })
-check('a client with no Meta taps still shows Meta 0', zeros.text, 'Forms 8 · Calls 7 (Google 7 · HighLevel 0 · Meta 0)')
+const split = leadSplit({ formLeads: 10, forms: { meta: 6, google: 4 }, google: 7, highlevel: 1, meta: 4 })
+check('the split names forms by source, then calls by source', [split.total, split.callLeads, split.formMeta, split.formGoogle, split.text], [22, 12, 6, 4, 'Forms 10 (Meta 6 · Google 4) · Calls 12 (Google 7 · HighLevel 1 · Meta 4)'])
+const withTaps = leadSplit({ formLeads: 10, forms: { meta: 10 }, google: 7, highlevel: 1, meta: 4, taps: 9 })
+check('call taps are labeled and left out of the total', [withTaps.total, withTaps.callLeads, withTaps.taps, withTaps.text], [22, 12, 9, 'Forms 10 (Meta 10) · Calls 12 (Google 7 · HighLevel 1 · Meta 4) · Call taps 9 (not leads)'])
+const zeros = leadSplit({ formLeads: 8, forms: { google: 8 }, google: 7, highlevel: 0, meta: 0 })
+check('a source that is 0 in a breakdown is left out, and one source still gets brackets', zeros.text, 'Forms 8 (Google 8) · Calls 7 (Google 7)')
+const gap = leadSplit({ formLeads: 10, forms: { meta: 7, google: 1 }, google: 1, highlevel: 0, meta: 0 })
+check('form leads with no known source are Other, and the parts add up', [gap.formOther, gap.formMeta + gap.formGoogle + gap.formOther, gap.text], [2, 10, 'Forms 10 (Meta 7 · Google 1 · Other 2) · Calls 1 (Google 1)'])
+const unknown = leadSplit({ formLeads: 4, google: 0, highlevel: 0, meta: 0 })
+check('a form total with no source breakdown is all Other', unknown.text, 'Forms 4 (Other 4) · Calls 0')
 check('the Meta note says a tap is not a lead, and a call-ad call can be counted in both', /not leads/.test(META_CALL_NOTE) && /can be counted in both/.test(META_CALL_NOTE), true)
 
 const window = callWindow({
@@ -103,14 +107,14 @@ const brief = buildBrief({
     flags: [],
     result: { launched: true, next: null },
     drop: { hasMeta: true, state: 'done', behind: false, daysSince: 3, waiting: [] },
-    leads: { leads7: 5, leads14: 5, spend7: 40, spend14: 40, formLeads7: 2, callLeads7: 3, calls7: { google: 0, highlevel: 0, meta: 3, metaTaps: 9 } },
+    leads: { leads7: 5, leads14: 5, spend7: 40, spend14: 40, formLeads7: 2, forms7: { meta: 2, google: 0, other: 0 }, callLeads7: 3, calls7: { google: 0, highlevel: 0, meta: 3, metaTaps: 9 } },
     needsContact: false,
     tier: 1,
   }],
   day: '2026-12-11',
 })
 const green = briefSections(brief).find((s) => s.key === 'green').lines[0].text
-check('the morning brief keeps taps out of the lead count and labels them', [brief.green[0].leads7, green.includes('Tap Co 5'), green.includes('Call taps 9 (not leads)'), green.includes('Meta 3')], [5, true, true, true])
+check('the morning brief keeps taps out of the lead count and labels them', [brief.green[0].leads7, green.includes('Tap Co 5'), green.includes('Forms 2 (Meta 2)'), green.includes('Calls 3 (Meta 3)'), green.includes('Call taps 9 (not leads)'), green.includes('Meta 0'), green.includes('HighLevel 0')], [5, true, true, true, true, false, false])
 check('the call report tries the manager login, then the customer itself, and strips dashes', [googleLoginHeaders('123-456-7890', '999-000-1111'), googleLoginHeaders('9990001111', '999-000-1111'), googleLoginHeaders('1234567890', '')], [['9990001111', '1234567890'], ['9990001111'], ['', '1234567890']])
 const refused = permissionRecord({ customerId: '123-456-7890', loginCustomerIds: ['999-000-1111', '1234567890'] })
 check('a permission refusal names the customer and every login-customer-id that was sent', [refused.customer_id, refused.login_customer_id, refused.error], ['1234567890', '9990001111, 1234567890', 'The caller does not have permission. customer_id=1234567890 login-customer-id=9990001111, 1234567890'])

@@ -33,7 +33,13 @@ const days = [
   { date: '2026-10-10', leads: 3, spend: 40 },
   { date: '2026-10-01', leads: 9, spend: 400 },
 ]
-check('seven and fourteen day totals, the days with spend, the last lead date, older days ignored', leadTotals(days, TODAY), { leads7: 2, leads14: 5, spend7: 80, spend14: 120, spendDays7: 2, spendDays14: 3, lastLeadDate: '2026-10-19' })
+check('seven and fourteen day totals, the days with spend, the last lead date, older days ignored', leadTotals(days, TODAY), { leads7: 2, leads14: 5, spend7: 80, spend14: 120, spendDays7: 2, spendDays14: 3, lastLeadDate: '2026-10-19', forms7: { meta: 0, google: 0, other: 2 }, forms14: { meta: 0, google: 0, other: 5 } })
+const tagged = [
+  { date: '2026-10-19', leads: 6, spend: 40, channel: 'meta' },
+  { date: '2026-10-18', leads: 3, spend: 20, channel: 'google' },
+  { date: '2026-10-17', leads: 1, spend: 10 },
+]
+check('form leads split by the channel already on the row, and a row with none is Other', leadTotals(tagged, TODAY).forms7, { meta: 6, google: 3, other: 1 })
 
 // --- the flags -------------------------------------------------------------------
 const live = { id: 'c1', name: 'Acme', tier: 1, meta_ads_active: true, paused_at: null }
