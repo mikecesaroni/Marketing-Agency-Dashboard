@@ -1,5 +1,6 @@
 import { supabase } from './supabaseClient'
 import { buildBrief } from './clientBrief'
+import { fetchOfferLines } from './offerFactsStore'
 import { fetchLearnings } from './adLearningsStore'
 import { fetchLandingPages } from './landingPagesStore'
 import { creativeSetToStudio, extractCreativeSets, renderBlocks, sendChatMessage } from './clientChat'
@@ -51,7 +52,7 @@ export async function makeAdBatch({ client, intake, ads = [], count = 3, templat
   // how many (templatesFor in adBatch.js). Empty means the chat picks.
   const plan = (Array.isArray(templates) ? templates : []).filter(isLookKey).slice(0, 6)
   const wanted = plan.length || count
-  const [learnings, pages, files, drive] = await Promise.all([
+  const [learnings, pages, files, drive, offers] = await Promise.all([
     fetchLearnings(client.id).catch(() => []),
     fetchLandingPages(client.id).catch(() => []),
     supabase
@@ -60,6 +61,8 @@ export async function makeAdBatch({ client, intake, ads = [], count = 3, templat
       .eq('client_id', client.id)
       .then(({ data }) => data || []),
     listDriveImages(client.id).catch(() => []),
+    // Every offer answer on the form, so the painted offers are the client's.
+    fetchOfferLines(client.id, intake).catch(() => []),
   ])
 
   // The photos the chat gets to see: the newest few that the browser can
@@ -86,7 +89,7 @@ export async function makeAdBatch({ client, intake, ads = [], count = 3, templat
   const phase = phaseOf({ industry, market })
   const playbook = playbookText(phase, { tradeWords: TRADE_WORDS[phase.trade] || 'home services', market })
 
-  const system = buildBrief({ client, intake, ads, learnings, pages })
+  const system = buildBrief({ client, intake, ads, learnings, pages, offers })
   const data = await sendChatMessage({
     clientId: client.id,
     system,

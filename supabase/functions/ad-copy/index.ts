@@ -36,10 +36,14 @@
 //     to the model beside the text in the text_options and options modes,
 //     so a dropped static's copy matches what is painted on it. `about` on
 //     an image is "what this ad is for", typed by whoever dropped it in.
+// v22: every offer answer on the client's form, read here by client id
+//     (../_shared/offerFacts.js), with an OFFERS rule. Deployed from
+//     deploy.ts, which loads model.js at a pinned commit.
 
 import Anthropic from 'npm:@anthropic-ai/sdk'
 import { z } from 'npm:zod'
 import { zodOutputFormat } from 'npm:@anthropic-ai/sdk/helpers/zod'
+import { OFFER_INTAKE_COLUMNS, OFFER_ROW_COLUMNS, OFFER_SHEET_COLUMNS, offerFacts, offerLines } from '../_shared/offerFacts.js'
 
 const MODEL = 'claude-opus-5'
 const MAX_TOKENS = 16000
@@ -309,6 +313,13 @@ ads with $50 or more behind them, $18,600 of spend, September 2026:
 - Every top-quartile ad carried proof. If proof is empty and you were given a
   rating, a review count or a guarantee, offer it as a proof option.
 
+OFFERS: the deals you may write are the ones in the facts: the offer to run
+and the specials running now, with their small print kept true. Never write
+an offer listed under "Offers they never want run", in any wording. Say
+financing only as the Financing line allows: its own terms in its own words,
+never a monthly figure it does not give, and no financing at all when it
+says no. Warranties and the guarantee are proof, not the offer.
+
 EMOJIS: none unless the instruction asks for them. The evidence (looked at
 2026-11-02) is vendor tests from 2016 and 2017 on headlines, and controlled
 studies that find emojis lift hedonic buys and do little for utilitarian ones
@@ -374,17 +385,45 @@ Deno.serve(async (req) => {
   // system prompt forbids inventing an offer, which left it with almost
   // nothing honest to say. Every one of these comes off the client's own
   // onboarding form, so it is the client's own words being used.
+  // v22 (2026-12-14, "fix the offers so the writers use them"): every offer
+  // answer on the client's form, read here by client id the same way the
+  // script writer and the chat read it (../_shared/offerFacts.js): the
+  // offer, the small print, the specials still running and OK for ads, the
+  // offers never to run, the guarantee, the warranties and the financing
+  // terms. Callers sent the offer as "what the button says" and the
+  // warranties as the offer; with the form read here those are dropped.
+  // When the read fails, the caller's fields stand, relabelled.
+  let offerRows: [string, string][] = []
+  try {
+    const clientId = String(body.client_id || '')
+    if (/^[0-9a-f-]{36}$/i.test(clientId)) {
+      const supabaseUrl = Deno.env.get('SUPABASE_URL')!
+      const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
+      const read = async (path: string) => {
+        const res = await fetch(`${supabaseUrl}/rest/v1/${path}`, { headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` } })
+        if (!res.ok) throw new Error(`read ${res.status}`)
+        return (await res.json()) as Record<string, unknown>[]
+      }
+      const [intakeRows, sheetRows, offerRowsRead] = await Promise.all([
+        read(`onboarding_intake?select=${OFFER_INTAKE_COLUMNS}&client_id=eq.${clientId}&limit=1`),
+        read(`client_call_sheet?select=${OFFER_SHEET_COLUMNS}&client_id=eq.${clientId}&limit=1`),
+        read(`client_offers?select=${OFFER_ROW_COLUMNS}&client_id=eq.${clientId}`),
+      ])
+      const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
+      offerRows = offerLines(offerFacts({ intake: intakeRows[0] || {}, sheet: sheetRows[0] || {}, offers: offerRowsRead, today }))
+    }
+  } catch {
+    offerRows = []
+  }
   const facts: [string, unknown][] = [
     ['Business', body.client_name],
     ['Trade', body.industry],
     ['Area served', body.market || body.service_area],
     ['Services', body.services],
-    ['The offer to run', body.offer],
-    ['Guarantee', body.guarantee],
+    ...(offerRows.length ? offerRows : ([['The offer to run', body.offer], ['Guarantee', body.guarantee], ['Their offer to get people to call', body.cta_label]] as [string, unknown][])),
     ['Typical price range', body.price_range],
     ['Why people choose them', body.why_choose],
     ['Their best customer', body.ideal_customer],
-    ['What the button says', body.cta_label],
   ]
 
   // What this clip shows, typed on the video itself. Kept out of the facts

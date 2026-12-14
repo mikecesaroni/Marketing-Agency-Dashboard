@@ -145,7 +145,10 @@ function ctaFor(intake) {
   return 'Get Quote'
 }
 
-export function buildBrief({ client, intake, ads, learnings, pages = [] }) {
+// offers: [label, value] lines from the offer reader (offerFactsStore.js),
+// every offer answer on the form (2026-12-14). Without them the two intake
+// lines stand, as before.
+export function buildBrief({ client, intake, ads, learnings, pages = [], offers = [] }) {
   const i = intake || {}
   const name = i.business_name || client?.name || 'this client'
   const daily = Number(i.meta_ad_budget_per_day) || 0
@@ -214,8 +217,11 @@ Main goal: ${val(i.main_goal)}
 Success in 90 days: ${val(i.success_90_days)}
 What makes them different: ${val(i.why_people_choose)}
 Top objection: ${val(i.most_common_objection)}
-Offer to get leads: ${val(i.cta_offering)}
-Current offers: ${val(i.current_offers_guarantees)}
+${
+  Array.isArray(offers) && offers.length
+    ? `${offers.map(([label, value]) => `${label}: ${value}`).join('\n')}\nOnly these offers go in an ad or a script: the offer to run and the specials running now. Never one listed under "Offers they never want run".`
+    : `Offer to get leads: ${val(i.cta_offering)}\nCurrent offers: ${val(i.current_offers_guarantees)}`
+}
 Proof: ${val(i.reviews_star_rating)} stars, ${val(i.reviews_count)} reviews.
   Before/after photos: ${val(i.has_before_after_photos)}. Video footage: ${val(i.has_video_footage)}. Logo: ${val(i.has_logo)}.
 Where leads go: ${val(i.leads_go_to)} (answered by ${val(i.who_answers_leads)}, response time ${val(i.response_time_to_lead)})

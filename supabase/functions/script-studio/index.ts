@@ -43,6 +43,7 @@ import {
   scriptAsk,
   workingLines,
 } from '../_shared/scriptStudio.js'
+import { OFFER_ROW_COLUMNS, OFFER_SHEET_COLUMNS, offerFacts, offerLines, offersText } from '../_shared/offerFacts.js'
 
 // What a one-tap change or a typed change is still checked for: the
 // safety rules only. The owner who asked for "no price" or "shorter" is
@@ -105,7 +106,7 @@ Deno.serve(async (req) => {
 
     // ------------------------------------------------------------- shared
     const intakeRows = await get(
-      `onboarding_intake?select=business_name,owner_name,industry_trade,service_area,target_cities,years_in_business,services_offered,most_profitable_service,service_want_more,typical_price_range,jobs_to_avoid,why_people_choose,ideal_customer,most_common_objection,current_offers_guarantees,cta_offering,offer_headline,offer_fine_print,guarantee,financing_available,reviews_star_rating,reviews_count,licensed_insured_certified,phone_for_ads,booking_url,words_to_avoid,busy_season&client_id=eq.${cid}&limit=1`
+      `onboarding_intake?select=business_name,owner_name,industry_trade,service_area,target_cities,years_in_business,services_offered,most_profitable_service,service_want_more,typical_price_range,jobs_to_avoid,why_people_choose,ideal_customer,most_common_objection,current_offers_guarantees,cta_offering,offer_headline,offer_fine_print,guarantee,financing_available,financing_answer,reviews_star_rating,reviews_count,licensed_insured_certified,phone_for_ads,booking_url,words_to_avoid,busy_season&client_id=eq.${cid}&limit=1`
     )
     const intake = intakeRows[0] || {}
     const industry = String(intake.industry_trade || client.industry || '')
@@ -196,11 +197,17 @@ Deno.serve(async (req) => {
     if (!apiKey) return json({ error: 'The script writer is not switched on yet. Your agency will sort it.' }, 500)
     if (limitLeft <= 0) return json({ error: `That is ${DAILY_LIMIT} scripts today, which is plenty. Come back tomorrow, or film one of these.` }, 429)
 
-    // The facts the brief needs, beyond the intake.
-    const [savedRows, videoRows] = await Promise.all([
+    // The facts the brief needs, beyond the intake. The offer answers
+    // (2026-12-14) come from the call sheet and the specials table as well
+    // as the intake, read the way every writer reads them; a failed read
+    // leaves the intake's own offer lines.
+    const [savedRows, videoRows, sheetRows, offerRows] = await Promise.all([
       get(`saved_ads?select=hook&client_id=eq.${cid}&order=created_at.desc&limit=20`),
       get(`ad_videos?select=transcript&client_id=eq.${cid}&transcript=not.is.null&order=created_at.desc&limit=4`),
+      get(`client_call_sheet?select=${OFFER_SHEET_COLUMNS}&client_id=eq.${cid}&limit=1`).catch(() => null),
+      get(`client_offers?select=${OFFER_ROW_COLUMNS}&client_id=eq.${cid}`).catch(() => null),
     ])
+    const offers = sheetRows || offerRows ? offerFacts({ intake, sheet: (sheetRows || [])[0] || {}, offers: offerRows || [], today }) : null
     const usedHooks = [
       ...(savedRows as Row[]).map((r) => String(r.hook || '').trim()),
       ...ads.slice(0, 8).map((a: { name: string }) => hookFromAdName(a.name)),
@@ -217,6 +224,8 @@ Deno.serve(async (req) => {
       recentScripts,
       transcripts: (videoRows as Row[]).map((r) => String(r.transcript || '')),
       voice: voiceOf(client.voice_profile),
+      offerLines: offers ? offerLines(offers) : null,
+      financing: offers ? offers.financing.available : null,
     }
     const playbook = String(body.playbook || '').slice(0, 4000)
     const system = buildScriptBrief(facts, { playbook })
@@ -286,6 +295,9 @@ Deno.serve(async (req) => {
       extra: [ask.extra, (ask.idea as Row)?.title, (ask.idea as Row)?.why].filter(Boolean).join(' '),
       topic: String(ask.topic || ''),
       seconds: lengthSeconds,
+      offers: offers ? offersText(offers) : '',
+      offerOnFile: Boolean(offers?.has),
+      financing: offers ? offers.financing.available : undefined,
       only: action === 'revise' ? REVISE_CHECKS : undefined,
     }
     const hard = (s: unknown) => checkScript(s, checkOpts).filter((p: { hard: boolean }) => p.hard)

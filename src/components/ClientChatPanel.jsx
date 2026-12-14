@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { buildBrief } from '../lib/clientBrief'
+import { fetchOfferLines } from '../lib/offerFactsStore'
 import { fetchLearnings } from '../lib/adLearningsStore'
 import { fetchLandingPages } from '../lib/landingPagesStore'
 import {
@@ -280,10 +281,22 @@ export default function ClientChatPanel({
       cancelled = true
     }
   }, [client?.id])
+  // Every offer answer on the form, read the way the ad copy and script
+  // writers read them (2026-12-14).
+  const [offers, setOffers] = useState([])
+  useEffect(() => {
+    let cancelled = false
+    fetchOfferLines(client?.id, intake)
+      .then((rows) => !cancelled && setOffers(rows))
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [client?.id, intake])
   const briefClient = useMemo(() => ({ ...client, ...site }), [client, site])
   const brief = useMemo(
-    () => buildBrief({ client: briefClient, intake, ads, learnings, pages }),
-    [briefClient, intake, ads, learnings, pages]
+    () => buildBrief({ client: briefClient, intake, ads, learnings, pages, offers }),
+    [briefClient, intake, ads, learnings, pages, offers]
   )
 
   useEffect(() => {

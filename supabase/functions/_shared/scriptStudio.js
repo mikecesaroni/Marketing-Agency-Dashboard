@@ -389,7 +389,10 @@ const TENURE_RE = new RegExp(`\\b(\\d+|${NUMBER_WORD}(?:[\\s-]+${NUMBER_WORD})*)
  * A script against the framework, before the owner sees it. Returns
  * [{ code, text, hard }]; a hard one makes the Studio ask for one repair.
  *
- * opts: { intake, website, extra, topic, seconds, only }
+ * opts: { intake, website, extra, offers, offerOnFile, financing, topic, seconds, only }
+ *   offers / offerOnFile / financing: the form's offer answers as the
+ *     offer facts read them (../_shared/offerFacts.js): their text counts as
+ *     on file, and financing is the team's confirmed answer when there is one.
  *   intake / website / extra: the facts a number may come from (what the
  *     owner typed counts as a fact; the season notes do not).
  *   seconds: the length asked for. only: a list of codes to run (a
@@ -417,7 +420,8 @@ export function checkScript(script, opts = {}) {
   if (wordCount(first) > 14) add('long_hook', `The hook is ${wordCount(first)} words. Keep it to 14 at most so it reads in three seconds.`)
 
   // An offer on the intake or on their website fact sheet is on file.
-  const hasOffer = Boolean(i.cta_offering || i.current_offers_guarantees || i.offer_headline || i.financing_available === true || OFFER_RE.test(String(opts.website || '')))
+  const financed = opts.financing === true || opts.financing === false ? opts.financing : i.financing_available === true
+  const hasOffer = Boolean(opts.offerOnFile || i.cta_offering || i.current_offers_guarantees || i.offer_headline || financed === true || OFFER_RE.test(String(opts.website || '')))
   if (hasOffer) {
     if (!OFFER_RE.test(all)) add('no_offer', 'There is no offer in it. Every script carries one: the deal on file, a free visit, the monthly payment or the rebate.')
     else {
@@ -425,7 +429,7 @@ export function checkScript(script, opts = {}) {
       if (!OFFER_RE.test(words.slice(0, window).join(' '))) add('late_offer', `The offer comes after the first ${window} words. Say it by second ten, in line two or three: offers said in the first 30 words ran $52 a lead against $81.`)
     }
   }
-  if (i.financing_available === true && (BIG_JOB_RE.test(all) || ['before_after', 'objection'].includes(opts.topic)) && !FINANCE_RE.test(all)) {
+  if (financed === true && (BIG_JOB_RE.test(all) || ['before_after', 'objection'].includes(opts.topic)) && !FINANCE_RE.test(all)) {
     add('no_financing', 'It sells a replacement or an install and never says the monthly payment. Financing is on file: say low monthly payments (and the real monthly number when one is on file).')
   }
 
@@ -434,7 +438,7 @@ export function checkScript(script, opts = {}) {
   // Everything the owner would show or say counts: the lines, the openers,
   // the title, the caption and the ask.
   const shown = [s.title, ...said, ...(s.alt_hooks || []), s.caption, s.cta].join(' ')
-  const facts = digitsOnly([JSON.stringify(i), opts.website || '', opts.extra || ''].join(' '))
+  const facts = digitsOnly([JSON.stringify(i), opts.website || '', opts.extra || '', opts.offers || ''].join(' '))
   const figures = [
     ...[...shown.matchAll(/\$\s?([\d,]+(?:\.\d+)?)/g)].map((m) => ({ n: digitsOnly(m[1]), said: `$${m[1]}` })),
     ...[...shown.matchAll(/\b(\d+)\s?(%|percent)/gi)].map((m) => ({ n: m[1], said: `${m[1]}%` })),
@@ -484,6 +488,9 @@ export function buildScriptBrief(facts, { playbook = '', today = new Date() } = 
   const working = (f.working || []).map((w) => `- ${w.text}`).join('\n')
   const usedHooks = (f.usedHooks || []).filter(Boolean)
   const recent = (f.recentScripts || []).filter(Boolean)
+  // Financing as the offer facts read it (the team's confirmed answer, else
+  // the client's), when the function sent them; else the intake's own.
+  const financed = f.financing === true || f.financing === false ? f.financing : i.financing_available
 
   return `You write short videos for one home-services company: ${name}. ${owner ? `The owner, ${owner},` : 'The owner'} reads your script into a phone camera and posts it, so every spoken line is the owner talking in the first person ("I", "we", "my crew", "our trucks"), never about the owner in the third person. Anything that is a direction rather than a line speaks to the owner as "you".
 
@@ -502,10 +509,14 @@ Jobs they do not want: ${val(i.jobs_to_avoid)}
 Why people choose them: ${val(i.why_people_choose)}
 Their ideal customer: ${val(i.ideal_customer)}
 The objection they hear most: ${val(i.most_common_objection)}
-Offers and guarantees they run: ${val(i.current_offers_guarantees)}
+${
+  Array.isArray(f.offerLines) && f.offerLines.length
+    ? f.offerLines.map(([label, value]) => `${label}: ${value}`).join('\n')
+    : `Offers and guarantees they run: ${val(i.current_offers_guarantees)}
 The offer that gets leads: ${val(i.cta_offering)}${i.offer_headline ? `\nOffer headline: ${i.offer_headline}${i.offer_fine_print ? ` (${i.offer_fine_print})` : ''}` : ''}
-Guarantee: ${val(i.guarantee)}
-Financing: ${yesNo(i.financing_available)}${i.financing_available === true ? ' (say it: low monthly payments, nothing down when that is true, and the monthly number when one is in the offers above; on a replacement or an install the monthly payment is the offer, never the total)' : ''}
+Guarantee: ${val(i.guarantee)}`
+}
+Financing: ${yesNo(financed)}${financed === true ? ' (say it: low monthly payments, nothing down when that is true, and the monthly number when one is in the offers above; on a replacement or an install the monthly payment is the offer, never the total)' : ''}
 Google reviews: ${val(i.reviews_star_rating)} stars, ${val(i.reviews_count)} reviews
 Licensed, insured, certified: ${val(i.licensed_insured_certified)}
 Phone to say on camera: ${val(i.phone_for_ads)}
@@ -529,10 +540,11 @@ ${SCRIPT_FRAMEWORK}
 
 === RULES ===
 - Plain words a neighbour would use. No marketing words: unlock, elevate, solutions, seamless, premier, hassle-free, top-notch.
+- The offers you may say are the ones above: the offer to run and the specials running now, small print kept true. Never one listed under "Offers they never want run", in any wording.
 - Real facts only: their prices, their towns, their review numbers, their offers, from above. Nothing invented. If a fact is not on file, leave it out rather than guess. No brackets, no placeholders.
 - Never a licence, registration, policy or any other ID number. "Licensed and insured" is as far as it goes, and only if true of them.
 ${
-  i.financing_available === true
+  financed === true
     ? '- Financing is on file: every script about a replacement, an install or a big job says low monthly payments are available, in the owner\'s words, with the real monthly number when one is in the offers above and no number otherwise. The monthly payment is the offer, never the total.'
     : '- No financing on file: never promise financing, payments or "nothing down".'
 }

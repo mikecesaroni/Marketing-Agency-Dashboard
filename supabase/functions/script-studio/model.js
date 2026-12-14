@@ -401,7 +401,10 @@ const TENURE_RE = new RegExp(`\\b(\\d+|${NUMBER_WORD}(?:[\\s-]+${NUMBER_WORD})*)
 * A script against the framework, before the owner sees it. Returns
 * [{ code, text, hard }]; a hard one makes the Studio ask for one repair.
 *
-* opts: { intake, website, extra, topic, seconds, only }
+* opts: { intake, website, extra, offers, offerOnFile, financing, topic, seconds, only }
+*   offers / offerOnFile / financing: the form's offer answers as the
+*     offer facts read them (../_shared/offerFacts.js): their text counts as
+*     on file, and financing is the team's confirmed answer when there is one.
 *   intake / website / extra: the facts a number may come from (what the
 *     owner typed counts as a fact; the season notes do not).
 *   seconds: the length asked for. only: a list of codes to run (a
@@ -428,12 +431,13 @@ function checkScript(script, opts = {}) {
 	const head = first.split(/\s+/).slice(0, 6).join(" ").toLowerCase();
 	if (owner && new RegExp(`\\b(i'?m|i am|this is)\\s+${owner}\\b`).test(head) || company.length >= 4 && head.includes(company)) add("name_first", "The first line leads with the owner or the company. The company name goes in the offer line and the owner's name with the ask.");
 	if (wordCount(first) > 14) add("long_hook", `The hook is ${wordCount(first)} words. Keep it to 14 at most so it reads in three seconds.`);
-	if (Boolean(i.cta_offering || i.current_offers_guarantees || i.offer_headline || i.financing_available === true || OFFER_RE.test(String(opts.website || "")))) if (!OFFER_RE.test(all)) add("no_offer", "There is no offer in it. Every script carries one: the deal on file, a free visit, the monthly payment or the rebate.");
+	const financed = opts.financing === true || opts.financing === false ? opts.financing : i.financing_available === true;
+	if (Boolean(opts.offerOnFile || i.cta_offering || i.current_offers_guarantees || i.offer_headline || financed === true || OFFER_RE.test(String(opts.website || "")))) if (!OFFER_RE.test(all)) add("no_offer", "There is no offer in it. Every script carries one: the deal on file, a free visit, the monthly payment or the rebate.");
 	else {
 		const window = Math.max(30, Math.ceil(words.length * .35));
 		if (!OFFER_RE.test(words.slice(0, window).join(" "))) add("late_offer", `The offer comes after the first ${window} words. Say it by second ten, in line two or three: offers said in the first 30 words ran $52 a lead against $81.`);
 	}
-	if (i.financing_available === true && (BIG_JOB_RE.test(all) || ["before_after", "objection"].includes(opts.topic)) && !FINANCE_RE.test(all)) add("no_financing", "It sells a replacement or an install and never says the monthly payment. Financing is on file: say low monthly payments (and the real monthly number when one is on file).");
+	if (financed === true && (BIG_JOB_RE.test(all) || ["before_after", "objection"].includes(opts.topic)) && !FINANCE_RE.test(all)) add("no_financing", "It sells a replacement or an install and never says the monthly payment. Financing is on file: say low monthly payments (and the real monthly number when one is on file).");
 	const shown = [
 		s.title,
 		...said,
@@ -444,7 +448,8 @@ function checkScript(script, opts = {}) {
 	const facts = digitsOnly([
 		JSON.stringify(i),
 		opts.website || "",
-		opts.extra || ""
+		opts.extra || "",
+		opts.offers || ""
 	].join(" "));
 	const figures = [
 		...[...shown.matchAll(/\$\s?([\d,]+(?:\.\d+)?)/g)].map((m) => ({
@@ -508,6 +513,7 @@ function buildScriptBrief(facts, { playbook = "", today = /* @__PURE__ */ new Da
 	const working = (f.working || []).map((w) => `- ${w.text}`).join("\n");
 	const usedHooks = (f.usedHooks || []).filter(Boolean);
 	const recent = (f.recentScripts || []).filter(Boolean);
+	const financed = f.financing === true || f.financing === false ? f.financing : i.financing_available;
 	return `You write short videos for one home-services company: ${name}. ${owner ? `The owner, ${owner},` : "The owner"} reads your script into a phone camera and posts it, so every spoken line is the owner talking in the first person ("I", "we", "my crew", "our trucks"), never about the owner in the third person. Anything that is a direction rather than a line speaks to the owner as "you".
 
 Today is ${dateLabel}.
@@ -525,10 +531,10 @@ Jobs they do not want: ${val(i.jobs_to_avoid)}
 Why people choose them: ${val(i.why_people_choose)}
 Their ideal customer: ${val(i.ideal_customer)}
 The objection they hear most: ${val(i.most_common_objection)}
-Offers and guarantees they run: ${val(i.current_offers_guarantees)}
+${Array.isArray(f.offerLines) && f.offerLines.length ? f.offerLines.map(([label, value]) => `${label}: ${value}`).join("\n") : `Offers and guarantees they run: ${val(i.current_offers_guarantees)}
 The offer that gets leads: ${val(i.cta_offering)}${i.offer_headline ? `\nOffer headline: ${i.offer_headline}${i.offer_fine_print ? ` (${i.offer_fine_print})` : ""}` : ""}
-Guarantee: ${val(i.guarantee)}
-Financing: ${yesNo(i.financing_available)}${i.financing_available === true ? " (say it: low monthly payments, nothing down when that is true, and the monthly number when one is in the offers above; on a replacement or an install the monthly payment is the offer, never the total)" : ""}
+Guarantee: ${val(i.guarantee)}`}
+Financing: ${yesNo(financed)}${financed === true ? " (say it: low monthly payments, nothing down when that is true, and the monthly number when one is in the offers above; on a replacement or an install the monthly payment is the offer, never the total)" : ""}
 Google reviews: ${val(i.reviews_star_rating)} stars, ${val(i.reviews_count)} reviews
 Licensed, insured, certified: ${val(i.licensed_insured_certified)}
 Phone to say on camera: ${val(i.phone_for_ads)}
@@ -552,9 +558,10 @@ ${SCRIPT_FRAMEWORK}
 
 === RULES ===
 - Plain words a neighbour would use. No marketing words: unlock, elevate, solutions, seamless, premier, hassle-free, top-notch.
+- The offers you may say are the ones above: the offer to run and the specials running now, small print kept true. Never one listed under "Offers they never want run", in any wording.
 - Real facts only: their prices, their towns, their review numbers, their offers, from above. Nothing invented. If a fact is not on file, leave it out rather than guess. No brackets, no placeholders.
 - Never a licence, registration, policy or any other ID number. "Licensed and insured" is as far as it goes, and only if true of them.
-${i.financing_available === true ? "- Financing is on file: every script about a replacement, an install or a big job says low monthly payments are available, in the owner's words, with the real monthly number when one is in the offers above and no number otherwise. The monthly payment is the offer, never the total." : "- No financing on file: never promise financing, payments or \"nothing down\"."}
+${financed === true ? "- Financing is on file: every script about a replacement, an install or a big job says low monthly payments are available, in the owner's words, with the real monthly number when one is in the offers above and no number otherwise. The monthly payment is the offer, never the total." : "- No financing on file: never promise financing, payments or \"nothing down\"."}
 - Build it on the five beats of the framework, in the recipe the ask gives: the hook first, the offer by second ten with ${name} riding in it, the owner's own name${owner ? ` ("I'm ${owner}")` : ""} with the ask at the end.
 - One ask at the end: tap the button under the video, or their real phone number when it is on file. Never a web address read out.
 - Match the length asked for: about 3 words a second of speaking (15 seconds is about 45 words, 30 is about 90, 60 is about 180). Count the spoken words.
@@ -698,6 +705,116 @@ function parseScript(text) {
 	return script;
 }
 //#endregion
+//#region supabase/functions/_shared/offerFacts.js
+const OFFER_SHEET_COLUMNS = "offers_ok_to_advertise,offers_never_run,financing_available,financing_provider,financing_terms,financing_min_job,financing_disclaimer,answers";
+const OFFER_ROW_COLUMNS = "kind,name,terms,price,starts_on,ends_on,ok_to_advertise,client_ok";
+const N = {
+	okInAds: 59,
+	neverRun: 60,
+	provider: 68,
+	terms: 69,
+	minJob: 70,
+	disclaimer: 72
+};
+const WARRANTY_ONLY = /^(parts|labor|labour|manufacturer|satisfaction|none)(\s*,\s*(parts|labor|labour|manufacturer|satisfaction|none))*\.?$/i;
+/** Any answer as one line of text: a string, a list of chips, or a small group. */
+function textOf(v) {
+	if (v === null || v === void 0) return "";
+	if (Array.isArray(v)) return v.map(textOf).filter(Boolean).join(", ");
+	if (typeof v === "object") return Object.values(v).map(textOf).filter(Boolean).join(", ");
+	return String(v);
+}
+const clean = (v) => textOf(v).replace(/\s+/g, " ").trim();
+/** A call-sheet answer: the team's confirmed column first, else what the client wrote on the form. */
+function sheetAnswer(sheet, column, n) {
+	const confirmed = clean(sheet?.[column]);
+	if (confirmed) return confirmed;
+	const raw = sheet?.answers?.[String(n)];
+	return clean(raw && typeof raw === "object" && !Array.isArray(raw) && "value" in raw ? raw.value : raw);
+}
+/** "ok", "not_in_ads", "none" or "" from question 3.5, in whichever words it was saved. */
+function okInAdsOf(words) {
+	const w = String(words || "").toLowerCase();
+	if (!w) return "";
+	if (/do not|don't|not on ads|not in ads/.test(w)) return "not_in_ads";
+	if (/^none\b|none right now|no offers/.test(w)) return "none";
+	return "ok";
+}
+const specialWords = (s) => `${[s.name, s.terms].filter(Boolean).join(": ")}${s.ends_on ? ` (ends ${s.ends_on})` : ""}`;
+/**
+* The offers on file for one client.
+*
+* intake: the onboarding_intake row. sheet: the client_call_sheet row (with
+* answers). offers: client_offers rows. today: 'YYYY-MM-DD', so a special
+* past its end date is left out.
+*/
+function offerFacts({ intake = {}, sheet = {}, offers = [], today = "" } = {}) {
+	const i = intake || {};
+	const day = String(today || "").slice(0, 10);
+	const main = clean(i.cta_offering);
+	const headline = clean(i.offer_headline);
+	const okInAds = okInAdsOf(sheetAnswer(sheet, "offers_ok_to_advertise", N.okInAds));
+	const specials = (Array.isArray(offers) ? offers : []).filter((r) => r && (r.kind || "special") !== "membership").map((r) => ({
+		name: clean(r.name),
+		terms: clean(r.terms) || clean(r.price),
+		ends_on: r.ends_on ? String(r.ends_on).slice(0, 10) : "",
+		ok: r.ok_to_advertise,
+		client_ok: r.client_ok
+	})).filter((r) => r.name || r.terms).filter((r) => !r.ends_on || !day || r.ends_on >= day).filter((r) => r.ok === true || r.ok !== false && r.client_ok !== false && okInAds !== "not_in_ads" && okInAds !== "none").map(({ name, terms, ends_on }) => ({
+		name,
+		terms,
+		ends_on
+	}));
+	const legacy = clean(i.current_offers_guarantees);
+	const legacyIsOffer = legacy && !WARRANTY_ONLY.test(legacy);
+	const offer = (headline && main ? main.toLowerCase().includes(headline.toLowerCase()) ? main : `${headline} (in their words: ${main})` : headline || main) || (specials[0] ? specialWords(specials[0]) : "") || (legacyIsOffer ? legacy : "");
+	const answer = clean(i.financing_answer).toLowerCase();
+	const confirmedFinancing = typeof sheet?.financing_available === "boolean" ? sheet.financing_available : null;
+	const available = confirmedFinancing !== null ? confirmedFinancing : i.financing_available === true || answer === "yes" ? true : i.financing_available === false || answer === "no" ? false : null;
+	return {
+		offer,
+		smallPrint: clean(i.offer_fine_print),
+		specials,
+		okInAds,
+		neverRun: sheetAnswer(sheet, "offers_never_run", N.neverRun),
+		guarantee: clean(i.guarantee),
+		warranties: legacy && legacy !== offer ? legacy : "",
+		financing: {
+			available,
+			provider: sheetAnswer(sheet, "financing_provider", N.provider),
+			terms: sheetAnswer(sheet, "financing_terms", N.terms),
+			minJob: sheetAnswer(sheet, "financing_min_job", N.minJob),
+			disclaimer: sheetAnswer(sheet, "financing_disclaimer", N.disclaimer)
+		},
+		has: Boolean(offer || specials.length)
+	};
+}
+/** Financing as one line a writer can act on. */
+function financingWords(f) {
+	if (!f || f.available === null || f.available === void 0) return "";
+	if (f.available === false) return "No. Never mention financing, payments or nothing down.";
+	return [
+		`Yes. ${f.terms ? `Advertise it as: ${f.terms}` : "Say low monthly payments (no monthly figure is on file, so never give one)"}`,
+		f.provider ? `through ${f.provider}` : "",
+		f.minJob ? `minimum job ${f.minJob}` : ""
+	].filter(Boolean).join(", ").concat(f.disclaimer ? `. Required disclaimer: ${f.disclaimer}` : "");
+}
+/** The offers as labelled lines, [label, value], empty ones left out. */
+function offerLines(facts) {
+	const f = facts || {};
+	return [
+		["The offer to run", f.offer],
+		["Small print on the offer", f.smallPrint],
+		["Specials running now (OK to advertise)", (f.specials || []).map(specialWords).join("; ")],
+		["Offers they never want run (never write these)", f.neverRun],
+		["Guarantee", f.guarantee],
+		["Warranties", f.warranties],
+		["Financing", financingWords(f.financing)]
+	].filter(([, v]) => String(v || "").trim());
+}
+/** The same lines as text, one a line. */
+const offersText = (facts) => offerLines(facts).map(([label, value]) => `${label}: ${value}`).join("\n");
+//#endregion
 //#region supabase/functions/script-studio/index.ts
 const REVISE_CHECKS = [
 	"greeting",
@@ -755,7 +872,7 @@ Deno.serve(async (req) => {
 		const client = (await get(`clients?select=id,name,industry,market,website_profile,drive_folder_id,voice_profile&archived=eq.false&dashboard_token=eq.${encodeURIComponent(token)}&limit=1`))[0];
 		if (!client) return json({ error: "This link is not valid." }, 404);
 		const cid = encodeURIComponent(String(client.id));
-		const intake = (await get(`onboarding_intake?select=business_name,owner_name,industry_trade,service_area,target_cities,years_in_business,services_offered,most_profitable_service,service_want_more,typical_price_range,jobs_to_avoid,why_people_choose,ideal_customer,most_common_objection,current_offers_guarantees,cta_offering,offer_headline,offer_fine_print,guarantee,financing_available,reviews_star_rating,reviews_count,licensed_insured_certified,phone_for_ads,booking_url,words_to_avoid,busy_season&client_id=eq.${cid}&limit=1`))[0] || {};
+		const intake = (await get(`onboarding_intake?select=business_name,owner_name,industry_trade,service_area,target_cities,years_in_business,services_offered,most_profitable_service,service_want_more,typical_price_range,jobs_to_avoid,why_people_choose,ideal_customer,most_common_objection,current_offers_guarantees,cta_offering,offer_headline,offer_fine_print,guarantee,financing_available,financing_answer,reviews_star_rating,reviews_count,licensed_insured_certified,phone_for_ads,booking_url,words_to_avoid,busy_season&client_id=eq.${cid}&limit=1`))[0] || {};
 		const industry = String(intake.industry_trade || client.industry || "");
 		const market = String(intake.service_area || client.market || "");
 		const [adRows, weekRows, scriptRows] = await Promise.all([
@@ -845,7 +962,18 @@ Deno.serve(async (req) => {
 		const apiKey = Deno.env.get("ANTHROPIC_API_KEY");
 		if (!apiKey) return json({ error: "The script writer is not switched on yet. Your agency will sort it." }, 500);
 		if (limitLeft <= 0) return json({ error: `That is 40 scripts today, which is plenty. Come back tomorrow, or film one of these.` }, 429);
-		const [savedRows, videoRows] = await Promise.all([get(`saved_ads?select=hook&client_id=eq.${cid}&order=created_at.desc&limit=20`), get(`ad_videos?select=transcript&client_id=eq.${cid}&transcript=not.is.null&order=created_at.desc&limit=4`)]);
+		const [savedRows, videoRows, sheetRows, offerRows] = await Promise.all([
+			get(`saved_ads?select=hook&client_id=eq.${cid}&order=created_at.desc&limit=20`),
+			get(`ad_videos?select=transcript&client_id=eq.${cid}&transcript=not.is.null&order=created_at.desc&limit=4`),
+			get(`client_call_sheet?select=${OFFER_SHEET_COLUMNS}&client_id=eq.${cid}&limit=1`).catch(() => null),
+			get(`client_offers?select=${OFFER_ROW_COLUMNS}&client_id=eq.${cid}`).catch(() => null)
+		]);
+		const offers = sheetRows || offerRows ? offerFacts({
+			intake,
+			sheet: (sheetRows || [])[0] || {},
+			offers: offerRows || [],
+			today
+		}) : null;
 		const usedHooks = [...savedRows.map((r) => String(r.hook || "").trim()), ...ads.slice(0, 8).map((a) => hookFromAdName(a.name))].filter(Boolean);
 		const recentScripts = scriptRows.slice(0, 12).map((r) => String(r.script?.hook || r.script?.title || "")).filter(Boolean);
 		const facts = {
@@ -858,7 +986,9 @@ Deno.serve(async (req) => {
 			usedHooks,
 			recentScripts,
 			transcripts: videoRows.map((r) => String(r.transcript || "")),
-			voice: voiceOf(client.voice_profile)
+			voice: voiceOf(client.voice_profile),
+			offerLines: offers ? offerLines(offers) : null,
+			financing: offers ? offers.financing.available : null
 		};
 		const system = buildScriptBrief(facts, { playbook: String(body.playbook || "").slice(0, 4e3) });
 		let message = "";
@@ -936,6 +1066,9 @@ Deno.serve(async (req) => {
 			].filter(Boolean).join(" "),
 			topic: String(ask.topic || ""),
 			seconds: lengthSeconds,
+			offers: offers ? offersText(offers) : "",
+			offerOnFile: Boolean(offers?.has),
+			financing: offers ? offers.financing.available : void 0,
 			only: action === "revise" ? REVISE_CHECKS : void 0
 		};
 		const hard = (s) => checkScript(s, checkOpts).filter((p) => p.hard);

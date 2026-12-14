@@ -193,6 +193,13 @@ check('an offer on the website fact sheet counts as on file', checkScript(ninety
 const repair = repairAsk(framed, [{ code: 'late_offer', text: 'The offer comes late.' }])
 check('the repair ask carries the script, the misses, and asks for JSON only', [repair.startsWith('Here is the script as it stands:\n{'), repair.includes('- The offer comes late.'), repair.endsWith('Return the JSON object only.')], [true, true, true])
 
+// The form's offer answers (2026-12-14, "fix the offers so the writers use them").
+const offered = buildScriptBrief({ ...facts, offerLines: [['The offer to run', 'Free tune-up (in their words: $50 off)'], ['Specials running now (OK to advertise)', 'Seniors: $25 off'], ['Offers they never want run (never write these)', 'Not the cheapest in town']], financing: false }, { playbook, today: new Date('2026-10-16') })
+check('the brief carries every offer answer, says never-run is off limits, and the team\'s financing answer wins', [/The offer to run: Free tune-up \(in their words: \$50 off\)/.test(offered), /Specials running now \(OK to advertise\): Seniors: \$25 off/.test(offered), /never write these\): Not the cheapest in town/.test(offered), /Never one listed under "Offers they never want run"/.test(offered), /Financing: no/.test(offered), /No financing on file: never promise financing/.test(offered), /Offers and guarantees they run:/.test(offered)], [true, true, true, true, true, true, false])
+check('without the offer lines the brief reads the intake as before', /Offers and guarantees they run:/.test(brief), true)
+check('a special\'s price counts as on file, and an offer only on the specials list counts as an offer', [checkScript(ninety('Seniors save $25 this week.', ['Free.']), { intake: {}, offers: 'Specials running now (OK to advertise): Seniors: $25 off', only: ['invented_number'] }).length, checkScript(ninety('The freeze is here.', [filler, filler, filler, 'Tap the button.']), { intake: {}, offerOnFile: true, seconds: 30 }).map((p) => p.code).includes('no_offer')], [0, true])
+check('the team\'s "no financing" stops the monthly-payment check even with an older yes on the intake', checkScript(ninety('Your furnace is fifteen years old.', ['Right now we will replace it, free estimate.', filler, filler, 'Tap.']), { intake: { financing_available: true }, financing: false, only: ['no_financing'] }).length, 0)
+
 // What is deployed is the build (deploy.ts loads model.js at a pinned commit).
 const { buildFunction } = await import('./build-function-model.mjs')
 const { readFileSync } = await import('node:fs')
