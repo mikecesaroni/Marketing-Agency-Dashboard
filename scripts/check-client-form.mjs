@@ -54,7 +54,7 @@ const INTAKE_COLUMNS = new Set(['business_name', 'contact_phone', 'contact_email
 const GHL_COLUMNS = new Set(['legal_business_name', 'dba_name', 'business_address', 'business_city', 'business_state', 'business_postal_code', 'business_country', 'timezone', 'main_phone', 'support_email', 'ein', 'business_entity_type', 'website_url', 'privacy_policy_url', 'terms_url', 'authorized_rep_name', 'authorized_rep_email', 'authorized_rep_phone', 'sms_opt_in_method', 'sample_sms_message', 'booking_url', 'review_link', 'service_area', 'service_pricing', 'notes', 'preferred_area_code', 'authorized_rep_title'])
 
 const TABLES = new Set(['intake', 'ghl', 'checkup', 'sheet', 'offer', 'membership', 'hours', 'reviews', 'colors', 'ages', 'pair', 'address', 'rep', 'policies', 'group', 'contact', 'users', 'alerts', 'busy', 'call', 'upload', 'note'])
-const REQUIRED_KEYS = ['business_name', 'owner_name', 'contact_phone', 'contact_email', 'phone_for_ads', 'industry_trade', 'customer_mix', 'services_offered', 'most_profitable_service', 'cta_offering', 'offers_ok', 'financing_answer', 'licensed_insured_certified', 'approved_claims', 'words_to_avoid', 'home_base_city', 'service_area', 'hours_grid', 'offers_247', 'ideal_customer', 'why_people_choose', 'logo', 'content', 'gbp', 'review_ask', 'lsa', 'seo', 'site', 'meta_ads', 'phone_line', 'missed_call', 'reply_speed', 'inbox', 'follow_up', 'crm', 'past_list', 'leads_now', 'top_goal', 'legal_business_name', 'business_entity_type', 'ein', 'legal_address', 'timezone', 'website_url', 'main_phone', 'support_email', 'authorized_rep', 'sms_opt_in_method', 'meta_2fa', 'access_call']
+const REQUIRED_KEYS = ['business_name', 'owner_name', 'contact_phone', 'contact_email', 'phone_for_ads', 'industry_trade', 'customer_mix', 'services_offered', 'most_profitable_service', 'cta_offering', 'offers_ok', 'financing_answer', 'licensed_insured_certified', 'approved_claims', 'words_to_avoid', 'home_base_city', 'service_area', 'hours_grid', 'offers_247', 'ideal_customer', 'why_people_choose', 'logo', 'content', 'gbp', 'review_ask', 'lsa', 'seo', 'site', 'meta_ads', 'phone_line', 'missed_call', 'reply_speed', 'inbox', 'follow_up', 'crm', 'past_list', 'leads_now', 'top_goal', 'legal_business_name', 'business_entity_type', 'ein', 'legal_address', 'timezone', 'website_url', 'main_phone', 'support_email', 'authorized_rep', 'sms_opt_in_method', 'access_call']
 const KEY_SET = ['content', 'crm', 'follow_up', 'gbp', 'inbox', 'leads_now', 'lsa', 'meta_ads', 'missed_call', 'past_list', 'phone_line', 'reply_speed', 'review_ask', 'seo', 'site', 'top_goal']
 const ADDRESS_PARTS = new Set(['business_address', 'business_city', 'business_state', 'business_postal_code'])
 const GATE_STILL = ['financing yes/no', 'advertised phone verified against the website', 'offers ok to advertise', 'approved and banned claims', '24/7 yes/no', 'a landing page', 'a named 2FA contact']
@@ -64,7 +64,10 @@ const empty = emptyAnswers()
 
 check('ten sections, in order', FORM_STEPS.map((step) => step.key), ['about', 'services', 'offers', 'proof', 'area', 'customers', 'brand', 'goals', 'account', 'team'])
 check('every step has fields of its own', FORM_STEPS.every((step) => step.fields.length > 0), true)
-check('the full question set is on the form', new Set(allFields.map((field) => field.qid)).size >= 115, true)
+// 2026-12-14: "get rid of" who pays invoices and the three code contacts (10.3 to 10.6). The
+// team asks for the code contact on the call sheet, where the launch gate still needs one.
+check('the full question set is on the form', new Set(allFields.map((field) => field.qid)).size >= 111, true)
+check('the invoice and code-contact questions are off the form', ['billing_contact', 'meta_2fa', 'google_2fa', 'backup_2fa'].some((key) => allFields.some((field) => field.key === key)), false)
 check('every key is unique', new Set(FORM_FIELDS.map((field) => field.key)).size, FORM_FIELDS.length)
 check('every field names a table the save understands', FORM_FIELDS.filter((field) => !TABLES.has(field.table)).map((field) => `${field.key}:${field.table}`), [])
 check('every intake key is a real column', INTAKE_FORM_KEYS.filter((key) => !INTAKE_COLUMNS.has(key)), [])
@@ -174,7 +177,6 @@ const filled = {
   approved_claims: ['Licensed'],
   words_to_avoid: ['Cheapest'],
   offers: [{ name: '$50 off', terms: 'New customers', ends_on: 'next month', client_ok: true }],
-  meta_2fa: { name: 'Dale', cell: '555' },
   financing_provider: ['GreenSky'],
   financing_terms: 'As low as $99/mo',
 }
@@ -187,18 +189,17 @@ const unsure = questionView(QUESTIONS.find((question) => question.n === 67), { .
 check('not sure does not prefill financing as yes or no, even over an older yes', [unsure.prefilled, unsure.parts[0].value], [false, null])
 
 let confirmed = confirmQuestion(gate.ctx, QUESTIONS.find((question) => question.n === 51))
-confirmed = confirmQuestion(confirmed, QUESTIONS.find((question) => question.n === 8))
 confirmed = confirmQuestion(confirmed, QUESTIONS.find((question) => question.n === 100))
 const after = launchGateMissing(confirmed)
-check('Confirm is what copies 24/7, the 2FA name and the claims onto the gate', [
+check('Confirm is what copies 24/7 and the claims onto the gate; the 2FA name is asked on the call', [
   after.includes('24/7 yes/no'),
   after.includes('a named 2FA contact'),
   after.includes('approved and banned claims'),
   after.includes('financing yes/no'),
   after.includes('offers ok to advertise'),
-  confirmed.contacts.meta_2fa.name,
-], [false, false, false, true, true, 'Dale'])
-check('the form only prefills question numbers it owns', [8, 51, 59, 100].every((n) => OWNED_PREFILL_NUMBERS.includes(n)), true)
+  confirmed.contacts?.meta_2fa?.name || '',
+], [false, true, false, true, true, ''])
+check('the form only prefills question numbers it owns, and no longer the code contacts', [[51, 59, 100].every((n) => OWNED_PREFILL_NUMBERS.includes(n)), [6, 8, 9, 10].some((n) => OWNED_PREFILL_NUMBERS.includes(n))], [true, false])
 
 const checkup = Object.fromEntries(KEY_CHECKUP_KEYS.map((key) => [key, CHECKUP[key].options[0].value]))
 const road = buildRoadmap({ intake: { business_name: 'Belk', checkup }, start: '2026-12-07' })

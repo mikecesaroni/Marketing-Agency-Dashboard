@@ -662,5 +662,6 @@ export function maskEin(value) {
   return last ? `•••-••-${last}` : ''
 }
 
+// 6, 8, 9 and 10 (who pays invoices and the three code contacts) left the form on 2026-12-14; the call sheet asks them.
 /** Question numbers the form is allowed to prefill. Anything else is left alone. */
-export const OWNED_PREFILL_NUMBERS = [5, 6, 8, 9, 10, 16, 23, 27, 35, 36, 42, 44, 46, 48, 50, 51, 52, 54, 55, 58, 59, 60, 68, 69, 70, 71, 72, 78, 85, 98, 100, 101, 104, 107, 108, 144, 153]
+export const OWNED_PREFILL_NUMBERS = [5, 16, 23, 27, 35, 36, 42, 44, 46, 48, 50, 51, 52, 54, 55, 58, 59, 60, 68, 69, 70, 71, 72, 78, 85, 98, 100, 101, 104, 107, 108, 144, 153]

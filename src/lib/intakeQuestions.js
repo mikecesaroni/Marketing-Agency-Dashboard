@@ -235,18 +235,14 @@ export const INTAKE_SECTIONS = [
   {
     key: 'team',
     title: 'Your team and booking your call',
-    blurb: 'Who we call when a login asks for a code, and a time to connect the accounts.',
+    blurb: 'Who gets a login, who approves your ads, and a time to connect the accounts.',
     fields: [
       { qid: '10.1', key: 'ghl_users', table: 'users', type: 'repeat', label: 'Who should have a login to your CRM?', help: 'Owner, office manager, lead tech.', sheet: { n: 153 }, columns: [{ key: 'name', label: 'Name' }, { key: 'email', label: 'Email' }, { key: 'phone', label: 'Phone' }, { key: 'device', label: 'iPhone or Android' }] },
       { qid: '10.2', key: 'approver', table: 'contact', type: 'contact', label: 'Who approves ads and creative, and how fast can they reply?', sheet: { n: 5 }, roles: ['name', 'cell', 'email', 'speed'] },
-      { qid: '10.3', key: 'billing_contact', table: 'contact', type: 'contact', label: 'Who pays invoices?', sheet: { n: 6 }, roles: ['name', 'email', 'cell'] },
-      { qid: '10.4', key: 'meta_2fa', table: 'contact', type: 'contact', required: true, label: 'Who gets the Meta login and verification codes?', help: 'Name and phone only. Never a code. We will ask them to be on the access call.', sheet: { n: 8 }, roles: ['name', 'cell'] },
-      { qid: '10.5', key: 'google_2fa', table: 'contact', type: 'contact', label: 'Who gets the Google codes?', help: 'Or the same person as Meta. One named person is enough.', sheet: { n: 9 }, sameAs: 'meta_2fa', roles: ['name', 'cell'] },
-      { qid: '10.6', key: 'backup_2fa', table: 'contact', type: 'contact', label: 'Backup person for codes', sheet: { n: 10 }, roles: ['name', 'cell'] },
-      tap('accounts', '10.7'),
-      { qid: '10.7', key: 'web_person', table: 'sheet', type: 'text', label: 'Who manages your website and domain?', sheet: { n: 144 }, placeholder: 'Name, and how to reach them' },
-      { qid: '10.8', key: 'past_agency_access', table: 'sheet', type: 'choice', label: 'Does a past agency still have access to your accounts?', sheet: { n: 85 }, options: chips(['Yes', 'No', 'Not sure']) },
-      { qid: '10.9', key: 'access_call', table: 'call', type: 'calendar', required: true, label: 'Book your access call', help: 'On this call we connect your accounts and show you your new CRM.' },
+      tap('accounts', '10.3'),
+      { qid: '10.3', key: 'web_person', table: 'sheet', type: 'text', label: 'Who manages your website and domain?', sheet: { n: 144 }, placeholder: 'Name, and how to reach them' },
+      { qid: '10.4', key: 'past_agency_access', table: 'sheet', type: 'choice', label: 'Does a past agency still have access to your accounts?', sheet: { n: 85 }, options: chips(['Yes', 'No', 'Not sure']) },
+      { qid: '10.5', key: 'access_call', table: 'call', type: 'calendar', required: true, label: 'Book your access call', help: 'On this call we connect your accounts and show you your new CRM.' },
     ],
   },
 ]
