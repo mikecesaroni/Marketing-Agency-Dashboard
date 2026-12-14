@@ -36,13 +36,21 @@ function daysSince(when, today) {
 const money = (n) => `$${Math.round(Number(n) || 0).toLocaleString()}`
 const capital = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : '')
 
+/** Which form bucket an ad day belongs in. Only a channel the row already carries. */
+function formBucket(channel) {
+  if (channel === 'meta' || channel === 'google') return channel
+  return 'other'
+}
+
 /**
- * Leads and spend from the ad days: { leads7, leads14, spend7, spend14, lastLeadDate }.
- * rows: [{ date, leads, spend }] for one client, any order, Meta and Google
+ * Leads and spend from the ad days: { leads7, leads14, spend7, spend14, lastLeadDate, forms7, forms14 }.
+ * rows: [{ date, leads, spend, channel? }] for one client, any order, Meta and Google
  * together (Google's conversions count as leads).
+ * forms7 and forms14 split those same leads by channel. A row with no channel
+ * is Other, so the three parts add up to the lead total. Calls are not in here.
  */
 export function leadTotals(rows = [], today) {
-  const out = { leads7: 0, leads14: 0, spend7: 0, spend14: 0, spendDays7: 0, spendDays14: 0, lastLeadDate: '' }
+  const out = { leads7: 0, leads14: 0, spend7: 0, spend14: 0, spendDays7: 0, spendDays14: 0, lastLeadDate: '', forms7: { meta: 0, google: 0, other: 0 }, forms14: { meta: 0, google: 0, other: 0 } }
   const spentOn = new Set()
   const spentOn14 = new Set()
   for (const r of rows) {
@@ -50,14 +58,17 @@ export function leadTotals(rows = [], today) {
     if (age === null || age > 13) continue
     const leads = Number(r.leads) || 0
     const spend = Number(r.spend) || 0
+    const bucket = formBucket(r.channel)
     out.leads14 += leads
     out.spend14 += spend
+    out.forms14[bucket] += leads
     // Days the ads actually ran, so "no leads" is said of a client whose ads
     // have run a week, not of a campaign that started on Friday.
     if (spend > 0) spentOn14.add(String(r.date).slice(0, 10))
     if (age <= 6) {
       out.leads7 += leads
       out.spend7 += spend
+      out.forms7[bucket] += leads
       // Days the ads actually ran this week, so "two leads" on two days of
       // spend (a client who went live on Thursday) is not read as a bad week.
       if (spend > 0) spentOn.add(String(r.date).slice(0, 10))

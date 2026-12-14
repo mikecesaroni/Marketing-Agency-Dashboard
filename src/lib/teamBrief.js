@@ -456,7 +456,7 @@ export function buildBrief({ statusRows = [], weekly = null, day, appUrl = '', p
       // Ads that started this week: "0" would read as a problem, and the
       // leads flags hold off until a week of spend, so the line says new.
       const spendDays14 = Number(r.leads?.spendDays14) || 0
-      green.push({ client, leads7, before, spend7: r.leads?.spend7 || 0, isNew: spendDays14 > 0 && spendDays14 < 7, callLeads7, formLeads7: r.leads?.formLeads7 || 0, calls7: r.leads?.calls7 || null })
+      green.push({ client, leads7, before, spend7: r.leads?.spend7 || 0, isNew: spendDays14 > 0 && spendDays14 < 7, callLeads7, formLeads7: r.leads?.formLeads7 || 0, forms7: r.leads?.forms7 || null, calls7: r.leads?.calls7 || null })
     }
     // In setup until the ad channels the package owes are live: a client not
     // launched, and a Whole Chain client live on Meta with Google still to
@@ -603,9 +603,10 @@ export function briefSections(model) {
       const arrow = g.leads7 > g.before ? '↑' : g.leads7 < g.before ? '↓' : ''
       const fresh = g.isNew ? ' (new this week)' : ''
       // The breakdown is only added when calls counted, so a week of form
-      // leads still reads exactly as it always has.
+      // leads still reads exactly as it always has. Forms are split by the
+      // channel already on the ad days. A source at 0 is left out.
       const split = g.callLeads7 > 0
-        ? ` ${leadSplit({ formLeads: g.formLeads7, google: g.calls7?.google, highlevel: g.calls7?.highlevel, meta: g.calls7?.meta, taps: g.calls7?.metaTaps }).text}`
+        ? ` ${leadSplit({ formLeads: g.formLeads7, forms: g.forms7, google: g.calls7?.google, highlevel: g.calls7?.highlevel, meta: g.calls7?.meta, taps: g.calls7?.metaTaps }).text}`
         : (g.calls7?.metaTaps > 0 ? ` Call taps ${g.calls7.metaTaps} (not leads)` : '')
       return `${g.client.name} ${g.leads7}${arrow}${fresh}${split}`
     }).join(', ')

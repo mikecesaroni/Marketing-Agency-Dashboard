@@ -169,7 +169,7 @@ export function weeklyOrder(a, b) {
  */
 function splitOf(days, monday) {
   const end = addDays(monday, 6)
-  const out = { form: 0, google: 0, highlevel: 0, metaTaps: 0, metaCallAds: 0 }
+  const out = { form: 0, formMeta: 0, formGoogle: 0, formOther: 0, google: 0, highlevel: 0, metaTaps: 0, metaCallAds: 0 }
   for (const r of days) {
     if (!r || r.date < monday || r.date > end) continue
     const n = Number(r.leads) || 0
@@ -177,11 +177,16 @@ function splitOf(days, monday) {
     else if (r.kind === 'ghl') out.highlevel += n
     else if (r.kind === 'meta_tap') out.metaTaps += Number(r.taps) || 0
     else if (r.kind === 'meta_call') out.metaCallAds += n
-    else out.form += n
+    else {
+      out.form += n
+      if (r.formSource === 'meta') out.formMeta += n
+      else if (r.formSource === 'google') out.formGoogle += n
+      else out.formOther += n
+    }
   }
   out.meta = out.metaCallAds
   out.callLeads = out.google + out.highlevel + out.meta
-  out.text = leadSplit({ formLeads: out.form, google: out.google, highlevel: out.highlevel, meta: out.meta, taps: out.metaTaps }).text
+  out.text = leadSplit({ formLeads: out.form, forms: { meta: out.formMeta, google: out.formGoogle, other: out.formOther }, google: out.google, highlevel: out.highlevel, meta: out.meta, taps: out.metaTaps }).text
   return out
 }
 
@@ -192,13 +197,13 @@ export function buildWeeklyStatus({ statusRows = [], metaRows = [], googleRows =
     if (!byClient.has(id)) byClient.set(id, [])
     byClient.get(id).push(row)
   }
-  for (const r of metaRows) push(r.client_id, { date: r.date, leads: r.leads, spend: r.spend })
-  for (const r of googleAdDays(googleRows, leadRows)) push(r.client_id, { date: r.date, leads: r.leads, spend: r.spend })
+  for (const r of metaRows) push(r.client_id, { date: r.date, leads: r.leads, spend: r.spend, formSource: 'meta' })
+  for (const r of googleAdDays(googleRows, leadRows)) push(r.client_id, { date: r.date, leads: r.leads, spend: r.spend, formSource: 'google' })
   // LSA logged by hand, one row a calendar week, dated by its Monday. It
   // lands in whichever 7-day window holds that Monday: close enough for a
   // number that is typed in once a week. A week that already has synced
   // Local Services (a campaign day or a lead record) is not added again.
-  for (const r of handWeeksWithoutSync(lsaRows, googleRows, leadRows)) push(r.client_id, { date: r.week_of, leads: r.leads, spend: r.ad_spend })
+  for (const r of handWeeksWithoutSync(lsaRows, googleRows, leadRows)) push(r.client_id, { date: r.week_of, leads: r.leads, spend: r.ad_spend, formSource: 'google' })
   for (const r of callRows || []) {
     if (r.counts_as_lead === false) continue
     const date = nyDate(r.occurred_at)
@@ -259,11 +264,14 @@ export function agencyTotals(rows = []) {
   const leads = sum((r) => r.now.leads)
   const callLeads = sum((r) => r.calls?.callLeads)
   const formLeads = sum((r) => r.calls?.form)
+  const formMeta = sum((r) => r.calls?.formMeta)
+  const formGoogle = sum((r) => r.calls?.formGoogle)
+  const formOther = sum((r) => r.calls?.formOther)
   const googleCalls = sum((r) => r.calls?.google)
   const highlevelCalls = sum((r) => r.calls?.highlevel)
   const metaCalls = sum((r) => r.calls?.meta)
   const metaTaps = sum((r) => r.calls?.metaTaps)
-  const callsText = callLeads > 0 || metaTaps > 0 ? leadSplit({ formLeads, google: googleCalls, highlevel: highlevelCalls, meta: metaCalls, taps: metaTaps }).text : ''
+  const callsText = callLeads > 0 || metaTaps > 0 ? leadSplit({ formLeads, forms: { meta: formMeta, google: formGoogle, other: formOther }, google: googleCalls, highlevel: highlevelCalls, meta: metaCalls, taps: metaTaps }).text : ''
   const prevSpend = sum((r) => r.prev.spend)
   const prevLeads = sum((r) => r.prev.leads)
   const cpl = leads > 0 ? spend / leads : 0

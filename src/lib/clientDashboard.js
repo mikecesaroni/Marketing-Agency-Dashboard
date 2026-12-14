@@ -452,7 +452,7 @@ export const METRIC_GUIDE = [
   {
     key: 'leads',
     label: 'Leads',
-    what: 'Form leads plus call leads. Forms are Meta forms, Google conversions and Local Services leads. Calls are Google calls of 60 seconds or more, HighLevel answered calls of 60 seconds or more from a new caller, and Meta call-ad calls. A Meta call tap (a tap on a phone button) is shown beside this number and is not a lead.',
+    what: 'Form leads plus call leads. Forms are Meta forms, Google conversions and Local Services leads. Calls are Google calls of 60 seconds or more, HighLevel answered calls of 60 seconds or more from a new caller, and Meta call-ad calls. The brackets name the source of the forms and of the calls. A source that had none is left out. Meta under Calls counts Meta call-ad calls only. A Meta call tap (a tap on a phone button) is shown beside this number and is not a lead.',
     why: 'Leads are the raw material for jobs. The number only pays off when the right people are reached and called back fast.',
     good: 'A steady flow you can keep up with, answered within minutes. Speed to call back is the biggest thing you control, and it decides who books.',
     we: 'We watch which ads and areas the leads come from and cut the ones that bring the wrong people.',
