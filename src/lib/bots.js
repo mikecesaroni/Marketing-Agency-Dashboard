@@ -184,7 +184,7 @@ export function handsLine(key) {
     const meta = h.powers.run_meta_ads ? 'Running Meta ads end to end is on for clients with full reins.' : 'Running Meta ads end to end stays off until that tick is on.'
     return `Acts on its own, with full access: ${limits}. Every permission is on, including ones added later. ${ein} ${meta}`
   }
-  const extras = [h.powers.google ? 'Google Ads too' : '', h.powers.adsets ? `trial ad sets up to ${usd(h.powers.max_adset_budget)} a day, ${h.powers.max_adsets_week} a client a week` : '', h.powers.lead_forms ? 'lead forms' : '', h.powers.upload_media ? 'uploads to the Meta library' : '', h.powers.propose_intake ? 'files intake drafts for a person to accept' : '', h.powers.link_drive ? 'links a Drive folder' : '', h.powers.ghl_job ? 'updates the GHL build queue' : '', h.powers.withdraw_proposals ? 'withdraws its own waiting proposals' : '', h.powers.pause_clients ? 'pauses clients in the CRM' : '', h.powers.set_google_ids ? 'saves Google and LSA customer ids' : '', h.powers.edit_landing_pages ? 'edits landing pages' : '', h.powers.read_full_ein ? 'the full EIN for A2P prep' : '', h.powers.run_meta_ads ? 'runs Meta ads end to end on clients with full reins' : ''].filter(Boolean)
+  const extras = [h.powers.google ? 'Google Ads too' : '', h.powers.adsets ? `trial ad sets up to ${usd(h.powers.max_adset_budget)} a day, ${h.powers.max_adsets_week} a client a week` : '', h.powers.lead_forms ? 'lead forms' : '', h.powers.upload_media ? 'uploads to the Meta library' : '', h.powers.propose_intake ? 'files intake drafts for a person to accept' : '', h.powers.link_drive ? 'links a Drive folder' : '', h.powers.ghl_job ? 'updates the GHL build queue' : '', h.powers.withdraw_proposals ? 'withdraws its own waiting proposals' : '', h.powers.pause_clients ? 'pauses clients in the CRM' : '', h.powers.set_google_ids ? 'saves Google and LSA customer ids' : '', h.powers.edit_landing_pages ? 'edits landing pages' : '', h.powers.drop_videos ? 'drops finished videos into the CRM' : '', h.powers.read_full_ein ? 'the full EIN for A2P prep' : '', h.powers.run_meta_ads ? 'runs Meta ads end to end on clients with full reins' : ''].filter(Boolean)
   return `Acts on its own: ${limits}${extras.length ? `. ${extras.join(', ')}` : ''}`
 }
 
@@ -366,6 +366,14 @@ export function undoOf(a) {
   // from it later would break, and Meta does not offer a tidy undo. The
   // record stays, with no Put back button.
   if (a.kind === 'upload_media') return null
+  // A clip this Bot dropped onto the Content page. Take the queue row off
+  // before it is published. The button's click checks that, then removes
+  // the file. After publish there is nothing to put back from here.
+  if (a.kind === 'drop_video') {
+    const path = String(a.after?.storage_path || a.object_id || '')
+    if (!path || path.startsWith('drive:')) return null
+    return { remove_drop: true, label: 'Take this clip off the board', path, done: 'The clip was taken off the board before it was published.' }
+  }
   // A read of the full EIN. Nothing was changed, so there is nothing to put back.
   if (a.kind === 'read_ein') return null
   // A proposal this Bot took back. It is already declined. Nothing to put back here.

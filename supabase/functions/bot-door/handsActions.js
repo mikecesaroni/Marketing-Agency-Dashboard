@@ -94,6 +94,7 @@ export const YOU_MAY = [
   ['pause_clients', 'pause_clients'],
   ['set_google_ids', 'set_google_ids'],
   ['edit_landing_pages', 'edit_landing_pages'],
+  ['drop_videos', 'drop_videos'],
   ['read_full_ein', 'read_full_ein'],
   ['run_meta_ads', 'run_meta_ads'],
 ]

@@ -188,6 +188,7 @@ and a JSON body.
 | `trial_adset` with `client_id`, `adset_id`, `ad_ids`, `daily_budget` | **Only a key ticked for trial ad sets.** Starts one ad set: a copy of `adset_id` in its own campaign, holding copies of up to 6 ads from that campaign, at `daily_budget` dollars a day. Made paused; `turn_on: true` switches it on. `dry_run: true` has the CRM check it and makes nothing. |
 | `drop_static` with `client_id`, `name`, `about`, `images` | **Any open key.** Hands in a static the Bot made: one to three pictures, one per shape (a web address or `{ "data": "<base64>" }`). It lands on the Content page's static board marked as made by that Bot, and **waits for a person**. The same key can approve and publish it only when that client has full Meta reins and the key has `you_may.run_meta_ads`. How many a day is this key's own `max_per_day` (40 when none is set). Six waiting statics per client. Published, cleared, and approved ones do not count. Handing one in does not count as one of the day's changes. |
 | `withdraw_static` with `static_id`, `why` | **Any open key.** Takes a static this key dropped off the Content page board. `static_id` is `static:<stamp>` from `drop_static`, the stamp, or the saved ad id. `why` is optional, 500 characters at most. `client_id` is optional, and required only when that stamp is on more than one client. Allowed only while the static has not been published and has not been approved. Sets `drop_dismissed_at` (the same mark as Clear) and writes one `bot_actions` row (`kind` `withdraw_static`, `platform` `crm`). Does not count as one of the day's changes. Nothing is sent to Meta. |
+| `prepare_video_drop`, then `confirm_video_drop` | **Drop videos.** A finished MP4 onto the Content page, the same queue row a person creates. The file is not sent in the call. `{"action":"guide","topic":"videos"}`. Needs `you_may.drop_videos`. |
 | `landing_pages` with `client_id` | **Any open key.** That client's landing pages, read live: name, url, purpose, and `primary` on the one publish uses. | 
 | `create_campaign` with `client_id`, `name`, `objective`, `budget_mode`, `why` | **Needs full Meta reins and `you_may.run_meta_ads`.** One paused website campaign. `objective` is `leads` or `sales`. `budget_mode` `cbo` sets `daily_budget` (dollars) on the campaign and takes that amount from `fund_from` `{ "level": "campaign" or "ad_set", "id" }` first. That source has to have a daily budget, and it keeps at least $5. The campaign is created with `bid_strategy` `LOWEST_COST_WITHOUT_CAP`. If the create fails, the source is put back. If the next `create_ad_set` fails, `return_funding` puts that logged lowering back and deletes the empty paused campaign. `abo` sets no campaign budget: leave `daily_budget` and `fund_from` off. `pixel_id` is the pixel stored on the client, and required when none is stored. Always paused. Both the budget change and the create are written down. `new_daily_budget` (dollars, $1 to $50) instead of `fund_from` makes one paused lead campaign (`objective` `leads`, `budget_mode` `cbo`) on its own budget. `why` or `reason` is required. $50 of new daily budget per client per Eastern calendar day. The 20 percent raise cap does not apply. Pause it from the Team page to undo. A name already in the account is refused. `{"action":"guide","topic":"meta_full_reins"}` has the fields and an example. |
 | `create_ad_set` with `client_id`, `campaign_id`, `name`, `lead_form_id`, `copy_targeting_from_ad_set_id`, `why` | **Needs full Meta reins and `you_may.run_meta_ads`.** One paused lead ad set. When the ad set holds the budget, `fund_from_ad_set_id` is required and `daily_budget` (dollars) is taken from that ad set first. The source keeps at least $1. If the new ad set is not created, the source budget is put back. When the campaign holds the budget, leave both off. Optional `location` replaces only the places: `{ "include": [{ "city": "Meridian, MS", "radius_miles": 20 }, { "zip": "39301" }], "exclude": [{ "city": "Jackson, MS" }] }`. A city radius is 10 to 50 miles, or 0 or left off for the city itself. A ZIP has no radius. Age, gender and interests still come from `copy_targeting_from_ad_set_id`, which stays required. For a lead form that ad set can be any ad set in this client’s account, including another campaign. `form_id` is the same as `lead_form_id`. On an abo lead ad set, `new_daily_budget` (dollars, $1 to $50, the same Eastern-day cap, `why` or `reason` required) replaces `fund_from_ad_set_id`. A campaign that holds the budget leaves it off. A name already in the account is refused. Pause it from the Team page to undo. For a website ad set it can be any ad set in this client’s account, including one in another campaign, so a campaign that was just created empty can copy a live audience. `copy_targeting` is that same ad set, by id or by its unique name. Bid fields (`bid_strategy`, `bid_amount`, `bid_constraints`, `bid_adjustments`) are not copied. An ad set that holds its own budget is `LOWEST_COST_WITHOUT_CAP` with no bid amount. An ad set in a campaign that holds the budget sends no bid field. `destination: "website"` makes a landing-page ad set. A `lead_form_id` with no destination stays an instant form, including on a sales campaign. `link` is an https page, and an ad set budget uses `fund_from` and keeps $5 on the source. An ambiguous place is refused and the answer lists the candidates. `location_types` is optional: `"home"`, `"recent"`, or both. With `location` and no `location_types`, the door sends `["home"]`. Left off with no `location`, the copied ad set’s `location_types` stay, including `frequently_in` if Meta stored it. `targeting_automation` is optional: `{ "advantage_audience": 0 }` or `{ "advantage_audience": 1 }`. Left off, the copied value stays. `travel_in` is refused. `frequently_in` is not a value you send. `{"action":"guide","topic":"meta_full_reins"}` has the fields. |
@@ -592,6 +593,73 @@ To turn it on: run `supabase/media-uploads.sql`, then
 and `meta-publish` with JWT verification **off** on both (each checks its
 own caller). Deploy the site so the client page and the Team tick ship.
 
+## Dropping a finished video
+
+"Have the CRM Developer add video uploads, and the Video Editor can drop
+videos into the CRM without asking me each time, starting with Coelho."
+
+This is not `upload_media`. That one puts a file in the Meta library and
+makes no ad. This one is the Content page drop: the same bucket object and
+the same `client_files` row a person creates in `uploadVideo`
+(`src/lib/adVideoStore.js`). `video-sweep` sends that row to Meta (and does
+not send it again once a Meta video id is stored). `copy-ahead` transcribes
+it and writes the words. Publish is the existing publish call. The door
+does not call any of those. It only creates the object and the row.
+
+Two calls, because a 50 MB file must not travel through the door as base64.
+The signed upload is the same idea as onboarding-upload.
+
+1. `prepare_video_drop` with `client_id`, `file_name` (an `.mp4` name),
+   `content_type` `video/mp4`, `size_bytes` (50 MB at most), `width` and
+   `height`. The shape has to be 9:16 (1080 × 1920) or 4:5 (1080 × 1350).
+   `note` is optional, 300 characters. The answer has `upload_id`, `path`,
+   `signed_url` and `expires_at` (about 15 minutes). Nothing is on the board
+   yet, and this call does not count as a change.
+2. PUT the raw MP4 bytes to `signed_url`. Header `Content-Type: video/mp4`.
+   Do not send an Authorization header. The token is in the URL.
+3. `confirm_video_drop` with the same `client_id` and that `upload_id`. The
+   door checks the object is there, the size matches, the type is
+   `video/mp4`, and the MP4 header is 9:16 or 4:5 and not longer than 60
+   seconds. Only then does it write the `client_files` row (`description`
+   `Ad video`, `file_type` `video/mp4`, `uploaded_by` and `made_by_bot` set
+   to this key's name, the same mark a static hand-in uses). One
+   `bot_actions` row (`kind` `drop_video`, `platform` `crm`, `level`
+   `video`). That row counts as one of the day's changes.
+
+A paused client is refused. An archived client is not a client for this
+door. Three uploads may be waiting at once. Confirming twice does not write
+a second row. A file that fails the check is removed so it can be PUT again
+before the address expires. An expired address, or a confirm after the
+day's limit, removes the file and closes the upload.
+
+Undo is on the Team page, on that `bot_actions` row: **Take this clip off
+the board**. It removes the queue row and the file, and an unpublished
+`ad_videos` row the sweep may already have written. Once a published ad
+points at the clip, the button refuses and the clip stays.
+
+The long field list is `{"action":"guide","topic":"videos"}`. The default
+guide only points at it.
+
+To turn it on for the Video Editor's key, do not change code. The key must
+already have **Let it act on its own**. Then either:
+
+- Team, Bots, that key, **Its limits**, tick **Drop videos**, **Save these**.
+- Or, as an admin, after the SQL below: `select public.bot_drop_videos_set('<bot_keys id>', true);`
+
+Full access turns **Drop videos** on. It does not turn on the full EIN or
+running Meta ads. This change does not tick the switch for any existing key.
+Coelho is the first client to use it. The door takes any active client.
+
+Run `supabase/bot-video-drops.sql` in the SQL editor (safe to re-run). It
+adds `bot_video_uploads` (the handshake only; the queue is still
+`client_files`) and `bot_drop_videos_set`. No storage policy change: the
+door signs one path with the service role. The `client-files` bucket stays
+as it is.
+
+Deploy `bot-door` with JWT verification **off**, after the pin in
+`supabase/functions/bot-door/index.ts` moves to the commit that contains
+this bundle. No other function changes.
+
 ## The pieces
 
 | What | Where |
@@ -607,6 +675,7 @@ own caller). Deploy the site so the client page and the Team tick ship.
 | The reads and writes, approving a pause | `src/lib/botsStore.js` |
 | The screen | `src/components/BotsPanel.jsx`, on the Team page |
 | The Meta media library | `supabase/functions/_shared/mediaLibrary.js` (the checks), `supabase/functions/bot-door/mediaActions.js` (`upload_media`, `media_uploads`), `supabase/functions/meta-publish` (the upload), `supabase/media-uploads.sql`, `supabase/bot-upload-media.sql`, `src/components/MetaLibraryPanel.jsx` |
+| A finished video on the Content page | `supabase/functions/bot-door/videoDropActions.js` (`prepare_video_drop`, `confirm_video_drop`), `supabase/bot-video-drops.sql` (the handshake table and the tick). The queue row is `client_files`, the same one `src/lib/adVideoStore.js` writes. The sweep and the words are unchanged. |
 | GoHighLevel setup form | `supabase/functions/bot-door/ghlSetupActions.js` (`ghl_setup`). Answers live in `ghl_setup`. The full-EIN tick is `supabase/bot-read-full-ein.sql`, "See full EIN (A2P prep)" on the Team page. Full access does not turn that tick on. |
 | GoHighLevel build queue | `supabase/ghl-build-queue.sql` (the job, the log, the Slack post, the staff function, the tick). `supabase/functions/bot-door/ghlQueueActions.js` (`ghl_queue`, `ghl_job`, `update_ghl_job`). The stage read is `src/lib/onboardingStage.js`. The staff section is `src/components/GhlQueuePanel.jsx` on the Onboarding board. The tick is "Update the GHL build queue". Full access turns it on. |
 | The Onboarding board | `supabase/functions/bot-door/onboardingBoardActions.js` (`onboarding_board`, read only). The stage is `src/lib/onboardingStage.js`. The tables are `supabase/onboarding-board.sql`. |
