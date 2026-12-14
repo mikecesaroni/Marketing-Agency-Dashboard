@@ -14,7 +14,9 @@
 --
 -- The tick lives in act_limits, the same place as the other you_may
 -- switches. This does not add a column on bot_keys. Full access turns the
--- switch on (handsPowers). This file does not turn it on for any key.
+-- switch on (handsPowers) unless the key has drop_videos set to false:
+-- an explicit off overrides full access. This file does not turn it on
+-- for any key.
 --
 -- Run this whole file in the SQL editor. Safe to run more than once.
 -- No storage policy change: the door signs the upload with the service

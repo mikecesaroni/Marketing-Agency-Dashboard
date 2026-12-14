@@ -137,7 +137,9 @@ export default function BotsPanel({ by = '' }) {
       await setBotPauseClients(hands.id, powers.pause_clients)
       await setBotGoogleIds(hands.id, powers.set_google_ids)
       await setBotEditLandingPages(hands.id, powers.edit_landing_pages)
-      await setBotDropVideos(hands.id, powers.drop_videos)
+      // Missing stays missing, so a save does not write the false that would
+      // now turn drops off on a full-access key. An explicit true or false is written.
+      if (hands.drop_videos === true || hands.drop_videos === false) await setBotDropVideos(hands.id, hands.drop_videos)
       await setBotReadFullEin(hands.id, powers.read_full_ein)
       await setBotRunMetaAds(hands.id, powers.run_meta_ads)
       if (!powers.full_access && was.full_access) await setBotFullAccess(hands.id, false)
@@ -370,7 +372,7 @@ export default function BotsPanel({ by = '' }) {
                   <div className="flex items-center gap-2">
                     <Badge tone={st.tone}>{st.label}</Badge>
                     {!k.revoked_at && (
-                      <Button size="sm" variant="ghost" onClick={() => setHands(hands?.id === k.id ? null : { id: k.id, on: handsOf(k).on, ...handsOf(k).limits, google: k.act_limits?.google === true, adsets: k.act_limits?.adsets === true, lead_forms: k.act_limits?.lead_forms === true, upload_media: k.act_limits?.upload_media === true, propose_intake: k.act_limits?.propose_intake === true, link_drive: k.act_limits?.link_drive === true, ghl_job: k.act_limits?.ghl_job === true, withdraw_proposals: k.act_limits?.withdraw_proposals === true, pause_clients: k.act_limits?.pause_clients === true, set_google_ids: k.act_limits?.set_google_ids === true, edit_landing_pages: k.act_limits?.edit_landing_pages === true, drop_videos: k.act_limits?.drop_videos === true, read_full_ein: k.act_limits?.read_full_ein === true, run_meta_ads: k.act_limits?.run_meta_ads === true, full_access: k.act_limits?.full_access === true, max_adset_budget: handsOf(k).powers.max_adset_budget, max_adsets_week: handsOf(k).powers.max_adsets_week })} data-bot-hands-open>
+                      <Button size="sm" variant="ghost" onClick={() => setHands(hands?.id === k.id ? null : { id: k.id, on: handsOf(k).on, ...handsOf(k).limits, google: k.act_limits?.google === true, adsets: k.act_limits?.adsets === true, lead_forms: k.act_limits?.lead_forms === true, upload_media: k.act_limits?.upload_media === true, propose_intake: k.act_limits?.propose_intake === true, link_drive: k.act_limits?.link_drive === true, ghl_job: k.act_limits?.ghl_job === true, withdraw_proposals: k.act_limits?.withdraw_proposals === true, pause_clients: k.act_limits?.pause_clients === true, set_google_ids: k.act_limits?.set_google_ids === true, edit_landing_pages: k.act_limits?.edit_landing_pages === true, drop_videos: k.act_limits?.drop_videos === true || k.act_limits?.drop_videos === false ? k.act_limits.drop_videos : undefined, read_full_ein: k.act_limits?.read_full_ein === true, run_meta_ads: k.act_limits?.run_meta_ads === true, full_access: k.act_limits?.full_access === true, max_adset_budget: handsOf(k).powers.max_adset_budget, max_adsets_week: handsOf(k).powers.max_adsets_week })} data-bot-hands-open>
                         {handsOf(k).on ? 'Its limits' : 'Let it act on its own'}
                       </Button>
                     )}
@@ -507,9 +509,9 @@ export default function BotsPanel({ by = '' }) {
                             </span>
                           </label>
                           <label className="mt-2 flex items-start gap-2 text-xs text-slate-700">
-                            <input type="checkbox" checked={Boolean(hands.full_access || hands.drop_videos)} disabled={Boolean(hands.full_access)} onChange={(e) => setHands({ ...hands, drop_videos: e.target.checked })} className="mt-0.5" data-bot-power-drop-videos />
+                            <input type="checkbox" checked={hands.drop_videos === false ? false : Boolean(hands.full_access || hands.drop_videos)} onChange={(e) => setHands({ ...hands, drop_videos: e.target.checked })} className="mt-0.5" data-bot-power-drop-videos />
                             <span>
-                              <span className="font-medium">Drop videos.</span> A finished MP4 lands on the Content page the same way a person drops one. The sweep sends it to Meta and the words are written. This does not publish it. Full access turns this on. Put it back before it is published.
+                              <span className="font-medium">Drop videos.</span> A finished MP4 lands on the Content page the same way a person drops one. The sweep sends it to Meta and the words are written. This does not publish it. Full access turns this on. An explicit off on the key overrides full access. Put it back before it is published.
                             </span>
                           </label>
                           <label className="mt-2 flex items-start gap-2 text-xs text-slate-700">

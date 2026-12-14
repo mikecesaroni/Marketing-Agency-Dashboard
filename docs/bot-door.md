@@ -646,8 +646,10 @@ already have **Let it act on its own**. Then either:
 - Team, Bots, that key, **Its limits**, tick **Drop videos**, **Save these**.
 - Or, as an admin, after the SQL below: `select public.bot_drop_videos_set('<bot_keys id>', true);`
 
-Full access turns **Drop videos** on. It does not turn on the full EIN or
-running Meta ads. This change does not tick the switch for any existing key.
+Full access turns **Drop videos** on. An explicit off on the key
+(`drop_videos` set to false) overrides full access and keeps drops off.
+It does not turn on the full EIN or running Meta ads. This change does not
+tick the switch for any existing key.
 Coelho is the first client to use it. The door takes any active client.
 
 Run `supabase/bot-video-drops.sql` in the SQL editor (safe to re-run). It
