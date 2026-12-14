@@ -92,7 +92,7 @@ check('a Bot can only name an ad the client really has, that is running, once', 
 check('running means what the Ad Doctor means by it', [/\['ACTIVE', 'WITH_ISSUES'\]\.includes\(String\(r\.effective_status/.test(doorCode), /return \['ACTIVE', 'WITH_ISSUES'\]\.includes/.test(read('src/lib/adDoctorRules.js'))], [true, true])
 check('what a Bot writes is cut to size, and no more than twenty at a time', [/const MAX_PROPOSALS = 20/.test(doorCode), /clip\(p\.summary, 300\)/.test(doorCode), /clip\(p\.why, 1500\)/.test(doorCode), /clip\(body\.summary, 1500\)/.test(doorCode)], [true, true, true, true])
 check('the channel line is the CRM\'s own words (a count and the client), never the Bot\'s text', [/has \$\{rows\.length\} \$\{rows\.length === 1 \? 'proposal' : 'proposals'\} waiting for/.test(doorCode), /text = `[^`]*\$\{(summary|p\.why|p\.summary)/.test(doorCode)], [true, false])
-check('the verdicts are the Ad Doctor\'s own rules, the file the client page reads', [door.includes("import { diagnoseAds } from '../../../src/lib/adDoctorRules.js'"), /const result = diagnoseAds\(rows\)/.test(doorCode), /^import /m.test(read('src/lib/adDoctorRules.js'))], [true, true, false])
+check('the verdicts are the Ad Doctor\'s own rules, the file the client page reads', [door.includes("import { diagnoseAds } from '../../../src/lib/adDoctorRules.js'"), /const result = diagnoseAds\(rows, \{ includeInactive: true \}\)/.test(doorCode), /^import /m.test(read('src/lib/adDoctorRules.js'))], [true, true, false])
 check('the lead standard is the agency\'s: five a week', /const LEADS_A_WEEK = 5/.test(doorCode), true)
 check('the rule is in the guide every Bot reads first', doorCode.includes('Never sign in to Meta, Google Ads or any ad account. Every change is made by the CRM, through this door.'), true)
 
@@ -414,6 +414,56 @@ async function askDoor(handler, body, key = BOT_KEY) {
   check('the door asks for it only for a client with a Google Ads id, and hands it over with or without Meta ads', [doorCode.includes("const google = client.google_ads_customer_id ? await googleAds({ supabase, clientId: client.id }) : { connected: false }"), (doorCode.match(/\bgoogle,?\s*\}\)/g) || []).length], [true, 2])
 }
 
+// --------------------------------------- paused ads that already ran
+// Horizon Water Co: the ads read showed spend and leads on the account and
+// empty ad and ad set lists, because every ad was paused. The rows are in
+// ad_daily. A paused ad with spend, leads or impressions stays in the answer.
+{
+  const metaRow = (over) => ({
+    client_id: MID,
+    campaign_name: 'WC_Horizon',
+    reach: 100,
+    clicks: 1,
+    video_plays: null,
+    video_thruplays: null,
+    video_2s_views: null,
+    ...over,
+  })
+  const learningNote = (leads) => `${leads} lead${leads === 1 ? '' : 's'} in 7 days against the ~50 Meta needs to leave learning. Learning limited is normal at this budget: judge on 7 to 14 day trend, not day to day, and do not add or remove ads more than once a week.`
+  const tables = doorTables()
+  tables.ad_daily = [
+    metaRow({ id: '1', ad_id: 'w1', ad_name: 'Home winner', adset_id: '52532491020506', adset_name: 'Home_Interests', effective_status: 'PAUSED', date: ago(2), spend: 800, impressions: 20000, clicks: 400, leads: 25, reach: 14000 }),
+    metaRow({ id: '2', ad_id: 'w2', ad_name: 'Home quiet', adset_id: '52532491020506', adset_name: 'Home_Interests', effective_status: 'PAUSED', date: ago(3), spend: 50, impressions: 1000, clicks: 10, leads: 0, reach: 800 }),
+    metaRow({ id: '3', ad_id: 'b1', ad_name: 'Broad paused', adset_id: '52514523663906', adset_name: 'RI-AllState-Broad_LeadExclu', effective_status: 'PAUSED', date: ago(1), spend: 262.29, impressions: 5000, clicks: 80, leads: 6, reach: 4000 }),
+    metaRow({ id: '4', ad_id: 'z1', ad_name: 'Never shown', adset_id: '525999', adset_name: 'Empty', effective_status: 'PAUSED', date: ago(1), spend: 0, impressions: 0, clicks: 0, leads: 0, reach: 0 }),
+    metaRow({ id: '5', ad_id: 'i1', ad_name: 'Seen only', adset_id: '525seen', adset_name: 'Seen only', effective_status: 'PAUSED', date: ago(4), spend: 0, impressions: 120, clicks: 0, leads: 0, reach: 100 }),
+    metaRow({ id: '6', ad_id: 'old', ad_name: 'Too old', adset_id: '52532491020506', adset_name: 'Home_Interests', effective_status: 'PAUSED', date: ago(40), spend: 9999, impressions: 9999, clicks: 99, leads: 99, reach: 9999 }),
+  ]
+  const handler = createBotDoorHandler({ createClient: () => doorDb(tables), env: () => '', fetch: async () => {} })
+  const got = await askDoor(handler, { action: 'ads', client_id: MID })
+  const pausedAd = ({ ad_id, name, spend, leads, cost_per_lead, click_rate_pct }) => ({
+    ad_id, name, campaign: 'WC_Horizon', kind: 'image', verdict: 'paused', why: [], signals: [], next_move: '', cause: null,
+    days_running: 1, spend, leads, cost_per_lead, click_rate_pct, status: 'paused', delivering: false,
+  })
+  check('PAUSED ADS THAT RAN ARE IN THE LIST, and the account total still counts them', [got.status, got.body.window, got.body.account, got.body.ads.map((a) => a.ad_id), got.body.ad_sets.map((s) => s.name), JSON.stringify(got.body).includes('Too old'), JSON.stringify(got.body).includes('Never shown')], [200, 'the last 30 days, Meta', { spend: 1112.29, leads: 31, cost_per_lead: 35.88, live_ads: 0, the_bar: '$38 a lead (this account’s median)' }, ['w1', 'b1', 'w2', 'i1'], ['Home_Interests', 'RI-AllState-Broad_LeadExclu', 'Seen only'], false, false])
+  check('each paused row says it is paused and not delivering, biggest spend first', [got.body.ads, got.body.ad_sets], [
+    [
+      pausedAd({ ad_id: 'w1', name: 'Home winner', campaign: 'WC_Horizon', days_running: 1, spend: 800, leads: 25, cost_per_lead: 32, click_rate_pct: 2 }),
+      pausedAd({ ad_id: 'b1', name: 'Broad paused', campaign: 'WC_Horizon', days_running: 1, spend: 262.29, leads: 6, cost_per_lead: 43.72, click_rate_pct: 1.6 }),
+      pausedAd({ ad_id: 'w2', name: 'Home quiet', campaign: 'WC_Horizon', days_running: 1, spend: 50, leads: 0, cost_per_lead: null, click_rate_pct: 1 }),
+      pausedAd({ ad_id: 'i1', name: 'Seen only', campaign: 'WC_Horizon', days_running: 1, spend: 0, leads: 0, cost_per_lead: null, click_rate_pct: 0 }),
+    ],
+    [
+      { name: 'Home_Interests', note: learningNote(25), id: '52532491020506', status: 'paused', delivering: false, not_delivering_because: 'all ads paused' },
+      { name: 'RI-AllState-Broad_LeadExclu', note: learningNote(6), id: '52514523663906', status: 'paused', delivering: false, not_delivering_because: 'all ads paused' },
+      { name: 'Seen only', note: learningNote(0), id: '525seen', status: 'paused', delivering: false, not_delivering_because: 'all ads paused' },
+    ],
+  ])
+  tables.ad_daily.push(metaRow({ id: '7', ad_id: 'live1', ad_name: 'Still on', adset_id: '525live', adset_name: 'Live set', effective_status: 'ACTIVE', date: ago(1), spend: 10, impressions: 200, clicks: 4, leads: 0, reach: 150 }))
+  const withLive = await askDoor(handler, { action: 'ads', client_id: MID })
+  check('a live ad stays ahead of the paused ones, and its ad set stays ahead of theirs', [withLive.body.ads.map((a) => [a.ad_id, a.verdict, a.status, a.delivering]), withLive.body.ad_sets.map((s) => [s.name, s.status, s.delivering]), withLive.body.account.live_ads], [[['live1', 'learning', 'on', true], ['w1', 'paused', 'paused', false], ['b1', 'paused', 'paused', false], ['w2', 'paused', 'paused', false], ['i1', 'paused', 'paused', false]], [['Live set', 'on', true], ['Home_Interests', 'paused', false], ['RI-AllState-Broad_LeadExclu', 'paused', false], ['Seen only', 'paused', false]], 1])
+}
+
 // ------------------------------------------------------------ a Bot's hands
 // "I want Grok to have full access to do anything possible in the CRM and ad
 // accounts." (2026-12-04)
@@ -442,7 +492,35 @@ const META = {
 const LIMITS = { max_budget: 100, max_raise_pct: 20, max_per_day: 40 }
 {
   const acct = accountForBot(META)
-  check('the account as a Bot is handed it: on or paused, and a budget in dollars where there is one', [acct.campaigns, acct.ad_sets.map((x) => [x.id, x.status, x.daily_budget]), acct.ads.map((x) => [x.id, x.status, x.ad_set_id])], [[{ id: 'c1', name: 'WC_Leads', status: 'on', delivering: true, daily_budget: 90 }, { id: 'c2', name: 'WC_Old', status: 'paused', delivering: false, daily_budget: 150 }], [['s1', 'on', 30], ['s2', 'on', 50], ['s3', 'on', null], ['s4', 'paused', 200]], [['a1', 'on', 's1'], ['a2', 'paused', 's1'], ['a3', 'on', 's2'], ['a4', 'archived', 's2']]])
+  check('the account as a Bot is handed it: on or paused, and a budget in dollars where there is one', [acct.campaigns, acct.ad_sets.map((x) => [x.id, x.status, x.daily_budget]), acct.ads.map((x) => [x.id, x.status, x.ad_set_id])], [[{ id: 'c1', name: 'WC_Leads', status: 'on', delivering: true, daily_budget: 90 }, { id: 'c2', name: 'WC_Old', status: 'paused', delivering: false, daily_budget: 150, not_delivering_because: 'paused' }], [['s1', 'on', 30], ['s2', 'on', 50], ['s3', 'on', null], ['s4', 'paused', 200]], [['a1', 'on', 's1'], ['a2', 'paused', 's1'], ['a3', 'on', 's2'], ['a4', 'archived', 's2']]])
+  check('a set with an ad still on stays delivering, and a set that is itself paused says so', [acct.ad_sets.find((s) => s.id === 's1').delivering, acct.ad_sets.find((s) => s.id === 's1').not_delivering_because, acct.ad_sets.find((s) => s.id === 's4'), acct.ads.find((a) => a.id === 'a2').delivering], [true, undefined, { id: 's4', name: 'Big and off', status: 'paused', delivering: false, campaign_id: 'c0', daily_budget: 200, not_delivering_because: 'paused' }, false])
+  // Horizon Water Co: the campaign and both ad sets are on in Meta, and every ad is paused.
+  const horizon = accountForBot({
+    campaigns: [{ id: '52512301947106', name: 'WC_Horizon', status: 'ACTIVE', effective_status: 'ACTIVE', daily_budget: '5000' }],
+    adsets: [
+      { id: '52532491020506', name: 'Home_Interests', campaign_id: '52512301947106', status: 'ACTIVE', effective_status: 'ACTIVE', daily_budget: '2500' },
+      { id: '52514523663906', name: 'RI-AllState-Broad_LeadExclu', campaign_id: '52512301947106', status: 'ACTIVE', effective_status: 'ACTIVE', daily_budget: '2500' },
+      { id: 'no-status', name: 'Rolled up', campaign_id: '52512301947106', status: 'ACTIVE', daily_budget: '1000' },
+      { id: 'parent-off', name: 'Campaign paused set', campaign_id: 'other', status: 'ACTIVE', effective_status: 'CAMPAIGN_PAUSED' },
+    ],
+    ads: [
+      { id: 'h1', name: 'Home A', adset_id: '52532491020506', campaign_id: '52512301947106', status: 'PAUSED', effective_status: 'PAUSED' },
+      { id: 'h2', name: 'Home B', adset_id: '52532491020506', campaign_id: '52512301947106', status: 'PAUSED', effective_status: 'PAUSED' },
+      { id: 'b1', name: 'Broad A', adset_id: '52514523663906', campaign_id: '52512301947106', status: 'PAUSED', effective_status: 'PAUSED' },
+      { id: 'r1', name: 'Rolled paused', adset_id: 'no-status', campaign_id: '52512301947106', status: 'PAUSED', effective_status: 'PAUSED' },
+      { id: 'p1', name: 'Looks on', adset_id: 'parent-off', campaign_id: 'other', status: 'ACTIVE', effective_status: 'ACTIVE' },
+    ],
+  })
+  check('AN AD SET ON IN META IS NOT DELIVERING WHEN EVERY AD IS PAUSED, and the campaign is not either', [horizon.campaigns[0], horizon.ad_sets.map((s) => [s.id, s.status, s.delivering, s.not_delivering_because]), horizon.ads.map((a) => [a.id, a.status, a.delivering])], [{ id: '52512301947106', name: 'WC_Horizon', status: 'on', delivering: false, daily_budget: 50, not_delivering_because: 'all ads paused' }, [['52532491020506', 'on', false, 'all ads paused'], ['52514523663906', 'on', false, 'all ads paused'], ['no-status', 'on', false, 'all ads paused'], ['parent-off', 'on', false, 'campaign paused']], [['h1', 'paused', false], ['h2', 'paused', false], ['b1', 'paused', false], ['r1', 'paused', false], ['p1', 'on', true]]])
+  const mixed = accountForBot({
+    campaigns: [{ id: 'c', name: 'Mixed', status: 'ACTIVE', effective_status: 'ACTIVE' }],
+    adsets: [{ id: 's', name: 'Mixed set', campaign_id: 'c', status: 'ACTIVE', effective_status: 'ACTIVE' }],
+    ads: [
+      { id: 'p', name: 'Paused', adset_id: 's', campaign_id: 'c', status: 'PAUSED', effective_status: 'PAUSED' },
+      { id: 'g', name: 'Gone', adset_id: 's', campaign_id: 'c', status: 'ARCHIVED', effective_status: 'ARCHIVED' },
+    ],
+  })
+  check('a set whose ads are paused and archived is not delivering, and the reason is not "all ads paused"', [mixed.ad_sets[0].delivering, mixed.ad_sets[0].not_delivering_because, mixed.campaigns[0].delivering, mixed.campaigns[0].not_delivering_because], [false, 'no ads delivering', false, 'no ad sets delivering'])
   const j = (c, raised) => judgeChange(c, acct, LIMITS, raised)
   check('PAUSING AND TURNING ON: what is sent to the CRM and what is written down', [j({ do: 'pause', level: 'ad', id: 'a1' }), j({ do: 'turn_on', level: 'ad', id: 'a2' }).patch, j({ do: 'turn_on', level: 'ad', id: 'a2' }).summary], [{ kind: 'pause', level: 'ad', id: 'a1', name: 'WC_Video | old', patch: { status: 'PAUSED' }, before: { status: 'on' }, after: { status: 'paused' }, summary: 'Paused the ad "WC_Video | old"' }, { status: 'ACTIVE' }, 'Turned on the ad "WC_Static | rest"'])
   check('nothing is done twice, and nothing gone is brought back', [j({ do: 'pause', level: 'ad', id: 'a2' }).refused, j({ do: 'turn_on', level: 'ad', id: 'a1' }).refused, j({ do: 'turn_on', level: 'ad', id: 'a4' }).refused], ['It is already paused.', 'It is already on.', 'It is archived, so it cannot be turned on from here.'])

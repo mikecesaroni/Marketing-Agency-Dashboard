@@ -131,7 +131,8 @@ function prescribe(ad, verdict, cause, facts) {
  *
  * rows: ad_daily rows for one client (30 days). opts.learnings: ad_learnings
  * rows, optional, used only to quote the agency's numbers in prescriptions.
- * opts.today: for tests.
+ * opts.today: for tests. opts.includeInactive: also return paused ad sets
+ * that had spend, leads or impressions. The client page leaves this off.
  */
 export function diagnoseAds(rows, opts = {}) {
   const T = THRESHOLDS
@@ -155,11 +156,15 @@ export function diagnoseAds(rows, opts = {}) {
   const usingFallback = cpls.length === 0
 
   // Ad sets: leads in the last 7 days against the learning bar.
+  // spend30 / leads30 / impressions30 cover the whole window, so a paused
+  // set that spent (or was shown, or got a lead) is still a set with results.
   const byAdset = new Map()
   for (const r of rows) {
     if (!r.adset_id) continue
-    const s = byAdset.get(r.adset_id) || { adsetId: r.adset_id, name: r.adset_name || r.adset_id, leads7: 0, spend7: 0, spend30: 0, live: false }
+    const s = byAdset.get(r.adset_id) || { adsetId: r.adset_id, name: r.adset_name || r.adset_id, leads7: 0, spend7: 0, spend30: 0, leads30: 0, impressions30: 0, live: false }
     s.spend30 += Number(r.spend) || 0
+    s.leads30 += Number(r.leads) || 0
+    s.impressions30 += Number(r.impressions) || 0
     if (daysAgo(r.date) < 7) {
       s.leads7 += Number(r.leads) || 0
       s.spend7 += Number(r.spend) || 0
@@ -167,16 +172,19 @@ export function diagnoseAds(rows, opts = {}) {
     if (isLive(r.effective_status)) s.live = true
     byAdset.set(r.adset_id, s)
   }
-  const adsets = [...byAdset.values()]
-    .filter((s) => s.live)
-    .map((s) => ({
-      ...s,
-      learningLimited: s.leads7 < T.learningEventsPerWeek,
-      note:
-        s.leads7 < T.learningEventsPerWeek
-          ? `${s.leads7} lead${s.leads7 === 1 ? '' : 's'} in 7 days against the ~50 Meta needs to leave learning. Learning limited is normal at this budget: judge on 7 to 14 day trend, not day to day, and do not add or remove ads more than once a week.`
-          : `${s.leads7} leads in 7 days: out of learning. Numbers are stable enough to act on.`,
-    }))
+  const hadResults = (s) => s.spend30 > 0 || s.leads30 > 0 || s.impressions30 > 0
+  // The client page keeps live sets only. The Bot door asks for paused sets
+  // that actually ran in the window (includeInactive), listed after the live ones.
+  const annotated = [...byAdset.values()].map((s) => ({
+    ...s,
+    learningLimited: s.leads7 < T.learningEventsPerWeek,
+    note:
+      s.leads7 < T.learningEventsPerWeek
+        ? `${s.leads7} lead${s.leads7 === 1 ? '' : 's'} in 7 days against the ~50 Meta needs to leave learning. Learning limited is normal at this budget: judge on 7 to 14 day trend, not day to day, and do not add or remove ads more than once a week.`
+        : `${s.leads7} leads in 7 days: out of learning. Numbers are stable enough to act on.`,
+  }))
+  const liveSets = annotated.filter((s) => s.live)
+  const adsets = opts.includeInactive ? [...liveSets, ...annotated.filter((s) => !s.live && hadResults(s))] : liveSets
 
   // How many live ads share each set. Meta splits a set's budget by its own
   // early guess, so an ad in a crowded set can run for weeks on pennies and
