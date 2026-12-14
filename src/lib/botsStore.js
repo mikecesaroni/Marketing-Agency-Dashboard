@@ -9,6 +9,7 @@
 import { supabase } from './supabaseClient'
 import { readFunctionError } from './functionError'
 import { undoOf } from './bots'
+import { removeVideoDrop } from '../../supabase/functions/bot-door/videoDropActions.js'
 
 export async function listBotKeys() {
   const { data, error } = await supabase.from('bot_keys').select('id, name, hint, created_at, last_used_at, revoked_at, wake_url, can_act, act_limits, can_act_by, can_act_at').order('created_at', { ascending: false })
@@ -149,6 +150,17 @@ export async function setBotEditLandingPages(id, on) {
 }
 
 /**
+ * Ticks or unticks dropping a finished video onto the Content page, on a
+ * key whose hands are on (supabase/bot-video-drops.sql). Only an admin; the
+ * database checks. Full access turns this on without the tick.
+ */
+export async function setBotDropVideos(id, on) {
+  const { data, error } = await supabase.rpc('bot_drop_videos_set', { p_id: id, p_on: Boolean(on) })
+  if (error) throw error
+  return data
+}
+
+/**
  * Ticks or unticks filing intake drafts, on a key whose hands are on
  * (supabase/intake-proposals.sql). Only an admin; the database checks.
  * Kept apart from bot_powers_set so a page that has not run that file can
@@ -235,6 +247,10 @@ export async function undoBotAction(a, by = '') {
     const { data: restored, error } = await supabase.rpc(undo.rpc, undo.args || {})
     if (error) throw error
     data = restored
+  } else if (undo.remove_drop) {
+    const removed = await removeVideoDrop({ supabase, clientId: a.client_id, storagePath: undo.path })
+    if (!removed.ok) throw new Error(removed.error || 'The clip could not be taken off the board.')
+    data = { ok: true }
   } else {
     const { data: sent, error } = await supabase.functions.invoke(undo.fn, { body: undo.body })
     if (error) throw new Error((await readFunctionError(error)).detail || error.message)

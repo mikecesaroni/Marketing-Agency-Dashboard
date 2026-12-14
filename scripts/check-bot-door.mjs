@@ -11,6 +11,8 @@ import { ADSET_WEEK_DAYS, MAX_TRIAL_ADS, judgeTrial } from '../supabase/function
 import { applyEdits, buildPayload, formForBot, specFromForm } from '../supabase/functions/bot-door/leadFormActions.js'
 import { FACEBOOK_ONLY_NOTE } from '../supabase/functions/_shared/adPlacement.js'
 import { MAX_BOT_WAITING, MAX_IMAGE_BYTES, MIN_IMAGE_WIDTH, safeImageUrl, shapeOf, sniffImage } from '../supabase/functions/bot-door/dropActions.js'
+import { MAX_VIDEO_BYTES } from '../src/lib/adVideos.js'
+import { aspectOf, inspectMp4, removeVideoDrop, videoRequestProblem } from '../supabase/functions/bot-door/videoDropActions.js'
 import { MAX_FILES, judgeImage, prepareFiles, prepareOne } from '../supabase/functions/_shared/mediaLibrary.js'
 import { createBotDoorHandler } from '../supabase/functions/bot-door/handler.js'
 import { MAX_GOOGLE_CHANGES, googleAccountForBot, googleChangesInWords, judgeGoogleChange } from '../supabase/functions/bot-door/googleHands.js'
@@ -223,7 +225,7 @@ check('day one of their 90 days does not move from one run to the next: the day 
   const mod = code(read('supabase/functions/bot-door/roadmapActions.js'))
   check('handing out writes tasks and nothing else, and reaches no ad platform, no client and no other function', [[...mod.matchAll(/\.from\('([a-z_]+)'\)\s*\.(insert|update|upsert|delete)\(/g)].map((m) => `${m[1]}.${m[2]}`), /graph\.facebook\.com|googleads|meta-manage|functions\.invoke|\/functions\/v1\/|resend|fetch\(/.test(mod)], [['tasks.insert'], false])
   check('the task\'s title is the step\'s, never the Bot\'s', [mod.includes("insert({ title: step.title, description,"), /title: (a|raw|body)\./.test(mod)], [true, false])
-  check('the door hands the three new actions to that logic, and the guide lists them', [[...new Set([...doorCode.matchAll(/action === '([a-z_]+)'/g)].map((m) => m[1]))], /roadmap: \{ client_id: 'uuid from clients' \},\s*team: \{\},\s*delegate: \{ client_id: 'uuid', assignments:/.test(doorCode), doorCode.includes('const out = await roadmapActions({ supabase, action, body, bot, clientId: client?.id || \'\', post })'), doorCode.includes('roadmap: roadmaps.get(c.id) || { ready: false },')], [['guide', 'clients', 'calls', 'contacts', 'ads', 'propose', 'my_proposals', 'withdraw_proposal', 'report', 'team', 'roadmap', 'delegate', 'drop_static', 'withdraw_static', 'onboarding_board', 'access_instructions', 'ghl_queue', 'ghl_job', 'update_ghl_job', 'set_client_paused', 'set_google_customer_id', 'add_landing_page', 'update_landing_page', 'create_campaign', 'create_ad_set', 'update_ad_set_targeting', 'set_meta_status', 'set_bid_strategy', 'return_funding', 'ad_set_targeting', 'ad_lead_forms', 'ad_placement_assets', 'ad_activity', 'intake', 'launch_gate', 'propose_intake', 'ghl_setup', 'landing_pages', 'link_drive_folder', 'account', 'act', 'google_account', 'google_act', 'trial_adset'], true, true, true])
+  check('the door hands the three new actions to that logic, and the guide lists them', [[...new Set([...doorCode.matchAll(/action === '([a-z_]+)'/g)].map((m) => m[1]))], /roadmap: \{ client_id: 'uuid from clients' \},\s*team: \{\},\s*delegate: \{ client_id: 'uuid', assignments:/.test(doorCode), doorCode.includes('const out = await roadmapActions({ supabase, action, body, bot, clientId: client?.id || \'\', post })'), doorCode.includes('roadmap: roadmaps.get(c.id) || { ready: false },')], [['guide', 'clients', 'calls', 'contacts', 'ads', 'propose', 'my_proposals', 'withdraw_proposal', 'report', 'team', 'roadmap', 'delegate', 'drop_static', 'withdraw_static', 'prepare_video_drop', 'confirm_video_drop', 'onboarding_board', 'access_instructions', 'ghl_queue', 'ghl_job', 'update_ghl_job', 'set_client_paused', 'set_google_customer_id', 'add_landing_page', 'update_landing_page', 'create_campaign', 'create_ad_set', 'update_ad_set_targeting', 'set_meta_status', 'set_bid_strategy', 'return_funding', 'ad_set_targeting', 'ad_lead_forms', 'ad_placement_assets', 'ad_activity', 'intake', 'launch_gate', 'propose_intake', 'ghl_setup', 'landing_pages', 'link_drive_folder', 'account', 'act', 'google_account', 'google_act', 'trial_adset'], true, true, true])
   check('the function is only the hand-over: the door, bundled, from a pinned commit of this repo, given its library', [/import \{ createBotDoorHandler \} from 'https:\/\/cdn\.jsdelivr\.net\/gh\/mikecesaroni\/Marketing-Agency-Dashboard@[0-9a-f]{40}\/supabase\/functions\/bot-door\/model\.js'/.test(doorShim), code(doorShim).includes("Deno.serve(createBotDoorHandler({ createClient, env: (name: string) => Deno.env.get(name) || '' }))"), /\.from\(|action ===/.test(code(doorShim)), /Deno\./.test(doorCode)], [true, true, false, false])
   check('the guide tells a Bot the hand-out rule, and never to write to a client', [doorCode.includes('Only steps the roadmap gives you, each one once, never one marked outside their plan.'), doorCode.includes('Never write to a client, and never promise one anything.')], [true, true])
   const bundle = await rolldown({ input: new URL('../supabase/functions/bot-door/model.entry.js', import.meta.url).pathname, platform: 'neutral', logLevel: 'silent' })
@@ -343,7 +345,22 @@ function doorDb(tables) {
   }
   // The bucket: what is in it is kept on the tables, by path.
   const bucket = tables.bucket || (tables.bucket = {})
-  const storage = { from: () => ({ upload: async (path, bytes, opts) => ((bucket[path] = { size: bytes.length, type: opts?.contentType }), { data: { path }, error: null }), remove: async (paths) => (paths.forEach((p) => delete bucket[p]), { data: null, error: null }) }) }
+  const storage = {
+    from: () => ({
+      upload: async (path, bytes, opts) => ((bucket[path] = { size: bytes.length, type: opts?.contentType, bytes: bytes instanceof Uint8Array ? bytes : null }), { data: { path }, error: null }),
+      remove: async (paths) => (paths.forEach((p) => delete bucket[p]), { data: null, error: null }),
+      createSignedUploadUrl: async (path) => ({ data: { signedUrl: `https://storage.example/upload/sign/client-files/${path}?token=short`, token: 'short', path }, error: null }),
+      list: async (folder, opts) => {
+        const search = String(opts?.search || '')
+        const prefix = folder ? `${folder}/` : ''
+        const data = Object.keys(bucket)
+          .filter((p) => p.startsWith(prefix) && p.slice(prefix.length).includes(search))
+          .map((p) => ({ name: p.slice(prefix.length), metadata: { size: bucket[p].size, mimetype: bucket[p].type } }))
+        return { data, error: null }
+      },
+      download: async (path) => (bucket[path]?.bytes ? { data: bucket[path].bytes, error: null } : { data: null, error: { message: 'not found' } }),
+    }),
+  }
   return {
     from,
     storage,
@@ -389,7 +406,7 @@ async function askDoor(handler, body, key = BOT_KEY) {
   tables.bot_keys[1].act_limits = { full_access: true }
   check('FULL ACCESS DOES NOT OPEN A SHUT KEY', (await askDoor(handler, { action: 'guide' }, SHUT_KEY)).status, 401)
   const guide = (await askDoor(handler, { action: 'guide' })).body
-  check('the guide every Bot reads first tells it about Google: the verdicts, to act only if this key may, and otherwise a note', [guide.bot, guide.rules.some((r) => /A client on Google has a "google" part in the ads answer: a flag on any running campaign that is spending with nothing to show/.test(r) && /If you_may\.change_google_ads is true, act on it with google_act/.test(r) && /Otherwise propose one note for that client/.test(r)), /Google when they are on it/.test(guide.morning_ad_check[1]), /otherwise one note for each client whose Google has a flagged campaign, keywords marked waste or search terms to block/.test(guide.morning_ad_check[3]), guide.full_access, guide.you_may, JSON.stringify(guide).length < 10000, tables.bot_keys[0].last_used_at > '2026'], ['Grok Bot 2.0', true, true, true, false, { change_google_ads: false, start_trial_ad_sets: false, make_lead_forms: false, upload_media: false, propose_intake: false, link_drive: false, update_ghl_job: false, withdraw_proposals: false, pause_clients: false, set_google_ids: false, edit_landing_pages: false, read_full_ein: false, run_meta_ads: false }, true, true])
+  check('the guide every Bot reads first tells it about Google: the verdicts, to act only if this key may, and otherwise a note', [guide.bot, guide.rules.some((r) => /A client on Google has a "google" part in the ads answer: a flag on any running campaign that is spending with nothing to show/.test(r) && /If you_may\.change_google_ads is true, act on it with google_act/.test(r) && /Otherwise propose one note for that client/.test(r)), /Google when they are on it/.test(guide.morning_ad_check[1]), /otherwise one note for each client whose Google has a flagged campaign, keywords marked waste or search terms to block/.test(guide.morning_ad_check[3]), guide.full_access, guide.you_may, JSON.stringify(guide).length < 10000, tables.bot_keys[0].last_used_at > '2026'], ['Grok Bot 2.0', true, true, true, false, { change_google_ads: false, start_trial_ad_sets: false, make_lead_forms: false, upload_media: false, propose_intake: false, link_drive: false, update_ghl_job: false, withdraw_proposals: false, pause_clients: false, set_google_ids: false, edit_landing_pages: false, drop_videos: false, read_full_ein: false, run_meta_ads: false }, true, true])
   const { status, body: got } = await askDoor(handler, { action: 'ads', client_id: GID })
   check('A CLIENT ON GOOGLE GETS GOOGLE VERDICTS, even with no Meta ads at all', [status, got.client, got.note, got.ads, got.google.connected, got.google.account.spend, got.google.keywords.map((k) => `${k.keyword}: ${k.verdict}`), got.google.search_terms_to_block.map((t) => t.search_term)], [200, { id: GID, name: 'Northside Heating & Air', paused: false }, 'No Meta ad numbers in the last 30 days.', [], true, 770, ['air conditioner: waste', 'ac install: expensive', 'ac repair near me: winner'], ['hvac jobs near me', 'air conditioner brands']])
   check('it is their last 30 days and only theirs: nothing older, and nobody else\'s rows', [JSON.stringify(got).includes('old waste'), JSON.stringify(got).includes('not theirs'), got.google.campaigns.length, GOOGLE_DAYS], [false, false, 3, 30])
@@ -889,7 +906,7 @@ function handDoor(opts = {}, crmOpts = {}) {
   // ---- hands on
   const on = handDoor({}, { refuse: new Set(['a3']) })
   const g2 = (await on.ask({ action: 'guide' })).body
-  check('hands on, the guide says so, with the limits and the rule', [g2.you_can_act, g2.full_access, g2.your_limits, g2.rules.some((r) => /you_can_act says what your key may do/.test(r) && /full_access true means every you_may is true/.test(r) && /What is over a limit, propose instead\./.test(r)), Object.keys(g2.actions).slice(-12), g2.launch_what_is_waiting.length, g2.you_may], [true, false, LIMITS, true, ['add_landing_page', 'update_landing_page', 'create_campaign', 'create_ad_set', 'update_ad_set_targeting', 'ad_set_targeting', 'ad_lead_forms', 'ad_placement_assets', 'ad_activity', 'set_meta_status', 'set_bid_strategy', 'return_funding'], 4, { change_google_ads: false, start_trial_ad_sets: false, make_lead_forms: false, upload_media: false, propose_intake: false, link_drive: false, update_ghl_job: false, withdraw_proposals: false, pause_clients: false, set_google_ids: false, edit_landing_pages: false, read_full_ein: false, run_meta_ads: false }])
+  check('hands on, the guide says so, with the limits and the rule', [g2.you_can_act, g2.full_access, g2.your_limits, g2.rules.some((r) => /you_can_act says what your key may do/.test(r) && /full_access true means every you_may is true/.test(r) && /What is over a limit, propose instead\./.test(r)), Object.keys(g2.actions).slice(-12), g2.launch_what_is_waiting.length, g2.you_may], [true, false, LIMITS, true, ['add_landing_page', 'update_landing_page', 'create_campaign', 'create_ad_set', 'update_ad_set_targeting', 'ad_set_targeting', 'ad_lead_forms', 'ad_placement_assets', 'ad_activity', 'set_meta_status', 'set_bid_strategy', 'return_funding'], 4, { change_google_ads: false, start_trial_ad_sets: false, make_lead_forms: false, upload_media: false, propose_intake: false, link_drive: false, update_ghl_job: false, withdraw_proposals: false, pause_clients: false, set_google_ids: false, edit_landing_pages: false, drop_videos: false, read_full_ein: false, run_meta_ads: false }])
   const did = await on.ask({
     action: 'act',
     client_id: GID,
@@ -1021,7 +1038,7 @@ function handDoor(opts = {}, crmOpts = {}) {
   // ---- ticked
   const d = trial()
   const guide = (await d.ask({ action: 'guide' })).body
-  check('ticked, the guide says so, with what a new ad set is held to, and when to use one', [guide.you_may, guide.your_limits, guide.rules.some((r) => /If you_may\.start_trial_ad_sets is true you can start a trial ad set with trial_adset/.test(r) && /You cannot make a campaign or an audience/.test(r)), Object.keys(guide.actions.trial_adset)], [{ change_google_ads: false, start_trial_ad_sets: true, make_lead_forms: false, upload_media: false, propose_intake: false, link_drive: false, update_ghl_job: false, withdraw_proposals: false, pause_clients: false, set_google_ids: false, edit_landing_pages: false, read_full_ein: false, run_meta_ads: false }, { ...LIMITS, max_adset_budget: 30, max_adsets_week: 2 }, true, ['client_id', 'adset_id', 'ad_ids', 'daily_budget', 'name', 'turn_on', 'why', 'dry_run']])
+  check('ticked, the guide says so, with what a new ad set is held to, and when to use one', [guide.you_may, guide.your_limits, guide.rules.some((r) => /If you_may\.start_trial_ad_sets is true you can start a trial ad set with trial_adset/.test(r) && /You cannot make a campaign or an audience/.test(r)), Object.keys(guide.actions.trial_adset)], [{ change_google_ads: false, start_trial_ad_sets: true, make_lead_forms: false, upload_media: false, propose_intake: false, link_drive: false, update_ghl_job: false, withdraw_proposals: false, pause_clients: false, set_google_ids: false, edit_landing_pages: false, drop_videos: false, read_full_ein: false, run_meta_ads: false }, { ...LIMITS, max_adset_budget: 30, max_adsets_week: 2 }, true, ['client_id', 'adset_id', 'ad_ids', 'daily_budget', 'name', 'turn_on', 'why', 'dry_run']])
   const did = await d.ask(want)
   check('TICKED, GROK STARTS A TRIAL AD SET: the copy is handed to the CRM\'s own function, as the CRM, for this client, paused', [did.status, copies(d).map((c) => c.body), copies(d).map((c) => `${c.url} ${c.auth}`), did.body.done, did.body.ad_set, did.body.ads.map((a) => [a.id, a.copy_of]), did.body.changes_left_today, did.body.new_ad_sets_left_this_week], [200, [{ action: 'duplicate_adset', client_id: GID, adset_id: 's1', ad_ids: ['a2', 'a3'], daily_budget_cents: 2500, status: 'PAUSED' }], ['https://x.supabase.co/functions/v1/meta-manage Bearer the-service-key'], true, { id: 'new-s', name: 'WC_Homeowners - Trial', status: 'paused', daily_budget: 25, budget: 'its own daily budget', copy_of: { id: 's1', name: 'Homeowners' } }, [['na1', 'a2'], ['na2', 'a3']], 39, 1])
   check('it is written down, with what it was copied from, and the channel is told in the CRM\'s own words', [d.tables.bot_actions.map((a) => [a.kind, a.level, a.object_id, a.object_name, a.before, a.after, a.summary, a.why, a.status, a.result]), d.calls.filter((c) => c.fn === 'channel').map((c) => c.body.text), /92%/.test(JSON.stringify(d.calls.filter((c) => c.fn === 'channel')))], [[['new_adset', 'adset', 'new-s', 'WC_Homeowners - Trial', { copied_from: 's1', copied_from_name: 'Homeowners' }, { status: 'paused', daily_budget: 25, budget_on: 'adset', ads: ['na1', 'na2'] }, 'Started the trial ad set "WC_Homeowners - Trial", a copy of "Homeowners", at $25 a day with 2 ads (paused)', 'One ad takes 92% of the spend; these two never got a test.', 'done', null]], [':robot_face: *Grok Bot 2.0* started a trial ad set for *Northside Heating  Air* on its own: at $25 a day, 2 ads, paused. · <https://marketing-agency-dashboard.netlify.app/team|Open Bots>'], false])
@@ -1250,7 +1267,7 @@ function handDoor(opts = {}, crmOpts = {}) {
   check('A MADE-UP NEGATIVE IS REFUSED: the word the business sells, a term on the wrong campaign, a broad match', [j({ do: 'add_negative', id: '111', keyword: 'ac repair' }).refused, j({ do: 'add_negative', id: '222', keyword: 'hvac jobs near me' }).refused, j({ do: 'add_negative', id: '111', keyword: 'hvac jobs near me', match: 'broad' }).refused, j({ do: 'add_negative', id: '111' }).refused], ['That is not a search term the CRM lists to block for this client. Use one from search_terms_to_block in the ads action, exactly as written.', 'That search term did not show in this campaign. Block it on the campaign the ads action gives for it.', 'match has to be exact or phrase.', 'keyword is needed: the search term to block, exactly as the ads action lists it.'])
   check('only this client\'s own Google account, and only these four things', [j({ do: 'pause', level: 'campaign', id: '999' }).refused, j({ do: 'pause', level: 'ad_group', id: '111' }).refused, j({ do: 'remove', level: 'campaign', id: '111' }).refused, j({ do: 'pause', level: 'keyword', id: '111' }).refused], ['id is not a campaign in this client’s Google Ads account. Use an id from the google_account action.', 'id is not an ad group in this client’s Google Ads account. Use an id from the google_account action.', 'do has to be pause, turn_on, set_budget or add_negative.', 'level has to be campaign or ad_group.'])
   check('what a run of Google changes did, in a few words', googleChangesInWords([{ kind: 'pause' }, { kind: 'add_negative' }, { kind: 'add_negative' }, { kind: 'set_budget', before: { daily_budget: 50 }, after: { daily_budget: 20 } }]), 'paused 1, lowered 1 budget, blocked 2 search terms')
-  check('IT IS ITS OWN SWITCH: a key with its hands on may not change Google Ads until an admin ticks that too, and a key with its hands off never may', [handsPowers({ can_act: true, act_limits: {} }), handsPowers({ can_act: true, act_limits: { google: true, adsets: true, lead_forms: true, max_adset_budget: 45, max_adsets_week: 3 } }), handsPowers({ can_act: false, act_limits: { google: true, adsets: true, lead_forms: true } }).google, handsPowers({ can_act: false, act_limits: { lead_forms: true } }).lead_forms, POWERS_USUAL], [{ google: false, adsets: false, lead_forms: false, upload_media: false, propose_intake: false, link_drive: false, ghl_job: false, withdraw_proposals: false, pause_clients: false, set_google_ids: false, edit_landing_pages: false, read_full_ein: false, run_meta_ads: false, full_access: false, acting: true, max_adset_budget: 30, max_adsets_week: 2 }, { google: true, adsets: true, lead_forms: true, upload_media: false, propose_intake: false, link_drive: false, ghl_job: false, withdraw_proposals: false, pause_clients: false, set_google_ids: false, edit_landing_pages: false, read_full_ein: false, run_meta_ads: false, full_access: false, acting: true, max_adset_budget: 45, max_adsets_week: 3 }, false, false, { max_adset_budget: 30, max_adsets_week: 2 }])
+  check('IT IS ITS OWN SWITCH: a key with its hands on may not change Google Ads until an admin ticks that too, and a key with its hands off never may', [handsPowers({ can_act: true, act_limits: {} }), handsPowers({ can_act: true, act_limits: { google: true, adsets: true, lead_forms: true, max_adset_budget: 45, max_adsets_week: 3 } }), handsPowers({ can_act: false, act_limits: { google: true, adsets: true, lead_forms: true } }).google, handsPowers({ can_act: false, act_limits: { lead_forms: true } }).lead_forms, POWERS_USUAL], [{ google: false, adsets: false, lead_forms: false, upload_media: false, propose_intake: false, link_drive: false, ghl_job: false, withdraw_proposals: false, pause_clients: false, set_google_ids: false, edit_landing_pages: false, drop_videos: false, read_full_ein: false, run_meta_ads: false, full_access: false, acting: true, max_adset_budget: 30, max_adsets_week: 2 }, { google: true, adsets: true, lead_forms: true, upload_media: false, propose_intake: false, link_drive: false, ghl_job: false, withdraw_proposals: false, pause_clients: false, set_google_ids: false, edit_landing_pages: false, drop_videos: false, read_full_ein: false, run_meta_ads: false, full_access: false, acting: true, max_adset_budget: 45, max_adsets_week: 3 }, false, false, { max_adset_budget: 30, max_adsets_week: 2 }])
   YOU_MAY.push(['read_the_drive', 'drive'])
   let futureOn
   let futureOff
@@ -1262,7 +1279,7 @@ function handDoor(opts = {}, crmOpts = {}) {
   } finally {
     YOU_MAY.pop()
   }
-  check('A FUTURE SWITCH IS COVERED BY FULL ACCESS IN THE ONE LIST, and a tick still works on its own', [futureOn.drive, futureOn.google, futureOn.read_full_ein, futureOn.acting, futureOn.full_access, futureOn.max_adset_budget, futureOn.max_adsets_week, shutSwitch, futureOff.drive, YOU_MAY.map((x) => x[0])], [true, true, false, true, true, 30, 2, false, true, ['change_google_ads', 'start_trial_ad_sets', 'make_lead_forms', 'upload_media', 'propose_intake', 'link_drive', 'update_ghl_job', 'withdraw_proposals', 'pause_clients', 'set_google_ids', 'edit_landing_pages', 'read_full_ein', 'run_meta_ads']])
+  check('A FUTURE SWITCH IS COVERED BY FULL ACCESS IN THE ONE LIST, and a tick still works on its own', [futureOn.drive, futureOn.google, futureOn.read_full_ein, futureOn.acting, futureOn.full_access, futureOn.max_adset_budget, futureOn.max_adsets_week, shutSwitch, futureOff.drive, YOU_MAY.map((x) => x[0])], [true, true, false, true, true, 30, 2, false, true, ['change_google_ads', 'start_trial_ad_sets', 'make_lead_forms', 'upload_media', 'propose_intake', 'link_drive', 'update_ghl_job', 'withdraw_proposals', 'pause_clients', 'set_google_ids', 'edit_landing_pages', 'drop_videos', 'read_full_ein', 'run_meta_ads']])
 }
 {
   const withGoogle = (o = {}) => {
@@ -1280,14 +1297,14 @@ function handDoor(opts = {}, crmOpts = {}) {
 
   const g = withGoogle({ door: { limits: { ...LIMITS, google: true } }, crm: { refuse: new Set(['444']) } })
   const guide = (await g.ask({ action: 'guide' })).body
-  check('ticked, the guide says so', [guide.full_access, guide.you_may, guide.your_limits], [false, { change_google_ads: true, start_trial_ad_sets: false, make_lead_forms: false, upload_media: false, propose_intake: false, link_drive: false, update_ghl_job: false, withdraw_proposals: false, pause_clients: false, set_google_ids: false, edit_landing_pages: false, read_full_ein: false, run_meta_ads: false }, LIMITS])
+  check('ticked, the guide says so', [guide.full_access, guide.you_may, guide.your_limits], [false, { change_google_ads: true, start_trial_ad_sets: false, make_lead_forms: false, upload_media: false, propose_intake: false, link_drive: false, update_ghl_job: false, withdraw_proposals: false, pause_clients: false, set_google_ids: false, edit_landing_pages: false, drop_videos: false, read_full_ein: false, run_meta_ads: false }, LIMITS])
 
   // Full access, with none of the ticks stored and the acting column still off.
   const full = withGoogle({ door: { can_act: false, limits: { ...LIMITS, full_access: true } } })
   const fullGuide = (await full.ask({ action: 'guide' })).body
   const fullDry = await full.ask({ action: 'google_act', client_id: GID, dry_run: true, changes: [{ do: 'pause', level: 'campaign', id: '111', why: 'flagged, spending with nothing to show' }] })
   const over = await full.ask({ action: 'google_act', client_id: GID, changes: [{ do: 'set_budget', id: '111', daily_budget: 120, why: 'too far' }] })
-  check('FULL ACCESS: the guide says so, every you_may is on except the full EIN, and the key may act', [fullGuide.full_access, fullGuide.you_can_act, fullGuide.you_may, fullGuide.your_limits.max_budget, fullGuide.your_limits.max_raise_pct, fullGuide.your_limits.max_per_day, fullGuide.your_limits.max_adset_budget, fullGuide.your_limits.max_adsets_week, JSON.stringify(fullGuide).length < 10000], [true, true, { change_google_ads: true, start_trial_ad_sets: true, make_lead_forms: true, upload_media: true, propose_intake: true, link_drive: true, update_ghl_job: true, withdraw_proposals: true, pause_clients: true, set_google_ids: true, edit_landing_pages: true, read_full_ein: false, run_meta_ads: false }, 100, 20, 40, 30, 2, true])
+  check('FULL ACCESS: the guide says so, every you_may is on except the full EIN, and the key may act', [fullGuide.full_access, fullGuide.you_can_act, fullGuide.you_may, fullGuide.your_limits.max_budget, fullGuide.your_limits.max_raise_pct, fullGuide.your_limits.max_per_day, fullGuide.your_limits.max_adset_budget, fullGuide.your_limits.max_adsets_week, JSON.stringify(fullGuide).length < 10000], [true, true, { change_google_ads: true, start_trial_ad_sets: true, make_lead_forms: true, upload_media: true, propose_intake: true, link_drive: true, update_ghl_job: true, withdraw_proposals: true, pause_clients: true, set_google_ids: true, edit_landing_pages: true, drop_videos: true, read_full_ein: false, run_meta_ads: false }, 100, 20, 40, 30, 2, true])
   check('a dry run that the missing Google tick used to refuse is allowed, and nothing is written', [fullDry.status, fullDry.body.dry_run, fullDry.body.would_do.map((d) => d.summary), full.tables.bot_actions.length, full.calls.filter((c) => c.fn === 'google-manage' && c.body.action === 'set_status').map((c) => c.body.validate_only)], [200, true, ['Paused the Google campaign "Search, AC repair"'], 0, [true]])
   check('a change over the budget ceiling is still refused, and nothing is sent', [over.body.done, over.body.refused.map((r) => r.reason), full.calls.filter((c) => c.body.action === 'set_budget').length, full.tables.bot_actions.length], [0, ['$120 a day is over your limit of $100. Propose it instead.'], 0, 0])
   const did = await g.ask({
@@ -1903,7 +1920,7 @@ const SOURCE_FORM = {
   const proposalsTopic = (await g.ask({ action: 'guide', topic: 'proposals' })).body
   const clientsTopic = (await g.ask({ action: 'guide', topic: 'clients' })).body
   lengths.push(JSON.stringify(intakeTopic).length, JSON.stringify(driveTopic).length, JSON.stringify(onboardingTopic).length, JSON.stringify(ghlQueueTopic).length, JSON.stringify(proposalsTopic).length, JSON.stringify(clientsTopic).length)
-  check('the guide a Bot reads first, and the media, lead-form, publish, GoHighLevel, intake, drive and onboarding pages, each stay under 10,000 characters', [lengths.map((n) => n < 10000), plain.actions.upload_media, plain.you_may.upload_media, media.caps.files_per_call, /8 MB/.test(media.caps.image), /400 MB/.test(media.caps.video), Boolean(form.make_lead_form.questions), publishTopic.topic, /link/.test(JSON.stringify(publishTopic.publish)) && /landing page/.test(publishTopic.rules.join(' ')), plain.actions.landing_pages, /landing page/.test(plain.rules.join('\n')) && /topic "publish"/.test(plain.rules.join('\n')), ghlTopic.topic, Boolean(ghlTopic.returns.ein_last4), intakeTopic.topic, /propose_intake/.test(intakeTopic.rules.join(' ')), driveTopic.topic, /link_drive_folder/.test(driveTopic.rules.join(' ')), onboardingTopic.topic, /onboarding_board/.test(onboardingTopic.rules.join(' ')), ghlQueueTopic.topic, /update_ghl_job/.test(ghlQueueTopic.rules.join(' ')), badTopic.status, badTopic.body.error, clientsTopic.topic, /set_client_paused/.test(clientsTopic.rules.join(' ')), /paused true or false/.test(clientsTopic.rules.join(' ')) && /meta_spend/.test(clientsTopic.rules.join(' ')) && /google_spend/.test(clientsTopic.rules.join(' '))], [[true, true, true, true, true, true, true, true, true, true, true, true, true, true], { topic: 'media' }, false, 6, true, true, true, 'publish', true, { client_id: 'uuid from clients' }, true, 'ghl_setup', true, 'intake', true, 'drive', true, 'onboarding', true, 'ghl', true, 400, 'topic is "publish", "media", "lead_form", "ghl_setup", "ghl", "intake", "drive", "onboarding", "proposals", "access", "clients", "google_ids", "landing_pages", "optimize" or "meta_full_reins", or leave it off for the whole guide.', 'clients', true, true])
+  check('the guide a Bot reads first, and the media, lead-form, publish, GoHighLevel, intake, drive and onboarding pages, each stay under 10,000 characters', [lengths.map((n) => n < 10000), plain.actions.upload_media, plain.you_may.upload_media, media.caps.files_per_call, /8 MB/.test(media.caps.image), /400 MB/.test(media.caps.video), Boolean(form.make_lead_form.questions), publishTopic.topic, /link/.test(JSON.stringify(publishTopic.publish)) && /landing page/.test(publishTopic.rules.join(' ')), plain.actions.landing_pages, /landing page/.test(plain.rules.join('\n')) && /topic "publish"/.test(plain.rules.join('\n')), ghlTopic.topic, Boolean(ghlTopic.returns.ein_last4), intakeTopic.topic, /propose_intake/.test(intakeTopic.rules.join(' ')), driveTopic.topic, /link_drive_folder/.test(driveTopic.rules.join(' ')), onboardingTopic.topic, /onboarding_board/.test(onboardingTopic.rules.join(' ')), ghlQueueTopic.topic, /update_ghl_job/.test(ghlQueueTopic.rules.join(' ')), badTopic.status, badTopic.body.error, clientsTopic.topic, /set_client_paused/.test(clientsTopic.rules.join(' ')), /paused true or false/.test(clientsTopic.rules.join(' ')) && /meta_spend/.test(clientsTopic.rules.join(' ')) && /google_spend/.test(clientsTopic.rules.join(' '))], [[true, true, true, true, true, true, true, true, true, true, true, true, true, true], { topic: 'media' }, false, 6, true, true, true, 'publish', true, { client_id: 'uuid from clients' }, true, 'ghl_setup', true, 'intake', true, 'drive', true, 'onboarding', true, 'ghl', true, 400, 'topic is "publish", "media", "videos", "lead_form", "ghl_setup", "ghl", "intake", "drive", "onboarding", "proposals", "access", "clients", "google_ids", "landing_pages", "optimize" or "meta_full_reins", or leave it off for the whole guide.', 'clients', true, true])
   if (lengths.some((n) => n >= 10000)) console.log('        guide lengths', lengths)
 
   const src = code(read('supabase/functions/bot-door/mediaActions.js'))
@@ -3325,6 +3342,158 @@ check('reading the full EIN does not spend one of the day’s changes', [spendsA
   const got = await door.ask({ action: 'calls', client_id: GID })
   check('CLIENTS COUNTS CALLS WITH FORMS, and forms stay visible', [row.last_7_days.form_leads, row.last_7_days.call_leads, row.last_7_days.leads, row.last_7_days.calls, row.last_7_days.form_cost_per_lead, row.under_the_lead_standard], [2, 3, 5, { google: 1, highlevel: 1, meta: 1, meta_taps: 3, meta_call_ads: 1 }, 50, false])
   check('THE CALLS READ names what counted, keeps a phone number out, and treats no_phone as a source rather than an error', [got.status, got.body.totals, got.body.calls.filter((c) => c.counts_as_lead).length, got.body.calls.some((c) => c.skip_reason === 'existing_contact'), got.body.meta_days, /caller_phone/.test(JSON.stringify(got.body)), got.body.sources[0].calls_source, /not leads/.test(got.body.note)], [200, { google: 1, highlevel: 1, meta: 1, meta_taps: 3, meta_call_ads: 1, call_leads: 3 }, 2, true, [{ client_id: GID, date: day, taps: 3, call_ads: 1 }], false, 'no_phone', true])
+}
+
+// ----------------------------------------- a finished video on the Content page
+// The same client_files row and client-files object a person creates. The
+// bytes go to a signed upload URL. Confirm reads the MP4, then writes the row.
+function u32be(n) {
+  const b = new Uint8Array(4)
+  new DataView(b.buffer).setUint32(0, n >>> 0)
+  return b
+}
+function catBytes(...parts) {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0))
+  let at = 0
+  for (const p of parts) {
+    out.set(p, at)
+    at += p.length
+  }
+  return out
+}
+function mp4Box(type, payload) {
+  return catBytes(u32be(8 + payload.length), new TextEncoder().encode(type), payload)
+}
+function sampleMp4({ width = 1080, height = 1920, seconds = 15, brand = 'isom' } = {}) {
+  const major = brand.padEnd(4, ' ').slice(0, 4)
+  const ftyp = mp4Box('ftyp', catBytes(new TextEncoder().encode(major), u32be(0), new TextEncoder().encode(major === 'qt  ' ? 'qt  ' : 'mp41')))
+  const mvhd = new Uint8Array(100)
+  const mv = new DataView(mvhd.buffer)
+  mv.setUint32(12, 1000)
+  mv.setUint32(16, Math.round(seconds * 1000))
+  const tkhd = new Uint8Array(84)
+  const tk = new DataView(tkhd.buffer)
+  tk.setUint32(76, Math.round(width * 65536))
+  tk.setUint32(80, Math.round(height * 65536))
+  const moov = mp4Box('moov', catBytes(mp4Box('mvhd', mvhd), mp4Box('trak', mp4Box('tkhd', tkhd))))
+  return { file: catBytes(ftyp, moov), ftyp, moov }
+}
+function landClip(door, path, bytes, type = 'video/mp4') {
+  door.tables.bucket[path] = { size: bytes.length, type, bytes }
+}
+{
+  const clip = sampleMp4()
+  const wide = sampleMp4({ width: 1920, height: 1080 })
+  const feed = sampleMp4({ width: 1080, height: 1350 })
+  const long = sampleMp4({ seconds: 61 })
+  const minute = sampleMp4({ seconds: 60 })
+  const quick = sampleMp4({ brand: 'qt  ' })
+  const fromTail = inspectMp4(clip.ftyp, clip.moov)
+  check('THE MP4 HEADER SAYS THE SHAPE AND THE LENGTH, including when the movie atom is at the end', [aspectOf(1080, 1920), aspectOf(1080, 1350), aspectOf(720, 1280), aspectOf(1920, 1080), inspectMp4(clip.file), fromTail, inspectMp4(quick.file).problem, videoRequestProblem({ fileName: 'coelho-tuneup.mp4', contentType: 'video/mp4; charset=binary', sizeBytes: clip.file.length, width: 1080, height: 1920 }), videoRequestProblem({ fileName: 'clip.mov', contentType: 'video/mp4', sizeBytes: 1000, width: 1080, height: 1920 }), videoRequestProblem({ fileName: 'a.mp4', contentType: 'video/quicktime', sizeBytes: 1000, width: 1080, height: 1920 }), videoRequestProblem({ fileName: 'a.mp4', contentType: 'video/mp4', sizeBytes: MAX_VIDEO_BYTES + 1, width: 1080, height: 1920 }) !== '', videoRequestProblem({ fileName: 'a.mp4', contentType: 'video/mp4', sizeBytes: 1000, width: 1920, height: 1080 }) !== ''], ['9:16', '4:5', '9:16', '', { width: 1080, height: 1920, duration: 15 }, { width: 1080, height: 1920, duration: 15 }, 'That file is not an MP4.', '', 'file_name has to be an .mp4 name, 120 characters at most.', 'content_type has to be video/mp4.', true, true])
+
+  const off = handDoor({ can_act: false, limits: { ...LIMITS, drop_videos: true } })
+  const noHands = await off.ask({ action: 'prepare_video_drop', client_id: GID, file_name: 'coelho-tuneup.mp4', content_type: 'video/mp4', size_bytes: clip.file.length, width: 1080, height: 1920 })
+  const unticked = handDoor({ can_act: true })
+  const noTick = await unticked.ask({ action: 'prepare_video_drop', client_id: GID, file_name: 'coelho-tuneup.mp4', content_type: 'video/mp4', size_bytes: clip.file.length, width: 1080, height: 1920 })
+  check('HANDS AND THE TICK ARE BOTH REQUIRED, and neither call writes a row', [noHands.status, /Let it act on its own/.test(noHands.body.error), noHands.body.you_may, off.tables.bot_actions.length, off.tables.client_files.length, noTick.status, /may not drop videos/.test(noTick.body.error), noTick.body.you_may, unticked.tables.bot_actions.length], [403, true, { drop_videos: false }, 0, 10, 403, true, { drop_videos: false }, 0])
+
+  const door = handDoor({ can_act: true, limits: { ...LIMITS, drop_videos: true } })
+  const filesBefore = door.tables.client_files.length
+  const paused = handDoor({ can_act: true, limits: { ...LIMITS, drop_videos: true } })
+  paused.tables.clients[0].paused_at = '2026-12-01T00:00:00Z'
+  const pausedTry = await paused.ask({ action: 'prepare_video_drop', client_id: GID, file_name: 'a.mp4', content_type: 'video/mp4', size_bytes: 1000, width: 1080, height: 1920 })
+  const archived = handDoor({ can_act: true, limits: { ...LIMITS, drop_videos: true } })
+  archived.tables.clients[0].archived = true
+  const gone = await archived.ask({ action: 'prepare_video_drop', client_id: GID, file_name: 'a.mp4', content_type: 'video/mp4', size_bytes: 1000, width: 1080, height: 1920 })
+  const shape = await door.ask({ action: 'prepare_video_drop', client_id: GID, file_name: 'wide.mp4', content_type: 'video/mp4', size_bytes: wide.file.length, width: 1920, height: 1080 })
+  check('A PAUSED OR ARCHIVED CLIENT IS REFUSED, and so is a shape that is not 9:16 or 4:5, before any upload', [pausedTry.status, /paused/.test(pausedTry.body.error), gone.status, gone.body.error, shape.status, /9:16/.test(shape.body.error), door.tables.bot_video_uploads?.length || 0, door.tables.client_files.length], [400, true, 400, 'client_id is needed: the id of an active client, from the clients action.', 400, true, 0, filesBefore])
+
+  const pre = await door.ask({ action: 'prepare_video_drop', client_id: GID, file_name: '../coelho-tuneup.mp4', content_type: 'video/mp4', size_bytes: clip.file.length, width: 1080, height: 1920, note: 'post tomorrow morning' })
+  check('PREPARE RETURNS A SIGNED UPLOAD AND WRITES NO QUEUE ROW', [pre.status, door.tables.bot_video_uploads[0].file_name, pre.body.path.startsWith(`${GID}/`), pre.body.path.endsWith('-coelho-tuneup.mp4'), /token=short/.test(pre.body.signed_url), /PUT the raw MP4/.test(pre.body.put), door.tables.client_files.length, door.tables.bot_actions.length, door.tables.bot_video_uploads.length, door.tables.bot_video_uploads[0].status, door.calls.filter((c) => c.fn === 'meta-publish' || c.fn === 'video-sweep').length], [200, 'coelho-tuneup.mp4', true, true, true, true, filesBefore, 0, 1, 'pending', 0])
+  const early = await door.ask({ action: 'confirm_video_drop', client_id: GID, upload_id: pre.body.upload_id })
+  check('CONFIRM BEFORE THE FILE LANDS WRITES NOTHING', [early.status, /not there yet/.test(early.body.error), door.tables.client_files.length, door.tables.bot_actions.length], [400, true, filesBefore, 0])
+
+  landClip(door, pre.body.path, clip.file)
+  const done = await door.ask({ action: 'confirm_video_drop', client_id: GID, upload_id: pre.body.upload_id })
+  const queued = door.tables.client_files.find((r) => r.storage_path === pre.body.path)
+  const logged = door.tables.bot_actions[0]
+  const again = await door.ask({ action: 'confirm_video_drop', client_id: GID, upload_id: pre.body.upload_id })
+  check('CONFIRM WRITES THE SAME QUEUE ROW A PERSON DROPS, marked with this key, and counts as a change', [done.status, done.body.dropped, done.body.aspect, done.body.duration_seconds, done.body.changes_left_today, queued && [queued.file_name, queued.file_type, queued.file_size, queued.description, queued.uploaded_by, queued.made_by_bot, queued.drop_note, queued.drop_kind || null], logged && [logged.kind, logged.platform, logged.level, logged.object_id, logged.status, logged.before, logged.why], spendsAChange(logged), again.status, /already confirmed/.test(again.body.error), door.calls.filter((c) => c.fn === 'meta-publish').length], [200, true, '9:16', 15, 39, ['coelho-tuneup.mp4', 'video/mp4', clip.file.length, 'Ad video', 'Grok Bot 2.0', 'Grok Bot 2.0', 'post tomorrow morning', null], ['drop_video', 'crm', 'video', pre.body.path, 'done', { on_the_board: false }, 'post tomorrow morning'], true, 400, true, 0])
+  const undo = undoOf({ ...logged, client_id: GID })
+  check('THE TEAM PAGE CAN TAKE IT OFF THE BOARD', [undo && [undo.remove_drop, undo.path, undo.label], undoOf({ ...logged, status: 'undone', client_id: GID })], [[true, pre.body.path, 'Take this clip off the board'], null])
+  const kept = await removeVideoDrop({ supabase: doorDb(door.tables), clientId: GID, storagePath: pre.body.path })
+  const goneAfterUndo = door.tables.client_files.some((r) => r.storage_path === pre.body.path)
+  const bucketAfterUndo = Boolean(door.tables.bucket[pre.body.path])
+  door.tables.ad_videos.push({ client_id: GID, storage_path: pre.body.path, meta_video_id: 'mv-drop' })
+  door.tables.client_files.push(queued)
+  door.tables.bucket[pre.body.path] = { size: clip.file.length, type: 'video/mp4', bytes: clip.file }
+  door.tables.published_ads.push({ client_id: GID, video_id: 'mv-drop' })
+  const stuck = await removeVideoDrop({ supabase: doorDb(door.tables), clientId: GID, storagePath: pre.body.path })
+  check('UNDO REMOVES THE QUEUE ROW BEFORE PUBLISH, AND REFUSES AFTER', [kept.ok, goneAfterUndo, bucketAfterUndo, stuck.ok, /already been published/.test(stuck.error), door.tables.client_files.some((r) => r.storage_path === pre.body.path)], [true, false, false, false, true, true])
+
+  const square = await door.ask({ action: 'prepare_video_drop', client_id: GID, file_name: 'feed.mp4', content_type: 'video/mp4', size_bytes: feed.file.length, width: 1080, height: 1920 })
+  landClip(door, square.body.path, feed.file)
+  const squareDone = await door.ask({ action: 'confirm_video_drop', client_id: GID, upload_id: square.body.upload_id })
+  check('A FILE THAT IS 4:5 IS ACCEPTED EVEN WHEN THE CALL SAID 9:16', [squareDone.status, squareDone.body.aspect, squareDone.body.width, squareDone.body.height], [200, '4:5', 1080, 1350])
+
+  const rejectOne = async (fileName, bytes, type, size) => {
+    const one = handDoor({ can_act: true, limits: { ...LIMITS, drop_videos: true } })
+    const opened = await one.ask({ action: 'prepare_video_drop', client_id: GID, file_name: fileName, content_type: 'video/mp4', size_bytes: size, width: 1080, height: 1920 })
+    landClip(one, opened.body.path, bytes, type)
+    const refused = await one.ask({ action: 'confirm_video_drop', client_id: GID, upload_id: opened.body.upload_id })
+    return { refused, kept: Boolean(one.tables.bucket[opened.body.path]), queued: one.tables.client_files.some((r) => r.storage_path === opened.body.path), pending: one.tables.bot_video_uploads[0].status }
+  }
+  const refusedShape = await rejectOne('wide.mp4', wide.file, 'video/mp4', wide.file.length)
+  const refusedLong = await rejectOne('long.mp4', long.file, 'video/mp4', long.file.length)
+  const refusedBytes = await rejectOne('notes.mp4', new TextEncoder().encode('hello'), 'video/mp4', 5)
+  const refusedSize = await rejectOne('short.mp4', clip.file, 'video/mp4', 1000)
+  const refusedType = await rejectOne('photo.mp4', clip.file, 'image/jpeg', clip.file.length)
+  check('A FILE THAT IS NOT THE CLIP IS REFUSED AND REMOVED, and the queue is not written', [refusedShape.refused.status, /1080 × 1920/.test(refusedShape.refused.body.error), refusedShape.kept, refusedShape.pending, refusedLong.refused.status, /61 seconds/.test(refusedLong.refused.body.error), refusedBytes.refused.status, /not an MP4/.test(refusedBytes.refused.body.error), refusedSize.refused.status, /1000/.test(refusedSize.refused.body.error), refusedSize.kept, refusedType.refused.status, /not video\/mp4/.test(refusedType.refused.body.error), [refusedShape, refusedLong, refusedBytes, refusedSize, refusedType].filter((r) => r.queued).length], [400, true, false, 'pending', 400, true, 400, true, 400, true, false, 400, true, 0])
+
+  const exactDoor = handDoor({ can_act: true, limits: { ...LIMITS, drop_videos: true } })
+  const exact = await exactDoor.ask({ action: 'prepare_video_drop', client_id: GID, file_name: 'minute.mp4', content_type: 'video/mp4', size_bytes: minute.file.length, width: 1080, height: 1920 })
+  landClip(exactDoor, exact.body.path, minute.file)
+  const exactDone = await exactDoor.ask({ action: 'confirm_video_drop', client_id: GID, upload_id: exact.body.upload_id })
+  check('SIXTY SECONDS IS STILL ACCEPTED', [exactDone.status, exactDone.body.duration_seconds], [200, 60])
+
+  const stale = handDoor({ can_act: true, limits: { ...LIMITS, drop_videos: true } })
+  const old = await stale.ask({ action: 'prepare_video_drop', client_id: GID, file_name: 'old.mp4', content_type: 'video/mp4', size_bytes: clip.file.length, width: 1080, height: 1920 })
+  stale.tables.bot_video_uploads[0].expires_at = '2020-01-01T00:00:00.000Z'
+  landClip(stale, old.body.path, clip.file)
+  const late = await stale.ask({ action: 'confirm_video_drop', client_id: GID, upload_id: old.body.upload_id })
+  check('AN EXPIRED UPLOAD IS CLOSED AND THE FILE IS NOT KEPT', [late.status, /expired/.test(late.body.error), stale.tables.bot_video_uploads[0].status, Boolean(stale.tables.bucket[old.body.path]), stale.tables.bot_actions.length], [400, true, 'refused', false, 0])
+
+  const full = handDoor({ can_act: false, limits: { ...LIMITS, full_access: true } })
+  const via = await full.ask({ action: 'prepare_video_drop', client_id: GID, file_name: 'full.mp4', content_type: 'video/mp4', size_bytes: clip.file.length, width: 1080, height: 1920 })
+  check('FULL ACCESS MAY PREPARE WITHOUT THE TICK STORED', [via.status, via.body.upload_id.length > 0, full.tables.bot_keys[0].act_limits.drop_videos, full.tables.bot_actions.length], [200, true, undefined, 0])
+
+  const capped = handDoor({ can_act: true, limits: { ...LIMITS, drop_videos: true } })
+  capped.tables.bot_actions = Array.from({ length: 40 }, (_, i) => ({ bot: 'Grok Bot 2.0', kind: 'pause', status: 'done', created_at: new Date().toISOString(), client_id: GID, object_id: `spent-${i}` }))
+  capped.tables.bot_actions.push({ bot: 'Grok Bot 2.0', kind: 'write_copy', status: 'done', created_at: new Date().toISOString(), client_id: GID, object_id: 'copy' })
+  const over = await capped.ask({ action: 'prepare_video_drop', client_id: GID, file_name: 'over.mp4', content_type: 'video/mp4', size_bytes: clip.file.length, width: 1080, height: 1920 })
+  const room = handDoor({ can_act: true, limits: { ...LIMITS, drop_videos: true } })
+  const held = await room.ask({ action: 'prepare_video_drop', client_id: GID, file_name: 'held.mp4', content_type: 'video/mp4', size_bytes: clip.file.length, width: 1080, height: 1920 })
+  landClip(room, held.body.path, clip.file)
+  room.tables.bot_actions = Array.from({ length: 40 }, () => ({ bot: 'Grok Bot 2.0', kind: 'pause', status: 'done', created_at: new Date().toISOString(), client_id: GID, object_id: 'x' }))
+  const overConfirm = await room.ask({ action: 'confirm_video_drop', client_id: GID, upload_id: held.body.upload_id })
+  check('THE DAY’S LIMIT COUNTS A DROP, AND A CONFIRM PAST IT DOES NOT WRITE THE QUEUE', [over.status, over.body.changes_left_today, capped.tables.bot_video_uploads?.length || 0, overConfirm.status, room.tables.bot_video_uploads[0].status, Boolean(room.tables.bucket[held.body.path]), room.tables.client_files.some((r) => r.storage_path === held.body.path), room.tables.bot_actions.filter((r) => r.kind === 'drop_video').length], [429, 0, 0, 429, 'refused', false, false, 0])
+
+  const waiting = handDoor({ can_act: true, limits: { ...LIMITS, drop_videos: true } })
+  for (const name of ['one.mp4', 'two.mp4', 'three.mp4']) {
+    await waiting.ask({ action: 'prepare_video_drop', client_id: GID, file_name: name, content_type: 'video/mp4', size_bytes: clip.file.length, width: 1080, height: 1920 })
+  }
+  const fourth = await waiting.ask({ action: 'prepare_video_drop', client_id: GID, file_name: 'four.mp4', content_type: 'video/mp4', size_bytes: clip.file.length, width: 1080, height: 1920 })
+  check('THREE UPLOADS MAY BE WAITING, NOT FOUR', [waiting.tables.bot_video_uploads.length, fourth.status, /3 video uploads waiting/.test(fourth.body.error)], [3, 429, true])
+
+  const guideDoor = handDoor({ can_act: true, limits: { ...LIMITS, drop_videos: true } })
+  const guide = (await guideDoor.ask({ action: 'guide' })).body
+  const topic = (await guideDoor.ask({ action: 'guide', topic: 'videos' })).body
+  const src = code(read('supabase/functions/bot-door/videoDropActions.js'))
+  const tickSql = read('supabase/bot-video-drops.sql')
+  const panel = read('src/components/BotsPanel.jsx')
+  const store = read('src/lib/botsStore.js')
+  check('THE GUIDE POINTS AT THE TOPIC, AND THE TOPIC STAYS UNDER 10,000 CHARACTERS', [guide.rules.some((r) => r === 'Videos: topic "videos".'), guide.actions.prepare_video_drop, guide.actions.confirm_video_drop, guide.you_may.drop_videos, JSON.stringify(guide).length < 10000, topic.topic, /PUT the raw bytes/.test(topic.rules.join(' ')), /you_may.drop_videos/.test(topic.rules.join(' ')), JSON.stringify(topic).length < 10000, topic.example[0].action, topic.example[1].action], [true, { topic: 'videos' }, { topic: 'videos' }, true, true, 'videos', true, true, true, 'prepare_video_drop', 'confirm_video_drop'])
+  check('THE DOOR DOES NOT PUBLISH OR TALK TO META, and the tick is its own admin function', [[...new Set([...src.matchAll(/\.from\('([a-z_]+)'\)\s*\.(insert|update|delete)\(/g)].map((m) => `${m[1]}.${m[2]}`))].sort(), /graph\.facebook|meta-publish|video-sweep|copy-ahead|functions\.invoke|META_ACCESS_TOKEN/.test(src), /create table if not exists public\.bot_video_uploads/.test(tickSql), /alter table public\.bot_video_uploads enable row level security/.test(tickSql), /revoke all on table public\.bot_video_uploads from public, anon, authenticated/.test(tickSql), /grant select, insert, update, delete on table public\.bot_video_uploads to service_role/.test(tickSql), /create policy/.test(tickSql), /create or replace function public\.bot_drop_videos_set/.test(tickSql), /if not public\.is_admin\(\)/.test(tickSql), /if not k\.can_act/.test(tickSql), /set search_path = ''/.test(tickSql), /revoke all on function public\.bot_drop_videos_set\(uuid, boolean\) from public, anon/.test(tickSql), /grant execute on function public\.bot_drop_videos_set\(uuid, boolean\) to authenticated/.test(tickSql), panel.includes('data-bot-power-drop-videos'), panel.includes('hands.full_access || hands.drop_videos'), store.includes("supabase.rpc('bot_drop_videos_set', { p_id: id, p_on: Boolean(on) })"), store.includes('undo.remove_drop'), handsLine({ can_act: true, act_limits: { drop_videos: true } }).endsWith('drops finished videos into the CRM'), read('supabase/functions/bot-door/index.ts').includes('7bb012701a26b62d542c0941f24738ea889477c5')], [['ad_videos.delete', 'bot_actions.insert', 'bot_video_uploads.insert', 'bot_video_uploads.update', 'client_files.delete', 'client_files.insert'], false, true, true, true, true, false, true, true, true, true, true, true, true, true, true, true, true, true])
 }
 
 console.log(failures === 0 ? '\nAll Bot door checks pass' : `\n${failures} FAILED`)
