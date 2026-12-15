@@ -126,8 +126,8 @@ const THREE = [set('100', ['square', 'feed', 'story']), set('200', ['square', 'f
 // --- the link --------------------------------------------------------------
 
 {
-  check('the url is built off the app origin', approvalUrl('https://crm.example.com', 'abc'), 'https://crm.example.com/approve/abc')
-  check('a trailing slash does not double up', approvalUrl('https://crm.example.com/', 'abc'), 'https://crm.example.com/approve/abc')
+  check('the url uses the public address, not the caller origin', approvalUrl('https://marketing-agency-dashboard.netlify.app', 'abc'), 'https://crm.workingclassgroup.com/approve/abc')
+  check('a trailing slash on a staff origin does not leak into the link', approvalUrl('https://marketing-agency-dashboard.netlify.app/', 'abc'), 'https://crm.workingclassgroup.com/approve/abc')
 }
 
 console.log(failures === 0 ? '\nAll ad-approval checks passed' : `\n${failures} FAILED`)

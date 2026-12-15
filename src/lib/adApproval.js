@@ -6,6 +6,8 @@
  * adVideos/adVideoStore and driveLabels/driveAssets.
  */
 
+import { publicLink } from './publicSite.js'
+
 /**
  * ONE IMAGE PER SELECTED AD, which is the whole point.
  *
@@ -82,7 +84,7 @@ export function approvalStatusLine(items, opened) {
   return parts.join(' · ')
 }
 
-/** The URL to send. Built from the app's own origin so it works on any host. */
-export function approvalUrl(origin, token) {
-  return `${String(origin || '').replace(/\/+$/, '')}/approve/${token}`
+/** The URL to send. The saved public address, never the page a staff member has open. */
+export function approvalUrl(_origin, token) {
+  return publicLink(`/approve/${token}`)
 }

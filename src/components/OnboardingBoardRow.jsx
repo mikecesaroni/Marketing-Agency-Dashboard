@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { STAGES, formatCallEt, overrideProblem, reminderDraft } from '../lib/onboardingStage.js'
 import { copyText } from '../lib/intakeSummary.js'
+import { publicLink } from '../lib/publicSite.js'
 
 const STAGE_TONE = {
   link_sent: 'bg-slate-100 text-slate-700',
@@ -19,7 +20,7 @@ const STAGE_TONE = {
 }
 
 function formUrl(row) {
-  if (row.form_token) return `${window.location.origin}/onboarding/${row.form_token}`
+  if (row.form_token) return publicLink(`/onboarding/${row.form_token}`)
   return ''
 }
 
@@ -35,7 +36,7 @@ export default function OnboardingBoardRow({ row, updatesOn, actor, onResend, on
   const [busy, setBusy] = useState(false)
 
   const copyReminder = async () => {
-    const link = row.form_token ? formUrl(row) : row.join_token ? `${window.location.origin}/join/${row.join_token}` : ''
+    const link = row.form_token ? formUrl(row) : row.join_token ? publicLink(`/join/${row.join_token}`) : ''
     await copyText(reminderDraft(row, { link, updatesOn }))
     setNote('Copied. Nothing was sent.')
   }
@@ -46,7 +47,7 @@ export default function OnboardingBoardRow({ row, updatesOn, actor, onResend, on
         setNote('This signup was cancelled. Make a new link on Clients.')
         return
       }
-      await copyText(`${window.location.origin}/join/${row.join_token}`)
+      await copyText(publicLink(`/join/${row.join_token}`))
       setNote('Copied the signup link. Nothing was sent.')
       return
     }

@@ -169,7 +169,7 @@ const merged = mergeRevenueMonth(RAW, { month: '2026-11-01', jobs: 2, revenue: 4
 check('a saved month shows without reloading, keeping its spend and leads', merged.find((m) => m.month === '2026-11-01'), { month: '2026-11-01', spend: 662, leads: 13, jobs: 2, revenue: 4000, source: 'month' })
 check('saving does not change the list it was given', RAW[0].source, null)
 check('a month the loader never returned is added', mergeRevenueMonth([], { month: '2026-11-15', jobs: 1, revenue: 500 }), [{ month: '2026-11-01', spend: 0, leads: 0, jobs: 1, revenue: 500, source: 'month' }])
-check('the link', dashboardLink('tok', 'https://x'), 'https://x/dashboard/tok')
+check('the link uses the public address and ignores a staff origin', dashboardLink('tok', 'https://marketing-agency-dashboard.netlify.app'), 'https://crm.workingclassgroup.com/dashboard/tok')
 check('a Meta preview snippet becomes an address and a size', previewFrame('<iframe src="https://www.facebook.com/ads/api/preview_iframe.php?d=abc&amp;t=1" width="320" height="690" scrolling="yes"></iframe>'), { src: 'https://www.facebook.com/ads/api/preview_iframe.php?d=abc&t=1', width: 320, height: 690 })
 check('the business.facebook.com host Meta really uses is accepted', previewFrame('<iframe src="https://business.facebook.com/ads/api/preview_iframe.php?d=x" width="320" height="690"></iframe>')?.src, 'https://business.facebook.com/ads/api/preview_iframe.php?d=x')
 check('a snippet from anywhere else is refused', [previewFrame('<iframe src="https://evil.example/x"></iframe>'), previewFrame('<iframe src="https://facebook.com.evil.example/x"></iframe>'), previewFrame('')], [null, null, null])

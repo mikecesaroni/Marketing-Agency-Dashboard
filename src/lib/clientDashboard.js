@@ -420,11 +420,11 @@ export function revenueExample(row, avgJob = null) {
 }
 
 /**
- * The private link for a token. On the client-facing address when one is
- * set (VITE_PUBLIC_APP_URL), so the link never carries the CRM's own.
+ * The private link for a token. The saved public address, or the CRM domain
+ * when that has not loaded. A caller used to pass the page origin; it is
+ * ignored so a staff tab cannot put its own host on the link.
  */
-export function dashboardLink(token, origin) {
-  if (origin) return `${String(origin).replace(/\/+$/, '')}/dashboard/${token}`
+export function dashboardLink(token) {
   return publicLink(`/dashboard/${token}`)
 }
 

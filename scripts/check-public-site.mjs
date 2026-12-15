@@ -20,17 +20,17 @@ check('a flag makes a site client-facing', isPublicOnlySite({ hostname: 'anythin
 check('so does a named host, any case, in a list', isPublicOnlySite({ hostname: 'Clients.Example.com', env: { VITE_PUBLIC_HOST: 'reports.example.com, clients.example.com' } }), true)
 check('the CRM host is not client-facing', isPublicOnlySite({ hostname: 'crm.example.com', env: { VITE_PUBLIC_HOST: 'clients.example.com' } }), false)
 check('nothing set means the CRM', isPublicOnlySite({ hostname: 'x.netlify.app', env: {} }), false)
-check('links use the client-facing address when set', publicBase({ VITE_PUBLIC_APP_URL: 'https://clients.example.com/' }, 'https://crm.example.com'), 'https://clients.example.com')
-check('and the current origin when not', publicBase({}, 'https://crm.example.com'), 'https://crm.example.com')
+check('a build URL is not where client links point', publicBase({ VITE_PUBLIC_APP_URL: 'https://clients.example.com/' }, 'https://crm.example.com'), 'https://crm.workingclassgroup.com')
+check('the page origin is not where client links point', publicBase({}, 'https://marketing-agency-dashboard.netlify.app'), 'https://crm.workingclassgroup.com')
 
 // The address saved in the CRM ("can we change the URL of this CRM when we
 // send out links") wins over the build and the site.
 check('the setting lives under one key', PUBLIC_APP_URL_KEY, 'public_app_url')
 check('an address as typed becomes a base: https added, the host lowercased, no path, no slash', [cleanPublicUrl('clients.Example.com/'), cleanPublicUrl('https://Clients.Example.com/dashboard/x'), cleanPublicUrl('http://localhost:5173/'), cleanPublicUrl('  ')], ['https://clients.example.com', 'https://clients.example.com', 'http://localhost:5173', ''])
 check('not a web address: nothing, so a slip cannot send every link somewhere odd', [cleanPublicUrl('mailto:x@y.z'), cleanPublicUrl('just words'), cleanPublicUrl('ftp://x.com')], ['', '', ''])
-check('the saved address beats the build and the site', publicBase({ VITE_PUBLIC_APP_URL: 'https://build.example.com' }, 'https://crm.example.com', 'clients.example.com'), 'https://clients.example.com')
-check('a saved address that is not one falls through to the build', publicBase({ VITE_PUBLIC_APP_URL: 'https://build.example.com' }, 'https://crm.example.com', 'nope'), 'https://build.example.com')
-check('publicLink reads the saved address from the cache', [setPublicAppUrl('reports.example.com'), getPublicAppUrl(), publicLink('/dashboard/t1'), setPublicAppUrl(''), publicLink('/dashboard/t1')], ['https://reports.example.com', 'https://reports.example.com', 'https://reports.example.com/dashboard/t1', '', '/dashboard/t1'])
+check('the saved address beats the build and the site', publicBase({ VITE_PUBLIC_APP_URL: 'https://build.example.com' }, 'https://marketing-agency-dashboard.netlify.app', 'clients.example.com'), 'https://clients.example.com')
+check('a saved address that is not one falls through to the CRM domain', publicBase({ VITE_PUBLIC_APP_URL: 'https://build.example.com' }, 'https://crm.example.com', 'nope'), 'https://crm.workingclassgroup.com')
+check('publicLink reads the saved address from the cache, else the CRM domain', [setPublicAppUrl('reports.example.com'), getPublicAppUrl(), publicLink('/dashboard/t1'), setPublicAppUrl(''), publicLink('/dashboard/t1')], ['https://reports.example.com', 'https://reports.example.com', 'https://reports.example.com/dashboard/t1', '', 'https://crm.workingclassgroup.com/dashboard/t1'])
 check('the weekly report email reads the same setting for its links', [read('supabase/functions/weekly-report/index.ts').includes("app_settings?key=eq.public_app_url"), read('supabase/functions/weekly-report/index.ts').includes('let appUrl')], [true, true])
 check('the Reports page has the box, and the CRM reads the setting when it opens', [read('src/components/ClientDashboardsPanel.jsx').includes('data-link-address'), read('src/App.jsx').includes('loadPublicAppUrl()')], [true, true])
 
@@ -65,6 +65,11 @@ for (const [file, needle] of [
   ['src/lib/scriptStudioStore.js', "publicLink(`/scripts/"],
   ['src/components/PaymentTracker.jsx', 'publicLink(billingPath('],
   ['src/components/OnboardingMoneyPanel.jsx', 'publicLink(billingPath('],
+  ['src/components/SignupLinkPanel.jsx', 'publicLink(joinPath('],
+  ['src/components/OnboardingBoardRow.jsx', 'publicLink(`/join/'],
+  ['src/components/OnboardingBoardRow.jsx', 'publicLink(`/onboarding/'],
+  ['src/pages/ClientDetailPage.jsx', 'dashboardLink('],
+  ['src/pages/WeeklyReportPage.jsx', 'publicLink(`/dashboard/'],
 ]) {
   check(`${file.split('/').pop()} makes client links through the public base`, read(file).includes(needle) && !read(file).includes('window.location.origin'), true)
 }

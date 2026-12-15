@@ -21,6 +21,7 @@ import { accountStatusLabel, accountStatusOk } from '../lib/adHealth'
 import ClientChatPanel from '../components/ClientChatPanel'
 import AdStudioPanel from '../components/AdStudioPanel'
 import { useHelpActions } from '../lib/useHelpActions'
+import { dashboardLink } from '../lib/clientDashboard'
 import LogKPIsForm from '../components/LogKPIsForm'
 import { weeklyKpiLines } from '../lib/lsaWeeks'
 import ClientFilesSection from '../components/ClientFilesSection'
@@ -513,7 +514,7 @@ export default function ClientDetailPage() {
       </Button>
       {client.dashboard_token && (
         <a
-          href={`/dashboard/${client.dashboard_token}`}
+          href={dashboardLink(client.dashboard_token)}
           target="_blank"
           rel="noreferrer"
           className="inline-flex w-full items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 md:w-auto"
