@@ -14,7 +14,8 @@
 //   alerts   every quarter hour, 7am to 9pm Eastern. Only what is NEW: an
 //            ad account disabled, ads gone quiet, a clip dropped in, ten
 //            days without an ad; and a line when the ads are back. Each
-//            thing once, tracked in team_alerts.
+//            thing once, tracked in team_alerts. A dropped static is not an
+//            alert. It still counts under To publish in the brief.
 //
 // The flags, the pipeline, the weekly status and the words are the CRM's
 // own modules, bundled into model.js (`npm run brief`), so what lands in

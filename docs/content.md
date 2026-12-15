@@ -123,14 +123,15 @@ waiting until a published ad carries its stamp, for 30 days, after the same
 The rules are in `src/lib/staticDrops.js` (`planStaticDrop`, `sizeKeyFor`,
 `staticSets`, `waitingStatics`, `staticDrops`), pinned by
 `scripts/check-static-drops.mjs`; the uploads in `src/lib/staticDropStore.js`;
-the columns in `supabase/static-drops.sql`. A dropped static reaches the
-channel the way a clip does ("send CRM message when new statics are
-dropped"): the alerts run posts "New static dropped in: tuneup (2 sizes)
-from Kyle · ready to publish · “run it Friday”" within the quarter hour, once
-per drop (keyed by stamp in `team_alerts`), and the morning brief lists it
-under To publish beside the clips until it is published or cleared
-(`statusRows.js` reads the dropped files and `waitingStatics` per client;
-`teamBrief.js` `staticLabel`, `alertKeys`).
+the columns in `supabase/static-drops.sql`. A dropped static is not posted
+to Slack (since 2026-12-15). The Content page upload and a Bot's
+`drop_static` both land in the same rows, and the quarter-hour alerts run
+used to post "New static dropped in" for either of them. That post is gone,
+including the one-size warning. The static still shows on the Content page,
+and the morning brief still counts it under To publish beside the clips
+until it is published or cleared (`statusRows.js` reads the dropped files
+and `waitingStatics` per client; `teamBrief.js` `staticLabel`, `buildBrief`).
+A dropped video still posts.
 
 ### Two boxes, two sizes (2026-11-12, later the same day)
 
@@ -192,13 +193,10 @@ everywhere it shows: its board row carries an amber chip, "⚠ tuneup: 4:5
 only, no 9:16 · add the 1080 × 1920", and the file picked there goes under
 the same ad (`addStaticSize`, the pixels checked so the 4:5 cannot be added
 as the 9:16); the publish row says "No 1080 × 1920 (9:16): Meta will crop
-the 4:5 for Stories and Reels"; the Slack channel gets a warning in place
-of the plain line, "⚠️ Static dropped in with one size: tuneup has the 4:5
-only, missing the 1080 × 1920 (9:16) for Stories and Reels, from Kyle. Add
-it on the Content page, or Meta will crop the 4:5 there."; and the morning
-brief reads "tuneup (4:5 only, missing the 1080 × 1920 (9:16) for Stories
-and Reels)" under To publish. `staticSizeGap`, `staticGapLine` in
-`src/lib/staticDrops.js`; `staticAlertLabel` in `teamBrief.js`.
+the 4:5 for Stories and Reels". The Slack warning that used to go out in
+place of the plain drop line is off with the rest of the hand-in post. The
+morning brief still counts that static under To publish. `staticSizeGap`,
+`staticGapLine` in `src/lib/staticDrops.js`; `staticLabel` in `teamBrief.js`.
 
 **The words, written ahead.** A dropped static (or clip) gets its three
 text options written within seconds of landing, by `copy-ahead`, so the

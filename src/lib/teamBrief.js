@@ -28,7 +28,7 @@ import { adCreativeBlocks } from './adSlack.js'
 import { TIER_BY_NUMBER } from './clientTiers.js'
 import { daysBetween, longDay, shortDay } from './dates.js'
 import { dashedId } from './googleAdsId.js'
-import { staticGapLine, staticSizeGap } from './staticDrops.js'
+import { staticGapLine } from './staticDrops.js'
 import { clipMetaWords } from './videoLaunch.js'
 import { money, weeklyLine } from './weeklyStatus.js'
 import { leadSplit } from './callLeads.js'
@@ -45,9 +45,10 @@ function clipLabel(w, hasMeta = true) {
 }
 
 /**
- * A dropped static's line (2026-11-12, "send CRM message when new statics
- * are dropped"): the ad's name, how many sizes, who dropped it, whether
- * there is an account to publish into, the editor's note. Nothing to wait
+ * A dropped static's line in the morning brief: the ad's name, how many
+ * sizes, who dropped it, whether there is an account to publish into, the
+ * editor's note. The channel is not told when it lands (that post stopped
+ * 2026-12-15); the brief still counts it under To publish. Nothing to wait
  * for: an image needs no transcode, so it is ready the moment it lands.
  */
 function staticLabel(s, hasMeta = true) {
@@ -60,17 +61,6 @@ function staticLabel(s, hasMeta = true) {
   const who = s.by ? ` from ${s.by}` : s.bot ? ` made by ${s.bot} (a Bot)` : ''
   const state = !hasMeta ? 'no Meta account to send it to' : s.needsOk ? 'needs your OK on the Content page before a Bot can publish it' : 'ready to publish'
   return `${s.name}${gap ? ` (${gap})` : n > 1 ? ` (${n} sizes)` : ''}${who} · ${state}${s.note ? ` · “${s.note}”` : ''}`
-}
-
-/**
- * The Slack line for a dropped static: the plain "New static dropped in"
- * line, or, with one of the two sizes missing, a warning that names the
- * size, where it serves and what happens without it.
- */
-function staticAlertLabel(s, hasMeta = true) {
-  const gap = staticSizeGap((s.files || []).map((f) => f.key))
-  if (!gap) return `New static dropped in: ${staticLabel(s, hasMeta)}`
-  return `⚠️ Static dropped in with one size: ${s.name} has the ${gap.have} only, missing the ${gap.label} (${gap.ratio}) for ${gap.where}${s.by ? `, from ${s.by}` : s.bot ? `, made by ${s.bot} (a Bot)` : ''}.${s.needsOk ? ' It needs your OK on the Content page before a Bot can publish it.' : ''} Add it on the Content page, or Meta will crop the ${gap.have} there.${s.note ? ` “${s.note}”` : ''}`
 }
 
 /**
@@ -562,8 +552,9 @@ const link = (model, href, text, kind = 'slack') => {
  * publish file on 1 single line each. thats way too many words. make it say
  * like (6) instead of listing 6 lines"). "🎬 Belk (6)", newest drop first.
  * The only words kept are the ones that stop a publish: no Meta account to
- * send it to. Each drop still gets its own line in the channel the moment it
- * lands (alertKeys); this is the morning's count.
+ * send it to. A dropped clip still gets its own line in the channel the
+ * moment it lands (alertKeys). A dropped static does not: this count is
+ * the only place the morning says it is waiting.
  */
 export function toPublishLines(clips = []) {
   const by = new Map()
@@ -769,6 +760,11 @@ ${weekly}
  * Everything that gets a post the moment it appears: one key per client per
  * thing. The immediate flags by their key; each waiting clip by its path, so
  * a second drop is a second post and a published one goes quiet.
+ *
+ * A dropped static is not one of these (2026-12-15). The Content page upload
+ * and a Bot's drop_static both land in `statics`, and neither gets a Slack
+ * line here, including the old one-size warning. The morning brief still
+ * counts them under To publish (buildBrief).
  */
 export function alertKeys(statusRows = [], { now = new Date() } = {}) {
   const out = []
@@ -787,11 +783,6 @@ export function alertKeys(statusRows = [], { now = new Date() } = {}) {
       // The editor's note rides along: it is the one thing the publisher
       // needs that the file name cannot say ("post these a day apart").
       out.push({ key: `${client.id}:clip:${w.path}`, client, kind: 'clip', label: `New edit dropped in: ${clipLabel(w, hasMeta)}`, detail: '', href: '/content' })
-    }
-    // Each dropped static by its stamp: a second drop is a second post, and
-    // a published or cleared one goes quiet. No hold: nothing to wait for.
-    for (const s of r.statics || []) {
-      out.push({ key: `${client.id}:static:${s.stamp}`, client, kind: 'static', label: staticAlertLabel(s, hasMeta), detail: '', href: '/content' })
     }
   }
   return out
