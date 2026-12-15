@@ -837,48 +837,59 @@ function textOptionsParams(input: CreativeInput, texts: TextLists, hashes: Recor
  * once and referenced by label from every rule rather than repeated per rule.
  */
 /**
- * The 4:5, on Facebook feed only.
- *
- * A static that also has a 9:16 cannot be a placement creative without an
- * Instagram identity: Meta refuses the ad with subcode 1772103. Sending the
- * 4:5 as a plain single-image creative would put that 4:5 on Stories too.
- * This creative names Facebook feed positions and nothing else, so the 9:16
- * is not used and Instagram is not named. There is no empty default rule,
- * because that rule matches every placement, including Instagram.
+ * One image, the long-proven shape: link_data holds the picture, the words
+ * and the button. Text options use the same picture with the lists beside
+ * it (DEGREES_OF_FREEDOM), which is how a one-size image already publishes.
+ * Neither shape carries placement customization rules.
  */
-function facebookOnlyParams(input: CreativeInput): Record<string, unknown> {
-  const { hashes, spec, leadFormId, linkUrl, primaryText, headline, description, ctaType } = input
+function singleImageCreative(input: CreativeInput, sizeKey: string): Record<string, unknown> {
+  const hashes = { [sizeKey]: input.hashes[sizeKey] }
   const texts = textLists(input)
-  const bodies = texts ? texts.bodies : [primaryText]
-  const titles = texts ? texts.titles : headline ? [headline] : []
-  const descs = texts ? texts.descs.slice(0, 1) : description ? [description] : []
-  const labelled = (list: string[], name: string) => list.map((text) => ({ text, adlabels: [{ name }] }))
+  if (texts) return textOptionsParams({ ...input, hashes }, texts, hashes)
+  const { spec, leadFormId, linkUrl, primaryText, headline, description, ctaType } = input
   return {
     name: input.name,
-    object_story_spec: { page_id: input.pageId },
-    asset_feed_spec: {
-      ad_formats: ['SINGLE_IMAGE'],
-      optimization_type: 'PLACEMENT',
-      images: [{ hash: hashes.feed, adlabels: [{ name: 'img_feed' }] }],
-      bodies: labelled(bodies, 'body'),
-      titles: titles.length ? labelled(titles, 'title') : undefined,
-      descriptions: descs.length ? labelled(descs, 'desc') : undefined,
-      link_urls: [{ website_url: linkUrl, adlabels: [{ name: 'link' }] }],
-      call_to_action_types: [ctaType],
-      call_to_actions: spec.needs_form ? [{ type: ctaType, value: { lead_gen_form_id: leadFormId } }] : undefined,
-      asset_customization_rules: [
-        {
-          customization_spec: FACEBOOK_FEED_SPEC,
-          priority: 1,
-          image_label: { name: 'img_feed' },
-          body_label: { name: 'body' },
-          title_label: titles.length ? { name: 'title' } : undefined,
-          description_label: descs.length ? { name: 'desc' } : undefined,
-          link_url_label: { name: 'link' },
+    object_story_spec: {
+      page_id: input.pageId,
+      link_data: {
+        link: linkUrl,
+        message: primaryText,
+        name: headline || undefined,
+        description: description || undefined,
+        image_hash: hashes[sizeKey],
+        call_to_action: {
+          type: ctaType,
+          value: spec.needs_form ? { lead_gen_form_id: leadFormId } : { link: linkUrl },
         },
-      ],
+      },
     },
     degrees_of_freedom_spec: NO_ENHANCEMENTS,
+  }
+}
+
+/**
+ * The 4:5, as a plain single-image creative, for the Facebook-only fallback.
+ *
+ * A static that also has a 9:16 cannot be a placement creative without an
+ * Instagram identity. One customization rule is not enough either: Meta
+ * refuses the ad with "Placement customized ads require at least 2 target
+ * rules. This ad has 1 target rules." So this path sends no
+ * asset_customization_rules. Only the 4:5 is used. The 9:16 is not uploaded
+ * and Instagram is not named. The result's plan names Facebook feed
+ * placements (FACEBOOK_FEED_SPEC) and the note says the 9:16 was left off.
+ */
+function facebookOnlyParams(input: CreativeInput): Record<string, unknown> {
+  return singleImageCreative({ ...input, instagramUserId: undefined }, 'feed')
+}
+
+/** What a dry run and a publish report when the 9:16 was left off. */
+function facebookOnlyPlan() {
+  return {
+    image: '4:5' as const,
+    size_key: 'feed' as const,
+    placements: FACEBOOK_FEED_SPEC,
+    customization_rules: 0,
+    left_off: '9:16',
   }
 }
 
@@ -987,6 +998,14 @@ function creativeParams(input: CreativeInput): Record<string, unknown> {
     description_label: descs.length ? { name: 'desc' } : undefined,
     link_url_label: { name: 'link' },
   }))
+
+  // Placement customized ads need at least two target rules. One rule is
+  // refused ("This ad has 1 target rules"), so collapse to the plain
+  // single-image creative before that payload is built.
+  if (rules.length < 2) {
+    const only = DEFAULT_SIZE_ORDER.find((k) => hashes[k]) || sizeKeys[0]
+    return singleImageCreative(input, only)
+  }
 
   return {
     name: input.name,
@@ -1167,6 +1186,7 @@ async function buildAd(input: BuildAdInput) {
         per_placement: false,
         note: FACEBOOK_ONLY_NOTE,
         placement_note: FACEBOOK_ONLY_NOTE,
+        plan: facebookOnlyPlan(),
       }
     : null
 
@@ -1350,6 +1370,7 @@ async function buildAd(input: BuildAdInput) {
     fallback: facebookOnly ? 'facebook_only' : fellBack ? 'needs_instagram' : null,
     note: facebookOnly ? FACEBOOK_ONLY_NOTE : null,
     placement_note: facebookOnly ? FACEBOOK_ONLY_NOTE : placement.placement_note,
+    plan: facebookOnly ? facebookOnlyPlan() : null,
     images_attached: imagesAttached,
     serves: placement.serves,
     text_options: Boolean(texts) && !fellBack,
@@ -2368,6 +2389,7 @@ Deno.serve(async (req) => {
             ...(built.note ? { note: built.note } : {}),
             ...(built.fallback ? { fallback: built.fallback } : {}),
             ...(built.placement_note ? { placement_note: built.placement_note } : {}),
+            ...(built.plan ? { plan: built.plan } : {}),
           })
         } catch (err) {
           checks.push({
@@ -2566,6 +2588,7 @@ Deno.serve(async (req) => {
           needs_instagram: built.needs_instagram,
           fallback: built.fallback,
           ...(built.note ? { note: built.note } : {}),
+          ...(built.plan ? { plan: built.plan } : {}),
           ...(ig.source === 'page_backed' ? { instagram_source: 'page_backed' } : {}),
           placement_note: built.placement_note,
           images_attached: built.images_attached,

@@ -41,6 +41,7 @@ import { adCreativeSlack, bestImage } from '../../../src/lib/adSlack.js'
 import { approveOwnStatics, formOnPage, metaReinsBlock, whyOf } from './metaFullActions.js'
 import { NO_LANDING_PAGE, resolveAdLink } from '../../../src/lib/landingPages.js'
 import { moreCopyToSave, optionLists, textOptionsForPublish } from '../../../src/lib/textOptions.js'
+import { sniffImage } from './dropActions.js'
 import { handsLimits, mayAct } from './handsActions.js'
 import { readLandingPages } from './landingPages.js'
 
@@ -168,7 +169,16 @@ const actId = (raw) => {
   const bare = clean(raw).replace(/^act_/i, '')
   return bare ? `act_${bare}` : ''
 }
-const bucketUrl = (supabaseUrl, path) => `${supabaseUrl}/storage/v1/object/public/client-files/${String(path).split('/').map(encodeURIComponent).join('/')}`
+const FILES_BUCKET = 'client-files'
+/** About an hour. A private-bucket preview link stops working after this. */
+const PREVIEW_SECONDS = 3600
+const IMAGE_SHAPE = { feed: '4:5', story: '9:16', square: '1:1' }
+const bucketUrl = (supabaseUrl, path) => `${supabaseUrl}/storage/v1/object/public/${FILES_BUCKET}/${String(path).split('/').map(encodeURIComponent).join('/')}`
+
+/** Pictures a Bot can open, in the order they were saved. The URL is the public one ready already has. */
+export function imageUrlsFor(images) {
+  return Object.entries(images || {}).map(([size_key, url]) => ({ shape: IMAGE_SHAPE[size_key] || size_key, size_key, url }))
+}
 
 /** What the business sells, off the client row and their onboarding answers: the fields copy-ahead sends. */
 export function copyFacts(client, intake) {
@@ -276,7 +286,7 @@ export async function readyCreatives({ supabase, client, supabaseUrl, now = new 
 }
 
 /** A waiting creative as a Bot is shown it. */
-const readyForBot = (r) => ({ creative: r.creative, kind: r.kind, name: r.name, about: r.about || null, dropped: r.dropped, words: wordsFor(r.copy), needs_words: !wordsFor(r.copy), ...(r.kind === 'static' ? { sizes: Object.keys(r.ad.images) } : {}) })
+const readyForBot = (r) => ({ creative: r.creative, kind: r.kind, name: r.name, about: r.about || null, dropped: r.dropped, words: wordsFor(r.copy), needs_words: !wordsFor(r.copy), ...(r.kind === 'static' ? { sizes: Object.keys(r.ad.images), image_urls: imageUrlsFor(r.ad.images) } : {}) })
 
 /** The ad sets a new ad can go into, off meta-publish's own list, as a Bot is shown them. */
 export const adSetsForBot = (list) =>
@@ -293,6 +303,9 @@ export const adSetsForBot = (list) =>
  *
  *   ready      { client_id }   what is waiting on the drop boards, with its
  *                              words, and the ad sets it can go into.
+ *   static_preview { client_id, static_id }
+ *                              one static's pictures and saved words. Read
+ *                              only. Does not count as a change.
  *   write_copy { client_id, creative, angle? }
  *                              asks the CRM's copy system for three primary
  *                              texts, headlines and descriptions. Changes
@@ -319,6 +332,7 @@ export const adSetsForBot = (list) =>
  * show each ad. The sentence stays the text.
  */
 export async function publishActions({ supabase, action, body, bot, key, client, ask, post, supabaseUrl, now = new Date() }) {
+  if (action === 'static_preview') return staticPreview({ supabase, body, client, supabaseUrl })
   if (action === 'save_static_copy') return saveStaticCopy({ supabase, body, bot, key, client, now })
   if (!client.meta_ad_account_id) return { status: 400, body: { error: `${client.name} has no Meta ad account connected.` } }
   // What a Bot may work with, and what a Bot made that still waits for a
@@ -341,7 +355,7 @@ export async function publishActions({ supabase, action, body, bot, key, client,
       body: {
         client: { id: client.id, name: client.name },
         waiting: ready.map(readyForBot),
-        ...(heldBack.length ? { waiting_for_a_person: heldBack.map((r) => ({ creative: r.creative, name: r.name, made_by: r.held_for_a_person, dropped: r.dropped, sizes: Object.keys(r.ad.images) })), waiting_for_a_person_note: metaReinsBlock(key, client) ? HELD : 'A Bot made these and no person has approved them. This key has full Meta reins, so write_copy and save_static_copy can use them. publish still needs approve: true, and only on a static this key dropped.' } : {}),
+        ...(heldBack.length ? { waiting_for_a_person: heldBack.map((r) => ({ creative: r.creative, name: r.name, made_by: r.held_for_a_person, dropped: r.dropped, sizes: Object.keys(r.ad.images), image_urls: imageUrlsFor(r.ad.images) })), waiting_for_a_person_note: metaReinsBlock(key, client) ? HELD : 'A Bot made these and no person has approved them. This key has full Meta reins, so write_copy and save_static_copy can use them. publish still needs approve: true, and only on a static this key dropped.' } : {}),
         ad_sets: adSetsForBot(sets.data?.adsets),
         you_can_act: mayAct(key),
         how: mayAct(key)
@@ -498,8 +512,9 @@ export async function publishActions({ supabase, action, body, bot, key, client,
   if (dry) {
     const checks = Array.isArray(sent.data?.checks) ? sent.data.checks : []
     const facebookNotes = [...new Set(checks.map((c) => (c?.fallback === 'facebook_only' ? clean(c.note) || clean(c.placement_note) : '')).filter(Boolean))]
+    const plans = checks.map((c) => c?.plan).filter(Boolean)
     const checked = `Meta checked it and nothing was saved. ${ads.map((a) => `${a.r.creative} would go to ${wentTo(a)}`).join(' ')}`
-    return { status: sent.ok ? 200 : 502, body: sent.ok ? { dry_run: true, ok: true, would_publish: ads.map((a) => ({ creative: a.r.creative, ad_name: a.ad.ad_name, link: a.ad.link_url, landing_page: a.landing })), ...(wouldApprove.length ? { would_approve: wouldApprove } : {}), landing_page: fallback.landing_page || null, into: String(adset.name || adsetId), refused, ...(facebookNotes.length ? { fallback: 'facebook_only' } : {}), note: [checked, ...facebookNotes].join(' ') } : { dry_run: true, ok: false, error: `It would not publish: ${clip(sent.error, 400)}`, refused } }
+    return { status: sent.ok ? 200 : 502, body: sent.ok ? { dry_run: true, ok: true, would_publish: ads.map((a) => ({ creative: a.r.creative, ad_name: a.ad.ad_name, link: a.ad.link_url, landing_page: a.landing })), ...(wouldApprove.length ? { would_approve: wouldApprove } : {}), landing_page: fallback.landing_page || null, into: String(adset.name || adsetId), refused, ...(facebookNotes.length ? { fallback: 'facebook_only' } : {}), ...(plans.length ? { plan: plans.length === 1 ? plans[0] : plans } : {}), note: [checked, ...facebookNotes].join(' ') } : { dry_run: true, ok: false, error: `It would not publish: ${clip(sent.error, 400)}`, refused } }
   }
 
   const results = Array.isArray(sent.data?.results) ? sent.data.results : []
@@ -559,6 +574,113 @@ export async function publishActions({ supabase, action, body, bot, key, client,
     : `Each ad’s link is named on it.${fallback.landing_page ? ` The landing page is ${fallback.landing_page.name} (${fallback.landing_page.url}).` : ''}`
   const facebookNotes = [...new Set(published.filter((p) => p.fallback === 'facebook_only').map((p) => clean(p.placement_note) || clean(p.note)).filter(Boolean))]
   return { status: 200, body: { published: published.length, ads: published, refused, failed, into: String(adset.name || adsetId), landing_page: fallback.landing_page || null, ...(facebookNotes.length ? { fallback: 'facebook_only' } : {}), note: [`${where} Each ad is in Meta and written down in the CRM, where a person can pause it.`, ...facebookNotes].join(' ') } }
+}
+
+async function fileBytes(data) {
+  if (!data) return null
+  if (data instanceof Uint8Array) return data
+  if (typeof data.arrayBuffer === 'function') return new Uint8Array(await data.arrayBuffer())
+  return null
+}
+
+/** The public URL, or a signed one for about an hour when the bucket is private. */
+async function viewUrl({ supabase, supabaseUrl, path }) {
+  const pub = bucketUrl(supabaseUrl, path)
+  let isPublic = true
+  try {
+    const info = typeof supabase.storage.getBucket === 'function' ? await supabase.storage.getBucket(FILES_BUCKET) : null
+    if (info?.data && info.data.public === false) isPublic = false
+  } catch {
+    isPublic = true
+  }
+  if (isPublic) return pub
+  try {
+    const signed = await supabase.storage.from(FILES_BUCKET).createSignedUrl(path, PREVIEW_SECONDS)
+    return String(signed?.data?.signedUrl || signed?.data?.signedURL || '') || pub
+  } catch {
+    return pub
+  }
+}
+
+async function pixelsOf(supabase, path) {
+  try {
+    const got = await supabase.storage.from(FILES_BUCKET).download(path)
+    const sniffed = sniffImage(await fileBytes(got?.data))
+    return { width: sniffed?.width ?? null, height: sniffed?.height ?? null }
+  } catch {
+    return { width: null, height: null }
+  }
+}
+
+function copyForPreview(row) {
+  if (!clean(row?.primary_text)) return null
+  const lists = optionLists({
+    primary_text: row.primary_text,
+    headline: row.headline,
+    description: row.description,
+    more_primary_texts: row.more_copy?.primary_texts,
+    more_headlines: row.more_copy?.headlines,
+    more_descriptions: row.more_copy?.descriptions,
+  })
+  return {
+    primary_text: clean(row.primary_text),
+    headline: clean(row.headline),
+    description: clean(row.description),
+    primary_texts: lists.primary_texts,
+    headlines: lists.headlines,
+    descriptions: lists.descriptions,
+  }
+}
+
+/**
+ * static_preview. Read only: the pictures, the saved words, and whether the
+ * static is waiting, approved, or published. A paused client is refused.
+ * Nothing is written, so it does not count toward the day's changes.
+ */
+async function staticPreview({ supabase, body, client, supabaseUrl }) {
+  if (client.paused_at) return { status: 400, body: { error: `${client.name} is paused, so their statics are not opened from here.` } }
+  const wanted = clean(body.static_id).replace(/^static:/, '')
+  if (!wanted) return { status: 400, body: { error: 'static_id is needed: the saved ad id, the stamp, or static:<stamp> from ready.' } }
+  const { data, error } = await supabase.from('saved_ads').select('id, client_id, stamp, hook, primary_text, headline, description, more_copy').eq('client_id', client.id)
+  if (error) throw new Error(error.message)
+  const found = (data || []).find((r) => String(r.id) === wanted || String(r.stamp) === wanted)
+  if (!found) return { status: 400, body: { error: 'static_id is not a static for this client. Use the id, the stamp, or static:<stamp> from ready.' } }
+  const stamp = clean(found.stamp)
+  const [{ data: files, error: fileErr }, { data: published, error: pubErr }] = await Promise.all([
+    supabase.from('client_files').select('client_id, storage_path, made_by_bot, bot_approved_at, drop_dismissed_at').eq('client_id', client.id),
+    supabase.from('published_ads').select('client_id, stamp').eq('client_id', client.id),
+  ])
+  if (fileErr) throw new Error(fileErr.message)
+  if (pubErr) throw new Error(pubErr.message)
+  const pictures = (files || []).filter((f) => {
+    const m = clean(f.storage_path).match(STAMP_RE)
+    return Boolean(m && m[1] === stamp)
+  })
+  const madeByBot = pictures.some((f) => clean(f.made_by_bot))
+  const approved = madeByBot && pictures.length > 0 && pictures.every((f) => f.bot_approved_at)
+  const isPublished = (published || []).some((p) => clean(p.stamp) === stamp)
+  const state = isPublished ? 'published' : approved ? 'approved' : 'waiting'
+  const images = []
+  for (const file of pictures) {
+    const path = clean(file.storage_path)
+    const m = path.match(STAMP_RE)
+    const size_key = m ? m[2].toLowerCase() : ''
+    const px = await pixelsOf(supabase, path)
+    images.push({ shape: IMAGE_SHAPE[size_key] || size_key, size_key, width: px.width, height: px.height, url: await viewUrl({ supabase, supabaseUrl, path }) })
+  }
+  return {
+    status: 200,
+    body: {
+      static_id: found.id,
+      creative: `static:${stamp}`,
+      stamp,
+      name: clean(found.hook) || `static ${stamp}`,
+      state,
+      copy: copyForPreview(found),
+      images,
+      note: 'Read only. Nothing was saved or published.',
+    },
+  }
 }
 
 const copyCount = (n, one, many) => `${n} ${n === 1 ? one : many}`

@@ -99,13 +99,16 @@ check('publish builds those rules, reports the images, and does not pad the 4:5 
   publish.includes('FACEBOOK_ONLY_NOTE'),
   publish.includes('facebookOnlyFailure'),
 ], [true, true, true, true, true, true, true, false, false, true, true, true, true])
-check('no Instagram and a 9:16 is Facebook feed only, and the note says so', [
+check('no Instagram and a 9:16 is a single 4:5 with no customization rules, and the note says the 9:16 was left off', [
   FACEBOOK_FEED_SPEC,
-  FACEBOOK_ONLY_NOTE.includes('Ran on Facebook only because no Instagram account is linked'),
+  FACEBOOK_ONLY_NOTE.includes('The 9:16 was left off because there is no Instagram account'),
   FACEBOOK_FEED_SPEC.instagram_positions,
+  publish.includes('placements: FACEBOOK_FEED_SPEC'),
+  publish.includes('if (rules.length < 2)'),
   publish.includes('customization_spec: FACEBOOK_FEED_SPEC'),
+  publish.includes('function facebookOnlyParams('),
   read('src/components/PublishToMetaPanel.jsx').includes('data-facebook-only-note'),
-], [{ publisher_platforms: ['facebook'], facebook_positions: ['feed', 'profile_feed', 'video_feeds'] }, true, undefined, true, true])
+], [{ publisher_platforms: ['facebook'], facebook_positions: ['feed', 'profile_feed', 'video_feeds'] }, true, undefined, true, true, false, true, true])
 check('the Bot door keeps that report on the ad and on the log', [
   read('supabase/functions/bot-door/publishActions.js').includes('images_attached: res.images_attached'),
   read('supabase/functions/bot-door/publishActions.js').includes('per_placement: res.per_placement'),

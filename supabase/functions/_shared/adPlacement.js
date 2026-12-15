@@ -53,7 +53,7 @@ export const FACEBOOK_FEED_SPEC = {
 }
 
 export const FACEBOOK_ONLY_NOTE =
-  'Ran on Facebook only because no Instagram account is linked. Only the 4:5 was used. Placements are Facebook feed (publisher_platforms facebook, no Instagram positions). The 9:16 was not published.'
+  'Ran on Facebook only because no Instagram account is linked. Only the 4:5 was used. Placements are Facebook feed (publisher_platforms facebook, no Instagram positions). The 9:16 was left off because there is no Instagram account.'
 
 const KNOWN = [
   { label: '1:1', ratio: 1 },
