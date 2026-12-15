@@ -9,7 +9,7 @@ import { rolldown } from 'rolldown'
 import { GOOGLE_DAYS, GOOGLE_LISTED, campaignFlag, campaignTotals, googleAds, googleForBot } from '../supabase/functions/bot-door/googleActions.js'
 import { ADSET_WEEK_DAYS, MAX_TRIAL_ADS, judgeTrial } from '../supabase/functions/bot-door/adsetActions.js'
 import { applyEdits, buildPayload, formForBot, specFromForm } from '../supabase/functions/bot-door/leadFormActions.js'
-import { FACEBOOK_ONLY_NOTE } from '../supabase/functions/_shared/adPlacement.js'
+import { FACEBOOK_FEED_SPEC, FACEBOOK_ONLY_NOTE } from '../supabase/functions/_shared/adPlacement.js'
 import { MAX_BOT_WAITING, MAX_IMAGE_BYTES, MIN_IMAGE_WIDTH, safeImageUrl, shapeOf, sniffImage } from '../supabase/functions/bot-door/dropActions.js'
 import { MAX_VIDEO_BYTES } from '../src/lib/adVideos.js'
 import { aspectOf, inspectMp4, removeVideoDrop, videoRequestProblem } from '../supabase/functions/bot-door/videoDropActions.js'
@@ -346,10 +346,12 @@ function doorDb(tables) {
   // The bucket: what is in it is kept on the tables, by path.
   const bucket = tables.bucket || (tables.bucket = {})
   const storage = {
+    getBucket: async () => ({ data: { id: 'client-files', name: 'client-files', public: tables.bucket_public !== false }, error: null }),
     from: () => ({
       upload: async (path, bytes, opts) => ((bucket[path] = { size: bytes.length, type: opts?.contentType, bytes: bytes instanceof Uint8Array ? bytes : null }), { data: { path }, error: null }),
       remove: async (paths) => (paths.forEach((p) => delete bucket[p]), { data: null, error: null }),
       createSignedUploadUrl: async (path) => ({ data: { signedUrl: `https://storage.example/upload/sign/client-files/${path}?token=short`, token: 'short', path }, error: null }),
+      createSignedUrl: async (path, expires) => ({ data: { signedUrl: `https://storage.example/object/sign/client-files/${path}?token=preview&exp=${expires}` }, error: null }),
       list: async (folder, opts) => {
         const search = String(opts?.search || '')
         const prefix = folder ? `${folder}/` : ''
@@ -766,7 +768,7 @@ function crm({ refuse = new Set(), meta = META, pictures = {}, formsByClient = {
     if (fn === 'meta-publish' && body.action === 'list_adsets') return answer({ adsets: [{ id: 's1', name: 'Homeowners', campaign_id: 'c0', daily_budget: '3000', objective: 'LEADS_FORM', live: true }, { id: 's2', name: 'Lookalike', campaign_id: 'c0', daily_budget: '5000', objective: 'LEADS_WEBSITE', live: true }, { id: 's4', name: 'Big and off', campaign_id: 'c0', daily_budget: '20000', objective: 'TRAFFIC', live: false }] })
     if (fn === 'meta-publish' && body.action === 'publish_batch') {
       const facebook = (a) => Boolean(a.images && a.images.story && a.images.feed)
-      const extra = (a) => (facebook(a) ? { note: FACEBOOK_ONLY_NOTE, fallback: 'facebook_only', placement_note: FACEBOOK_ONLY_NOTE, per_placement: false, needs_instagram: false } : {})
+      const extra = (a) => (facebook(a) ? { note: FACEBOOK_ONLY_NOTE, fallback: 'facebook_only', placement_note: FACEBOOK_ONLY_NOTE, per_placement: false, needs_instagram: false, plan: { image: '4:5', size_key: 'feed', placements: FACEBOOK_FEED_SPEC, customization_rules: 0, left_off: '9:16' } } : {})
       if (body.dry_run) return answer({ ok: true, dry_run: true, checks: body.ads.map((a, i) => ({ ok: true, ad: i + 1, ...extra(a) })) })
       return answer({ ok: true, status: 'PAUSED', results: body.ads.map((a, i) => (refuse.has(a.video_id || a.stamp) ? { ok: false, error: 'creative: Meta refused the video' } : { ok: true, ad_id: `new${i + 1}`, ad_name: a.ad_name, ...extra(a) })) })
     }
@@ -1131,7 +1133,7 @@ function handDoor(opts = {}, crmOpts = {}) {
   const triedPublish = await g.ask({ action: 'publish', client_id: GID, adset_id: 's1', ads: [{ creative }, { creative: 'static:1765000000001' }], turn_on: true })
   const triedCopy = await g.ask({ action: 'write_copy', client_id: GID, creative })
   const HELD = 'A Bot made that static and no person has approved it yet. It is on the CRM’s Content page for the team. Until somebody approves it there, it cannot be published or given words from here.'
-  check('NO BOT CAN LAUNCH IT UNTIL A PERSON SAYS YES, even one whose hands are on: ready leaves it out of what can be published and names it as waiting', [before.waiting.some((w) => w.creative === creative), before.waiting_for_a_person, before.waiting_for_a_person_note], [false, [{ creative, name: '$79 tune-up, winter', made_by: 'Grok Bot 2.0', dropped: new Date().toISOString().slice(0, 10), sizes: ['feed', 'story'] }], HELD])
+  check('NO BOT CAN LAUNCH IT UNTIL A PERSON SAYS YES, even one whose hands are on: ready leaves it out of what can be published and names it as waiting', [before.waiting.some((w) => w.creative === creative), before.waiting_for_a_person, before.waiting_for_a_person_note], [false, [{ creative, name: '$79 tune-up, winter', made_by: 'Grok Bot 2.0', dropped: new Date().toISOString().slice(0, 10), sizes: ['feed', 'story'], image_urls: [{ shape: '4:5', size_key: 'feed', url: `https://x.supabase.co/storage/v1/object/public/client-files/ads/${GID}/${gs}-feed.png` }, { shape: '9:16', size_key: 'story', url: `https://x.supabase.co/storage/v1/object/public/client-files/ads/${GID}/${gs}-story.jpg` }] }], HELD])
   check('publish refuses it and write_copy refuses it, and it is never sent on, while the editor\'s own static beside it goes out', [triedPublish.body.refused, triedPublish.body.published, JSON.stringify(g.calls.filter((c) => c.fn === 'meta-publish' && c.body.action === 'publish_batch')).includes(gs), triedCopy.status, triedCopy.body.error, g.calls.filter((c) => c.fn === 'ad-copy').length], [[{ creative, reason: HELD }], 1, false, 400, HELD, 0])
   // A person presses "Approve for Bots" on the Content page: the CRM writes it on the files.
   g.tables.client_files.filter((f) => f.made_by_bot).forEach((f) => Object.assign(f, { bot_approved_at: new Date().toISOString(), bot_approved_by: 'Ethan' }))
@@ -1141,7 +1143,7 @@ function handDoor(opts = {}, crmOpts = {}) {
   check('A 9:16 WITH NO INSTAGRAM IS SAID ON THE AD AND ON THE ANSWER, and the log keeps the note', [went.body.ads[0].fallback, went.body.ads[0].note, went.body.fallback, went.body.note.includes(FACEBOOK_ONLY_NOTE), g.tables.bot_actions.filter((a) => a.kind === 'publish' && a.object_id === went.body.ads[0].ad_id).at(-1).after.note], ['facebook_only', FACEBOOK_ONLY_NOTE, 'facebook_only', true, FACEBOOK_ONLY_NOTE])
   const publishesBeforeDry = g.tables.bot_actions.filter((a) => a.kind === 'publish').length
   const dryFb = await g.ask({ action: 'publish', client_id: GID, adset_id: 's1', dry_run: true, ads: [{ creative, primary_text: 'Furnace ready for winter? $79 tune-up.' }] })
-  check('a dry run of that static says Facebook-only too, and saves nothing', [dryFb.status, dryFb.body.dry_run, dryFb.body.fallback, String(dryFb.body.note || dryFb.body.error || '').includes(FACEBOOK_ONLY_NOTE), g.tables.bot_actions.filter((a) => a.kind === 'publish').length], [200, true, 'facebook_only', true, publishesBeforeDry])
+  check('a dry run of that static reports the single 4:5 Facebook-only plan and saves nothing', [dryFb.status, dryFb.body.dry_run, dryFb.body.fallback, dryFb.body.plan, String(dryFb.body.note || dryFb.body.error || '').includes(FACEBOOK_ONLY_NOTE), g.tables.bot_actions.filter((a) => a.kind === 'publish').length], [200, true, 'facebook_only', { image: '4:5', size_key: 'feed', placements: FACEBOOK_FEED_SPEC, customization_rules: 0, left_off: '9:16' }, true, publishesBeforeDry])
 
   // ---- what is refused, with nothing stored
   const r = drop()
@@ -1359,9 +1361,68 @@ function handDoor(opts = {}, crmOpts = {}) {
 {
   const d = handDoor()
   const { body: r } = await d.ask({ action: 'ready', client_id: GID })
-  check('WHAT IS WAITING ON THE DROP BOARDS: dropped, ready on Meta, not published, not cleared, with its words', [r.waiting.map((w) => [w.creative, w.kind, w.name, w.needs_words]), r.waiting[0].words, r.waiting[2].sizes, READY_DAYS], [[['video:v1', 'video', 'tune-up.mp4', false], ['video:v2', 'video', 'no-words.mp4', true], ['static:1765000000001', 'static', 'AC died? Same-day repair', false]], { primary_text: 'Furnace ready for winter?', headline: '$79 tune-up', description: 'Book today', options: { primary_texts: 2, headlines: 2, descriptions: 1 } }, ['feed', 'square'], 30])
-  check('a Bot is not shown what only the CRM needs: no Meta video id, no file address, no transcript', /mv1|thumb|storage|Is your furnace|client-files/.test(JSON.stringify(r.waiting)), false)
+  check('WHAT IS WAITING ON THE DROP BOARDS: dropped, ready on Meta, not published, not cleared, with its words', [r.waiting.map((w) => [w.creative, w.kind, w.name, w.needs_words]), r.waiting[0].words, r.waiting[2].sizes, r.waiting[2].image_urls, READY_DAYS], [[['video:v1', 'video', 'tune-up.mp4', false], ['video:v2', 'video', 'no-words.mp4', true], ['static:1765000000001', 'static', 'AC died? Same-day repair', false]], { primary_text: 'Furnace ready for winter?', headline: '$79 tune-up', description: 'Book today', options: { primary_texts: 2, headlines: 2, descriptions: 1 } }, ['feed', 'square'], [{ shape: '4:5', size_key: 'feed', url: `https://x.supabase.co/storage/v1/object/public/client-files/ads/${GID}/1765000000001-feed.png` }, { shape: '1:1', size_key: 'square', url: `https://x.supabase.co/storage/v1/object/public/client-files/ads/${GID}/1765000000001-square.png` }], 30])
+  const hiddenFromReady = JSON.stringify(r.waiting.map(({ image_urls, ...rest }) => rest))
+  check('a Bot is not shown what only the CRM needs: no Meta video id, no video file address, no transcript', /mv1|thumb|storage|Is your furnace|client-files/.test(hiddenFromReady), false)
   check('and the ad sets it can go into, with what each takes and whether it is running', [r.ad_sets, adSetsForBot([{ id: 9, name: 'x', objective: 'TRAFFIC', live: false }])], [[{ adset_id: 's1', name: 'Homeowners', running: true, daily_budget: 30, takes_leads_on: 'a Meta form' }, { adset_id: 's2', name: 'Lookalike', running: true, daily_budget: 50, takes_leads_on: 'the website' }, { adset_id: 's4', name: 'Big and off', running: false, daily_budget: 200, takes_leads_on: 'the website (traffic)' }], [{ adset_id: '9', name: 'x', running: false, daily_budget: null, takes_leads_on: 'the website (traffic)' }]])
+
+  // static_preview: read only, same id forms as save_static_copy, no change logged.
+  const be32 = (n) => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255]
+  const pngBytes = (w, h) => Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, ...be32(w), ...be32(h), ...new Array(40).fill(0)])
+  const preview = handDoor({ can_act: false })
+  const feedPath = `ads/${GID}/1765000000001-feed.png`
+  const squarePath = `ads/${GID}/1765000000001-square.png`
+  preview.tables.bucket = {}
+  preview.tables.bucket[feedPath] = { size: 80, type: 'image/png', bytes: pngBytes(1080, 1350) }
+  preview.tables.bucket[squarePath] = { size: 80, type: 'image/png', bytes: pngBytes(1080, 1080) }
+  const actionsBefore = preview.tables.bot_actions.length
+  const byStamp = await preview.ask({ action: 'static_preview', client_id: GID, static_id: 'static:1765000000001' })
+  const byId = await preview.ask({ action: 'static_preview', client_id: GID, static_id: 'sa1' })
+  const byBare = await preview.ask({ action: 'static_preview', client_id: GID, static_id: '1765000000001' })
+  const pub = `https://x.supabase.co/storage/v1/object/public/client-files/`
+  check('STATIC PREVIEW returns each picture’s shape, size and public URL, the saved copy, and waiting', [
+    byStamp.status,
+    byStamp.body.static_id,
+    byStamp.body.creative,
+    byStamp.body.state,
+    byStamp.body.copy,
+    byStamp.body.images,
+    byId.body.creative,
+    byBare.body.state,
+    preview.tables.bot_actions.length,
+    preview.calls.filter((c) => c.fn === 'meta-publish').length,
+  ], [
+    200,
+    'sa1',
+    'static:1765000000001',
+    'waiting',
+    { primary_text: 'No heat? We come today.', headline: '', description: 'Call now', primary_texts: ['No heat? We come today.', 'Cold house?'], headlines: [], descriptions: ['Call now'] },
+    [
+      { shape: '4:5', size_key: 'feed', width: 1080, height: 1350, url: `${pub}${feedPath}` },
+      { shape: '1:1', size_key: 'square', width: 1080, height: 1080, url: `${pub}${squarePath}` },
+    ],
+    'static:1765000000001',
+    'waiting',
+    actionsBefore,
+    0,
+  ])
+  const publishedPreview = await preview.ask({ action: 'static_preview', client_id: GID, static_id: '1765000000003' })
+  check('a published static says published', [publishedPreview.status, publishedPreview.body.state, publishedPreview.body.creative], [200, 'published', 'static:1765000000003'])
+  preview.tables.client_files.filter((f) => String(f.storage_path).includes('1765000000001')).forEach((f) => Object.assign(f, { made_by_bot: 'Grok Bot 2.0', bot_approved_at: iso(0.1) }))
+  const approvedPreview = await preview.ask({ action: 'static_preview', client_id: GID, static_id: 'sa1' })
+  check('an approved static that is not published says approved', approvedPreview.body.state, 'approved')
+  const missingPreview = await preview.ask({ action: 'static_preview', client_id: GID, static_id: 'static:nope' })
+  check('an unknown static is refused', [missingPreview.status, /not a static/.test(missingPreview.body.error)], [400, true])
+  const pausedPreview = handDoor({ can_act: false })
+  pausedPreview.tables.clients[0].paused_at = iso(1)
+  pausedPreview.tables.bot_actions = Array.from({ length: 40 }, () => ({ bot: 'Grok Bot 2.0', kind: 'publish', status: 'done', created_at: iso(0.1) }))
+  const pausedOut = await pausedPreview.ask({ action: 'static_preview', client_id: GID, static_id: 'sa1' })
+  check('a paused client is refused, and a full day does not block the read or write a log row', [pausedOut.status, /paused/.test(pausedOut.body.error), pausedPreview.tables.bot_actions.length], [400, true, 40])
+  const privatePreview = handDoor({ can_act: false })
+  privatePreview.tables.bucket_public = false
+  privatePreview.tables.bucket = { [feedPath]: { size: 80, type: 'image/png', bytes: pngBytes(1080, 1350) } }
+  const signed = await privatePreview.ask({ action: 'static_preview', client_id: GID, static_id: '1765000000001' })
+  check('a private bucket returns a signed URL of about an hour', [signed.status, signed.body.images[0].url, signed.body.images[0].width, /object\/public\//.test(signed.body.images[0].url)], [200, `https://storage.example/object/sign/client-files/${feedPath}?token=preview&exp=3600`, 1080, false])
 
   // ---- the copy system
   const wrote = await d.ask({ action: 'write_copy', client_id: GID, creative: 'video:v2', angle: 'Lead with the guarantee' })

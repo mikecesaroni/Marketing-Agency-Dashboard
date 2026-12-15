@@ -56,6 +56,7 @@
 //   account  { client_id }        their Meta account as it stands: on, paused, budgets.
 //                                delivering is false when no ad under it is delivering.
 //   ready    { client_id }        what is waiting on the drop boards, and the ad sets
+//   static_preview { client_id, static_id }   one static's pictures and words. Read only.
 //   write_copy { client_id, creative, angle? }   the CRM's copy system writes
 //   save_static_copy { client_id, static_id, primary_texts, headlines, descriptions, why }   full Meta reins only
 //   act      { client_id, changes: [{ do, level, id, daily_budget?, why }] }   hands on only
@@ -203,7 +204,8 @@ const PUBLISH_GUIDE = {
     'Pass link on an ad to send that one somewhere else. It has to be https. A bare host is taken as https. http is refused.',
     'No landing page and no link: publish is refused. Add one under Content > Landing pages, or pass a link.',
     'dry_run shows the link each ad would use and saves nothing. The result of a real publish names the page.',
-    'If no Instagram account is linked, a static that has a 9:16 is published with only the 4:5, on Facebook feed placements (publisher_platforms facebook, no Instagram positions). The answer includes a note that it ran Facebook-only. A Page-backed Instagram account is used when the Page has one, and then the 9:16 goes out as usual. Nothing is published quietly without that note.',
+    'If no Instagram account is linked, a static that has a 9:16 is published as a plain single image of the 4:5, on Facebook placements, with no placement customization rules. The 9:16 is left off. The answer’s note says it ran Facebook-only, and a dry run reports that single-4:5 plan instead of passing a one-rule creative. A Page-backed Instagram account is used when the Page has one, and then the 9:16 goes out as usual. Nothing is published quietly without that note.',
+    'static_preview reads one static. static_id is the saved ad id, the stamp, or static:<stamp>. Each image comes back with its shape (4:5, 9:16 or 1:1), width and height when the file can be read, and a URL. A private bucket gets a signed URL for about an hour. Otherwise the URL is the public one. The saved words and waiting, approved or published are included. Read only. It does not count as a change. A paused client is refused.',
     'landing_pages is on each client from clients and from account. {"action":"landing_pages","client_id":"..."} reads one client.',
   ],
   publish: {
@@ -642,7 +644,7 @@ const GUIDE = {
     'make_lead_form creates a new instant form. dry_run: true checks it and creates nothing, even when you_may.make_lead_forms is false. lead_forms only reads. Fields: topic "lead_form".',
     'form_leads reads who submitted one form. Any open key, same as lead_forms. Topic "lead_form". Answers are not logged.',
     'upload_media puts pictures or a video into the Meta media library and makes no ad. It needs you_may.upload_media. Topic "media". A paused client is refused.',
-    'publish sends each ad to the client’s landing page. Pass link (https) on an ad to override. No landing page and no link is refused. Details: topic "publish".',
+    'publish uses the landing page. No Instagram: the 4:5 only. static_preview reads one static. topic "publish".',
     'drive_files, drive_file and brand only read. drive_file gives a short-lived download link, never a Google login. A paused client is refused. link_drive_folder: topic "drive".',
     'ghl_setup reads the GoHighLevel form. EIN is the last 4 unless a2p_prep and you_may.read_full_ein. Topic "ghl_setup".',
     'GHL build queue: topic "ghl". update_ghl_job needs you_may.update_ghl_job. Full access turns it on.',
@@ -675,6 +677,7 @@ const GUIDE = {
     account: { client_id: 'uuid from clients' },
     landing_pages: { client_id: 'uuid from clients' },
     ready: { client_id: 'uuid from clients' },
+    static_preview: { topic: 'publish' },
     write_copy: { client_id: 'uuid', creative: 'a creative from ready', angle: 'optional, one line: the angle to take' },
     save_static_copy: { topic: 'meta_full_reins' },
     act: { client_id: 'uuid', changes: [{ do: 'pause | turn_on | set_budget | archive', level: 'ad | adset | campaign', id: 'an id from account', daily_budget: 'dollars a day, for set_budget', why: 'the reason. Required for archive' }] },
@@ -1347,7 +1350,7 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
       // publishing what is waiting (handsActions.js, googleHands.js,
       // adsetActions.js, publishActions.js). Changing and publishing are
       // refused there unless an admin turned this key's hands on.
-      if (['account', 'act', 'ready', 'write_copy', 'save_static_copy', 'publish', 'landing_pages', 'google_account', 'google_act', 'trial_adset', 'lead_forms', 'form_leads', 'intake', 'launch_gate', 'propose_intake', 'make_lead_form', 'drive_files', 'drive_file', 'link_drive_folder', 'brand', 'upload_media', 'media_uploads', 'ghl_setup', 'create_campaign', 'create_ad_set', 'update_ad_set_targeting', 'set_meta_status', 'set_bid_strategy', 'return_funding', 'ad_set_targeting', 'ad_lead_forms', 'ad_placement_assets', 'ad_activity'].includes(action)) {
+      if (['account', 'act', 'ready', 'static_preview', 'write_copy', 'save_static_copy', 'publish', 'landing_pages', 'google_account', 'google_act', 'trial_adset', 'lead_forms', 'form_leads', 'intake', 'launch_gate', 'propose_intake', 'make_lead_form', 'drive_files', 'drive_file', 'link_drive_folder', 'brand', 'upload_media', 'media_uploads', 'ghl_setup', 'create_campaign', 'create_ad_set', 'update_ad_set_targeting', 'set_meta_status', 'set_bid_strategy', 'return_funding', 'ad_set_targeting', 'ad_lead_forms', 'ad_placement_assets', 'ad_activity'].includes(action)) {
         const client = await clientFor()
         if (!client) return json({ error: 'client_id is needed: the id of an active client, from the clients action.' }, 400)
         // One of the CRM's own functions, called the way the CRM's own

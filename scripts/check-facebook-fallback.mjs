@@ -18,7 +18,7 @@ const env = (name) => ({ SUPABASE_URL: URL_, SUPABASE_SERVICE_ROLE_KEY: SERVICE,
 const answer = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 4, 56, 0, 0, 5, 70])
 
-function world({ ig = [], pageBacked = [], creativeFails = false, adFails = false } = {}) {
+function world({ ig = [], pageBacked = [], creativeFails = false, adFails = false, lead = false } = {}) {
   const posts = []
   const urls = []
   let hashes = 0
@@ -32,7 +32,7 @@ function world({ ig = [], pageBacked = [], creativeFails = false, adFails = fals
     if (u.startsWith('https://cdn.example/')) return new Response(PNG, { status: 200, headers: { 'content-type': 'image/png' } })
     if (u.includes('/instagram_accounts')) return answer({ data: ig })
     if (u.includes('/page_backed_instagram_accounts')) return answer({ data: pageBacked })
-    if (u.includes('/set1')) return answer({ id: 'set1', name: 'Home', account_id: '123', campaign_id: 'camp1', status: 'PAUSED', effective_status: 'PAUSED', optimization_goal: 'LINK_CLICKS', destination_type: 'WEBSITE', daily_budget: '2000' })
+    if (u.includes('/set1')) return answer({ id: 'set1', name: 'Home', account_id: '123', campaign_id: 'camp1', status: 'PAUSED', effective_status: 'PAUSED', optimization_goal: lead ? 'LEAD_GENERATION' : 'LINK_CLICKS', destination_type: lead ? 'ON_AD' : 'WEBSITE', daily_budget: '2000' })
     if (method === 'POST' && u.includes('/adimages')) {
       hashes += 1
       return answer({ images: { source: { hash: `hash${hashes}` } } })
@@ -89,8 +89,8 @@ const fetched = (w, name) => w.urls.some((u) => u.includes(name))
   const w = world()
   const out = await ask(w, { ads: [ad({ feed: 'https://cdn.example/feed.png', story: 'https://cdn.example/story.png' })] })
   const creative = w.posts.find((p) => p.kind === 'creative')
-  const rule = creative?.spec?.asset_customization_rules?.[0]
-  check('NO INSTAGRAM: only the 4:5 is uploaded, and the creative is Facebook feed only', [
+  const plan = { image: '4:5', size_key: 'feed', placements: FACEBOOK_FEED_SPEC, customization_rules: 0, left_off: '9:16' }
+  check('NO INSTAGRAM: only the 4:5 is uploaded, as a single image with no customization rules', [
     out.status,
     out.body.ok,
     out.body.note,
@@ -99,16 +99,18 @@ const fetched = (w, name) => w.urls.some((u) => u.includes(name))
     out.body.results[0].per_placement,
     out.body.results[0].sizes,
     out.body.results[0].placement_note,
+    out.body.results[0].plan,
     uploads(w),
     fetched(w, 'story.png'),
     creative.story.instagram_user_id,
-    creative.spec.images.length,
-    rule.customization_spec,
-    rule.is_default,
-    creative.spec.asset_customization_rules.length,
-    JSON.stringify(creative.spec).includes('instagram'),
+    creative.story.link_data.image_hash,
+    creative.story.link_data.message,
+    creative.story.link_data.call_to_action,
+    creative.spec,
+    JSON.stringify(creative).includes('asset_customization_rules'),
+    JSON.stringify(creative).includes('instagram'),
     w.posts.some((p) => p.kind === 'ad'),
-  ], [200, true, FACEBOOK_ONLY_NOTE, 'facebook_only', false, false, ['feed'], FACEBOOK_ONLY_NOTE, 1, false, undefined, 1, FACEBOOK_FEED_SPEC, undefined, 1, false, true])
+  ], [200, true, FACEBOOK_ONLY_NOTE, 'facebook_only', false, false, ['feed'], FACEBOOK_ONLY_NOTE, plan, 1, false, undefined, 'hash1', 'We come today.', { type: 'LEARN_MORE', value: { link: 'https://northside.example/free-estimate' } }, null, false, false, true])
 }
 
 {
@@ -165,15 +167,91 @@ const fetched = (w, name) => w.urls.some((u) => u.includes(name))
   const w = world()
   const out = await ask(w, { dry_run: true, ads: [ad({ feed: 'https://cdn.example/feed.png', story: 'https://cdn.example/story.png' })] })
   const creative = w.posts.find((p) => p.kind === 'creative')
-  check('A DRY RUN NAMES THE FACEBOOK-ONLY NOTE AND SAVES NO AD', [
+  check('A DRY RUN REPORTS THE SINGLE 4:5 FACEBOOK-ONLY PLAN AND SAVES NO AD', [
     out.body.dry_run,
     out.body.ok,
     out.body.checks[0].note,
     out.body.checks[0].fallback,
+    out.body.checks[0].plan,
     creative.validate,
+    creative.story.link_data.image_hash,
+    creative.spec,
+    JSON.stringify(creative).includes('asset_customization_rules'),
     w.posts.some((p) => p.kind === 'ad'),
-    creative.spec.asset_customization_rules[0].customization_spec.publisher_platforms,
-  ], [true, true, FACEBOOK_ONLY_NOTE, 'facebook_only', '["validate_only"]', false, ['facebook']])
+  ], [true, true, FACEBOOK_ONLY_NOTE, 'facebook_only', { image: '4:5', size_key: 'feed', placements: FACEBOOK_FEED_SPEC, customization_rules: 0, left_off: '9:16' }, '["validate_only"]', 'hash1', null, false, false])
+}
+
+{
+  const w = world()
+  const out = await ask(w, { ads: [ad({ feed: 'https://cdn.example/only-feed.png' })] })
+  const creative = w.posts.find((p) => p.kind === 'creative')
+  check('A SINGLE 4:5 WITH NO INSTAGRAM IS UNCHANGED', [
+    out.body.results[0].fallback ?? null,
+    out.body.note ?? null,
+    out.body.results[0].plan ?? null,
+    out.body.results[0].sizes,
+    uploads(w),
+    creative.story.link_data.image_hash,
+    creative.story.link_data.message,
+    creative.spec,
+    creative.story.instagram_user_id ?? null,
+  ], [null, null, null, ['feed'], 1, 'hash1', 'We come today.', null, null])
+}
+
+{
+  const w = world()
+  const copy = ad({ feed: 'https://cdn.example/feed.png', story: 'https://cdn.example/story.png' })
+  copy.primary_text = 'One'
+  copy.headline = 'H1'
+  copy.description = 'D1'
+  copy.primary_texts = ['One', 'Two', 'Three']
+  copy.headlines = ['H1', 'H2', 'H3']
+  copy.descriptions = ['D1', 'D2', 'D3']
+  const out = await ask(w, { ads: [copy] })
+  const creative = w.posts.find((p) => p.kind === 'creative')
+  check('3/3/3 ON THE FACEBOOK-ONLY PATH STAYS ON THE SINGLE 4:5, with no customization rules', [
+    out.body.results[0].fallback,
+    uploads(w),
+    creative.story.link_data.image_hash,
+    creative.story.link_data.message ?? null,
+    creative.spec.optimization_type,
+    creative.spec.bodies.map((b) => b.text),
+    creative.spec.titles.map((t) => t.text),
+    creative.spec.descriptions.map((d) => d.text),
+    creative.spec.asset_customization_rules ?? null,
+    creative.story.instagram_user_id ?? null,
+  ], ['facebook_only', 1, 'hash1', null, 'DEGREES_OF_FREEDOM', ['One', 'Two', 'Three'], ['H1', 'H2', 'H3'], ['D1', 'D2', 'D3'], null, null])
+}
+
+{
+  const w = world({ lead: true })
+  const copy = ad({ feed: 'https://cdn.example/feed.png', story: 'https://cdn.example/story.png' })
+  copy.cta = 'GET_QUOTE'
+  copy.lead_form_id = '1076691511944520'
+  copy.lead_form_name = 'Active Air'
+  const out = await ask(w, { ads: [copy] })
+  const creative = w.posts.find((p) => p.kind === 'creative')
+  check('THE LEAD FORM AND CTA STAY ON THE SINGLE 4:5', [
+    out.body.ok,
+    out.body.results[0].fallback,
+    creative.story.link_data.link,
+    creative.story.link_data.call_to_action,
+    creative.spec,
+  ], [true, 'facebook_only', 'https://northside.example/free-estimate', { type: 'GET_QUOTE', value: { lead_gen_form_id: '1076691511944520' } }, null])
+}
+
+{
+  const w = world({ ig: [{ id: 'ig1' }] })
+  const out = await ask(w, { ads: [ad({ feed: 'https://cdn.example/feed.png', custom: 'https://cdn.example/other.png' })] })
+  const creative = w.posts.find((p) => p.kind === 'creative')
+  check('FEWER THAN TWO CUSTOMIZATION RULES COLLAPSES TO A SINGLE IMAGE', [
+    out.body.results[0].fallback ?? null,
+    uploads(w),
+    creative.story.link_data.image_hash,
+    creative.spec,
+    JSON.stringify(creative).includes('asset_customization_rules'),
+    creative.story.instagram_user_id ?? null,
+  ], [null, 2, 'hash1', null, false, null])
 }
 
 if (failures) {
