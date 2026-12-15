@@ -183,6 +183,6 @@ export function filterGhlJobs(jobs, { status = 'open', clientId = '' } = {}) {
 }
 
 export function crmClientUrl(origin, clientId) {
-  const base = String(origin || 'https://marketing-agency-dashboard.netlify.app').replace(/\/$/, '')
+  const base = String(origin || 'https://crm.workingclassgroup.com').replace(/\/$/, '')
   return `${base}/client/${clientId}`
 }

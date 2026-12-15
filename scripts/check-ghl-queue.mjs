@@ -57,14 +57,14 @@ const slack = ghlSlackText({
   plan: '$1,500 plan',
   ready: labels.ready,
   missing: labels.missing,
-  url: 'https://marketing-agency-dashboard.netlify.app/client/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+  url: 'https://crm.workingclassgroup.com/client/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
   source: 'intake',
 })
 check('the Slack line names the client, the labels and the CRM link, and drops the tax id', [
   slack.includes('Oak'),
   slack.includes('tax id'),
   slack.includes('$1,500 plan'),
-  slack.includes('https://marketing-agency-dashboard.netlify.app/client/'),
+  slack.includes('https://crm.workingclassgroup.com/client/'),
   slack.includes(EIN),
   slack.includes('6789'),
   slack.includes('/onboarding/'),
@@ -150,7 +150,7 @@ check('the form stamps queue one job, the Slack line is labels, and a second sub
   /'tax id'/.test(sql),
   /net\.http_post/.test(sql),
   /slack_webhook\(\)/.test(sql),
-  /marketing-agency-dashboard\.netlify\.app\/client\//.test(sql),
+  /crm\.workingclassgroup\.com\/client\//.test(sql),
   /s\.ein\s*\|\|/.test(sql),
   /exception when others then/.test(sql),
 ], [true, true, true, true, true, true, true, false, true])

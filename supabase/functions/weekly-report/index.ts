@@ -25,7 +25,7 @@
 //   REPORT_BCC       optional, a copy of every report that goes out
 //   REPORT_AGENCY_NAME  optional, the sign-off (default The Working Class Marketing)
 //   APP_URL          optional, where the CRM lives, for the report link
-//                    (default https://marketing-agency-dashboard.netlify.app)
+//                    (default https://crm.workingclassgroup.com)
 //
 // Body (all optional):
 //   { dry_run: true }                build and report, send nothing, record nothing
@@ -102,7 +102,7 @@ Deno.serve(async (req) => {
   // (app_settings.public_app_url, the Reports page's "Links go out on"),
   // else the APP_URL secret, else the site itself. Read below, once the
   // database helper exists.
-  let appUrl = (Deno.env.get('APP_URL') || 'https://marketing-agency-dashboard.netlify.app').replace(/\/$/, '')
+  let appUrl = (Deno.env.get('APP_URL') || 'https://crm.workingclassgroup.com').replace(/\/$/, '')
   const dryRun = Boolean(body.dry_run)
   const preview = body.action === 'preview'
 

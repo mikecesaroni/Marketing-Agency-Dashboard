@@ -68,7 +68,7 @@ Messages are Block Kit: a header, one section per group (chunked under Slack's 3
 
 - Slack: the webhook, pasted on the page.
 - Email (optional): `RESEND_API_KEY` and `REPORT_FROM` in Edge Function secrets, plus the addresses on the page.
-- `APP_URL` if the CRM ever moves off the Netlify address.
+- `APP_URL` only if the CRM moves off https://crm.workingclassgroup.com. With the secret unset, links use that address.
 
 ## Google pay per lead in the numbers (2026-11-19)
 

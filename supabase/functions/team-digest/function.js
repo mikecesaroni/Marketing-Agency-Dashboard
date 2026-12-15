@@ -325,7 +325,7 @@ Deno.serve(async (req) => {
 	const from = Deno.env.get("REPORT_FROM") || "";
 	const canEmail = Boolean(apiKey && from);
 	const agencyName = Deno.env.get("REPORT_AGENCY_NAME") || "The Working Class Marketing";
-	const appUrl = (Deno.env.get("APP_URL") || "https://marketing-agency-dashboard.netlify.app").replace(/\/$/, "");
+	const appUrl = (Deno.env.get("APP_URL") || "https://crm.workingclassgroup.com").replace(/\/$/, "");
 	let body = {};
 	try {
 		body = await req.json();
