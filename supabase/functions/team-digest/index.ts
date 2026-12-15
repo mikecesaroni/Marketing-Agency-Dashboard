@@ -95,7 +95,7 @@ import {
   taskAssignedSlack,
   taskDoneSlack,
   weeklyText,
-} from 'https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@f8599849af8d03764fc615fb8a182c717a70b081/supabase/functions/team-digest/model.js'
+} from 'https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@f6b4b90a08ced637d9c5f6db57dc27d327442c59/supabase/functions/team-digest/model.js'
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -139,7 +139,7 @@ Deno.serve(async (req) => {
   const from = Deno.env.get('REPORT_FROM') || ''
   const canEmail = Boolean(apiKey && from)
   const agencyName = Deno.env.get('REPORT_AGENCY_NAME') || 'The Working Class Marketing'
-  const appUrl = (Deno.env.get('APP_URL') || 'https://marketing-agency-dashboard.netlify.app').replace(/\/$/, '')
+  const appUrl = (Deno.env.get('APP_URL') || 'https://crm.workingclassgroup.com').replace(/\/$/, '')
 
   let body: Body = {}
   try {

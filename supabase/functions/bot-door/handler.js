@@ -738,7 +738,7 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
     if (req.method !== 'POST') return json({ door: 'The Working Class CRM, Bot door.', how: 'POST JSON with the header "Authorization: Bearer <your key>". Start with {"action":"guide"}.' })
 
     const supabase = createClient(env('SUPABASE_URL'), env('SUPABASE_SERVICE_ROLE_KEY'), { auth: { persistSession: false, autoRefreshToken: false } })
-    const appUrl = (env('APP_URL') || 'https://marketing-agency-dashboard.netlify.app').replace(/\/$/, '')
+    const appUrl = (env('APP_URL') || 'https://crm.workingclassgroup.com').replace(/\/$/, '')
 
     // The key is the credential. Only its hash is stored, so it is hashed and looked up.
     const key = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '').trim()

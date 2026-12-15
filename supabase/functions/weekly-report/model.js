@@ -624,7 +624,7 @@ Deno.serve(async (req) => {
 	const from = Deno.env.get("REPORT_FROM");
 	const canEmail = Boolean(apiKey && from);
 	const agencyName = Deno.env.get("REPORT_AGENCY_NAME") || "The Working Class Marketing";
-	let appUrl = (Deno.env.get("APP_URL") || "https://marketing-agency-dashboard.netlify.app").replace(/\/$/, "");
+	let appUrl = (Deno.env.get("APP_URL") || "https://crm.workingclassgroup.com").replace(/\/$/, "");
 	const dryRun = Boolean(body.dry_run);
 	const preview = body.action === "preview";
 	const week = body.week_start && /^\d{4}-\d{2}-\d{2}$/.test(body.week_start) ? weekFrom(body.week_start) : reportWeek();

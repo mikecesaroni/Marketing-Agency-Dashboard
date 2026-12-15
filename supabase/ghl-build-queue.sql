@@ -468,7 +468,7 @@ begin
       || '. Snapshot: WC Master Home Service v1 (Dec 2026)' || chr(10)
       || 'Ready: ' || coalesce(nullif(v_labels->>'ready', ''), 'nothing yet') || chr(10)
       || 'Missing: ' || coalesce(nullif(v_labels->>'missing', ''), 'nothing') || chr(10)
-      || '<https://marketing-agency-dashboard.netlify.app/client/' || v_client::text || '|Open in the CRM>';
+      || '<https://crm.workingclassgroup.com/client/' || v_client::text || '|Open in the CRM>';
 
     v_hook := public.slack_webhook();
     if v_hook is null or btrim(v_hook) = '' then

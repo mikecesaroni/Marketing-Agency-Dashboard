@@ -55,7 +55,7 @@ Edge Functions, Secrets:
 | `REPORT_REPLY_TO` | Optional. Where client replies land. |
 | `REPORT_BCC` | Optional but recommended. A copy of every report that goes out. |
 | `REPORT_AGENCY_NAME` | Optional. The sign-off. Default The Working Class Marketing. |
-| `APP_URL` | Optional. Where the CRM lives, for the report link. Default the Netlify address. |
+| `APP_URL` | Optional. Where the CRM lives, for the report link. Default https://crm.workingclassgroup.com. |
 
 The Monday schedule is a pg_cron job (`weekly-client-reports`, Mondays
 13:00 UTC, 9am Eastern) that calls the `weekly-report` function; the SQL is
