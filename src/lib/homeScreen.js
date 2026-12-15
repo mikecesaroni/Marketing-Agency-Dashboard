@@ -32,6 +32,7 @@ const LABELS = {
   '/pay/': 'Billing',
   '/revenue/': 'My Revenue',
   '/join/': 'Get Started',
+  '/roadmap/': 'Roadmap',
 }
 
 /** The name the icon gets on the phone, by which client page this is; '' for a CRM page. */

@@ -98,7 +98,7 @@ check('every read is token-gated and read-only: no table access', /\.from\('/.te
 
 // ------------------------------------------------------------ the pieces
 check('the reads the tabs open on, by name', ['dashboard', 'scorecard', 'business', 'videos', 'billing', 'creatives'].map((n) => new RegExp(`\\b${n}: `).test(data)), [true, true, true, true, true, true])
-check('the other tabs are read ahead, but not Meta\'s pictures', data.match(/export const READ_AHEAD = (\[[^\]]+\])/)?.[1], "['dashboard', 'scorecard', 'business', 'videos', 'billing']")
+check('the other tabs are read ahead, but not Meta\'s pictures', data.match(/export const READ_AHEAD = (\[[^\]]+\])/)?.[1], "['dashboard', 'scorecard', 'business', 'videos', 'billing', 'roadmap']")
 check('video scripts is read ahead too, from any other tab', /if \(active !== 'scripts'\) prefetchStudio\(token\)/.test(data), true)
 check('Meta\'s signed links are kept ten minutes, no longer', /SIGNED_LINK_AGE = 10 \* 60 \* 1000/.test(data), true)
 const tabs = read('src/components/PortalTabs.jsx')

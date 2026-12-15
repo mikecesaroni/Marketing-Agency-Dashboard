@@ -15,8 +15,8 @@
 // and client-preview.ts, the kind in client_link_name, and a page that
 // renders <PortalTabs> in its header.
 
-// `short` is the label on a phone, where five tabs share the width of the
-// screen and "Video scripts" does not fit a fifth of it.
+// `short` is the label on a phone, where the tabs share the width of the
+// screen and "Video scripts" does not fit a slice of it.
 export const PORTAL_TABS = [
   { key: 'numbers', label: 'Live KPIs', short: 'KPIs', prefix: '/dashboard/', hint: 'Leads, spend and what they mean' },
   { key: 'scripts', label: 'Video scripts', short: 'Scripts', prefix: '/scripts/', hint: 'What to film this week' },
@@ -28,6 +28,9 @@ export const PORTAL_TABS = [
   // foot of the numbers.
   { key: 'revenue', label: 'Revenue Tracking', short: 'Revenue Tracking', prefix: '/revenue/', hint: 'Your growth, month by month' },
   { key: 'billing', label: 'Billing', short: 'Billing', prefix: '/pay/', hint: 'Your plan and payments' },
+  // The 90-day roadmap, the same plan as the PDF. Last, so the tabs already
+  // on a client's phone stay in the order they were.
+  { key: 'roadmap', label: 'Roadmap', short: 'Roadmap', prefix: '/roadmap/', hint: 'Your next 90 days' },
 ]
 
 /** The address of one tab for a token. */

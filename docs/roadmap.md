@@ -138,6 +138,15 @@ They were read from search results on 2026-12-04, not from the opened pages
 against its link before leaning on it.** A step never needs its number: take
 the line out of `EVIDENCE` and the step still reads.
 
+## The client link
+
+The same plan is a tab on the client's private link: `/roadmap/<token>`, the
+dashboard token they already have. `/dashboard/<token>?tab=roadmap` opens
+that tab. It is read only, and it is drawn from `buildRoadmap()` through
+`client_roadmap_load`, which returns only the inputs the PDF prints. The
+Bot door's `roadmap_link` returns that URL. Making a missing token is still
+a write (New link); the read does not make one.
+
 ## The PDF
 
 Seven Letter pages in the agency's look (the dark slate and gold, Anton and
@@ -190,6 +199,7 @@ handed out with `delegate`.
 | Scoring, the steps, the order, the plans, the evidence | `src/lib/roadmap.js` |
 | The PDF | `src/lib/roadmapPdfCore.js` (the drawing), `src/lib/roadmapPdf.js`, `src/lib/roadmapPdfDownload.js`, `public/fonts/` |
 | The card on the client page | `src/components/RoadmapPanel.jsx`, `src/lib/roadmapStore.js` |
+| The client's own tab | `src/pages/ClientRoadmapPage.jsx`, `src/lib/clientRoadmap.js`, `supabase/client-roadmap-link.sql` |
 | The email: wording, the function, its bundle | `src/lib/roadmapEmail.js`, `supabase/functions/roadmap-email/` (`handler.js`, `index.ts`, `model.js`) |
 | The send log and the two triggers | `supabase/roadmap-email.sql` |
 | The checks (a real PDF is rendered) | `scripts/check-roadmap.mjs`, `scripts/check-client-form.mjs` |

@@ -22,6 +22,7 @@ import { etDateKey, judgeNewAdSet, judgeNewBudget, judgeSpendFlat } from '../sup
 import { NO_LANDING_PAGE, pickPublishPage } from '../src/lib/landingPages.js'
 import { MAX_COPY_A_DAY, MAX_PUBLISH, READY_DAYS, adSetsForBot, copyFacts, copyForPublish, staticCopySnapshot, staticCopyToSave } from '../supabase/functions/bot-door/publishActions.js'
 import { MAX_ASSIGNMENTS, dayOne, roadmapActions, roadmapFlags } from '../supabase/functions/bot-door/roadmapActions.js'
+import { buildClientRoadmap, roadmapStepCount } from '../src/lib/clientRoadmap.js'
 import { GROK, SYSTEM, askFor, createGrokHandOutHandler, gradeAssignments, pickModel, readAssignments } from '../supabase/functions/grok-hand-out/handler.js'
 import { ADMIN_ONLY } from '../src/lib/access.js'
 import { CHECKUP_PROPOSAL_REASON, EIN_PROPOSAL_REASON, NOTE_PROPOSAL_REASON, SECRET_MESSAGE } from '../src/lib/callSheet.js'
@@ -81,7 +82,7 @@ const doorCode = code(door)
 const doorShim = read('supabase/functions/bot-door/index.ts')
 check('the key is the credential: shaped, hashed, looked up, and not shut', [doorCode.includes('if (!/^wcb_[0-9a-f]{48}$/.test(key)) return json('), /\.eq\('key_hash', await sha256\(key\)\)\.is\('revoked_at', null\)/.test(doorCode), (doorCode.match(/, 401\)/g) || []).length], [true, true, 2])
 const actions = [...doorCode.matchAll(/if \(action === '([a-z_]+)'\)/g)].map((m) => m[1])
-check('what a Bot can ask the door itself for (the rest is handed to the files beside it)', actions, ['guide', 'clients', 'calls', 'contacts', 'ads', 'propose', 'report', 'drop_static', 'withdraw_static', 'onboarding_board', 'access_instructions', 'set_client_paused', 'set_google_customer_id'])
+check('what a Bot can ask the door itself for (the rest is handed to the files beside it)', actions, ['guide', 'clients', 'calls', 'contacts', 'ads', 'propose', 'report', 'roadmap_link', 'drop_static', 'withdraw_static', 'onboarding_board', 'access_instructions', 'set_client_paused', 'set_google_customer_id'])
 check('and the guide it is handed lists the same five', (doorCode.match(/actions: \{\s*guide: \{\},\s*clients: \{\},\s*contacts: \{\},\s*calls: \{\},\s*ads: \{[^}]*\},\s*propose: \{[\s\S]*?\},\s*report: \{/) || []).length, 1)
 // IT NEVER TALKS TO AN AD PLATFORM AND NEVER HOLDS ITS KEY. A change goes to
 // the CRM's own functions (a Bot's hands, further down), and the door itself
@@ -225,7 +226,7 @@ check('day one of their 90 days does not move from one run to the next: the day 
   const mod = code(read('supabase/functions/bot-door/roadmapActions.js'))
   check('handing out writes tasks and nothing else, and reaches no ad platform, no client and no other function', [[...mod.matchAll(/\.from\('([a-z_]+)'\)\s*\.(insert|update|upsert|delete)\(/g)].map((m) => `${m[1]}.${m[2]}`), /graph\.facebook\.com|googleads|meta-manage|functions\.invoke|\/functions\/v1\/|resend|fetch\(/.test(mod)], [['tasks.insert'], false])
   check('the task\'s title is the step\'s, never the Bot\'s', [mod.includes("insert({ title: step.title, description,"), /title: (a|raw|body)\./.test(mod)], [true, false])
-  check('the door hands the three new actions to that logic, and the guide lists them', [[...new Set([...doorCode.matchAll(/action === '([a-z_]+)'/g)].map((m) => m[1]))], /roadmap: \{ client_id: 'uuid from clients' \},\s*team: \{\},\s*delegate: \{ client_id: 'uuid', assignments:/.test(doorCode), doorCode.includes('const out = await roadmapActions({ supabase, action, body, bot, clientId: client?.id || \'\', post })'), doorCode.includes('roadmap: roadmaps.get(c.id) || { ready: false },')], [['guide', 'clients', 'calls', 'contacts', 'ads', 'propose', 'my_proposals', 'withdraw_proposal', 'report', 'team', 'roadmap', 'delegate', 'drop_static', 'withdraw_static', 'prepare_video_drop', 'confirm_video_drop', 'onboarding_board', 'access_instructions', 'ghl_queue', 'ghl_job', 'update_ghl_job', 'set_client_paused', 'set_google_customer_id', 'add_landing_page', 'update_landing_page', 'create_campaign', 'create_ad_set', 'update_ad_set_targeting', 'set_meta_status', 'set_bid_strategy', 'return_funding', 'ad_set_targeting', 'ad_lead_forms', 'ad_placement_assets', 'ad_activity', 'intake', 'launch_gate', 'propose_intake', 'ghl_setup', 'landing_pages', 'link_drive_folder', 'account', 'act', 'google_account', 'google_act', 'trial_adset'], true, true, true])
+  check('the door hands the three new actions to that logic, and the guide lists them', [[...new Set([...doorCode.matchAll(/action === '([a-z_]+)'/g)].map((m) => m[1]))], /roadmap: \{ client_id: 'uuid from clients' \},\s*team: \{\},\s*delegate: \{ client_id: 'uuid', assignments:/.test(doorCode), doorCode.includes('const out = await roadmapActions({ supabase, action, body, bot, clientId: client?.id || \'\', post })'), doorCode.includes('roadmap: roadmaps.get(c.id) || { ready: false },')], [['guide', 'clients', 'calls', 'contacts', 'ads', 'propose', 'my_proposals', 'withdraw_proposal', 'report', 'roadmap_link', 'team', 'roadmap', 'delegate', 'drop_static', 'withdraw_static', 'prepare_video_drop', 'confirm_video_drop', 'onboarding_board', 'access_instructions', 'ghl_queue', 'ghl_job', 'update_ghl_job', 'set_client_paused', 'set_google_customer_id', 'add_landing_page', 'update_landing_page', 'create_campaign', 'create_ad_set', 'update_ad_set_targeting', 'set_meta_status', 'set_bid_strategy', 'return_funding', 'ad_set_targeting', 'ad_lead_forms', 'ad_placement_assets', 'ad_activity', 'intake', 'launch_gate', 'propose_intake', 'ghl_setup', 'landing_pages', 'link_drive_folder', 'account', 'act', 'google_account', 'google_act', 'trial_adset'], true, true, true])
   check('the function is only the hand-over: the door, bundled, from a pinned commit of this repo, given its library', [/import \{ createBotDoorHandler \} from 'https:\/\/cdn\.jsdelivr\.net\/gh\/mikecesaroni\/Marketing-Agency-Dashboard@[0-9a-f]{40}\/supabase\/functions\/bot-door\/model\.js'/.test(doorShim), code(doorShim).includes("Deno.serve(createBotDoorHandler({ createClient, env: (name: string) => Deno.env.get(name) || '' }))"), /\.from\(|action ===/.test(code(doorShim)), /Deno\./.test(doorCode)], [true, true, false, false])
   check('the guide tells a Bot the hand-out rule, and never to write to a client', [doorCode.includes('Only steps the roadmap gives you, each one once, never one marked outside their plan.'), doorCode.includes('Never write to a client, and never promise one anything.')], [true, true])
   const bundle = await rolldown({ input: new URL('../supabase/functions/bot-door/model.entry.js', import.meta.url).pathname, platform: 'neutral', logLevel: 'silent' })
@@ -3569,6 +3570,61 @@ function landClip(door, path, bytes, type = 'video/mp4') {
   check('THE GUIDE POINTS AT THE TOPIC, AND THE TOPIC STAYS UNDER 10,000 CHARACTERS', [guide.rules.some((r) => r === 'Videos: topic "videos".'), guide.actions.prepare_video_drop, guide.actions.confirm_video_drop, guide.you_may.drop_videos, JSON.stringify(guide).length < 10000, topic.topic, /PUT the raw bytes/.test(topic.rules.join(' ')), /you_may.drop_videos/.test(topic.rules.join(' ')), JSON.stringify(topic).length < 10000, topic.example[0].action, topic.example[1].action], [true, { topic: 'videos' }, { topic: 'videos' }, true, true, 'videos', true, true, true, 'prepare_video_drop', 'confirm_video_drop'])
   check('THE DOOR DOES NOT PUBLISH OR TALK TO META, and the tick is its own admin function', [[...new Set([...src.matchAll(/\.from\('([a-z_]+)'\)\s*\.(insert|update|delete)\(/g)].map((m) => `${m[1]}.${m[2]}`))].sort(), /graph\.facebook|meta-publish|video-sweep|copy-ahead|functions\.invoke|META_ACCESS_TOKEN/.test(src), /create table if not exists public\.bot_video_uploads/.test(tickSql), /alter table public\.bot_video_uploads enable row level security/.test(tickSql), /revoke all on table public\.bot_video_uploads from public, anon, authenticated/.test(tickSql), /grant select, insert, update, delete on table public\.bot_video_uploads to service_role/.test(tickSql), /create policy/.test(tickSql), /create or replace function public\.bot_drop_videos_set/.test(tickSql), /if not public\.is_admin\(\)/.test(tickSql), /if not k\.can_act/.test(tickSql), /set search_path = ''/.test(tickSql), /revoke all on function public\.bot_drop_videos_set\(uuid, boolean\) from public, anon/.test(tickSql), /grant execute on function public\.bot_drop_videos_set\(uuid, boolean\) to authenticated/.test(tickSql), panel.includes('data-bot-power-drop-videos'), panel.includes('hands.full_access || hands.drop_videos'), store.includes("supabase.rpc('bot_drop_videos_set', { p_id: id, p_on: Boolean(on) })"), store.includes('undo.remove_drop'), handsLine({ can_act: true, act_limits: { drop_videos: true } }).endsWith('drops finished videos into the CRM'), read('supabase/functions/bot-door/index.ts').includes('f6b4b90a08ced637d9c5f6db57dc27d327442c59')], [['ad_videos.delete', 'bot_actions.insert', 'bot_video_uploads.insert', 'bot_video_uploads.update', 'client_files.delete', 'client_files.insert'], false, true, true, true, true, false, true, true, true, true, true, true, true, true, true, true, true, true])
   check('THE TEAM PAGE SHOWS THE DROP VIDEOS TICK OFF WHEN THE KEY SAYS FALSE', [panel.includes('hands.drop_videos === false ? false : Boolean(hands.full_access || hands.drop_videos)'), panel.includes('k.act_limits?.drop_videos === true || k.act_limits?.drop_videos === false ? k.act_limits.drop_videos : undefined'), panel.includes('if (hands.drop_videos === true || hands.drop_videos === false) await setBotDropVideos(hands.id, hands.drop_videos)'), panel.includes('checked={Boolean(hands.full_access || hands.google)}'), /An explicit off on the key overrides full access/.test(read('supabase/functions/bot-door/videoDropActions.js'))], [true, true, true, true, true])
+}
+
+{
+  // The private Roadmap link. Read only: a paused client is included, an
+  // archived one is refused, and a missing token is not minted.
+  const token = 'a'.repeat(36)
+  const RID = '44444444-5555-4666-8777-888888888888'
+  const NID = '55555555-6666-4777-8888-999999999999'
+  const AID = '66666666-7777-4888-8999-aaaaaaaaaaaa'
+  const tables = {
+    bot_keys: [{ id: 'k1', name: 'Grok Bot 2.0', key_hash: sha(BOT_KEY), revoked_at: null }],
+    clients: [
+      { id: RID, name: 'Northside Heating & Air', archived: false, paused_at: '2026-12-01T00:00:00Z', dashboard_token: token, tier: null, foundation: false, monthly_fee: 1495 },
+      { id: NID, name: 'No Link Plumbing', archived: false, paused_at: null, dashboard_token: null, tier: 1, foundation: false, monthly_fee: 1500 },
+      { id: AID, name: 'Old Client', archived: true, paused_at: null, dashboard_token: 'b'.repeat(36), tier: 1, foundation: false },
+    ],
+    onboarding_intake: [{
+      client_id: RID,
+      business_name: 'Northside Heating & Air',
+      reviews_count: '14',
+      reviews_star_rating: '4.3',
+      most_profitable_service: 'Full system replacements',
+      service_area: 'Round Rock, TX',
+      service_radius_miles: 25,
+      industry_trade: 'HVAC',
+      target_cities: 'Georgetown',
+      current_offers_guarantees: 'secret offer text',
+      busy_season: 'Slow in Feb',
+      main_goal: '30 booked jobs a month',
+      checkup: { ...CHECKUP, hiring: 'now', signup_notes: 'secret-note', tried_before: 'Paid a company' },
+    }],
+    onboarding_links: [{ client_id: RID, intake_submitted_at: '2026-11-01T15:00:00Z' }],
+    roadmap_emails: [
+      { client_id: RID, status: 'failed', created_at: '2026-12-10T18:00:00Z' },
+      { client_id: RID, status: 'sent', created_at: '2026-12-04T18:00:00Z' },
+    ],
+    app_settings: [{ key: 'public_app_url', value: 'https://clients.example.com/' }],
+    bot_actions: [],
+  }
+  const tokensBefore = tables.clients.map((c) => c.dashboard_token)
+  const db = doorDb(tables)
+  const handler = createBotDoorHandler({ createClient: () => db, env: () => '' })
+  const got = await askDoor(handler, { action: 'roadmap_link', client_id: RID })
+  const plan = buildClientRoadmap({ client: tables.clients[0], intake: tables.onboarding_intake[0], start: '2026-12-04' })
+  const dumped = JSON.stringify(got.body)
+  check('ROADMAP LINK: the private tab, the same plan as the PDF, and nothing internal', [got.status, got.body.client_id, got.body.client_name, got.body.url, got.body.has_roadmap, got.body.step_count, got.body.generated_at, got.body.note, roadmapStepCount(plan) > 0, got.body.step_count === roadmapStepCount(plan), ['secret offer text', 'secret-note', '1495', 'Slow in Feb', 'Paid a company', 'hiring', 'monthly_fee', 'signup_notes', 'openings'].filter((w) => dumped.includes(w))], [200, RID, 'Northside Heating & Air', `https://clients.example.com/roadmap/${token}`, true, roadmapStepCount(plan), '2026-12-04T18:00:00Z', undefined, true, true, []])
+  const missing = await askDoor(handler, { action: 'roadmap_link', client_id: NID })
+  const archived = await askDoor(handler, { action: 'roadmap_link', client_id: AID })
+  const bad = await askDoor(handler, { action: 'roadmap_link', client_id: 'nope' })
+  check('NO TOKEN IS MINTED, and an archived client is refused like any other read', [missing.status, missing.body.url, /write/.test(missing.body.note || ''), missing.body.has_roadmap, archived.status, archived.body.error, bad.status, tables.clients.length, tables.clients.map((c) => c.dashboard_token), tables.bot_actions.length], [200, null, true, false, 400, 'client_id is needed: the id of an active client, from the clients action.', 400, 3, tokensBefore, 0])
+  tables.app_settings[0].value = 'not a url'
+  const fallback = await askDoor(handler, { action: 'roadmap_link', client_id: RID })
+  const guide = (await askDoor(handler, { action: 'guide' })).body
+  const linkSrc = code(read('supabase/functions/bot-door/roadmapLinkActions.js'))
+  check('AN UNSET PUBLIC ADDRESS USES THE CRM, the guide names the read, and the read writes nothing', [fallback.body.url, guide.actions.roadmap_link, read('docs/bot-door.md').includes('`roadmap_link` with `client_id`'), JSON.stringify(guide).length < 10000, [...linkSrc.matchAll(/\.from\('([a-z_]+)'\)\s*\.(insert|update|delete)\(/g)].map((m) => m[2])], [`https://crm.workingclassgroup.com/roadmap/${token}`, { client_id: 'uuid' }, true, true, []])
 }
 
 console.log(failures === 0 ? '\nAll Bot door checks pass' : `\n${failures} FAILED`)

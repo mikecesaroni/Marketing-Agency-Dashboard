@@ -473,6 +473,15 @@ export const ROUTES = [
     actions: ['"Save" logs a month and "Change" edits one: the only writes a client can make here.'],
   },
   {
+    path: '/roadmap/:token',
+    name: 'Client roadmap',
+    nav: null,
+    purpose:
+      'NOT part of the CRM. The Roadmap tab (/roadmap/<token>, the dashboard token): the PDF\'s 90-day plan, read only, via client_roadmap_load. ?tab=roadmap opens it. roadmap_link returns this URL.',
+    contains: ['The score and the phases once 8 of 16 key answers are in. Fewer answers: a count, and no steps.'],
+    actions: ['None. Read only.'],
+  },
+  {
     path: '*',
     name: 'Nothing here (client-facing site only)',
     nav: null,
@@ -769,11 +778,11 @@ export const DOWNLOADS = [
 export const GOTCHAS = [
   {
     title: 'Client links are not a way into the CRM',
-    body: 'A client gets token links only: a dashboard (/dashboard/<token>), a weekly report (/report/<token>), an ad approval (/approve/<token>), an onboarding form (/onboarding/<token>), their video scripts (/scripts/<token>) and their videos (/videos/<token>, the same token as the dashboard). Those pages carry no agency nav and no link into the CRM, and read through token-gated database functions or a token-checking Edge Function rather than the tables. When the build runs as the client-facing site (VITE_PUBLIC_ONLY=true, or its host named in VITE_PUBLIC_HOST), only those six kinds of page exist and every other address is a dead end; with VITE_PUBLIC_APP_URL set, every link the CRM makes for a client points at that site, so the CRM\'s own address never reaches a client. Until that site exists the links use the CRM\'s address; the CRM asks for a sign-in, so a client who edits their link into it meets the login page and nothing else.',
+    body: 'A client gets token links only: a dashboard (/dashboard/<token>), a weekly report (/report/<token>), an ad approval (/approve/<token>), an onboarding form (/onboarding/<token>), their video scripts (/scripts/<token>), their videos (/videos/<token>) and their roadmap (/roadmap/<token>, the same token as the dashboard). Those pages carry no agency nav and no link into the CRM, and read through token-gated database functions or a token-checking Edge Function rather than the tables. When the build runs as the client-facing site (VITE_PUBLIC_ONLY=true, or its host named in VITE_PUBLIC_HOST), only those client pages exist and every other address is a dead end; with VITE_PUBLIC_APP_URL set, every link the CRM makes for a client points at that site, so the CRM\'s own address never reaches a client. Until that site exists the links use the CRM\'s address; the CRM asks for a sign-in, so a client who edits their link into it meets the login page and nothing else.',
   },
   {
     title: 'CRM pages load on demand; client pages load up front',
-    body: 'Every CRM page and the help chat are separate files, fetched the first time a page is opened (React.lazy in src/App.jsx) and cached for a year after that (public/_headers). The six kinds of client page are in the first file so a phone opens a link in one trip and never downloads the agency\'s screens. A tab left open across a deploy reloads itself once if a file it asks for has gone. A new CRM page goes in App.jsx as a lazy import, not a plain one; a new client page as a plain import.',
+    body: 'Every CRM page and the help chat are separate files, fetched the first time a page is opened (React.lazy in src/App.jsx) and cached for a year after that (public/_headers). The client pages are in the first file so a phone opens a link in one trip and never downloads the agency\'s screens. A tab left open across a deploy reloads itself once if a file it asks for has gone. A new CRM page goes in App.jsx as a lazy import, not a plain one; a new client page as a plain import.',
   },
   {
     title: 'Pages remember what they showed last',

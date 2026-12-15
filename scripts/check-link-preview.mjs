@@ -61,7 +61,7 @@ check('a failing call gives no name rather than an error', await lookupName({ ki
 // --------------------------------------------------------------- the pieces
 check('every kind has its card image', Object.values(KINDS).map((k) => existsSync(new URL(`../public${k.image}`, import.meta.url))), Object.values(KINDS).map(() => true))
 const edge = readFileSync(new URL('../netlify/edge-functions/client-preview.ts', import.meta.url), 'utf8')
-check('the edge function covers the seven paths and bypasses on error', edge.includes("path: ['/dashboard/*', '/report/*', '/scripts/*', '/videos/*', '/pay/*', '/join/*', '/revenue/*']") && edge.includes("onError: 'bypass'"), true)
+check('the edge function covers the eight paths and bypasses on error', edge.includes("path: ['/dashboard/*', '/report/*', '/scripts/*', '/videos/*', '/pay/*', '/join/*', '/revenue/*', '/roadmap/*']") && edge.includes("onError: 'bypass'"), true)
 const sql = readFileSync(new URL('../supabase/client-dashboard.sql', import.meta.url), 'utf8')
 check('the name lookup is in the SQL file', sql.includes('function client_link_name(p_kind text, p_token text)'), true)
 // The lookup has grown a kind per tab since; the newest definition names them all.
@@ -79,6 +79,11 @@ check('a revenue link', matchClientPath('/revenue/abcdefghijklmnopqrstuvwx'), { 
 check('the revenue page has its own words and card', [previewMeta({ kind: 'revenue', name: 'Acme Air', origin: 'https://x', pathname: '/r' }).title, previewMeta({ kind: 'revenue', name: '', origin: 'https://x', pathname: '/r' }).title, previewMeta({ kind: 'revenue', name: '', origin: 'https://x', pathname: '/r' }).image], ['Revenue Tracking for Acme Air', 'Revenue Tracking', 'https://x/og-revenue.png?v=2'])
 check('the lookup names a revenue link by the dashboard token', readFileSync(new URL('../supabase/client-revenue-tab.sql', import.meta.url), 'utf8').includes("p_kind in ('dashboard', 'scripts', 'videos', 'pay', 'revenue')"), true)
 check('and that file keeps the report and signup branches whole', [/when p_kind = 'report' then/.test(readFileSync(new URL('../supabase/client-revenue-tab.sql', import.meta.url), 'utf8')), /when p_kind = 'join' then \(select business_name from client_signups/.test(readFileSync(new URL('../supabase/client-revenue-tab.sql', import.meta.url), 'utf8'))], [true, true])
+
+const roadmapSql = readFileSync(new URL('../supabase/client-roadmap-link.sql', import.meta.url), 'utf8')
+check('a roadmap link', matchClientPath('/roadmap/' + 'c'.repeat(36)), { kind: 'roadmap', token: 'c'.repeat(36) })
+check('the roadmap page has its own words and card', [previewMeta({ kind: 'roadmap', name: 'Acme Air', origin: 'https://x', pathname: '/r' }).title, previewMeta({ kind: 'roadmap', name: '', origin: 'https://x', pathname: '/r' }).title, previewMeta({ kind: 'roadmap', name: '', origin: 'https://x', pathname: '/r' }).image], ['90-day roadmap for Acme Air', '90-day roadmap', 'https://x/og-roadmap.png?v=2'])
+check('the lookup names a roadmap link by the dashboard token and keeps report and signup', [/p_kind in \('dashboard', 'scripts', 'videos', 'pay', 'revenue', 'roadmap'\)/.test(roadmapSql), /when p_kind = 'report' then/.test(roadmapSql), /when p_kind = 'join' then \(select business_name from client_signups/.test(roadmapSql)], [true, true, true])
 
 // The cards themselves (2026-11-30: "update the link previews to match what
 // the link is for and the new theme"). Drawn by scripts/make-link-previews.mjs

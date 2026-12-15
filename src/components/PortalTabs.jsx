@@ -9,7 +9,7 @@ import { prefetchPortal } from '../lib/portalData'
  * videos (and whatever comes next) as tabs. Big, full width and stuck to
  * the top of the screen, so the way across is always in view: one tap, no
  * hunting. Each tab is a real link to its own address. The icon sits over
- * the label at every width the bar shows, one column a tab, so five tabs
+ * the label at every width the bar shows, one column a tab, so the tabs
  * fit a 360px phone: there the label is the tab's short name ("KPIs",
  * "Scripts"), and from sm up its full one. The one-line hints are on the
  * sidebar, where there is room for them. `dark` matches the dashboard's
@@ -50,6 +50,12 @@ export const PORTAL_ICONS = {
       <path d="M2.5 10h19M6.5 15h4" />
     </svg>
   ),
+  roadmap: (
+    <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M5 21V4" />
+      <path d="M5 5h12l-2.5 3.5L17 12H5" />
+    </svg>
+  ),
 }
 
 export default function PortalTabs({ token, active, dark = false }) {
@@ -67,7 +73,7 @@ export default function PortalTabs({ token, active, dark = false }) {
   const shell = dark ? 'border-white/15 bg-white/[0.06]' : 'border-slate-200 bg-white shadow-sm'
   const on = 'bg-orange-500 text-white shadow-lg shadow-orange-900/30'
   const off = dark ? 'text-slate-200 hover:bg-white/10 hover:text-white' : 'text-slate-800 hover:bg-slate-100'
-  const cols = { 1: 'grid-cols-1', 2: 'grid-cols-2', 3: 'grid-cols-3', 4: 'grid-cols-4', 5: 'grid-cols-5' }[PORTAL_TABS.length] || 'grid-cols-3'
+  const cols = { 1: 'grid-cols-1', 2: 'grid-cols-2', 3: 'grid-cols-3', 4: 'grid-cols-4', 5: 'grid-cols-5', 6: 'grid-cols-6' }[PORTAL_TABS.length] || 'grid-cols-3'
   return (
     <nav aria-label="Your pages" className={`sticky top-0 z-30 -mx-4 px-4 py-2 backdrop-blur md:-mx-8 md:px-8 lg:hidden ${bar}`} data-portal-tabs>
       <div className={`grid ${cols} gap-1 rounded-2xl border p-1.5 sm:gap-1.5 ${shell}`}>

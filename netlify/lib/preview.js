@@ -58,6 +58,12 @@ export const KINDS = {
     description: 'Log what your business brought in each month and what the jobs from your ads were worth, and see your growth month by month.',
     image: '/og-revenue.png',
   },
+  roadmap: {
+    prefix: '/roadmap/',
+    title: (name) => (name ? `90-day roadmap for ${name}` : '90-day roadmap'),
+    description: 'Your 90-day plan: where you stand, the three phases, and what we do next. The same plan as your PDF.',
+    image: '/og-roadmap.png',
+  },
   // A new client's signup link: its own token (client_signups), not a
   // client's dashboard token.
   join: {

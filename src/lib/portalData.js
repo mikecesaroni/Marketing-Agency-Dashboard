@@ -29,6 +29,8 @@ const READS = {
   videos: (token) => loadClientVideos(token),
   // The plan, the payments, the Stripe links. Billing.
   billing: (token) => loadClientBilling(token),
+  // The 90-day roadmap, the same inputs the PDF is drawn from. Roadmap.
+  roadmap: (token) => rpc('client_roadmap_load', token),
   // What the ads look like: Meta's pictures, asked from Meta each time.
   creatives: async (token) => {
     const { data, error } = await supabase.functions.invoke('client-dashboard', { body: { token } })
@@ -53,7 +55,7 @@ export function metaLinksRead(token, adIds) {
 // Read ahead from any tab so the others open at once. Not the pictures:
 // those call Meta, and are only worth asking for when the page that shows
 // them is opened.
-export const READ_AHEAD = ['dashboard', 'scorecard', 'business', 'videos', 'billing']
+export const READ_AHEAD = ['dashboard', 'scorecard', 'business', 'videos', 'billing', 'roadmap']
 
 /**
  * Called by the tab bar a moment after a tab has drawn itself: reads what
