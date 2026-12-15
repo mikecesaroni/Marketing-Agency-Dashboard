@@ -631,28 +631,15 @@ Deno.serve(async (req) => {
 				by,
 				appUrl
 			});
-			if (!message) return json({
-				day,
-				skipped: "nothing to say"
-			});
-			const url = await slackUrl();
-			let posted = false;
-			let error = "";
-			if (url) try {
-				await postSlack(url, message);
-				posted = true;
-			} catch (err) {
-				error = err instanceof Error ? err.message : String(err);
-			}
 			const { error: recErr } = await supabase.from("team_digests").insert(fresh.flatMap(subjectsOf).filter((s) => !seen.has(s)).map((subject) => ({
 				day,
 				kind: "task",
-				status: posted ? "sent" : url ? "failed" : "ready",
-				reason: posted ? null : url ? error : "Slack is not connected",
-				slack_status: posted ? "sent" : url ? "failed" : "off",
+				status: "ready",
+				reason: "Onboarding tasks are not posted to the channel",
+				slack_status: "off",
 				subject,
 				model: {
-					text: message.text,
+					text: message?.text || "",
 					by,
 					client: client.name,
 					onboarding: true
@@ -660,10 +647,9 @@ Deno.serve(async (req) => {
 			})));
 			return json({
 				day,
-				posted,
+				posted: false,
+				quiet: true,
 				tasks: fresh.map((t) => t.title),
-				text: message.text,
-				error: error || void 0,
 				record_error: recErr?.message
 			});
 		}

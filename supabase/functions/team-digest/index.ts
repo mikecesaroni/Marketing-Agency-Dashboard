@@ -47,8 +47,9 @@
 //                      to, somebody other than the giver (task_id, by): one
 //                      line naming them; each person once per task.
 //   onboarding_tasks   from the add-client form the moment Ken's onboarding
-//                      tasks are made (client_id, task_ids, by): one post
-//                      listing them, each task told once per person.
+//                      tasks are made (client_id, task_ids, by): no post
+//                      since 2026-12-15; each task is marked told, so a
+//                      later re-save of it stays silent too.
 //   ads_published      from the publish page (client_id, ad_ids, by): one
 //                      post naming who published what; each ad once.
 //   drive_linked       from the CRM (client_id, by) the moment a Drive folder
@@ -332,7 +333,10 @@ Deno.serve(async (req) => {
 
     // Ken's onboarding tasks, made the moment a client was added ("when we
     // add a new client, automatically add tasks for Ken... make sure it
-    // messages CRM updates about Ken's new tasks"): one post listing them,
+    // messages CRM updates about Ken's new tasks"): one post listing them.
+    // NO POST since 2026-12-15 ("get rid of this: Ethan gave Ken 4
+    // onboarding tasks for ..."). The tasks are still marked told, below,
+    // so editing one later does not post it on its own instead. The rest:
     // not one per task. Each task is marked told per person the same way a
     // handed-over task is (task:<id>:assigned:<name>), so a later re-save of
     // the same task through task_assigned stays silent.
@@ -356,23 +360,13 @@ Deno.serve(async (req) => {
       const seen = new Set((told || []).map((t) => t.subject))
       const fresh = tasks.filter((t) => subjectsOf(t).some((s) => !seen.has(s)))
       if (!fresh.length) return json({ day, skipped: 'already announced' })
+      // Written down as told and not posted: the line is kept in the record
+      // so the log still says what the tasks were.
       const message = onboardingTasksSlack({ client, tasks: fresh, by, appUrl })
-      if (!message) return json({ day, skipped: 'nothing to say' })
-      const url = await slackUrl()
-      let posted = false
-      let error = ''
-      if (url) {
-        try {
-          await postSlack(url, message)
-          posted = true
-        } catch (err) {
-          error = err instanceof Error ? err.message : String(err)
-        }
-      }
       const { error: recErr } = await supabase.from('team_digests').insert(
-        fresh.flatMap(subjectsOf).filter((s) => !seen.has(s)).map((subject) => ({ day, kind: 'task', status: posted ? 'sent' : url ? 'failed' : 'ready', reason: posted ? null : url ? error : 'Slack is not connected', slack_status: posted ? 'sent' : url ? 'failed' : 'off', subject, model: { text: message.text, by, client: client.name, onboarding: true } }))
+        fresh.flatMap(subjectsOf).filter((s) => !seen.has(s)).map((subject) => ({ day, kind: 'task', status: 'ready', reason: 'Onboarding tasks are not posted to the channel', slack_status: 'off', subject, model: { text: message?.text || '', by, client: client.name, onboarding: true } }))
       )
-      return json({ day, posted, tasks: fresh.map((t) => t.title), text: message.text, error: error || undefined, record_error: recErr?.message })
+      return json({ day, posted: false, quiet: true, tasks: fresh.map((t) => t.title), record_error: recErr?.message })
     }
 
     // Ads just published to Meta from the publish page ("did you make so when
