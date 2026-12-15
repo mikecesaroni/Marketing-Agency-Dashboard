@@ -102,7 +102,8 @@ grant execute on function public.client_signup_state(uuid) to authenticated, ser
 -- 3. Everything the signup page shows, by the token in the link: the plan,
 --    what is paid, the Stripe links, the Slack invite (2026-12-04, the
 --    last key in the list), and the onboarding form's own link once both
---    payments are in. Null for a token that is not a live signup.
+--    payments are in (since 2026-12-15, once any payment is in). Null for a
+--    token that is not a live signup.
 create or replace function public.client_signup_load(p_token text)
 returns jsonb
 language plpgsql
@@ -126,7 +127,11 @@ begin
   end if;
 
   st := client_signup_state(s.id);
-  paid := (st->>'setup_paid')::boolean and (st->>'monthly_started')::boolean;
+  -- The form link comes back as soon as ANY payment is in (2026-12-15:
+  -- "make so they can also start filling out onboarding form even if
+  -- monthly is not paid yet"). The first payment makes the client and its
+  -- onboarding link, so a signup with no client yet never gets one.
+  paid := s.client_id is not null and ((st->>'setup_paid')::boolean or (st->>'monthly_started')::boolean);
 
   return jsonb_build_object(
     'signup', jsonb_build_object(
@@ -134,7 +139,7 @@ begin
       'tier', s.tier, 'monthly_fee', s.monthly_fee, 'setup_fee', s.setup_fee
     ),
     'state', st - 'client_id',
-    -- The form opens only once the money is in.
+    -- The form opens once any payment is in.
     'onboarding_token', case when paid then (
       select l.token from onboarding_links l
       where l.client_id = s.client_id and l.revoked = false

@@ -97,7 +97,7 @@ export function signupRow({ businessName, email = '', tier, withSetup = true, se
  *
  *   setup.status    none (no fee) | due | paid
  *   monthly.status  not-started | active
- *   form.status     locked (pay first) | open | done
+ *   form.status     locked (pay first) | open (any payment in) | done
  *   stage           pay | form | done
  *
  * A button's link is offered only when it charges exactly what the signup
@@ -132,8 +132,13 @@ export function signupPlan(data) {
   const paid = setupPaid && started
   const token = text(data?.onboarding_token)
   const formDone = Boolean(st.form_submitted_at)
+  // The form opens as soon as any payment is in (2026-12-15: "make so they
+  // can also start filling out onboarding form even if monthly is not paid
+  // yet"): the setup fee alone, or the monthly plan alone. The database
+  // sends the form's link from then on (client_signup_load).
+  const anyPaid = (setupFee > 0 && Boolean(st.setup_paid)) || started
   const form = {
-    status: formDone ? 'done' : paid && token ? 'open' : 'locked',
+    status: formDone ? 'done' : anyPaid && token ? 'open' : 'locked',
     path: token ? `/onboarding/${token}` : '',
   }
 
@@ -171,7 +176,8 @@ export function signupStatus(row) {
   }
   if (hasClient) {
     const label = started ? 'Monthly started, setup fee not paid' : setupFee > 0 && st.setup_paid ? 'Setup fee paid, monthly not started' : 'Started paying'
-    return { key: 'part', label, tone: 'warning' }
+    // The form can come in before the second payment now.
+    return { key: 'part', label: st.form_submitted_at ? `${label}, form in` : label, tone: 'warning' }
   }
   if (row?.revoked) return { key: 'cancelled', label: 'Cancelled', tone: 'dim' }
   if (row?.opened_at) return { key: 'opened', label: 'Opened, not paid yet', tone: 'info' }

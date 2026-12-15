@@ -85,11 +85,16 @@ const brief = (p) => [p.stage, p.setup.status, p.monthly.status, p.form.status]
 }
 {
   const p = signupPlan(data({}, { setup_paid: true, setup_paid_on: '2026-11-27' }))
-  check('the setup fee in: its button goes, the monthly one stays, the form stays locked', [brief(p), p.setup.link, Boolean(p.monthly.link), p.form.path], [['pay', 'paid', 'not-started', 'locked'], '', true, ''])
+  check('the setup fee in but no form link came back: its button goes, the monthly one stays, the form stays locked', [brief(p), p.setup.link, Boolean(p.monthly.link), p.form.path], [['pay', 'paid', 'not-started', 'locked'], '', true, ''])
+  // 2026-12-15: "make so they can also start filling out onboarding form even if monthly is not paid yet".
+  const q = signupPlan(data({}, { setup_paid: true, setup_paid_on: '2026-11-27' }, { onboarding_token: 'tok123' }))
+  check('the setup fee in: the form opens before the monthly, which is still offered and still owed', [brief(q), q.form.path, Boolean(q.monthly.link), q.paid], [['pay', 'paid', 'not-started', 'open'], '/onboarding/tok123', true, false])
+  check('the CRM list says when the form came in before the monthly', signupStatus({ client_id: 'c', setup_fee: 2500, state: { setup_paid: true, form_submitted_at: '2026-12-15T10:00:00Z' } }).label, 'Setup fee paid, monthly not started, form in')
 }
 {
   const p = signupPlan(data({}, { monthly_started: true }))
-  check('the subscription first: the setup fee is still owed, the form still locked', brief(p), ['pay', 'due', 'active', 'locked'])
+  check('the subscription first, no form link: the setup fee is still owed, the form locked', brief(p), ['pay', 'due', 'active', 'locked'])
+  check('the subscription first, with the form link: the form opens while the setup fee is still owed', brief(signupPlan(data({}, { monthly_started: true }, { onboarding_token: 't' }))), ['pay', 'due', 'active', 'open'])
 }
 {
   const p = signupPlan(data({}, { setup_paid: true, monthly_started: true }, { onboarding_token: 'tok123' }))

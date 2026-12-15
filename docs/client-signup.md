@@ -201,7 +201,7 @@ checkout lands (the same rescue an ordinary client's first month gets).
 
 `client_signup_load(token)` is the only thing the anon key can call: it
 returns the plan, what is paid, the Stripe links, the Slack invite and, once
-both payments are in, the onboarding form's token. `client_signup_claim` is the service key's
+any payment is in (both, before 2026-12-15), the onboarding form's token. `client_signup_claim` is the service key's
 alone. The table is the team's (RLS).
 
 Pinned by `scripts/check-client-signup.mjs`, the signup section of
@@ -214,3 +214,27 @@ the public-site, link-preview and home-screen checks.
   $3,500 plan can get a signup link.
 - Nothing else. No redirect needs setting on the Payment Links: the
   client's own tab updates by itself when they come back to it.
+
+## The form opens on the first payment (2026-12-15)
+
+"Make so they can also start filling out onboarding form even if monthly is
+not paid yet." The form used to stay locked until both the setup fee and the
+monthly plan were in. Now it opens as soon as either one is: the first
+payment makes the client and its onboarding link, and `client_signup_load`
+hands the link back from then on (`supabase/client-signups.sql`, applied).
+
+- The page still shows the monthly button, and the form step says what is
+  still owed: "You can start this now. Your monthly plan still needs to
+  start before we get to work, and its button is above." (or the setup fee,
+  when the plan came first).
+- The page only jumps to the form by itself once everything is paid, so a
+  checkout window moving from the setup fee to the monthly plan is never
+  interrupted.
+- The locked step reads "It opens here as soon as your first payment is in."
+- The CRM's signup list adds ", form in" to "Setup fee paid, monthly not
+  started" when the form came first. The channel hears the form as it always
+  did (team-digest reads the onboarding link), and the payment lines say
+  what is still owed.
+
+`signupPlan` in `src/lib/clientSignup.js`, pinned by
+`scripts/check-client-signup.mjs`.

@@ -9,7 +9,8 @@ import { SLACK_WHY } from '../lib/slackInvite'
  * A new client's signup, from the private token in the link the agency sent
  * them (/join/<token>): the plan they are starting, the payments to make
  * (the setup fee when there is one, and the monthly plan), and then their
- * onboarding form, which opens once the money is in.
+ * onboarding form, which opens once any payment is in (both, before
+ * 2026-12-15).
  *
  * Nothing here charges anyone. The buttons open Stripe's own checkout,
  * stamped with this signup's id; the webhook books the payment and makes
@@ -448,12 +449,18 @@ function Signup({ token }) {
                   </p>
                 )}
                 <p>Tell us about the business, the offers, and the photos. It takes about 15 minutes and saves as you go.</p>
+                {/* Open before the second payment since 2026-12-15: say what is still owed. */}
+                {!plan.paid && (
+                  <p className="text-slate-400" data-form-before-paid>
+                    You can start this now. {monthly.status !== 'active' ? 'Your monthly plan still needs to start before we get to work, and its button is above.' : `The ${money(setup.amount)} setup fee is still to pay, and its button is above.`}
+                  </p>
+                )}
                 <GoButton href={form.path} data-form-button>
                   Fill out your onboarding form
                 </GoButton>
               </>
             ) : (
-              <p className="text-slate-400">A form about your business, your offers and your photos. It opens here as soon as your {hasSetup ? 'payments are' : 'payment is'} in.</p>
+              <p className="text-slate-400">A form about your business, your offers and your photos. It opens here as soon as your first payment is in.</p>
             )}
           </Step>
         </div>
