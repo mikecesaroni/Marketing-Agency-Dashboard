@@ -474,7 +474,10 @@ person before a Bot can launch it. (2026-12-04)
 pictures. The CRM stores them the way it stores an editor's drop, so the
 static shows on the Content page's board, in the client's saved ads and on
 the publish page, and the CRM writes its three text options within a couple
-of minutes like any other drop.
+of minutes like any other drop. Handing one in does not post to Slack. The
+quarter-hour alert used to say "New static dropped in" for a Bot hand-in
+and for a person's upload alike; that post is off. The static still counts
+in the morning brief's To publish number. A video drop still posts.
 
 What holds it:
 

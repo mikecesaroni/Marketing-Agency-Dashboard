@@ -80,18 +80,25 @@ const staticRow = mk('s', 'Static Co', { statics: [{ stamp: '100', name: 'tuneup
 const staticBrief = buildBrief({ statusRows: [staticRow], day: TODAY })
 check('a dropped static sits under To publish with its sizes, who dropped it and the note', [staticBrief.clips.map((c) => [c.key, c.label]), staticBrief.counts.clips, staticBrief.counts.statics], [[['static', 'tuneup (2 sizes) from Kyle · ready to publish · “run it Friday”']], 1, 1])
 check('...the subject counts it without calling it a clip, and the line carries the picture and the count', [briefSubject(staticBrief).includes('1 to publish'), briefText(staticBrief).includes('🖼️ Static Co (1)\n')], [true, true])
-// A static a Bot made (2026-12-04): the channel and the brief say whose it
-// is, and that it waits for a person before a Bot can publish it.
+// A static a Bot made (2026-12-04): the brief still says whose it is, and
+// that it waits for a person before a Bot can publish it. Since 2026-12-15
+// none of that is a Slack alert. The Content page is where it is approved.
 {
   const made = (over = {}) => mk('s', 'Static Co', { statics: [{ stamp: '300', name: 'winter push', files: [{ path: 'ads/s/300-feed.png', name: 'winter push.png', key: 'feed' }, { path: 'ads/s/300-story.png', name: 'winter push.png', key: 'story' }], at: '2026-10-20T08:00:00Z', by: '', note: '', dismissed: false, bot: 'Grok Bot 3.0', needsOk: true, okBy: '', ...over }] })
-  check('A STATIC A BOT MADE IS SAID TO BE ONE, and that it needs a person\'s OK before a Bot can publish it', alertKeys([made()]).map((k) => k.label), ['New static dropped in: winter push (2 sizes) made by Grok Bot 3.0 (a Bot) · needs your OK on the Content page before a Bot can publish it'])
-  check('...once approved it is ready like any other, and with one size missing the warning carries both', [alertKeys([made({ needsOk: false, okBy: 'Ethan' })]).map((k) => k.label), alertKeys([made({ files: [{ path: 'ads/s/300-feed.png', name: 'winter push.png', key: 'feed' }] })]).map((k) => k.label)], [['New static dropped in: winter push (2 sizes) made by Grok Bot 3.0 (a Bot) · ready to publish'], ['⚠️ Static dropped in with one size: winter push has the 4:5 only, missing the 1080 × 1920 (9:16) for Stories and Reels, made by Grok Bot 3.0 (a Bot). It needs your OK on the Content page before a Bot can publish it. Add it on the Content page, or Meta will crop the 4:5 there.']])
+  const label = (over) => buildBrief({ statusRows: [made(over)], day: TODAY }).clips.map((c) => c.label)
+  check('A STATIC A BOT MADE IS SAID TO BE ONE in the brief, and that it needs a person\'s OK before a Bot can publish it', label(), ['winter push (2 sizes) made by Grok Bot 3.0 (a Bot) · needs your OK on the Content page before a Bot can publish it'])
+  check('...once approved it is ready like any other, and with one size missing the brief names the gap', [label({ needsOk: false, okBy: 'Ethan' }), label({ files: [{ path: 'ads/s/300-feed.png', name: 'winter push.png', key: 'feed' }] })], [['winter push (2 sizes) made by Grok Bot 3.0 (a Bot) · ready to publish'], ['winter push (4:5 only, missing the 1080 × 1920 (9:16) for Stories and Reels) made by Grok Bot 3.0 (a Bot) · needs your OK on the Content page before a Bot can publish it']])
+  check('...and none of that is posted to Slack', [alertKeys([made()]), alertKeys([made({ needsOk: false, okBy: 'Ethan' })]), alertKeys([made({ files: [{ path: 'ads/s/300-feed.png', name: 'winter push.png', key: 'feed' }] })])], [[], [], []])
 }
-check('a dropped static posts once, by its stamp, at once', alertKeys([staticRow]).map((k) => [k.key, k.kind, k.label]), [['s:static:100', 'static', 'New static dropped in: tuneup (2 sizes) from Kyle · ready to publish · “run it Friday”']])
-check('...and says so when there is no Meta account to send it to', alertKeys([mk('s', 'Static Co', { drop: { hasMeta: false, state: 'no-meta', waiting: [] }, statics: [{ stamp: '101', name: 'coupon', files: [{ path: 'ads/s/101-square.png', name: 'coupon.png', key: 'square' }], at: '2026-10-20T08:00:00Z', by: '', note: '', dismissed: false }] })]).map((k) => k.label), ['New static dropped in: coupon · no Meta account to send it to'])
-// One of the two sizes missing ("send a CRM message when the drop is missing a size").
+check('a dropped static counts under To publish and is not a Slack alert', [staticBrief.counts.statics, alertKeys([staticRow])], [1, []])
+const noMetaStatic = mk('s', 'Static Co', { drop: { hasMeta: false, state: 'no-meta', waiting: [] }, statics: [{ stamp: '101', name: 'coupon', files: [{ path: 'ads/s/101-square.png', name: 'coupon.png', key: 'square' }], at: '2026-10-20T08:00:00Z', by: '', note: '', dismissed: false }] })
+check('...and the same when there is no Meta account to send it to', [buildBrief({ statusRows: [noMetaStatic], day: TODAY }).clips.map((c) => c.label), alertKeys([noMetaStatic])], [['coupon · no Meta account to send it to'], []])
+// One of the two sizes missing. The board and the brief still say which.
+// The Slack warning is gone with the hand-in post.
 const halfRow = mk('s', 'Static Co', { statics: [{ stamp: '102', name: 'coupon', files: [{ path: 'ads/s/102-feed.png', name: 'coupon.png', key: 'feed' }], at: '2026-10-20T08:00:00Z', by: 'Kyle', note: 'run it Friday', dismissed: false }] })
-check('a drop with one of the two sizes posts a warning naming the missing size and where it serves', alertKeys([halfRow]).map((k) => [k.key, k.label]), [['s:static:102', '⚠️ Static dropped in with one size: coupon has the 4:5 only, missing the 1080 × 1920 (9:16) for Stories and Reels, from Kyle. Add it on the Content page, or Meta will crop the 4:5 there. “run it Friday”']])
+check('a drop with one of the two sizes is not a Slack warning', alertKeys([halfRow]), [])
+const clipAndStatic = mk('s', 'Static Co', { drop: { hasMeta: true, state: 'ready', waiting: [{ path: 's/clip.mp4', name: 'clip.mp4', at: '2026-10-20T08:00:00Z', by: 'Kyle', ready: true, meta: 'ready' }] }, statics: staticRow.statics })
+check('a clip beside a new static still posts, and only the clip', alertKeys([clipAndStatic]).map((k) => [k.kind, k.label]), [['clip', 'New edit dropped in: clip.mp4 from Kyle · in Meta, ready to publish']])
 check('...and the brief says which size it lacks in place of the count', buildBrief({ statusRows: [halfRow], day: TODAY }).clips.map((c) => c.label), ['coupon (4:5 only, missing the 1080 × 1920 (9:16) for Stories and Reels) from Kyle · ready to publish · “run it Friday”'])
 check('running clean: live with no ad flag, leads this week and the week before', brief.green.map((g) => [g.client.name, g.leads7, g.before]), [['Acme Heating', 8, 5], ['Us Internal', 6, 4], ['Drain Kings', 3, 6]])
 // Ads that started this week read as new, not as a zero.

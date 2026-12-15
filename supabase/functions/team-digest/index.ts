@@ -14,7 +14,8 @@
 //   alerts   every quarter hour, 7am to 9pm Eastern. Only what is NEW: an
 //            ad account disabled, ads gone quiet, a clip dropped in, ten
 //            days without an ad; and a line when the ads are back. Each
-//            thing once, tracked in team_alerts.
+//            thing once, tracked in team_alerts. A dropped static is not an
+//            alert. It still counts under To publish in the brief.
 //
 // The flags, the pipeline, the weekly status and the words are the CRM's
 // own modules, bundled into model.js (`npm run brief`), so what lands in
@@ -93,7 +94,7 @@ import {
   taskAssignedSlack,
   taskDoneSlack,
   weeklyText,
-} from 'https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@99c255f989e276fdf861c0ead594e491ee0fdc9d/supabase/functions/team-digest/model.js'
+} from 'https://cdn.jsdelivr.net/gh/mikecesaroni/Marketing-Agency-Dashboard@f8599849af8d03764fc615fb8a182c717a70b081/supabase/functions/team-digest/model.js'
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
