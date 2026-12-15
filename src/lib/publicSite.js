@@ -12,21 +12,19 @@
 // 2. Links the CRM makes for clients use the address saved in the CRM
 //    (app_settings.public_app_url, set on the Reports page under Client
 //    dashboards: "can we change the URL of this CRM when we send out
-//    links", 2026-11-07), else VITE_PUBLIC_APP_URL from the build, else
-//    the address the CRM is open on. So a client never sees the CRM's own
-//    address once a domain is saved. The weekly-report function reads the
-//    same setting for the links in its emails (then its APP_URL secret).
+//    links", 2026-11-07), and otherwise https://crm.workingclassgroup.com.
+//    They never use the address the tab is open on or a build-time URL.
+//    The weekly-report function reads the same setting for the links in
+//    its emails (then its APP_URL secret).
 //
-// Plain JavaScript with no imports, so scripts/check-public-site.mjs can
-// load it in Node.
+// The saved address lives here. Joining it onto a path, and the decision
+// to leave the old Netlify host, live in src/lib/publicUrl.js so every
+// client link goes through one place. scripts/check-public-site.mjs loads
+// this module in Node.
 
-/** The paths a client may open. Everything else is the CRM. */
-export const PUBLIC_PREFIXES = ['/dashboard/', '/report/', '/approve/', '/onboarding/', '/scripts/', '/videos/', '/pay/', '/join/', '/revenue/', '/roadmap/']
+import { isPublicPath, publicAppBase, publicUrl, PUBLIC_PREFIXES } from './publicUrl.js'
 
-export function isPublicPath(pathname) {
-  const p = String(pathname || '')
-  return PUBLIC_PREFIXES.some((prefix) => p.startsWith(prefix) && p.length > prefix.length)
-}
+export { isPublicPath, PUBLIC_PREFIXES }
 
 const hosts = (value) =>
   String(value || '')
@@ -69,16 +67,17 @@ export function cleanPublicUrl(value) {
 
 /**
  * Where client links point: the address saved in the CRM when there is
- * one, else the client-facing site from the build, else the address the
- * CRM is open on.
+ * one, otherwise the CRM domain. `env` and `origin` used to be fallbacks
+ * (VITE_PUBLIC_APP_URL, then the tab's own address). Both can be the old
+ * Netlify host, so they are not consulted.
  */
 export function publicBase(env, origin, saved = '') {
-  const e = env || {}
-  return (cleanPublicUrl(saved) || String(e.VITE_PUBLIC_APP_URL || origin || '')).replace(/\/+$/, '')
+  void env
+  void origin
+  return publicAppBase(cleanPublicUrl(saved))
 }
 
 const runtimeEnv = () => (typeof import.meta !== 'undefined' && import.meta.env) || {}
-const runtimeOrigin = () => (typeof window !== 'undefined' ? window.location.origin : '')
 
 // The saved address, read once when the CRM opens (src/lib/publicSiteStore.js)
 // and kept here so every link builder stays a plain function.
@@ -91,7 +90,7 @@ export const getPublicAppUrl = () => savedPublicUrl
 
 /** A full link for a client, from a public path such as /dashboard/<token>. */
 export function publicLink(path) {
-  return `${publicBase(runtimeEnv(), runtimeOrigin(), savedPublicUrl)}${path}`
+  return publicUrl(path, savedPublicUrl)
 }
 
 /** Is this page running on the client-facing site? */

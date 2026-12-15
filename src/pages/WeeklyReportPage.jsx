@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { GLOSSARY, WHY_RETURN, answerWeeklyReport, loadWeeklyReport, money } from '../lib/weeklyReport'
+import { publicLink } from '../lib/publicSite'
 
 // The web copy of a weekly report, for the client. Same numbers and words as
 // the email, laid out for a phone, plus the one question the email cannot
@@ -103,7 +104,7 @@ export default function WeeklyReportPage() {
           <p className="text-sm text-slate-500">{m.week?.label}</p>
           <p className="mt-3 text-[15px] leading-relaxed">{summary.join(' ')}</p>
           {row.dashboard_token && (
-            <a href={`/dashboard/${row.dashboard_token}`} className="mt-3 inline-block text-sm font-semibold text-orange-700 hover:text-orange-800" data-dashboard-link>
+            <a href={publicLink(`/dashboard/${row.dashboard_token}`)} className="mt-3 inline-block text-sm font-semibold text-orange-700 hover:text-orange-800" data-dashboard-link>
               See every number, any day, on your live KPI dashboard
             </a>
           )}

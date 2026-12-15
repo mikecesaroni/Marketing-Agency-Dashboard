@@ -3,6 +3,7 @@ import { ChannelDot, DarkButton, Panel, Pill, SectionTitle } from './reports/kit
 import { businessBook, businessLogSummary, growthWords } from '../lib/businessRevenue'
 import { dashboardLink, money, newToken, revenueLogSummary } from '../lib/clientDashboard'
 import { cleanPublicUrl, getPublicAppUrl, publicLink } from '../lib/publicSite'
+import { CANONICAL_APP_URL } from '../lib/publicUrl'
 import { portalPath } from '../lib/clientPortal'
 import { contentMessage } from '../lib/clientContent'
 import { onFoundation } from '../lib/clientTiers'
@@ -56,7 +57,6 @@ function LinkAddressRow({ onChange }) {
       .catch(() => {})
   }, [])
 
-  const here = typeof window !== 'undefined' ? window.location.origin : ''
   const save = async () => {
     setBusy(true)
     setNote('')
@@ -65,7 +65,7 @@ function LinkAddressRow({ onChange }) {
       setSaved(v)
       setDraft(v)
       setEditing(false)
-      setNote(v ? `Saved. Every link copied from now on starts with ${v}.` : 'Cleared. Links use this site’s own address again.')
+      setNote(v ? `Saved. Every link copied from now on starts with ${v}.` : `Cleared. Links use ${CANONICAL_APP_URL} until a domain is saved.`)
       onChange?.(v)
     } catch (err) {
       setNote(err.message)
@@ -109,9 +109,9 @@ function LinkAddressRow({ onChange }) {
         ) : (
           <>
             <span className="font-mono text-xs text-white" data-link-address-value>
-              {saved || here}
+              {saved || CANONICAL_APP_URL}
             </span>
-            {!saved && <span className="text-xs text-slate-500">(this site’s own address)</span>}
+            {!saved && <span className="text-xs text-slate-500">(default, until a domain is saved)</span>}
             <DarkButton onClick={() => setEditing(true)}>{saved ? 'Change' : 'Use our own domain'}</DarkButton>
           </>
         )}

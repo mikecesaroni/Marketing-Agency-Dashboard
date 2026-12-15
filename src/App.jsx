@@ -92,9 +92,10 @@ export default function App() {
 
   // The address client links go out on (app_settings.public_app_url), read
   // once so every Copy link, every onboarding message and every approval
-  // link built in this tab carries it. Best effort: without it the links
-  // carry the CRM's own address, as before. Not on a client's page: that
-  // page builds no links and may not be able to read settings.
+  // link built in this tab carries it. Until that read finishes, and when
+  // nothing is saved, those links use https://crm.workingclassgroup.com
+  // rather than the address this tab is open on. Not on a client's page:
+  // that page does not copy links out, and may not be able to read settings.
   useEffect(() => {
     if (onPublicSite() || isPublicPath(pathname)) return
     loadPublicAppUrl().catch(() => {})
