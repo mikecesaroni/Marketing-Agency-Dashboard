@@ -51,6 +51,7 @@
 //            summary or items (up to 12 short lines). The database posts
 //            one channel line. Topic "optimize".
 //   roadmap  { client_id }        their 90-day roadmap, step by step, and the team
+//   roadmap_link { client_id }   the client's private Roadmap tab. Read only. Does not make a token.
 //   team                          who a step can be given to
 //   delegate { client_id, assignments: [{ step, to, due?, note? }] }
 //   account  { client_id }        their Meta account as it stands: on, paused, budgets.
@@ -137,6 +138,7 @@ import { proposalActions } from './proposalActions.js'
 import { publishActions } from './publishActions.js'
 import { metaFullActions } from './metaFullActions.js'
 import { roadmapActions, roadmapFlags } from './roadmapActions.js'
+import { roadmapLinkActions } from './roadmapLinkActions.js'
 import { META_CALL_NOTE, leadSplit, nyDate } from '../../../src/lib/callLeads.js'
 
 const CORS = {
@@ -637,7 +639,7 @@ const GUIDE = {
     'you_can_act says what your key may do. false: propose. true: act and publish. full_access true means every you_may is true, except read_full_ein and run_meta_ads, which stay off until each is ticked. Say why on every change. What is over a limit, propose instead.',
     'Use the verdict the CRM gives for each ad. kill: pause it (act when you can, else propose). scale: say so in a note, or raise its ad set’s budget inside your limits. watch and learning: leave it.',
     `The agency standard is at least ${LEADS_A_WEEK} leads a week per client. Call out any client under it.`,
-    'One proposal per ad. Say why in plain words with the numbers you were given. No guesses.',
+    'One proposal per ad. Say why with the numbers you were given. No guesses.',
     'my_proposals and withdraw_proposal: topic "proposals". Taking one back needs you_may.withdraw_proposals. Full access turns that on.',
     'A client on Google has a "google" part in the ads answer: a flag on any running campaign that is spending with nothing to show, and the search terms to block. If you_may.change_google_ads is true, act on it with google_act: pause a flagged campaign or take its budget down, and block the search terms listed. Otherwise propose one note for that client.',
     'If you_may.start_trial_ad_sets is true you can start a trial ad set with trial_adset. You cannot make a campaign or an audience. Otherwise propose it in a note.',
@@ -674,6 +676,7 @@ const GUIDE = {
     roadmap: { client_id: 'uuid from clients' },
     team: {},
     delegate: { client_id: 'uuid', assignments: [{ step: 'a step id from roadmap', to: 'a name from the team list', due: 'YYYY-MM-DD, inside the step’s phase', note: 'optional, one line' }] },
+    roadmap_link: { client_id: 'uuid' },
     account: { client_id: 'uuid from clients' },
     landing_pages: { client_id: 'uuid from clients' },
     ready: { client_id: 'uuid from clients' },
@@ -1251,6 +1254,15 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
         const { error } = await supabase.from('bot_runs').insert(rows)
         if (error) throw new Error(error.message)
         return json(done)
+      }
+
+      // The client's private Roadmap tab. Read only: no token is minted, nothing
+      // is logged as a change, and it does not count toward the day's limits.
+      if (action === 'roadmap_link') {
+        const client = await clientFor()
+        if (!client) return json({ error: 'client_id is needed: the id of an active client, from the clients action.' }, 400)
+        const out = await roadmapLinkActions({ supabase, clientId: client.id, appUrl })
+        return json({ bot, ...out.body }, out.status)
       }
 
       // The 90-day roadmap, and handing its steps out (roadmapActions.js).

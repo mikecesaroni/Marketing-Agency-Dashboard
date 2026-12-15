@@ -45,4 +45,4 @@ export default async (request: Request, context: { next: () => Promise<Response>
   })
 }
 
-export const config = { path: ['/dashboard/*', '/report/*', '/scripts/*', '/videos/*', '/pay/*', '/join/*', '/revenue/*'], onError: 'bypass' }
+export const config = { path: ['/dashboard/*', '/report/*', '/scripts/*', '/videos/*', '/pay/*', '/join/*', '/revenue/*', '/roadmap/*'], onError: 'bypass' }

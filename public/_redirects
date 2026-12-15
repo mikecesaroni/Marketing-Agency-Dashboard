@@ -19,5 +19,6 @@
 /pay/*           /client.html   200
 /join/*          /client.html   200
 /revenue/*       /client.html   200
+/roadmap/*       /client.html   200
 
 /*   /index.html   200

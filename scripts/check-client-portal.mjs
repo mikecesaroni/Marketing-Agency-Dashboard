@@ -13,10 +13,10 @@ const check = (name, got, want) => {
 }
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
 
-check('five tabs today: numbers, scripts, content, revenue and billing', PORTAL_TABS.map((t) => t.key), ['numbers', 'scripts', 'videos', 'revenue', 'billing'])
+check('six tabs today: numbers, scripts, content, revenue, billing and roadmap', PORTAL_TABS.map((t) => t.key), ['numbers', 'scripts', 'videos', 'revenue', 'billing', 'roadmap'])
 check('every tab is a client page', PORTAL_TABS.every((t) => PUBLIC_PREFIXES.includes(t.prefix)), true)
-check('the address of a tab', [portalPath('numbers', 'tok'), portalPath('scripts', 'tok'), portalPath('videos', 'tok'), portalPath('revenue', 'tok'), portalPath('billing', 'tok'), portalPath('nope', 'tok')], ['/dashboard/tok', '/scripts/tok', '/videos/tok', '/revenue/tok', '/pay/tok', '/dashboard/tok'])
-check('the tab an address is on', [portalTabFor('/dashboard/tok'), portalTabFor('/scripts/tok'), portalTabFor('/videos/tok'), portalTabFor('/revenue/tok'), portalTabFor('/pay/tok'), portalTabFor('/report/tok'), portalTabFor('/dashboard/'), portalTabFor('/')], ['numbers', 'scripts', 'videos', 'revenue', 'billing', '', '', ''])
+check('the address of a tab', [portalPath('numbers', 'tok'), portalPath('scripts', 'tok'), portalPath('videos', 'tok'), portalPath('revenue', 'tok'), portalPath('billing', 'tok'), portalPath('roadmap', 'tok'), portalPath('nope', 'tok')], ['/dashboard/tok', '/scripts/tok', '/videos/tok', '/revenue/tok', '/pay/tok', '/roadmap/tok', '/dashboard/tok'])
+check('the tab an address is on', [portalTabFor('/dashboard/tok'), portalTabFor('/scripts/tok'), portalTabFor('/videos/tok'), portalTabFor('/revenue/tok'), portalTabFor('/pay/tok'), portalTabFor('/roadmap/tok'), portalTabFor('/report/tok'), portalTabFor('/dashboard/'), portalTabFor('/')], ['numbers', 'scripts', 'videos', 'revenue', 'billing', 'roadmap', '', '', ''])
 check('the one link to send opens on the numbers', portalLinkPath('tok'), '/dashboard/tok')
 check('no em dashes in the tab words', /[—–]/.test(JSON.stringify(PORTAL_TABS)), false)
 
@@ -31,13 +31,14 @@ check('the scripts page renders the tabs as the scripts tab', /<PortalTabs token
 check('the videos page renders the tabs as the videos tab', /<PortalTabs token=\{token\} active="videos" dark \/>/.test(read('src/pages/ClientVideosPage.jsx')), true)
 check('the revenue page renders the tabs as the revenue tab', /<PortalTabs token=\{token\} active="revenue" dark \/>/.test(read('src/pages/ClientRevenuePage.jsx')), true)
 check('the billing page renders the tabs as the billing tab', /<PortalTabs token=\{token\} active="billing" dark \/>/.test(read('src/pages/ClientBillingPage.jsx')), true)
+check('the roadmap page renders the tabs as the roadmap tab', /<PortalTabs token=\{token\} active="roadmap" dark \/>/.test(read('src/pages/ClientRoadmapPage.jsx')), true)
 // On a computer the pages go down the left like the CRM; the top bar is for phones.
 const sidebarOn = (file, key) => new RegExp(`<PortalSidebar token=\\{token\\} active="${key}"`).test(read(file)) && /lg:pl-64/.test(read(file))
-check('every page renders the sidebar and clears it', [sidebarOn('src/pages/ClientDashboardPage.jsx', 'numbers'), sidebarOn('src/pages/ScriptStudioPage.jsx', 'scripts'), sidebarOn('src/pages/ClientVideosPage.jsx', 'videos'), sidebarOn('src/pages/ClientRevenuePage.jsx', 'revenue'), sidebarOn('src/pages/ClientBillingPage.jsx', 'billing')], [true, true, true, true, true])
+check('every page renders the sidebar and clears it', [sidebarOn('src/pages/ClientDashboardPage.jsx', 'numbers'), sidebarOn('src/pages/ScriptStudioPage.jsx', 'scripts'), sidebarOn('src/pages/ClientVideosPage.jsx', 'videos'), sidebarOn('src/pages/ClientRevenuePage.jsx', 'revenue'), sidebarOn('src/pages/ClientBillingPage.jsx', 'billing'), sidebarOn('src/pages/ClientRoadmapPage.jsx', 'roadmap')], [true, true, true, true, true, true])
 check('the sidebar is for computers, the bar for phones', [/hidden lg:fixed .*lg:flex lg:w-64/.test(read('src/components/PortalSidebar.jsx')), /lg:hidden/.test(read('src/components/PortalTabs.jsx'))], [true, true])
 // Five tabs fit a 360px phone: one column each, the icon over a short word.
 const tabs = read('src/components/PortalTabs.jsx')
-check('the bar gives each of the five tabs a column, the icon over the word', [tabs.includes("5: 'grid-cols-5'"), /flex min-h-\[56px\] flex-col items-center/.test(tabs), /sm:flex-row/.test(tabs)], [true, true, false])
+check('the bar gives each of the six tabs a column, the icon over the word', [tabs.includes("6: 'grid-cols-6'"), /flex min-h-\[56px\] flex-col items-center/.test(tabs), /sm:flex-row/.test(tabs)], [true, true, false])
 check('a phone shows the short label, and the full name is still read out', [/\{t\.short \|\| t\.label\}/.test(tabs), /aria-label=\{t\.label\}/.test(tabs)], [true, true])
 // "Revenue Tracking" stacks as two words, so every label sits in a two-line
 // box (the icons stay level) and no single word may be wider than a tab.

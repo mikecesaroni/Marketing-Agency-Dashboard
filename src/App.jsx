@@ -11,6 +11,7 @@ import ClientVideosPage from './pages/ClientVideosPage'
 import ClientBillingPage from './pages/ClientBillingPage'
 import ClientJoinPage from './pages/ClientJoinPage'
 import ClientRevenuePage from './pages/ClientRevenuePage'
+import ClientRoadmapPage from './pages/ClientRoadmapPage'
 import ClientOnboardingPage from './pages/ClientOnboardingPage'
 import AdApprovalPage from './pages/AdApprovalPage'
 import LoginPage from './pages/LoginPage'
@@ -118,6 +119,7 @@ export default function App() {
         <Route path="/pay/:token" element={<ClientBillingPage />} />
         <Route path="/join/:token" element={<ClientJoinPage />} />
         <Route path="/revenue/:token" element={<ClientRevenuePage />} />
+        <Route path="/roadmap/:token" element={<ClientRoadmapPage />} />
         <Route path="*" element={<NothingHerePage />} />
       </Routes>
       </>
@@ -164,6 +166,9 @@ export default function App() {
       {/* Public, the same token again: the revenue tracker, what the jobs
           from their leads were worth month by month. */}
       <Route path="/revenue/:token" element={<ClientRevenuePage />} />
+      {/* Public, the same token again: the 90-day roadmap, the plan the PDF
+          shows, through client_roadmap_load. */}
+      <Route path="/roadmap/:token" element={<ClientRoadmapPage />} />
       {/* Public, with a token of its own: a new client's signup link. They
           pay, then fill in the onboarding form; the payment is what makes
           them a client (client_signup_load, docs/client-signup.md). */}

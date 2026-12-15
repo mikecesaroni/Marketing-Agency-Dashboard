@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom'
 import ChannelDailyChart from '../components/reports/ChannelDailyChart'
 import Scorecard from '../components/reports/Scorecard'
 import PortalTabs from '../components/PortalTabs'
@@ -332,6 +332,8 @@ export default function ClientDashboardPage() {
   const revenue = useMemo(() => revenueTotals(revenueMonths(data?.months)), [data])
 
   // Both reads, so a client on The Foundation never sees the ad layout go by first.
+  // ?tab=roadmap is the short way onto the Roadmap tab. Hooks above always run.
+  if (token && params.get('tab') === 'roadmap') return <Navigate to={portalPath('roadmap', token)} replace />
   if (data === undefined || (data !== null && score === undefined)) return <div data-portal-page className="min-h-screen bg-[#070b14] p-6 text-sm text-slate-400">Loading your dashboard…</div>
   if (data === null)
     return (

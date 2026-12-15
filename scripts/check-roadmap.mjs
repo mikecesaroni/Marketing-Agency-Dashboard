@@ -15,6 +15,7 @@ import { STUCK_AFTER_MS, createRoadmapEmailHandler } from '../supabase/functions
 import { CHECKUP, CHECKUP_GROUPS, CHECKUP_KEYS, answerLabel, checkupProgress, cleanCheckup, formatCheckup, toggleAnswer } from '../src/lib/marketingCheckup.js'
 import { ADDONS_PER_PHASE, AREAS, EVIDENCE, LEAD_STANDARD, LEVELS, PHASES, PHASE_SIZE, PLAN_COVERS, ROADMAP_NEEDS, buildRoadmap, leadMath, levelOf, planCovers, reviewTarget } from '../src/lib/roadmap.js'
 import { phaseScale, roadmapDocument, roadmapFileName, stepHeight } from '../src/lib/roadmapPdf.js'
+import { PUBLIC_CHECKUP_KEYS, TEAM_ONLY_CHECKUP_KEYS, buildClientRoadmap, easternDay, roadmapPdfStart } from '../src/lib/clientRoadmap.js'
 
 let failures = 0
 const check = (name, got, want) => {
@@ -295,6 +296,21 @@ check('where the email stands, said on the card', [emailStatus(null).text, email
   const store = read('src/lib/roadmapStore.js')
   check('the card says whether they were emailed, and can send it again, asking first', [panel.includes('data-roadmap-emailed'), panel.includes('data-roadmap-email'), /window\.confirm\(`Email the roadmap to \$\{to\} now\?/.test(panel), /disabled=\{sending \|\| !to\}/.test(panel)], [true, true, true, true])
   check('a send from the card names the client and nothing else: the function builds what goes out', /supabase\.functions\.invoke\('roadmap-email', \{ body: \{ client_id: clientId \} \}\)/.test(store), true)
+}
+
+{
+  const full = buildRoadmap({ client: { name: 'Northside Heating & Air', tier: 1, monthly_fee: 9999 }, intake: WEAK, start: START })
+  const shared = buildClientRoadmap({ client: { name: 'Northside Heating & Air', tier: 1, monthly_fee: 9999 }, intake: { ...WEAK, checkup: { ...WEAK.checkup, hiring: 'now', signup_notes: 'secret' } }, start: START })
+  const idsOf = (r) => r.phases.map((p) => p.steps.map((s) => s.id))
+  check('the client link is the PDF: same score, same steps, same win, with the team-only answers left out', [shared.score, idsOf(shared), shared.win, shared.math?.text, shared.ready], [full.score, idsOf(full), full.win, full.math?.text, full.ready])
+  check('team-only checkup keys are not ones the plan needs before it is ready', CHECKUP_KEYS.filter((k) => CHECKUP[k].required && TEAM_ONLY_CHECKUP_KEYS.includes(k)), [])
+  check('day one matches the emailed PDF: the sent email, else the form, else today, in Eastern time', [roadmapPdfStart({ emailedAt: '2026-12-05T03:30:00Z', submittedAt: '2026-11-01T15:00:00Z', now: new Date('2026-12-20T15:00:00Z') }), roadmapPdfStart({ submittedAt: '2026-12-05T03:30:00Z', now: new Date('2026-12-20T15:00:00Z') }), easternDay('2026-12-04T18:00:00Z')], ['2026-12-04', '2026-12-04', '2026-12-04'])
+  const page = read('src/pages/ClientRoadmapPage.jsx')
+  const sql = read('supabase/client-roadmap-link.sql')
+  const allow = sql.slice(sql.indexOf('e.key = any'), sql.indexOf(']::text[]'))
+  check('the public page reads through the token function and does not print openings, the fee, or a table', [page.includes("portalRead('roadmap'"), page.includes('client_roadmap_load') || read('src/lib/portalData.js').includes("rpc('client_roadmap_load'"), /openings|monthly_fee|\.from\(/.test(page)], [true, true, false])
+  check('the public read allows exactly the checkup keys the PDF uses', [PUBLIC_CHECKUP_KEYS.filter((k) => !allow.includes(`'${k}'`)), TEAM_ONLY_CHECKUP_KEYS.filter((k) => allow.includes(`'${k}'`)), /'monthly_fee'/.test(sql), /signup_notes/.test(sql), /create policy/.test(sql), /revoke all on function public\.client_roadmap_load\(text\) from public/.test(sql), /grant execute on function public\.client_roadmap_load\(text\) to anon, authenticated/.test(sql), /dashboard_token = p_token and length\(p_token\) >= 20 and archived = false/.test(sql), /paused_at/.test(sql.replace(/^\s*--.*$/gm, ''))], [[], [], false, false, false, true, true, true, false])
+  check('the link name learns the roadmap kind and keeps report and signup', [/p_kind in \('dashboard', 'scripts', 'videos', 'pay', 'revenue', 'roadmap'\)/.test(sql), /when p_kind = 'report'/.test(sql), /when p_kind = 'join'/.test(sql)], [true, true, true])
 }
 
 console.log(failures === 0 ? '\nAll roadmap checks pass' : `\n${failures} FAILED`)

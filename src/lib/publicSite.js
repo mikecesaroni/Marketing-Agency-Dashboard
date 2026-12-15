@@ -21,7 +21,7 @@
 // load it in Node.
 
 /** The paths a client may open. Everything else is the CRM. */
-export const PUBLIC_PREFIXES = ['/dashboard/', '/report/', '/approve/', '/onboarding/', '/scripts/', '/videos/', '/pay/', '/join/', '/revenue/']
+export const PUBLIC_PREFIXES = ['/dashboard/', '/report/', '/approve/', '/onboarding/', '/scripts/', '/videos/', '/pay/', '/join/', '/revenue/', '/roadmap/']
 
 export function isPublicPath(pathname) {
   const p = String(pathname || '')

@@ -36,6 +36,7 @@ export const CARDS = {
   videos: { eyebrow: 'Yours to post', lines: ['Your', 'Content'], sub: 'Every video and image from your ads, ready to download and post.' },
   pay: { eyebrow: 'Secure checkout', lines: ['Your', 'Billing'], sub: 'Your plan and your payments, through Stripe.' },
   revenue: { eyebrow: 'Month by month', lines: ['Revenue', 'Tracking'], sub: 'Log each month. Watch your business grow.' },
+  roadmap: { eyebrow: 'Your next 90 days', lines: ['90-Day', 'Roadmap'], sub: 'Where you stand, and what we do next.' },
   join: { eyebrow: 'Welcome', lines: ['Get', 'Started'], sub: 'Your plan with The Working Class Marketing.' },
 }
 

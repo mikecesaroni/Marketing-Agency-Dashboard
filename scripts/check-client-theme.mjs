@@ -92,8 +92,8 @@ for (const hook of ['bg-[#070b14]', 'bg-[#0f1626]', 'bg-[#FBFBF8]', 'bg-[#f8f7f5
 // "I like the white background here so we can decipher side tab from screen
 // area. Make all tabs like that" (2026-11-30): the four tabs built from the
 // dark kit sit on paper like Video scripts, with the navy sidebar beside.
-const tabPages = ['src/pages/ClientDashboardPage.jsx', 'src/pages/ClientRevenuePage.jsx', 'src/pages/ClientVideosPage.jsx', 'src/pages/ClientBillingPage.jsx']
-check('each tab marks all three of its roots (loading, not valid, the page)', tabPages.map((f) => read(f).split('data-portal-page className="min-h-screen bg-[#070b14]').length - 1), [3, 3, 3, 3])
+const tabPages = ['src/pages/ClientDashboardPage.jsx', 'src/pages/ClientRevenuePage.jsx', 'src/pages/ClientVideosPage.jsx', 'src/pages/ClientBillingPage.jsx', 'src/pages/ClientRoadmapPage.jsx']
+check('each tab marks all three of its roots (loading, not valid, the page)', tabPages.map((f) => read(f).split('data-portal-page className="min-h-screen bg-[#070b14]').length - 1), [3, 3, 3, 3, 3])
 check('and paints the body paper, to the edges of a phone', tabPages.map((f) => read(f).includes("document.body.style.background = '#f8f7f5'")), tabPages.map(() => true))
 check('the signup page has no sidebar and stays navy', [read('src/pages/ClientJoinPage.jsx').includes('data-portal-page'), read('src/pages/ClientJoinPage.jsx').includes("document.body.style.background = '#0d1b23'")], [false, true])
 check('the browser bar on a phone is the paper of the tab bar', /<meta name="theme-color" content="#f8f7f5" \/>/.test(read('client.html')), true)
