@@ -91,6 +91,8 @@ you say otherwise. The page always opens on Team.
 
 ## Ken's onboarding tasks (2026-11-02)
 
+**The channel post stopped on 2026-12-15** ("get rid of this"). The tasks are still made; the post described below no longer goes out, and each task is still marked told so a later edit stays quiet.
+
 "When we add a new client to the agency, automatically add tasks for Ken.
 When we onboard new clients we always need a landing page made on GHL with
 pixel and Google tracking, a GHL account created and the client added as a
