@@ -850,6 +850,60 @@ async function graphPost(path, params, token, step) {
 	return body;
 }
 const actId = (raw) => raw.startsWith("act_") ? raw : `act_${raw}`;
+function pixelAccount(raw) {
+	const bare = String(raw || "").trim().replace(/^act_/i, "");
+	return /^\d{5,20}$/.test(bare) ? `act_${bare}` : "";
+}
+function hideToken(message) {
+	return String(message || "").replace(/access_token=[^&\s]+/gi, "access_token=(hidden)").replace(/input_token=[^&\s]+/gi, "input_token=(hidden)").replace(/\bEAA[A-Za-z0-9]{20,}\b/g, "(hidden)").replace(/\s+/g, " ").trim().slice(0, 500);
+}
+const PIXEL_FIELDS = "id,name,last_fired_time,creation_time,is_unavailable";
+function pixelRow(row) {
+	const id = String(row?.id || "").trim();
+	if (!/^\d{5,30}$/.test(id)) return null;
+	const when = (value) => {
+		const text = hideToken(String(value ?? ""));
+		return text ? text.slice(0, 40) : null;
+	};
+	return {
+		id,
+		name: hideToken(String(row?.name || "")).slice(0, 200),
+		last_fired_time: when(row?.last_fired_time),
+		creation_time: when(row?.creation_time),
+		is_unavailable: row?.is_unavailable == null ? null : Boolean(row.is_unavailable)
+	};
+}
+async function readAdPixels(account, token) {
+	const pixels = [];
+	let after = "";
+	for (let page = 0; page < 5; page++) {
+		const params = {
+			fields: PIXEL_FIELDS,
+			limit: "100"
+		};
+		if (after) params.after = after;
+		const found = await graphGet(`${account}/adspixels`, params, token);
+		const rows = Array.isArray(found?.data) ? found.data : [];
+		for (const row of rows) {
+			const shaped = pixelRow(row);
+			if (shaped) pixels.push(shaped);
+		}
+		const next = String(found?.paging?.cursors?.after || "");
+		if (!(Boolean(found?.paging?.next) && Boolean(next) && next !== after && rows.length > 0)) return {
+			pixels,
+			truncated: false
+		};
+		if (page === 4) return {
+			pixels,
+			truncated: true
+		};
+		after = next;
+	}
+	return {
+		pixels,
+		truncated: false
+	};
+}
 function budgetCents(value, field) {
 	const n = Math.round(Number(value));
 	if (!Number.isFinite(n) || n < 100) throw new Error(`${field} must be at least 100 (that is $1.00 — budgets are in cents).`);
@@ -1021,6 +1075,24 @@ Deno.serve(async (req) => {
 		if (!client) return json({ error: "That client was not found." }, 400);
 		if (!client.meta_ad_account_id) return json({ error: `${client.name} has no Meta ad account connected.` }, 400);
 		const account = actId(client.meta_ad_account_id);
+		if (action === "ad_pixels") {
+			const pixelAct = pixelAccount(client.meta_ad_account_id);
+			if (!pixelAct) return json({ error: `${client.name} has no Meta ad account id on file.` }, 400);
+			try {
+				const read = await readAdPixels(pixelAct, token);
+				return json({
+					client: client.name,
+					ad_account_id: pixelAct,
+					pixels: read.pixels,
+					...read.truncated ? { truncated: true } : {}
+				});
+			} catch (err) {
+				return json({
+					error: hideToken(err instanceof Error ? err.message : String(err)) || "Meta could not list the pixels.",
+					ad_account_id: pixelAct
+				}, 502);
+			}
+		}
 		if (action === "ad_preview") {
 			const adId = String(body.ad_id || "").trim();
 			if (!adId) return json({ error: "ad_id is required." }, 400);
