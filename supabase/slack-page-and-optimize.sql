@@ -20,8 +20,12 @@
 -- same guard. offer is optional. When it is empty, the trigger reads the
 -- live page (first h1, then og:title, then the meta description) and keeps
 -- a short line. That read is best-effort and gives up quickly. The
--- pictures are Microlink addresses Slack fetches: a desktop view and a
--- phone view. No key is put in those addresses. The line names who added
+-- picture is a Microlink address Slack fetches: the phone view only.
+-- The address asks Microlink to wait until the load event and then
+-- 8000 milliseconds (waitUntil=load&waitForTimeout=8000), so an
+-- embedded HighLevel form is painted. networkidle never settles on
+-- those pages, and a shot taken earlier is a blank white box. No key
+-- is put in the address. The line names who added
 -- the page (added_by: a bot key or a team member). It is logged as kind
 -- 'page'.
 --
@@ -177,7 +181,10 @@ language sql immutable set search_path = '' as $$
   select regexp_replace(coalesce(public.channel_live_url(raw), ''), '/+$', '')
 $$;
 
--- Microlink returns the picture at this address. Slack fetches it. No key.
+-- Microlink returns the picture at this address. Slack fetches it.
+-- waitUntil=load&waitForTimeout=8000 lets an embedded HighLevel form
+-- paint after the load event. No key. Longer than 2000 characters is
+-- not returned.
 create or replace function public.landing_page_shot(p_url text, p_mobile boolean) returns text
 language plpgsql immutable set search_path = '' as $$
 declare
@@ -193,7 +200,8 @@ begin
     || case when p_mobile
       then 'viewport.width=390&viewport.height=844&viewport.isMobile=true'
       else 'viewport.width=1280&viewport.height=800'
-    end;
+    end
+    || '&waitUntil=load&waitForTimeout=8000';
   if length(shot) > 2000 then
     return null;
   end if;
@@ -417,20 +425,15 @@ begin
       || case when v_offer_raw is null then '' else '. ' || v_offer_raw end
       || ' ' || v_url;
 
+    -- Phone picture only. The desktop address stays on the digest row.
+    -- landing_page_shot appends waitUntil=load&waitForTimeout=8000 so an
+    -- embedded HighLevel form is on screen before Microlink takes the picture.
     v_desktop := public.landing_page_shot(v_url, false);
     v_phone := public.landing_page_shot(v_url, true);
     v_blocks := jsonb_build_array(jsonb_build_object(
       'type', 'section',
       'text', jsonb_build_object('type', 'mrkdwn', 'text', v_line)
     ));
-    if v_desktop is not null then
-      v_blocks := v_blocks || jsonb_build_array(jsonb_build_object(
-        'type', 'image',
-        'image_url', v_desktop,
-        'alt_text', left(v_page_raw || ' on a desktop', 2000),
-        'title', jsonb_build_object('type', 'plain_text', 'text', 'Desktop', 'emoji', false)
-      ));
-    end if;
     if v_phone is not null then
       v_blocks := v_blocks || jsonb_build_array(jsonb_build_object(
         'type', 'image',
