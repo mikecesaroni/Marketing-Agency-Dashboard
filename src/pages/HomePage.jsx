@@ -30,6 +30,7 @@ import {
 } from '../lib/queries'
 import { cached, keys } from '../lib/pageCache'
 import { liveClients } from '../lib/liveClients'
+import { weeklyKpiTotals } from '../lib/lsaWeeks'
 
 /**
  * One channel's coverage: how many clients have it live, out of how many it
@@ -145,20 +146,21 @@ function ActionGroup({ Icon, title, tone, items }) {
 
 /**
  * Last week's totals, out of the KPI history the dashboard was already
- * fetching and then throwing away.
+ * fetching.
  *
- * fetchDashboardData has always asked for two weeks and HomePage destructured
- * only three of the four things it returned, so every number on this page was
- * a figure with nothing to compare it to. "$4,200 spent" says nothing on its
- * own; "$4,200, down 12%" is the whole point of looking.
+ * Same channels as this week: every Meta row, and one Local Services row
+ * per client. A synced LSA week wins over a hand-logged one, so the
+ * comparison beside "This week across all clients" is the same sum.
  */
 function lastWeekTotals(kpis) {
   const lastMonday = formatDate(getMonday(new Date(Date.now() - 7 * 86400000)))
   const rows = (kpis || []).filter((k) => k.week_of === lastMonday)
-
-  const spend = rows.reduce((t, k) => t + (k.ad_spend || 0), 0)
-  const leads = rows.reduce((t, k) => t + (k.leads || 0), 0)
-  return { spend, leads, costPerLead: leads > 0 ? spend / leads : 0 }
+  const totals = weeklyKpiTotals(rows)
+  return {
+    spend: totals.spend,
+    leads: totals.leads,
+    costPerLead: totals.leads > 0 ? totals.spend / totals.leads : 0,
+  }
 }
 
 export default function HomePage() {
