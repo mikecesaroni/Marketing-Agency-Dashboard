@@ -109,6 +109,7 @@
 //   ad_lead_forms { client_id, ad_set_id?, ad_ids? }   which lead form and destination each ad uses. Read only. Any open key. Does not count toward the day.
 //   ad_placement_assets { client_id, ad_id }   which image serves Stories, Reels and the feed. Read only. Any open key. Does not count toward the day.
 //   ad_activity { client_id, ad_id }   Meta's activity log for one ad, plus who paused it in this CRM. Read only. Any open key. Does not count toward the day.
+//   meta_ad_account { client_id }   the Meta ad account id stored on the client (clients.meta_ad_account_id wins) and the pixels on that account, read live. Read only. Any open key. Does not count toward the day. Topic "meta_full_reins".
 //   set_meta_status { client_id, object_type, object_id, status, why }   pause or turn on an ad or an ad set. Needs full Meta reins and you_may.run_meta_ads.
 //   set_bid_strategy { client_id, level, id, bid_strategy, why }   LOWEST_COST_WITHOUT_CAP only, on a campaign or an ad set in this account. Clears a cap. Same gates.
 //   return_funding { client_id, campaign_id or ad_set_id, why }   puts a logged fund_from lowering back and deletes that empty paused object, only if this door created it. The 20 percent raise limit does not apply. Same gates.
@@ -136,6 +137,7 @@ import { landingPagesAction, pagesByClient, readLandingPages } from './landingPa
 import { leadFormActions } from './leadFormActions.js'
 import { proposalActions } from './proposalActions.js'
 import { publishActions } from './publishActions.js'
+import { metaAccountActions } from './metaAccountActions.js'
 import { metaFullActions } from './metaFullActions.js'
 import { roadmapActions, roadmapFlags } from './roadmapActions.js'
 import { roadmapLinkActions } from './roadmapLinkActions.js'
@@ -605,6 +607,7 @@ const META_FULL_GUIDE = {
     client_id: 'uuid',
     ad_id: 'an ad from account',
   },
+  meta_ad_account: { client_id: 'uuid' },
   archive: {
     action: 'act',
     client_id: 'uuid',
@@ -1362,7 +1365,7 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
       // publishing what is waiting (handsActions.js, googleHands.js,
       // adsetActions.js, publishActions.js). Changing and publishing are
       // refused there unless an admin turned this key's hands on.
-      if (['account', 'act', 'ready', 'static_preview', 'write_copy', 'save_static_copy', 'publish', 'landing_pages', 'google_account', 'google_act', 'trial_adset', 'lead_forms', 'form_leads', 'intake', 'launch_gate', 'propose_intake', 'make_lead_form', 'drive_files', 'drive_file', 'link_drive_folder', 'brand', 'upload_media', 'media_uploads', 'ghl_setup', 'create_campaign', 'create_ad_set', 'update_ad_set_targeting', 'set_meta_status', 'set_bid_strategy', 'return_funding', 'ad_set_targeting', 'ad_lead_forms', 'ad_placement_assets', 'ad_activity'].includes(action)) {
+      if (['account', 'act', 'ready', 'static_preview', 'write_copy', 'save_static_copy', 'publish', 'landing_pages', 'google_account', 'google_act', 'trial_adset', 'lead_forms', 'form_leads', 'intake', 'launch_gate', 'propose_intake', 'make_lead_form', 'drive_files', 'drive_file', 'link_drive_folder', 'brand', 'upload_media', 'media_uploads', 'ghl_setup', 'create_campaign', 'create_ad_set', 'update_ad_set_targeting', 'set_meta_status', 'set_bid_strategy', 'return_funding', 'ad_set_targeting', 'ad_lead_forms', 'ad_placement_assets', 'ad_activity', 'meta_ad_account'].includes(action)) {
         const client = await clientFor()
         if (!client) return json({ error: 'client_id is needed: the id of an active client, from the clients action.' }, 400)
         // One of the CRM's own functions, called the way the CRM's own
@@ -1414,7 +1417,7 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
           }
         }
         const given = { supabase, supabaseUrl: env('SUPABASE_URL'), action, body, bot, key: holder, client, ask, post }
-        const out = action === 'create_campaign' || action === 'create_ad_set' || action === 'update_ad_set_targeting' || action === 'set_meta_status' || action === 'set_bid_strategy' || action === 'return_funding' || action === 'ad_set_targeting' || action === 'ad_lead_forms' || action === 'ad_placement_assets' || action === 'ad_activity' ? await metaFullActions(given) : action === 'intake' || action === 'launch_gate' || action === 'propose_intake' ? await intakeActions(given) : action === 'ghl_setup' ? await ghlSetupActions(given) : action === 'landing_pages' ? await landingPagesAction({ supabase, client }) : ['upload_media', 'media_uploads'].includes(action) ? await mediaActions({ ...given, call }) : action === 'link_drive_folder' ? await driveLinkActions(given) : ['drive_files', 'drive_file', 'brand'].includes(action) ? await driveActions({ ...given, supabaseUrl: env('SUPABASE_URL') }) : ['lead_forms', 'form_leads', 'make_lead_form'].includes(action) ? await leadFormActions(given) : action === 'account' || action === 'act' ? await handsActions(given) : action === 'google_account' || action === 'google_act' ? await googleHands(given) : action === 'trial_adset' ? await adsetActions(given) : await publishActions({ ...given, supabaseUrl: env('SUPABASE_URL') })
+        const out = action === 'meta_ad_account' ? await metaAccountActions(given) : action === 'create_campaign' || action === 'create_ad_set' || action === 'update_ad_set_targeting' || action === 'set_meta_status' || action === 'set_bid_strategy' || action === 'return_funding' || action === 'ad_set_targeting' || action === 'ad_lead_forms' || action === 'ad_placement_assets' || action === 'ad_activity' ? await metaFullActions(given) : action === 'intake' || action === 'launch_gate' || action === 'propose_intake' ? await intakeActions(given) : action === 'ghl_setup' ? await ghlSetupActions(given) : action === 'landing_pages' ? await landingPagesAction({ supabase, client }) : ['upload_media', 'media_uploads'].includes(action) ? await mediaActions({ ...given, call }) : action === 'link_drive_folder' ? await driveLinkActions(given) : ['drive_files', 'drive_file', 'brand'].includes(action) ? await driveActions({ ...given, supabaseUrl: env('SUPABASE_URL') }) : ['lead_forms', 'form_leads', 'make_lead_form'].includes(action) ? await leadFormActions(given) : action === 'account' || action === 'act' ? await handsActions(given) : action === 'google_account' || action === 'google_act' ? await googleHands(given) : action === 'trial_adset' ? await adsetActions(given) : await publishActions({ ...given, supabaseUrl: env('SUPABASE_URL') })
         return json({ bot, ...out.body }, out.status)
       }
 

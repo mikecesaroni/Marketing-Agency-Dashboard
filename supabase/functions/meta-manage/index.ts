@@ -85,6 +85,10 @@
 //                                                 active child.
 //                                              -> a copy of an ad set in its own campaign,
 //                                                 with some existing ads, at its own budget
+//   ad_pixels       {client_id}                -> pixels on this client's ad account.
+//                                                 Read only. id, name, last_fired_time,
+//                                                 creation_time, is_unavailable.
+//                                                 Nothing is posted. The token is not returned.
 //   ad_preview      {client_id, ad_id}         -> the creative and rendered previews
 //   ad_copy         {client_id, ad_id?}        -> the words on every ad (or one): every
 //                                                 primary text, headline and description
@@ -249,6 +253,65 @@ async function graphPost(
 }
 
 const actId = (raw: string) => (raw.startsWith('act_') ? raw : `act_${raw}`)
+
+// The same act_ form the rest of this file builds, plus a case-insensitive
+// prefix, and only when the rest is digits. A free-text value is not asked of Meta.
+function pixelAccount(raw: string): string {
+  const bare = String(raw || '').trim().replace(/^act_/i, '')
+  return /^\d{5,20}$/.test(bare) ? `act_${bare}` : ''
+}
+
+function hideToken(message: string): string {
+  return String(message || '')
+    .replace(/access_token=[^&\s]+/gi, 'access_token=(hidden)')
+    .replace(/input_token=[^&\s]+/gi, 'input_token=(hidden)')
+    .replace(/\bEAA[A-Za-z0-9]{20,}\b/g, '(hidden)')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 500)
+}
+
+const PIXEL_FIELDS = 'id,name,last_fired_time,creation_time,is_unavailable'
+
+function pixelRow(row: any) {
+  const id = String(row?.id || '').trim()
+  if (!/^\d{5,30}$/.test(id)) return null
+  const when = (value: unknown) => {
+    const text = hideToken(String(value ?? ''))
+    return text ? text.slice(0, 40) : null
+  }
+  return {
+    id,
+    name: hideToken(String(row?.name || '')).slice(0, 200),
+    last_fired_time: when(row?.last_fired_time),
+    creation_time: when(row?.creation_time),
+    is_unavailable: row?.is_unavailable == null ? null : Boolean(row.is_unavailable),
+  }
+}
+
+// GET act_<id>/adspixels only. The next-page address Meta returns carries the
+// token, so the next page is asked for with the after cursor, and that
+// address is never returned.
+async function readAdPixels(account: string, token: string) {
+  const pixels: NonNullable<ReturnType<typeof pixelRow>>[] = []
+  let after = ''
+  for (let page = 0; page < 5; page++) {
+    const params: Record<string, string> = { fields: PIXEL_FIELDS, limit: '100' }
+    if (after) params.after = after
+    const found = await graphGet(`${account}/adspixels`, params, token)
+    const rows = Array.isArray(found?.data) ? found.data : []
+    for (const row of rows) {
+      const shaped = pixelRow(row)
+      if (shaped) pixels.push(shaped)
+    }
+    const next = String(found?.paging?.cursors?.after || '')
+    const more = Boolean(found?.paging?.next) && Boolean(next) && next !== after && rows.length > 0
+    if (!more) return { pixels, truncated: false }
+    if (page === 4) return { pixels, truncated: true }
+    after = next
+  }
+  return { pixels, truncated: false }
+}
 
 // Budgets are cents everywhere in this codebase and dollars in every
 // conversation, so the conversion happens once, here, rather than being
@@ -454,6 +517,33 @@ Deno.serve(async (req) => {
       return json({ error: `${client.name} has no Meta ad account connected.` }, 400)
     }
     const account = actId(client.meta_ad_account_id)
+
+    // -----------------------------------------------------------------------
+    // AD PIXELS — the pixels on this client's ad account, read live.
+    //
+    // The Bot door's meta_ad_account action asks for this. GET only, the
+    // same System User token as every other action here (META_ACCESS_TOKEN).
+    // The token stays in the query string and is never put in the answer.
+    // Meta's own error comes back as the message, not a 500.
+    // -----------------------------------------------------------------------
+    if (action === 'ad_pixels') {
+      const pixelAct = pixelAccount(client.meta_ad_account_id)
+      if (!pixelAct) {
+        return json({ error: `${client.name} has no Meta ad account id on file.` }, 400)
+      }
+      try {
+        const read = await readAdPixels(pixelAct, token)
+        return json({
+          client: client.name,
+          ad_account_id: pixelAct,
+          pixels: read.pixels,
+          ...(read.truncated ? { truncated: true } : {}),
+        })
+      } catch (err) {
+        const message = hideToken(err instanceof Error ? err.message : String(err))
+        return json({ error: message || 'Meta could not list the pixels.', ad_account_id: pixelAct }, 502)
+      }
+    }
 
     // -----------------------------------------------------------------------
     // AD PREVIEW — what the ad actually looks like.
