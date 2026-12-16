@@ -91,10 +91,12 @@
 //                                                 Nothing is posted. The token is not returned.
 //   page_lead_terms {client_id?, ad_account_id?, page_id?}
 //                                              -> promote_pages on the ad account, Pages
-//                                                 the token manages, and whether the
+//                                                 the token manages (me/accounts and
+//                                                 me/assigned_pages), and whether the
 //                                                 target Page has accepted Lead Ads terms.
-//                                                 Read only. The token is not returned.
-//                                                 Works when the client has no Page saved.
+//                                                 A page_id Meta hands a Page token for
+//                                                 is included. Read only. No token is
+//                                                 returned. Works with no Page saved.
 //   create_pixel    {ad_account_id, name}      -> POST act_<id>/adspixels. A new pixel
 //                                                 spends nothing. name is required, 120
 //                                                 characters at most. Returns { ok, id, name }.
@@ -309,44 +311,80 @@ async function readPromotePages(account: string, token: string): Promise<{ id: s
   return pages
 }
 
+type ManagedPage = { id: string; name: string; access_token?: string }
+
+/** A Page token Meta put on a row. Empty when this row has none. Never returned to a caller. */
+function pageAccessToken(row: any): string {
+  return typeof row?.access_token === 'string' && row.access_token ? String(row.access_token) : ''
+}
+
+function rememberManagedPage(pages: ManagedPage[], row: any) {
+  const page = publicPage(row)
+  if (!page) return
+  const access = pageAccessToken(row)
+  const existing = pages.find((p) => p.id === page.id)
+  if (existing) {
+    if (!existing.name && page.name) existing.name = page.name
+    if (!existing.access_token && access) existing.access_token = access
+    return
+  }
+  pages.push(access ? { ...page, access_token: access } : page)
+}
+
 /**
- * Pages the token manages, with the Page token when Meta sent one.
- * The token stays in this list and is never copied into a reply.
- * A refusal is an empty list.
+ * One list of Pages this token can manage.
+ * Best-effort: a refusal or a short page stops that list and leaves the pages already collected.
+ * The next-page address Meta returns can carry the token, so the next page is asked for with the after cursor.
  */
-async function readManagedPages(token: string): Promise<{ id: string; name: string; access_token?: string }[]> {
-  const pages: { id: string; name: string; access_token?: string }[] = []
+async function readManagedEdge(token: string, edge: 'me/accounts' | 'me/assigned_pages', pages: ManagedPage[]) {
   let after: string | undefined
   try {
     for (let i = 0; i < 5; i++) {
       const params = new URLSearchParams({ fields: 'id,name,access_token,tasks', limit: '100', access_token: token })
       if (after) params.set('after', after)
-      const res = await fetch(`${GRAPH}/me/accounts?${params}`)
+      const res = await fetch(`${GRAPH}/${edge}?${params}`)
       const body = await res.json().catch(() => null)
-      if (!res.ok || !body) break
-      for (const row of body.data || []) {
-        const page = publicPage(row)
-        if (!page || pages.some((p) => p.id === page.id)) continue
-        const access = typeof row?.access_token === 'string' && row.access_token ? String(row.access_token) : ''
-        pages.push(access ? { ...page, access_token: access } : page)
-      }
+      if (!res.ok || !body) return
+      for (const row of body.data || []) rememberManagedPage(pages, row)
       after = body?.paging?.cursors?.after
-      if (!body?.paging?.next || !after) break
+      if (!body?.paging?.next || !after) return
     }
   } catch {
-    return pages
+    // This edge refused. The other list, and a passed Page id, can still answer.
   }
+}
+
+/**
+ * Pages the token manages, with the Page token when Meta sent one.
+ * me/accounts misses Pages a Business Manager only assigned to the System User.
+ * me/assigned_pages is that assignment list. The token stays in this list and is never copied into a reply.
+ * A refusal of either list leaves the other. Both refusing is an empty list.
+ */
+async function readManagedPages(token: string): Promise<ManagedPage[]> {
+  const pages: ManagedPage[] = []
+  await readManagedEdge(token, 'me/accounts', pages)
+  await readManagedEdge(token, 'me/assigned_pages', pages)
   return pages
 }
 
-/** leadgen_tos_accepted for one Page. true, false, or null when Meta will not say. The Page token is not returned. */
-async function leadgenTos(pageId: string, token: string, managed: { id: string; access_token?: string }[]): Promise<{ accepted: boolean | null; name: string }> {
+/**
+ * leadgen_tos_accepted for one Page. true, false, or null when Meta will not say.
+ * direct is true only when GET /{page-id}?fields=access_token returned a Page token,
+ * which is how a System User proves it manages a Page that neither list named.
+ * The Page token is not returned.
+ */
+async function leadgenTos(pageId: string, token: string, managed: ManagedPage[]): Promise<{ accepted: boolean | null; name: string; direct: boolean }> {
   let pToken = managed.find((p) => p.id === pageId)?.access_token || ''
+  let direct = false
   if (!pToken) {
     try {
       const res = await fetch(`${GRAPH}/${encodeURIComponent(pageId)}?fields=access_token&access_token=${encodeURIComponent(token)}`)
       const body = await res.json().catch(() => null)
-      if (typeof body?.access_token === 'string' && body.access_token) pToken = body.access_token
+      const access = pageAccessToken(body)
+      if (access) {
+        pToken = access
+        direct = true
+      }
     } catch {
       pToken = ''
     }
@@ -356,9 +394,9 @@ async function leadgenTos(pageId: string, token: string, managed: { id: string; 
     const res = await fetch(`${GRAPH}/${encodeURIComponent(pageId)}?fields=id,name,leadgen_tos_accepted&access_token=${encodeURIComponent(pToken)}`)
     const body = await res.json().catch(() => null)
     const accepted = typeof body?.leadgen_tos_accepted === 'boolean' ? body.leadgen_tos_accepted : null
-    return { accepted, name: hideToken(String(body?.name || '')).slice(0, 200) }
+    return { accepted, name: hideToken(String(body?.name || '')).slice(0, 200), direct }
   } catch {
-    return { accepted: null, name: '' }
+    return { accepted: null, name: '', direct }
   }
 }
 
@@ -627,6 +665,9 @@ Deno.serve(async (req) => {
   // After the caller check above. client_id is optional: the Bot door asks
   // with it, and a call that only has an ad account or a Page id still
   // answers. A client with no Page saved is a normal case, not an error.
+  // Pages come from promote_pages, me/accounts, and me/assigned_pages.
+  // A Page id the caller names is also a managed Page when Meta returns a
+  // Page token for that id. An id with no Page token is not added.
   // The Page token used for leadgen_tos_accepted is the same one lead-forms
   // uses and is never returned. Meta's refusal comes back with the token
   // stripped out.
@@ -677,13 +718,23 @@ Deno.serve(async (req) => {
 
     let accepted: boolean | null = null
     let pageName = ''
+    let direct = false
     if (target) {
       const tos = await leadgenTos(target, token, managedFull)
       accepted = tos.accepted
       pageName = tos.name
+      direct = tos.direct === true
     }
     if (!pageName && target) {
       pageName = promote.find((p) => p.id === target)?.name || managedFull.find((p) => p.id === target)?.name || ''
+    }
+
+    const managedPages = managedFull.map(({ id, name }) => ({ id, name }))
+    // Only a Page id the caller named, and only when Meta handed back a Page
+    // token for it. A saved id or the sole promote Page is already covered
+    // above. An id Meta did not confirm stays off this list.
+    if (requestedId && direct && !managedPages.some((p) => p.id === requestedId)) {
+      managedPages.push({ id: requestedId, name: pageName || requestedId })
     }
 
     return json({
@@ -694,7 +745,7 @@ Deno.serve(async (req) => {
       page_name: pageName || null,
       ad_account_id: account || null,
       promote_pages: promote,
-      managed_pages: managedFull.map(({ id, name }) => ({ id, name })),
+      managed_pages: managedPages,
       leadgen_tos_accepted: accepted,
       tos_url: tosUrl(target),
     })

@@ -206,11 +206,11 @@ const calls = (state) => state.calls.map((c) => [c.fn, c.body.action, c.body.pag
 
   const picked = harness({ client: clientOf({ name: 'MCL Construction' }), promote: many, tos: { [OTHER_PAGE]: null } })
   const adopted = await picked.run('set_meta_page', { why: WHY, page_id: OTHER_PAGE })
-  check('AN EXPLICIT page_id IN THE LIST IS SAVED, AND TERMS CAN BE NULL', [
+  check('AN EXPLICIT page_id IN THE LIST IS SAVED, AND THAT page_id IS SENT TO page_lead_terms', [
     adopted.status, adopted.body, picked.state.calls.map((c) => c.body.page_id || null), picked.state.client.meta_page_id, picked.state.actions[0].status,
   ], [200, {
     ok: true, status: 'set', page_id: OTHER_PAGE, page_name: 'Tito’s Appliances', leadgen_tos_accepted: null, tos_url: TOS(OTHER_PAGE),
-  }, [null, OTHER_PAGE], OTHER_PAGE, 'done'])
+  }, [OTHER_PAGE], OTHER_PAGE, 'done'])
 
   const bad = harness({ client: clientOf({ name: 'MCL Construction' }), promote: many })
   const no = await bad.run('set_meta_page', { why: WHY, page_id: 'abc' })
@@ -221,8 +221,31 @@ const calls = (state) => state.calls.map((c) => [c.fn, c.body.action, c.body.pag
   const missing = harness({ client: clientOf({ name: 'MCL Construction' }), promote: many })
   const absent = await missing.run('set_meta_page', { why: WHY, page_id: '123456789' })
   check('A page_id THAT IS NOT A CANDIDATE IS REFUSED', [
-    absent.status, /not a Page/.test(absent.body.error), absent.body.pages.map((p) => p.id), missing.state.client.meta_page_id,
-  ], [400, true, [PAGE, OTHER_PAGE], null])
+    absent.status, /not a Page/.test(absent.body.error), absent.body.pages.map((p) => p.id), missing.state.calls.map((c) => c.body.page_id || null), missing.state.client.meta_page_id,
+  ], [400, true, [PAGE, OTHER_PAGE], ['123456789'], null])
+}
+
+{
+  const ASSIGNED = '555444333222111'
+  const assigned = harness({
+    client: clientOf({ name: 'MCL Construction' }),
+    promote: [],
+    managed: [{ id: ASSIGNED, name: 'MCL Construction' }],
+    tos: { [ASSIGNED]: true },
+  })
+  const set = await assigned.run('set_meta_page', { why: WHY, page_id: ASSIGNED })
+  check('set_meta_page SAVES A DIRECTLY VERIFIED PAGE WHEN promote_pages IS EMPTY', [
+    set.status, set.body, assigned.state.calls.map((c) => [c.body.action, c.body.page_id || null]), assigned.state.client.meta_page_id, assigned.state.actions[0].status,
+  ], [200, {
+    ok: true, status: 'set', page_id: ASSIGNED, page_name: 'MCL Construction', leadgen_tos_accepted: true, tos_url: TOS(ASSIGNED),
+  }, [['page_lead_terms', ASSIGNED]], ASSIGNED, 'done'])
+
+  const stranger = '123456789012345'
+  const refused = harness({ client: clientOf({ name: 'MCL Construction' }), promote: [], managed: [] })
+  const no = await refused.run('set_meta_page', { why: WHY, page_id: stranger })
+  check('set_meta_page STILL REFUSES A PAGE ID NEITHER promote_pages NOR managed_pages VERIFIES', [
+    no.status, /not a Page/.test(no.body.error), no.body.pages, refused.state.calls.map((c) => c.body.page_id || null), refused.state.client.meta_page_id, refused.state.actions.map((a) => a.status),
+  ], [400, true, [], [stranger], null, ['failed']])
 }
 
 {
@@ -350,18 +373,187 @@ check('THE DOOR WIRES BOTH ACTIONS, DOES NOT REQUIRE FULL REINS, AND THE META TO
 check('META-MANAGE READS THE TERMS AFTER THE CALLER CHECK AND DOES NOT RETURN A TOKEN', [
   guard > 0 && guard < at && at < clientReq,
   block.includes('readPromotePages'),
+  block.includes('readManagedPages'),
   block.includes('leadgenTos'),
   block.includes('promote_pages'),
-  block.includes('managed_pages: managedFull.map(({ id, name })'),
+  block.includes('managedFull.map(({ id, name })'),
+  block.includes('pageName || requestedId'),
   block.includes('tos_url: tosUrl(target)'),
   /access_token/.test(block),
-], [true, true, true, true, true, true, false])
+  manage.includes("await readManagedEdge(token, 'me/accounts', pages)"),
+  manage.includes("await readManagedEdge(token, 'me/assigned_pages', pages)"),
+  manage.includes("fields: 'id,name,access_token,tasks', limit: '100'"),
+  (pageSrc.match(/askTerms\(ask, client, PAGE_ID\.test\(requested\) \? requested : ''\)/g) || []).length,
+  pageSrc.includes("askTerms(ask, client, '')"),
+], [true, true, true, true, true, true, true, true, false, true, true, true, 2, false])
 check('HEALTH AND PUBLISH ASK promote_pages AND AUTO-PICK THE ONLY PAGE', [
   health.includes('promote_pages'),
   health.includes('if (promoted.sole) pageId = promoted.sole'),
   publish.includes('promote_pages'),
   publish.includes('suggested_page_id: used?.id || solePromote || null'),
 ], [true, true, true, true])
+
+// The real page_lead_terms, with Meta stood in for. A Page token Meta returns
+// stays in the function. The answer never carries it.
+{
+  const URL_ = 'https://x.supabase.co'
+  const SERVICE = 'service-key-0123456789abcdef'
+  const META = 'meta-token'
+  const PAGE_TOKEN = 'EAAthisisafakepagetokennotreal01'
+  const POISON = 'POISON_NEXT_URL'
+  const ASSIGNED = '555444333222111'
+  const SECOND = '666555444333222'
+  const VERIFIED = '777666555444333'
+  const STRANGER = '888777666555444'
+  const NAMELESS = '999888777666555'
+  const answer = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
+  const graph = {
+    accounts: [],
+    assigned: [],
+    paginate: false,
+    assignedStatus: 200,
+    tokens: {},
+    tos: {},
+    throwName: new Set(),
+  }
+  const sent = []
+  let poisoned = false
+  globalThis.Deno = {
+    env: { get: (name) => ({ SUPABASE_URL: URL_, SUPABASE_SERVICE_ROLE_KEY: SERVICE, META_ACCESS_TOKEN: META }[name]) },
+    serve: (handler) => { globalThis.__metaManage = handler },
+  }
+  globalThis.fetch = async (url) => {
+    const raw = String(url)
+    if (raw.includes(POISON)) poisoned = true
+    const u = new URL(raw)
+    u.searchParams.delete('access_token')
+    const path = u.pathname.replace(/^\/v[0-9.]+\//, '').replace(/^\//, '')
+    sent.push({ path, fields: u.searchParams.get('fields'), after: u.searchParams.get('after'), limit: u.searchParams.get('limit') })
+    if (u.origin === URL_ && path.startsWith('rest/v1/clients')) {
+      return answer([{ id: CLIENT_ID, name: 'Assigned Page Co', meta_ad_account_id: '1234567890', meta_page_id: null }])
+    }
+    if (u.origin !== 'https://graph.facebook.com') return answer({}, 404)
+    if (path === 'act_1234567890/promote_pages') return answer({ data: [] })
+    if (path === 'me/accounts') return answer({ data: graph.accounts })
+    if (path === 'me/assigned_pages') {
+      if (graph.assignedStatus !== 200) return answer({ error: { message: 'assigned pages refused' } }, graph.assignedStatus)
+      if (graph.paginate && !u.searchParams.get('after')) {
+        return answer({
+          data: graph.assigned.slice(0, 1),
+          paging: { next: `https://graph.facebook.com/v21.0/me/assigned_pages?access_token=${POISON}&after=CURSOR1`, cursors: { after: 'CURSOR1' } },
+        })
+      }
+      return answer({ data: graph.paginate ? graph.assigned.slice(1) : graph.assigned })
+    }
+    if (/^\d{5,30}$/.test(path)) {
+      const fields = u.searchParams.get('fields') || ''
+      if (fields === 'access_token') {
+        const access = graph.tokens[path]
+        return access ? answer({ id: path, access_token: access }) : answer({ id: path })
+      }
+      if (graph.throwName.has(path)) throw new Error('name down')
+      const info = graph.tos[path] || { name: 'Public Page', accepted: true }
+      return answer({ id: path, name: info.name, leadgen_tos_accepted: info.accepted })
+    }
+    return answer({ error: { message: 'unsupported' } }, 404)
+  }
+  await import('../supabase/functions/meta-manage/model.js')
+  const handler = globalThis.__metaManage
+  const terms = async (body = {}) => {
+    sent.length = 0
+    poisoned = false
+    const res = await handler(new Request(`${URL_}/functions/v1/meta-manage`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${SERVICE}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'page_lead_terms', client_id: CLIENT_ID, ad_account_id: '1234567890', ...body }),
+    }))
+    return { status: res.status, body: await res.json(), sent: sent.map((row) => ({ ...row })), poisoned }
+  }
+  const leaked = (body) => /access_token|EAA|meta-token|POISON/.test(JSON.stringify(body))
+  const lists = (rows) => rows.filter((row) => row.path === 'me/accounts' || row.path === 'me/assigned_pages').map((row) => [row.path, row.fields, row.limit, row.after])
+
+  graph.paginate = true
+  graph.assigned = [
+    { id: ASSIGNED, name: 'Boiler Room', access_token: PAGE_TOKEN, tasks: ['MANAGE'] },
+    { id: SECOND, name: 'Second Page' },
+  ]
+  const assigned = await terms()
+  check('ASSIGNED PAGES ARE READ WITH me/accounts, PAGED BY CURSOR, AND NO TOKEN COMES BACK', [
+    assigned.status,
+    assigned.body.promote_pages,
+    assigned.body.managed_pages,
+    lists(assigned.sent),
+    assigned.poisoned,
+    leaked(assigned.body),
+    assigned.sent.some((row) => row.fields === 'access_token'),
+  ], [200, [], [
+    { id: ASSIGNED, name: 'Boiler Room' },
+    { id: SECOND, name: 'Second Page' },
+  ], [
+    ['me/accounts', 'id,name,access_token,tasks', '100', null],
+    ['me/assigned_pages', 'id,name,access_token,tasks', '100', null],
+    ['me/assigned_pages', 'id,name,access_token,tasks', '100', 'CURSOR1'],
+  ], false, false, false])
+
+  graph.paginate = false
+  graph.accounts = [{ id: ASSIGNED, name: '' }]
+  graph.assigned = [{ id: ASSIGNED, name: 'Boiler Room', access_token: PAGE_TOKEN }]
+  graph.tokens = {}
+  graph.tos = { [ASSIGNED]: { name: 'Boiler Room', accepted: false } }
+  const once = await terms({ page_id: ASSIGNED })
+  check('A PAGE ON BOTH LISTS IS RETURNED ONCE, AND THE ASSIGNED PAGE TOKEN IS NOT ASKED FOR AGAIN', [
+    once.body.managed_pages,
+    once.body.leadgen_tos_accepted,
+    once.sent.filter((row) => row.fields === 'access_token').length,
+    leaked(once.body),
+  ], [[{ id: ASSIGNED, name: 'Boiler Room' }], false, 0, false])
+
+  graph.accounts = [{ id: ASSIGNED, name: 'From accounts' }]
+  graph.assigned = []
+  graph.assignedStatus = 500
+  graph.tos = {}
+  const fell = await terms()
+  check('A REFUSAL OF assigned_pages LEAVES THE PAGES FROM me/accounts', [
+    fell.status, fell.body.managed_pages, fell.sent.some((row) => row.path === 'me/assigned_pages'), leaked(fell.body),
+  ], [200, [{ id: ASSIGNED, name: 'From accounts' }], true, false])
+
+  graph.accounts = []
+  graph.assigned = []
+  graph.assignedStatus = 200
+  graph.tokens = { [VERIFIED]: PAGE_TOKEN }
+  graph.tos = { [VERIFIED]: { name: 'Boiler Room', accepted: true } }
+  const verified = await terms({ page_id: VERIFIED })
+  check('A PAGE META HANDS A PAGE TOKEN FOR IS ADDED TO managed_pages, AND THE TOKEN STAYS OUT', [
+    verified.status,
+    verified.body.managed_pages,
+    verified.body.page_id,
+    verified.body.page_name,
+    verified.body.leadgen_tos_accepted,
+    verified.sent.filter((row) => row.path === VERIFIED).map((row) => row.fields),
+    leaked(verified.body),
+  ], [200, [{ id: VERIFIED, name: 'Boiler Room' }], VERIFIED, 'Boiler Room', true, ['access_token', 'id,name,leadgen_tos_accepted'], false])
+
+  graph.tokens = { [NAMELESS]: PAGE_TOKEN }
+  graph.throwName = new Set([NAMELESS])
+  const nameless = await terms({ page_id: NAMELESS })
+  check('A CONFIRMED PAGE WITH NO NAME COMES BACK UNDER ITS ID', [
+    nameless.body.managed_pages, nameless.body.leadgen_tos_accepted, leaked(nameless.body),
+  ], [[{ id: NAMELESS, name: NAMELESS }], null, false])
+
+  graph.tokens = {}
+  graph.throwName = new Set()
+  graph.tos = { [STRANGER]: { name: 'Public Page', accepted: true } }
+  const stranger = await terms({ page_id: STRANGER })
+  check('A PAGE META DOES NOT HAND A PAGE TOKEN FOR STAYS OUT OF managed_pages', [
+    stranger.status,
+    stranger.body.page_id,
+    stranger.body.page_name,
+    stranger.body.managed_pages,
+    stranger.body.promote_pages,
+    stranger.sent.filter((row) => row.path === STRANGER).map((row) => row.fields),
+    leaked(stranger.body),
+  ], [200, STRANGER, 'Public Page', [], [], ['access_token', 'id,name,leadgen_tos_accepted'], false])
+}
 
 if (failures) {
   console.log(`\n${failures} failed`)
