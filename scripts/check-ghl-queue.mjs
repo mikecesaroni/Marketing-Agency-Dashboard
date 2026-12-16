@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { enqueuePlan, filterGhlJobs, ghlReadiness, ghlSlackText, judgeGhlUpdate, scrubEin } from '../src/lib/ghlQueue.js'
+import { enqueuePlan, filterGhlJobs, GHL_PACKET_FIELDS, ghlReadiness, ghlSlackText, judgeGhlUpdate, scrubEin } from '../src/lib/ghlQueue.js'
 import { automaticStage, boardRow, ghlBuilding, ghlReady } from '../src/lib/onboardingStage.js'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -166,6 +166,70 @@ check('the staff page and the door do not email or text a client', [
 
 const revoke = read('supabase/ghl-build-queue-revoke-writes.sql')
 check('signed-in users cannot write the build queue tables', /revoke insert, update, delete on public\.ghl_build_jobs, public\.ghl_build_events from authenticated;/.test(revoke), true)
+
+// `text[] || 'legal name'` resolves to anyarray || anyarray. Postgres then
+// parses the bare literal as an array and throws 22P02. array_append and a
+// ::text cast both keep the literal as one element.
+function functionBody(sql, name) {
+  return sql.match(new RegExp(`create or replace function public\\.${name}[\\s\\S]*?\\nend \\$\\$;`))?.[0] || ''
+}
+
+function untypedArrayAppends(body) {
+  return [...body.matchAll(/\b(\w+)\s*:=\s*\1\s*\|\|\s*'([^']*)'(?!\s*::)/g)].map((match) => match[0])
+}
+
+function appendsLabel(body, arrayName, label) {
+  const quoted = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(`array_append\\(\\s*${arrayName}\\s*,\\s*'${quoted}'\\s*\\)`).test(body)
+    || new RegExp(`\\b${arrayName}\\s*\\|\\|\\s*'${quoted}'\\s*::\\s*text\\b`).test(body)
+}
+
+function textArrayAppendBugs(sql) {
+  const code = sql.replace(/--.*$/gm, '')
+  const names = new Set([...code.matchAll(/\b(?!returns\b)([A-Za-z_][A-Za-z0-9_]*)\s+text\[\]/g)].map((match) => match[1]))
+  return [...names].flatMap((name) => untypedArrayAppends(code).filter((hit) => hit.startsWith(`${name} :=`)))
+}
+
+const badSample = "ready text[] := array[]::text[];\n  ready := ready || 'legal name';"
+const goodAppend = "ready := array_append(ready, 'legal name');"
+const goodCast = "ready := ready || 'legal name'::text;"
+check('the append check flags an untyped text[] || literal and allows a typed one', [
+  untypedArrayAppends(badSample),
+  untypedArrayAppends(goodAppend),
+  untypedArrayAppends(goodCast),
+  textArrayAppendBugs("ready text[] := '{}';\n  -- ready := ready || 'legal name';\n"),
+  textArrayAppendBugs(badSample),
+], [["ready := ready || 'legal name'"], [], [], [], ["ready := ready || 'legal name'"]])
+
+const labelsBody = functionBody(sql, 'ghl_build_labels\\(p_client_id uuid\\)')
+const submitBody = functionBody(sql, 'ghl_build_on_submit\\(\\)')
+const packetLabels = GHL_PACKET_FIELDS.map(([, label]) => label)
+check('ghl_build_labels appends every packet label without an untyped array literal', [
+  labelsBody.includes('security definer') && /set search_path = ''/.test(labelsBody),
+  untypedArrayAppends(labelsBody),
+  textArrayAppendBugs(sql),
+  packetLabels.filter((label) => !appendsLabel(labelsBody, 'ready', label) || !appendsLabel(labelsBody, 'missing', label)),
+  [...labelsBody.matchAll(/array_append\(/g)].length,
+], [true, [], [], [], packetLabels.length * 2])
+
+check('a submit failure is logged and still does not undo the form', [
+  /exception when others then\n    raise warning 'ghl_build_on_submit failed: %', sqlerrm;\n  end;\n  return new;/.test(submitBody),
+  /exception when others then\s+null;/.test(submitBody),
+  /security definer/.test(submitBody) && /set search_path = ''/.test(submitBody),
+], [true, false, true])
+
+const fix = read('supabase/ghl-build-queue-fix-labels.sql')
+const fixRest = fix
+  .replace(/create or replace function[\s\S]*?\nend \$\$;/g, '')
+  .replace(/--.*$/gm, '')
+  .trim()
+check('the live fix replaces the same two functions and changes no data', [
+  functionBody(fix, 'ghl_build_labels\\(p_client_id uuid\\)') === labelsBody,
+  functionBody(fix, 'ghl_build_on_submit\\(\\)') === submitBody,
+  fixRest,
+  textArrayAppendBugs(fix),
+  /\b(grant|revoke|alter|drop|policy)\b/i.test(fix),
+], [true, true, '', [], false])
 
 console.log(failures === 0 ? '\nAll GHL queue checks pass' : `\n${failures} FAILED`)
 process.exit(failures ? 1 : 0)

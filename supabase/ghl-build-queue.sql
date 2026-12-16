@@ -125,28 +125,31 @@ declare
   missing text[] := array[]::text[];
 begin
   select * into s from public.ghl_setup where client_id = p_client_id;
-  if nullif(btrim(s.legal_business_name), '') is not null then ready := ready || 'legal name'; else missing := missing || 'legal name'; end if;
-  if nullif(btrim(s.business_address), '') is not null then ready := ready || 'street'; else missing := missing || 'street'; end if;
-  if nullif(btrim(s.business_city), '') is not null then ready := ready || 'city'; else missing := missing || 'city'; end if;
-  if nullif(btrim(s.business_state), '') is not null then ready := ready || 'state'; else missing := missing || 'state'; end if;
-  if nullif(btrim(s.business_postal_code), '') is not null then ready := ready || 'ZIP'; else missing := missing || 'ZIP'; end if;
-  if nullif(btrim(s.timezone), '') is not null then ready := ready || 'time zone'; else missing := missing || 'time zone'; end if;
-  if nullif(btrim(s.main_phone), '') is not null then ready := ready || 'main phone'; else missing := missing || 'main phone'; end if;
-  if nullif(btrim(s.support_email), '') is not null then ready := ready || 'email'; else missing := missing || 'email'; end if;
-  if nullif(btrim(s.ein), '') is not null then ready := ready || 'tax id'; else missing := missing || 'tax id'; end if;
-  if nullif(btrim(s.business_entity_type), '') is not null then ready := ready || 'business type'; else missing := missing || 'business type'; end if;
-  if nullif(btrim(s.website_url), '') is not null then ready := ready || 'website'; else missing := missing || 'website'; end if;
-  if nullif(btrim(s.privacy_policy_url), '') is not null then ready := ready || 'privacy page'; else missing := missing || 'privacy page'; end if;
-  if nullif(btrim(s.terms_url), '') is not null then ready := ready || 'terms page'; else missing := missing || 'terms page'; end if;
-  if nullif(btrim(s.authorized_rep_name), '') is not null then ready := ready || 'authorized contact'; else missing := missing || 'authorized contact'; end if;
-  if nullif(btrim(s.authorized_rep_title), '') is not null then ready := ready || 'contact title'; else missing := missing || 'contact title'; end if;
-  if nullif(btrim(s.authorized_rep_email), '') is not null then ready := ready || 'contact email'; else missing := missing || 'contact email'; end if;
-  if nullif(btrim(s.authorized_rep_phone), '') is not null then ready := ready || 'contact phone'; else missing := missing || 'contact phone'; end if;
-  if nullif(btrim(s.preferred_area_code), '') is not null then ready := ready || 'area code'; else missing := missing || 'area code'; end if;
-  if nullif(btrim(s.booking_url), '') is not null then ready := ready || 'booking link'; else missing := missing || 'booking link'; end if;
-  if nullif(btrim(s.review_link), '') is not null then ready := ready || 'review link'; else missing := missing || 'review link'; end if;
-  if nullif(btrim(s.service_area), '') is not null then ready := ready || 'service area'; else missing := missing || 'service area'; end if;
-  if nullif(btrim(s.sms_opt_in_method), '') is not null then ready := ready || 'opt-in method'; else missing := missing || 'opt-in method'; end if;
+  -- array_append, not ||. `ready || 'legal name'` is read as an array
+  -- literal and throws 22P02 (malformed array literal). The submit trigger
+  -- used to swallow that, so the form saved and no job was queued.
+  if nullif(btrim(s.legal_business_name), '') is not null then ready := array_append(ready, 'legal name'); else missing := array_append(missing, 'legal name'); end if;
+  if nullif(btrim(s.business_address), '') is not null then ready := array_append(ready, 'street'); else missing := array_append(missing, 'street'); end if;
+  if nullif(btrim(s.business_city), '') is not null then ready := array_append(ready, 'city'); else missing := array_append(missing, 'city'); end if;
+  if nullif(btrim(s.business_state), '') is not null then ready := array_append(ready, 'state'); else missing := array_append(missing, 'state'); end if;
+  if nullif(btrim(s.business_postal_code), '') is not null then ready := array_append(ready, 'ZIP'); else missing := array_append(missing, 'ZIP'); end if;
+  if nullif(btrim(s.timezone), '') is not null then ready := array_append(ready, 'time zone'); else missing := array_append(missing, 'time zone'); end if;
+  if nullif(btrim(s.main_phone), '') is not null then ready := array_append(ready, 'main phone'); else missing := array_append(missing, 'main phone'); end if;
+  if nullif(btrim(s.support_email), '') is not null then ready := array_append(ready, 'email'); else missing := array_append(missing, 'email'); end if;
+  if nullif(btrim(s.ein), '') is not null then ready := array_append(ready, 'tax id'); else missing := array_append(missing, 'tax id'); end if;
+  if nullif(btrim(s.business_entity_type), '') is not null then ready := array_append(ready, 'business type'); else missing := array_append(missing, 'business type'); end if;
+  if nullif(btrim(s.website_url), '') is not null then ready := array_append(ready, 'website'); else missing := array_append(missing, 'website'); end if;
+  if nullif(btrim(s.privacy_policy_url), '') is not null then ready := array_append(ready, 'privacy page'); else missing := array_append(missing, 'privacy page'); end if;
+  if nullif(btrim(s.terms_url), '') is not null then ready := array_append(ready, 'terms page'); else missing := array_append(missing, 'terms page'); end if;
+  if nullif(btrim(s.authorized_rep_name), '') is not null then ready := array_append(ready, 'authorized contact'); else missing := array_append(missing, 'authorized contact'); end if;
+  if nullif(btrim(s.authorized_rep_title), '') is not null then ready := array_append(ready, 'contact title'); else missing := array_append(missing, 'contact title'); end if;
+  if nullif(btrim(s.authorized_rep_email), '') is not null then ready := array_append(ready, 'contact email'); else missing := array_append(missing, 'contact email'); end if;
+  if nullif(btrim(s.authorized_rep_phone), '') is not null then ready := array_append(ready, 'contact phone'); else missing := array_append(missing, 'contact phone'); end if;
+  if nullif(btrim(s.preferred_area_code), '') is not null then ready := array_append(ready, 'area code'); else missing := array_append(missing, 'area code'); end if;
+  if nullif(btrim(s.booking_url), '') is not null then ready := array_append(ready, 'booking link'); else missing := array_append(missing, 'booking link'); end if;
+  if nullif(btrim(s.review_link), '') is not null then ready := array_append(ready, 'review link'); else missing := array_append(missing, 'review link'); end if;
+  if nullif(btrim(s.service_area), '') is not null then ready := array_append(ready, 'service area'); else missing := array_append(missing, 'service area'); end if;
+  if nullif(btrim(s.sms_opt_in_method), '') is not null then ready := array_append(ready, 'opt-in method'); else missing := array_append(missing, 'opt-in method'); end if;
   return jsonb_build_object('ready', array_to_string(ready, ', '), 'missing', array_to_string(missing, ', '));
 end $$;
 
@@ -505,7 +508,7 @@ begin
       )
     );
   exception when others then
-    null;
+    raise warning 'ghl_build_on_submit failed: %', sqlerrm;
   end;
   return new;
 end $$;
