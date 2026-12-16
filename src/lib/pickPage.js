@@ -52,9 +52,30 @@ export function nameScore(clientName, pageName) {
 
 /**
  * pages: [{id, name, ads_using}] as discover_assets returns them.
+ * extraNames: optional. A string, a list of strings, or { extraNames }.
+ *   The ad account name and the business name from meta_ad_accounts. Used
+ *   only when the client name itself does not match a Page, so a client
+ *   row named "Anthony Sagrero" can still land on "ESM Electric". Callers
+ *   that pass only the name and the pages are unchanged.
  * Returns a Page id or null.
  */
-export function pickPage(clientName, pages) {
+function extraNameList(extraNames) {
+  if (extraNames == null || extraNames === false) return []
+  if (typeof extraNames === 'string') return extraNames.trim() ? [extraNames.trim()] : []
+  if (Array.isArray(extraNames)) return extraNames.map((n) => String(n ?? '').trim()).filter(Boolean)
+  if (typeof extraNames === 'object') return extraNameList(extraNames.extraNames ?? [extraNames.name, extraNames.business_name])
+  return []
+}
+
+/** A unique name winner, or null when nothing matches or two Pages tie. `decided` is false only when the name matched nothing. */
+function nameWinner(clientName, list) {
+  const scored = list.map((p) => ({ id: p.id, score: nameScore(clientName, p.name) })).sort((a, b) => b.score - a.score)
+  if (!scored.length || scored[0].score === 0) return { decided: false, id: null }
+  if (scored.length > 1 && scored[1].score === scored[0].score) return { decided: true, id: null }
+  return { decided: true, id: scored[0].id }
+}
+
+export function pickPage(clientName, pages, extraNames) {
   const list = (Array.isArray(pages) ? pages : []).filter((p) => p && p.id)
   if (list.length === 0) return null
 
@@ -63,8 +84,26 @@ export function pickPage(clientName, pages) {
 
   if (list.length === 1) return list[0].id
 
-  const scored = list.map((p) => ({ id: p.id, score: nameScore(clientName, p.name) })).sort((a, b) => b.score - a.score)
-  if (scored[0].score === 0) return null
-  if (scored.length > 1 && scored[1].score === scored[0].score) return null
-  return scored[0].id
+  const primary = nameWinner(clientName, list)
+  if (primary.decided) return primary.id
+
+  const extras = extraNameList(extraNames)
+  let bestId = null
+  let bestScore = 0
+  let tie = false
+  for (const name of extras) {
+    const scored = list.map((p) => ({ id: p.id, score: nameScore(name, p.name) })).sort((a, b) => b.score - a.score)
+    if (!scored.length || scored[0].score === 0) continue
+    if (scored.length > 1 && scored[1].score === scored[0].score) continue
+    const top = scored[0]
+    if (top.score > bestScore) {
+      bestId = top.id
+      bestScore = top.score
+      tie = false
+    } else if (top.score === bestScore && top.id !== bestId) {
+      tie = true
+    }
+  }
+  if (!bestId || tie) return null
+  return bestId
 }

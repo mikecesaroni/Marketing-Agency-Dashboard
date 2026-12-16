@@ -184,7 +184,7 @@ export function handsLine(key) {
     const meta = h.powers.run_meta_ads ? 'Running Meta ads end to end is on for clients with full reins.' : 'Running Meta ads end to end stays off until that tick is on.'
     return `Acts on its own, with full access: ${limits}. Every permission is on, including ones added later. ${ein} ${meta}`
   }
-  const extras = [h.powers.google ? 'Google Ads too' : '', h.powers.adsets ? `trial ad sets up to ${usd(h.powers.max_adset_budget)} a day, ${h.powers.max_adsets_week} a client a week` : '', h.powers.lead_forms ? 'lead forms' : '', h.powers.pixels ? 'makes a Meta pixel' : '', h.powers.upload_media ? 'uploads to the Meta library' : '', h.powers.propose_intake ? 'files intake drafts for a person to accept' : '', h.powers.link_drive ? 'links a Drive folder' : '', h.powers.ghl_job ? 'updates the GHL build queue' : '', h.powers.withdraw_proposals ? 'withdraws its own waiting proposals' : '', h.powers.pause_clients ? 'pauses clients in the CRM' : '', h.powers.set_google_ids ? 'saves Google and LSA customer ids' : '', h.powers.edit_landing_pages ? 'edits landing pages' : '', h.powers.drop_videos ? 'drops finished videos into the CRM' : '', h.powers.read_full_ein ? 'the full EIN for A2P prep' : '', h.powers.run_meta_ads ? 'runs Meta ads end to end on clients with full reins' : ''].filter(Boolean)
+  const extras = [h.powers.google ? 'Google Ads too' : '', h.powers.adsets ? `trial ad sets up to ${usd(h.powers.max_adset_budget)} a day, ${h.powers.max_adsets_week} a client a week` : '', h.powers.lead_forms ? 'lead forms' : '', h.powers.pixels ? 'makes a Meta pixel' : '', h.powers.meta_page ? 'saves a Facebook Page' : '', h.powers.upload_media ? 'uploads to the Meta library' : '', h.powers.propose_intake ? 'files intake drafts for a person to accept' : '', h.powers.link_drive ? 'links a Drive folder' : '', h.powers.ghl_job ? 'updates the GHL build queue' : '', h.powers.withdraw_proposals ? 'withdraws its own waiting proposals' : '', h.powers.pause_clients ? 'pauses clients in the CRM' : '', h.powers.set_google_ids ? 'saves Google and LSA customer ids' : '', h.powers.edit_landing_pages ? 'edits landing pages' : '', h.powers.drop_videos ? 'drops finished videos into the CRM' : '', h.powers.read_full_ein ? 'the full EIN for A2P prep' : '', h.powers.run_meta_ads ? 'runs Meta ads end to end on clients with full reins' : ''].filter(Boolean)
   return `Acts on its own: ${limits}${extras.length ? `. ${extras.join(', ')}` : ''}`
 }
 
@@ -366,6 +366,9 @@ export function undoOf(a) {
   // Clearing the stored id is a person's edit on the client. Nothing here
   // puts it back, so a second pixel is never made to undo the first.
   if (a.kind === 'pixel') return null
+  // A Facebook Page id saved on the client. Clearing it is a person's edit
+  // on the client. Nothing here puts it back.
+  if (a.kind === 'page') return null
   // A file in the Meta media library. Deleting it is not clean: an ad built
   // from it later would break, and Meta does not offer a tidy undo. The
   // record stays, with no Put back button.

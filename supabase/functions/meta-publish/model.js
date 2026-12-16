@@ -1040,6 +1040,46 @@ async function graphGet(path, params, token) {
 	if (!res.ok) throw graphError(path, body, res.status);
 	return body;
 }
+/**
+* Pages this ad account can promote. Best-effort: a failure is an empty list
+* and no sole Page, so discover_assets still returns the creative and
+* me/accounts lists. `sole` is set only when the read completed and held
+* exactly one Page.
+*/
+async function promotePages(account, token) {
+	const pages = [];
+	let after;
+	try {
+		for (let i = 0; i < 5; i++) {
+			const body = await graphGet(`${account}/promote_pages`, {
+				fields: "id,name",
+				limit: "100",
+				...after ? { after } : {}
+			}, token);
+			for (const row of body?.data || []) {
+				const id = String(row?.id || "").trim();
+				if (id && !pages.some((p) => p.id === id)) pages.push({
+					id,
+					name: String(row?.name || "")
+				});
+			}
+			after = body?.paging?.cursors?.after;
+			if (!body?.paging?.next || !after) return {
+				pages,
+				sole: pages.length === 1 ? pages[0].id : null
+			};
+		}
+	} catch {
+		return {
+			pages: [],
+			sole: null
+		};
+	}
+	return {
+		pages,
+		sole: null
+	};
+}
 async function graphPost(path, params, token, step, method = "POST") {
 	const form = new URLSearchParams();
 	for (const [k, v] of Object.entries(params)) {
@@ -1949,6 +1989,25 @@ Deno.serve(async (req) => {
 					});
 				}
 			} catch {}
+			let solePromote = null;
+			let promoteList = [];
+			try {
+				const promoted = await promotePages(account, token);
+				solePromote = promoted.sole;
+				promoteList = promoted.pages;
+				for (const p of promoted.pages) {
+					const seen = pages.get(p.id);
+					if (seen) {
+						if (!seen.name && p.name) seen.name = p.name;
+					} else pages.set(p.id, {
+						id: p.id,
+						name: p.name,
+						ads_using: 0
+					});
+				}
+			} catch {
+				solePromote = null;
+			}
 			try {
 				const owned = await graphGet("me/accounts", {
 					fields: "id,name",
@@ -1977,10 +2036,12 @@ Deno.serve(async (req) => {
 				}));
 			} catch {}
 			const ranked = [...pages.values()].sort((a, b) => b.ads_using - a.ads_using);
+			const used = ranked.find((p) => p.ads_using > 0);
 			return json({
 				pages: ranked,
+				promote_pages: promoteList,
 				pixels,
-				suggested_page_id: ranked[0]?.id || null,
+				suggested_page_id: used?.id || solePromote || null,
 				suggested_pixel_id: pixels.length === 1 ? pixels[0].id : null
 			});
 		}

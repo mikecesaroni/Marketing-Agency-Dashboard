@@ -48,6 +48,36 @@ async function graph(path: string, params: Record<string, string>, token: string
   return body
 }
 
+/**
+ * Pages this ad account can promote. Best-effort: a failure is an empty list,
+ * never an error for the caller. `sole` is set only when the list is complete
+ * and holds exactly one Page.
+ */
+async function promotePages(account: string, token: string): Promise<{ pages: { id: string; name: string }[]; sole: string | null }> {
+  const pages: { id: string; name: string }[] = []
+  let after: string | undefined
+  try {
+    for (let i = 0; i < 5; i++) {
+      const body = await graph(
+        `${account}/promote_pages`,
+        { fields: 'id,name', limit: '100', ...(after ? { after } : {}) },
+        token
+      )
+      for (const row of body.data || []) {
+        const id = String(row?.id || '').trim()
+        if (id && !pages.some((p) => p.id === id)) pages.push({ id, name: String(row?.name || '') })
+      }
+      after = body.paging?.cursors?.after
+      if (!body.paging?.next || !after) return { pages, sole: pages.length === 1 ? pages[0].id : null }
+    }
+  } catch {
+    // promote_pages is a hint. A token that cannot read it still has the
+    // creative counts and the single managed Page below.
+    return { pages: [], sole: null }
+  }
+  return { pages, sole: null }
+}
+
 const bareId = (v: unknown) => String(v || '').replace(/^act_/i, '')
 
 /**
@@ -107,6 +137,14 @@ async function suggestAssets(adAccountId: string, token: string) {
   }
 
   let pageId: string | null = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || null
+
+  // Nothing running yet: the ad account's own promote_pages list. Exactly one
+  // Page is the account's Page. Several is a choice, and a failed read is
+  // ignored so the older fallbacks still run.
+  if (!pageId) {
+    const promoted = await promotePages(account, token)
+    if (promoted.sole) pageId = promoted.sole
+  }
 
   // Nothing running yet: fall back to a Page the token manages, but only when
   // there is exactly one. Picking arbitrarily from several would quietly wire a
