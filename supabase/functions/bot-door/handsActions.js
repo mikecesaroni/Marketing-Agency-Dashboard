@@ -86,6 +86,7 @@ export const YOU_MAY = [
   ['change_google_ads', 'google'],
   ['start_trial_ad_sets', 'adsets'],
   ['make_lead_forms', 'lead_forms'],
+  ['make_pixels', 'pixels'],
   ['upload_media', 'upload_media'],
   ['propose_intake', 'propose_intake'],
   ['link_drive', 'link_drive'],

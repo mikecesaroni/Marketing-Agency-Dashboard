@@ -89,6 +89,10 @@
 //                                                 Read only. id, name, last_fired_time,
 //                                                 creation_time, is_unavailable.
 //                                                 Nothing is posted. The token is not returned.
+//   create_pixel    {ad_account_id, name}      -> POST act_<id>/adspixels. A new pixel
+//                                                 spends nothing. name is required, 120
+//                                                 characters at most. Returns { ok, id, name }.
+//                                                 The token is not returned.
 //   ad_preview      {client_id, ad_id}         -> the creative and rendered previews
 //   ad_copy         {client_id, ad_id?}        -> the words on every ad (or one): every
 //                                                 primary text, headline and description
@@ -500,6 +504,35 @@ Deno.serve(async (req) => {
   }
 
   const action = body.action
+
+  // -----------------------------------------------------------------------
+  // CREATE PIXEL — one dataset on an ad account. This spends nothing.
+  //
+  // After the caller check above, and before the client lookup the other
+  // actions use. The Bot door passes the ad account it already resolved
+  // from the client. ad_account_id is normalized the same way ad_pixels
+  // normalizes the stored id. The token stays out of the answer, including
+  // when Meta refuses.
+  // -----------------------------------------------------------------------
+  if (action === 'create_pixel') {
+    const pixelAct = pixelAccount(String(body.ad_account_id || ''))
+    if (!pixelAct) return json({ error: 'ad_account_id has to be a Meta ad account id.' }, 400)
+    const name = String(body.name ?? '').trim()
+    if (!name) return json({ error: 'name is needed.' }, 400)
+    if (name.length > 120) return json({ error: 'name has to be 120 characters or less.' }, 400)
+    try {
+      const made = await graphPost(`${pixelAct}/adspixels`, { name }, token, 'create pixel')
+      const id = String(made?.id || '').trim()
+      if (!/^\d{5,30}$/.test(id)) {
+        return json({ error: 'Meta did not return a pixel id.', ad_account_id: pixelAct }, 502)
+      }
+      return json({ ok: true, id, name })
+    } catch (err) {
+      const message = hideToken(err instanceof Error ? err.message : String(err))
+      return json({ error: message || 'Meta could not create the pixel.', ad_account_id: pixelAct }, 502)
+    }
+  }
+
   const clientId = body.client_id
   if (!clientId) return json({ error: 'client_id is required.' }, 400)
 

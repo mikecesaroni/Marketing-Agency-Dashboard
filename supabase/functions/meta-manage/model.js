@@ -1065,6 +1065,31 @@ Deno.serve(async (req) => {
 		return json({ error: "Expected a JSON body." }, 400);
 	}
 	const action = body.action;
+	if (action === "create_pixel") {
+		const pixelAct = pixelAccount(String(body.ad_account_id || ""));
+		if (!pixelAct) return json({ error: "ad_account_id has to be a Meta ad account id." }, 400);
+		const name = String(body.name ?? "").trim();
+		if (!name) return json({ error: "name is needed." }, 400);
+		if (name.length > 120) return json({ error: "name has to be 120 characters or less." }, 400);
+		try {
+			const made = await graphPost(`${pixelAct}/adspixels`, { name }, token, "create pixel");
+			const id = String(made?.id || "").trim();
+			if (!/^\d{5,30}$/.test(id)) return json({
+				error: "Meta did not return a pixel id.",
+				ad_account_id: pixelAct
+			}, 502);
+			return json({
+				ok: true,
+				id,
+				name
+			});
+		} catch (err) {
+			return json({
+				error: hideToken(err instanceof Error ? err.message : String(err)) || "Meta could not create the pixel.",
+				ad_account_id: pixelAct
+			}, 502);
+		}
+	}
 	const clientId = body.client_id;
 	if (!clientId) return json({ error: "client_id is required." }, 400);
 	try {
