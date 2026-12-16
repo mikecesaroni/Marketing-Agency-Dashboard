@@ -1,14 +1,17 @@
-// One Local Services number per week, from the sync when it has that week
-// and from a hand-logged weekly_kpis row when it does not.
+// One Local Services number per client-week, from the sync when it has that
+// week and from a hand-logged weekly_kpis row when it does not.
 //
 // The sync writes channel 'LSA Synced' (notes 'Synced from Google Ads') and
 // leaves channel 'LSA' alone, so a week typed by hand is never overwritten.
-// A week that has both shows the synced row. A week Google has not synced
-// keeps the hand-logged row.
+// A client-week that has both counts the synced row. A week Google has not
+// synced keeps the hand-logged row.
 //
-// The same rule, by week, for the campaign days and the lead rows: a hand
-// week is not added on top of a week that already has Local Services spend
-// or a lead record.
+// Live KPIs (/reports) applies that same precedence to campaign days and
+// lead rows (handWeeksWithoutSync): a hand week is not added on top of a
+// week that already has Local Services spend or a lead. Those pages do not
+// also read channel 'LSA Synced', because that weekly row is the same spend
+// as the campaign days. The dashboard and the clients list only have
+// weekly_kpis, so weeklyKpiTotals asks pickLsaWeeks for the one LSA row.
 
 import { isLsaCampaign } from './lsaReport.js'
 
@@ -34,9 +37,11 @@ export function isSyncedLsaRow(row) {
 }
 
 /**
- * One row per week. A synced row wins over a hand-logged row for that week.
- * Rows keep their own fields (id, notes, ad_spend). spend is filled from
- * ad_spend when the row came from weekly_kpis.
+ * One row per client-week. A synced row wins over a hand-logged row for
+ * that same client and week. Rows with no client id still collapse by week,
+ * which is how a single client's history is read. Rows keep their own
+ * fields (id, notes, ad_spend). spend is filled from ad_spend when the row
+ * came from weekly_kpis.
  */
 export function pickLsaWeeks(rows) {
   const by = new Map()
@@ -44,18 +49,54 @@ export function pickLsaWeeks(rows) {
     const week = day(r?.week_of)
     if (!week) continue
     const synced = isSyncedLsaRow(r)
-    const prev = by.get(week)
+    const key = `${r?.client_id || ''}|${week}`
+    const prev = by.get(key)
     if (prev && (prev.synced || !synced)) continue
     const spend = Number(r.spend ?? r.ad_spend ?? 0) || 0
-    by.set(week, { ...r, week_of: week, spend, leads: Number(r.leads || 0) || 0, synced })
+    by.set(key, { ...r, week_of: week, spend, leads: Number(r.leads || 0) || 0, synced })
   }
   return [...by.values()]
 }
 
 /**
+ * Spend and leads for the dashboard home card and the clients list.
+ * Every Meta row is added, the way those pages already counted Meta.
+ * Local Services is one row per client-week: the synced row when that
+ * week has one, otherwise the hand-logged row. Google Search and any
+ * other channel stay out of this total.
+ */
+export function weeklyKpiTotals(rows) {
+  let metaSpend = 0
+  let metaLeads = 0
+  const lsa = []
+  for (const r of rows || []) {
+    if (r?.channel === 'Meta') {
+      metaSpend += r.ad_spend || 0
+      metaLeads += r.leads || 0
+    } else if (r?.channel === LSA_HAND_CHANNEL || r?.channel === LSA_SYNCED_CHANNEL) {
+      lsa.push(r)
+    }
+  }
+  let lsaSpend = 0
+  let lsaLeads = 0
+  for (const r of pickLsaWeeks(lsa)) {
+    lsaSpend += r.spend
+    lsaLeads += r.leads
+  }
+  return {
+    metaSpend,
+    metaLeads,
+    lsaSpend,
+    lsaLeads,
+    spend: metaSpend + lsaSpend,
+    leads: metaLeads + lsaLeads,
+  }
+}
+
+/**
  * Weekly KPI History lines: Meta and Google Search stay as stored. Local
- * Services is one line per week, labelled LSA, synced when that week was
- * written by the sync and the hand-logged row otherwise.
+ * Services is one line per client-week, labelled LSA, synced when that week
+ * was written by the sync and the hand-logged row otherwise.
  */
 export function weeklyKpiLines(rows) {
   const other = []
