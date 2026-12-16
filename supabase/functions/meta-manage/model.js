@@ -270,6 +270,120 @@ function adImagesByHash(body) {
 	return out;
 }
 //#endregion
+//#region supabase/functions/_shared/customAudiences.js
+const AUDIENCE_ID = /^\d{5,30}$/;
+function finiteNumber(value) {
+	if (value == null || value === "") return null;
+	const n = Number(value);
+	return Number.isFinite(n) ? n : null;
+}
+/**
+* true when the lower bound is at least 1,000.
+* false when the upper bound is under 1,000.
+* null when Meta has not finished filling the audience, so neither bound decides it.
+*/
+function meets1000Minimum(lower, upper) {
+	const lo = finiteNumber(lower);
+	const hi = finiteNumber(upper);
+	if (lo != null && lo >= 1e3) return true;
+	if (hi != null && hi < 1e3) return false;
+	return null;
+}
+function statusOf(value) {
+	if (value == null || value === "") return null;
+	if (typeof value === "string") {
+		const description = value.trim().slice(0, 200);
+		return description ? {
+			code: null,
+			description
+		} : null;
+	}
+	if (typeof value !== "object" || Array.isArray(value)) return null;
+	const code = finiteNumber(value.code);
+	const description = value.description == null ? null : String(value.description).trim().slice(0, 200) || null;
+	if (code == null && !description) return null;
+	return {
+		code,
+		description
+	};
+}
+/** One row from act_<id>/customaudiences, with the 1,000-person flag. */
+function shapeCustomAudience(row) {
+	if (!row || typeof row !== "object") return null;
+	const id = String(row.id || "").trim();
+	if (!id) return null;
+	const lower = finiteNumber(row.approximate_count_lower_bound);
+	const upper = finiteNumber(row.approximate_count_upper_bound);
+	const days = finiteNumber(row.retention_days);
+	let rule = row.rule ?? null;
+	if (typeof rule === "string") try {
+		rule = JSON.parse(rule);
+	} catch {
+		rule = row.rule;
+	}
+	return {
+		id,
+		name: row.name == null ? "" : String(row.name),
+		subtype: row.subtype == null || row.subtype === "" ? null : String(row.subtype),
+		approximate_count_lower_bound: lower,
+		approximate_count_upper_bound: upper,
+		delivery_status: statusOf(row.delivery_status),
+		operation_status: statusOf(row.operation_status),
+		retention_days: days == null ? null : Math.round(days),
+		time_created: row.time_created == null || row.time_created === "" ? null : String(row.time_created),
+		rule: rule ?? null,
+		meets_1000_minimum: meets1000Minimum(lower, upper)
+	};
+}
+/**
+* custom_audiences or excluded_custom_audiences from a caller.
+* Omitted (and null) means leave the ad set's list alone.
+* [] means clear it. Entries are "12345" or { id: "12345" }.
+*/
+function normalizeAudienceList(raw, field) {
+	if (raw === void 0 || raw === null) return { omitted: true };
+	if (!Array.isArray(raw)) return { error: `${field} has to be a list of audience ids, like ["12345"] or [{ "id": "12345" }].` };
+	if (raw.length > 50) return { error: `${field} takes 50 audiences at most.` };
+	const list = [];
+	const seen = /* @__PURE__ */ new Set();
+	for (const item of raw) {
+		let id = "";
+		if (typeof item === "string" || typeof item === "number") id = String(item).trim();
+		else if (item && typeof item === "object" && !Array.isArray(item) && item.id != null && typeof item.id !== "object") id = String(item.id).trim();
+		else return { error: `${field} entries are audience ids, like "12345" or { id: "12345" }.` };
+		if (!AUDIENCE_ID.test(id)) return { error: `${field} has "${String(id).slice(0, 40)}" which is not a custom audience id.` };
+		if (seen.has(id)) return { error: `${field} lists ${id} twice.` };
+		seen.add(id);
+		list.push({ id });
+	}
+	return { list };
+}
+/** The id that is in both lists, or ''. */
+function audienceOverlap(include, exclude) {
+	const inc = new Set((Array.isArray(include) ? include : []).map((item) => String(item?.id || item || "")));
+	for (const item of Array.isArray(exclude) ? exclude : []) {
+		const id = String(item?.id || item || "");
+		if (id && inc.has(id)) return id;
+	}
+	return "";
+}
+/** [{ id, name }] for a targeting read. name is null when Meta left it off. */
+function namedAudiences(list) {
+	if (!Array.isArray(list)) return [];
+	const out = [];
+	for (const item of list) {
+		if (!item || typeof item !== "object") continue;
+		const id = String(item.id || "").trim();
+		if (!id) continue;
+		const name = item.name == null || item.name === "" ? null : String(item.name);
+		out.push({
+			id,
+			name
+		});
+	}
+	return out;
+}
+//#endregion
 //#region supabase/functions/_shared/adSetTargeting.js
 const LIVE_IN_ONLY = ["home"];
 const WRITABLE = ["home", "recent"];
@@ -300,8 +414,6 @@ const UNAPPLIED_TARGETING_KEYS = [
 	"age_range",
 	"genders",
 	"flexible_spec",
-	"custom_audiences",
-	"excluded_custom_audiences",
 	"targeting",
 	"interests",
 	"behaviors",
@@ -317,6 +429,36 @@ const UNAPPLIED_TARGETING_KEYS = [
 	"exclusions",
 	"individual_setting"
 ];
+/**
+* custom_audiences and excluded_custom_audiences, when the caller sent them.
+* Omitted means leave them. [] clears that list. The same id in both is refused.
+*/
+function audienceChoice(body) {
+	const include = normalizeAudienceList(body.custom_audiences, "custom_audiences");
+	if (include.error) return include;
+	const exclude = normalizeAudienceList(body.excluded_custom_audiences, "excluded_custom_audiences");
+	if (exclude.error) return exclude;
+	if (!include.omitted && !exclude.omitted) {
+		const clash = audienceOverlap(include.list, exclude.list);
+		if (clash) return { error: `Audience ${clash} is in both custom_audiences and excluded_custom_audiences. Send it in one list.` };
+	}
+	const out = {};
+	if (!include.omitted) {
+		out.custom_audiences_set = true;
+		out.custom_audiences = include.list;
+	}
+	if (!exclude.omitted) {
+		out.excluded_custom_audiences_set = true;
+		out.excluded_custom_audiences = exclude.list;
+	}
+	return out;
+}
+function putAudiences(targeting, change) {
+	if (change.custom_audiences_set) if (change.custom_audiences.length) targeting.custom_audiences = change.custom_audiences.map((item) => ({ id: item.id }));
+	else delete targeting.custom_audiences;
+	if (change.excluded_custom_audiences_set) if (change.excluded_custom_audiences.length) targeting.excluded_custom_audiences = change.excluded_custom_audiences.map((item) => ({ id: item.id }));
+	else delete targeting.excluded_custom_audiences;
+}
 function unappliedTargeting(body) {
 	if (!plainObject(body)) return null;
 	for (const key of UNAPPLIED_TARGETING_KEYS) if (body[key] !== void 0 && body[key] !== null) return { error: `${key} is not changed by this call, so it was refused rather than ignored. Age, gender, interests and custom audiences stay as they are. Placements go under placements. Advantage audience is advantage_audience (0 or 1) or targeting_automation.` };
@@ -428,7 +570,17 @@ function audienceForCreate(body, { locationOn = false } = {}) {
 	if (body.placements != null) return { error: "placements is set with update_ad_set_targeting, not on a new ad set." };
 	const advantage = advantageChoice(body);
 	if (advantage.error) return advantage;
+	const audiences = audienceChoice(body);
+	if (audiences.error) return audiences;
 	const out = {};
+	if (audiences.custom_audiences_set) {
+		out.custom_audiences_set = true;
+		out.custom_audiences = audiences.custom_audiences;
+	}
+	if (audiences.excluded_custom_audiences_set) {
+		out.excluded_custom_audiences_set = true;
+		out.excluded_custom_audiences = audiences.excluded_custom_audiences;
+	}
 	if (body.location_types != null) {
 		const judged = judgeLocationTypes(body.location_types);
 		if (judged.error) return judged;
@@ -451,6 +603,9 @@ function applyCreateAudience(targeting, body, { replacingGeo = false } = {}) {
 	};
 	settleAgeRange(targeting);
 	if (judged.location_types || judged.advantage_audience === 0) lockLocationExpansion(targeting);
+	putAudiences(targeting, judged);
+	const clash = audienceOverlap(targeting.custom_audiences, targeting.excluded_custom_audiences);
+	if (clash && (judged.custom_audiences_set || judged.excluded_custom_audiences_set)) return { error: `Audience ${clash} is in both custom_audiences and excluded_custom_audiences. Send it in one list.` };
 	return {};
 }
 /**
@@ -467,9 +622,12 @@ function judgeUpdate(body) {
 	const sentTypes = body.location_types != null;
 	const sentAuto = advantage.advantage_audience === 0 || advantage.advantage_audience === 1;
 	const sentPlaces = body.placements != null;
+	const audiences = audienceChoice(body);
+	if (audiences.error) return audiences;
 	const sentLocation = body.location != null;
 	const sentGeo = body.replace_geo === true || body.geo_locations != null;
-	if (!sentTypes && !sentAuto && !sentPlaces && !sentLocation && !sentGeo) return { error: "Say what to change: location, location_types, advantage_audience, targeting_automation, or placements." };
+	const sentAudiences = Boolean(audiences.custom_audiences_set || audiences.excluded_custom_audiences_set);
+	if (!sentTypes && !sentAuto && !sentPlaces && !sentLocation && !sentGeo && !sentAudiences) return { error: "Say what to change: location, location_types, advantage_audience, targeting_automation, placements, custom_audiences, or excluded_custom_audiences." };
 	const out = {};
 	if (sentTypes) {
 		const judged = judgeLocationTypes(body.location_types);
@@ -482,6 +640,14 @@ function judgeUpdate(body) {
 		const judged = judgePlacements(body.placements);
 		if (judged.error) return judged;
 		out.placements = judged.placements;
+	}
+	if (audiences.custom_audiences_set) {
+		out.custom_audiences_set = true;
+		out.custom_audiences = audiences.custom_audiences;
+	}
+	if (audiences.excluded_custom_audiences_set) {
+		out.excluded_custom_audiences_set = true;
+		out.excluded_custom_audiences = audiences.excluded_custom_audiences;
 	}
 	return out;
 }
@@ -506,6 +672,7 @@ function applyUpdate(targeting, change) {
 	if (change.placements) for (const [key, names] of Object.entries(change.placements)) next[key] = names.slice();
 	settleAgeRange(next);
 	if (change.location_types || change.advantage_audience === 0) lockLocationExpansion(next);
+	putAudiences(next, change);
 	return next;
 }
 const POSITION_FIELDS = [
@@ -522,7 +689,9 @@ function readTargetingFields(targeting) {
 	const advantage = (plainObject(t.targeting_automation) ? t.targeting_automation : {}).advantage_audience;
 	const out = {
 		targeting_automation: { advantage_audience: advantage === 0 || advantage === 1 ? advantage : null },
-		flexible_spec: Array.isArray(t.flexible_spec) ? t.flexible_spec : []
+		flexible_spec: Array.isArray(t.flexible_spec) ? t.flexible_spec : [],
+		custom_audiences: namedAudiences(t.custom_audiences),
+		excluded_custom_audiences: namedAudiences(t.excluded_custom_audiences)
 	};
 	for (const key of POSITION_FIELDS) out[key] = Array.isArray(t[key]) ? t[key] : [];
 	return out;
@@ -1024,6 +1193,113 @@ async function readAdPixels(account, token) {
 		truncated: false
 	};
 }
+const AUDIENCE_FIELDS = "id,name,subtype,approximate_count_lower_bound,approximate_count_upper_bound,delivery_status,operation_status,retention_days,time_created,rule";
+const AUDIENCE_FIELDS_NO_RULE = "id,name,subtype,approximate_count_lower_bound,approximate_count_upper_bound,delivery_status,operation_status,retention_days,time_created";
+async function readCustomAudiences(account, token) {
+	const audiences = [];
+	let fields = AUDIENCE_FIELDS;
+	let after = "";
+	let retriedWithoutRule = false;
+	for (let page = 0; page < 10; page++) {
+		const params = {
+			fields,
+			limit: "100"
+		};
+		if (after) params.after = after;
+		let found;
+		try {
+			found = await graphGet(`${account}/customaudiences`, params, token);
+		} catch (err) {
+			const message = err instanceof Error ? err.message : String(err);
+			if (!retriedWithoutRule && page === 0 && /rule|reduce the amount of data/i.test(message)) {
+				retriedWithoutRule = true;
+				fields = AUDIENCE_FIELDS_NO_RULE;
+				page -= 1;
+				continue;
+			}
+			throw err;
+		}
+		const rows = Array.isArray(found?.data) ? found.data : [];
+		for (const row of rows) {
+			const shaped = shapeCustomAudience(row);
+			if (shaped) audiences.push(shaped);
+		}
+		const next = String(found?.paging?.cursors?.after || "");
+		if (!(Boolean(found?.paging?.next) && Boolean(next) && next !== after && rows.length > 0)) return {
+			audiences,
+			truncated: false
+		};
+		if (page === 9) return {
+			audiences,
+			truncated: true
+		};
+		after = next;
+	}
+	return {
+		audiences,
+		truncated: false
+	};
+}
+async function readInstagramAccounts(account, token) {
+	const accounts = [];
+	let after = "";
+	for (let page = 0; page < 5; page++) {
+		const params = {
+			fields: "id,username",
+			limit: "100"
+		};
+		if (after) params.after = after;
+		const found = await graphGet(`${account}/instagram_accounts`, params, token);
+		const rows = Array.isArray(found?.data) ? found.data : [];
+		for (const row of rows) {
+			const id = String(row?.id || "").trim();
+			if (!/^\d{5,30}$/.test(id)) continue;
+			const username = hideToken(String(row?.username || "")).slice(0, 80);
+			accounts.push({
+				id,
+				username
+			});
+		}
+		const next = String(found?.paging?.cursors?.after || "");
+		if (!(Boolean(found?.paging?.next) && Boolean(next) && next !== after && rows.length > 0) || page === 4) break;
+		after = next;
+	}
+	return accounts;
+}
+function wantedAudienceIds(change) {
+	if (!change) return [];
+	const ids = [];
+	if (change.custom_audiences_set) for (const item of change.custom_audiences || []) ids.push(String(item.id));
+	if (change.excluded_custom_audiences_set) for (const item of change.excluded_custom_audiences || []) ids.push(String(item.id));
+	return ids;
+}
+async function audienceIdsOnAccount(account, token) {
+	const ids = /* @__PURE__ */ new Set();
+	let after = "";
+	for (let page = 0; page < 10; page++) {
+		const params = {
+			fields: "id",
+			limit: "100"
+		};
+		if (after) params.after = after;
+		const found = await graphGet(`${account}/customaudiences`, params, token);
+		const rows = Array.isArray(found?.data) ? found.data : [];
+		for (const row of rows) {
+			const id = String(row?.id || "").trim();
+			if (id) ids.add(id);
+		}
+		const next = String(found?.paging?.cursors?.after || "");
+		if (!(Boolean(found?.paging?.next) && Boolean(next) && next !== after && rows.length > 0) || page === 9) break;
+		after = next;
+	}
+	return ids;
+}
+async function unknownAudienceError(account, token, ids, clientName) {
+	if (!ids.length) return "";
+	const known = await audienceIdsOnAccount(account, token);
+	const missing = ids.find((id) => !known.has(id));
+	return missing ? `Custom audience ${missing} is not on ${clientName}'s ad account. Nothing was changed.` : "";
+}
 function budgetCents(value, field) {
 	const n = Math.round(Number(value));
 	if (!Number.isFinite(n) || n < 100) throw new Error(`${field} must be at least 100 (that is $1.00 — budgets are in cents).`);
@@ -1210,6 +1486,40 @@ Deno.serve(async (req) => {
 			}, 502);
 		}
 	}
+	if (action === "create_custom_audience") {
+		const audienceAct = pixelAccount(String(body.ad_account_id || ""));
+		if (!audienceAct) return json({ error: "ad_account_id has to be a Meta ad account id." }, 400);
+		const name = String(body.name ?? "").trim();
+		if (!name) return json({ error: "name is needed." }, 400);
+		if (name.length > 200) return json({ error: "name has to be 200 characters or less." }, 400);
+		const subtype = String(body.subtype || "").trim();
+		if (subtype !== "WEBSITE" && subtype !== "ENGAGEMENT") return json({ error: "subtype has to be WEBSITE or ENGAGEMENT." }, 400);
+		const rule = body.rule;
+		if (!rule || typeof rule !== "object" || Array.isArray(rule)) return json({ error: "rule has to be the audience rule object." }, 400);
+		try {
+			const made = await graphPost(`${audienceAct}/customaudiences`, {
+				name,
+				subtype,
+				prefill: true,
+				rule
+			}, token, "create custom audience");
+			const id = String(made?.id || "").trim();
+			if (!/^\d{5,30}$/.test(id)) return json({
+				error: "Meta did not return an audience id.",
+				ad_account_id: audienceAct
+			}, 502);
+			return json({
+				ok: true,
+				id,
+				name: String(made?.name || name).slice(0, 200)
+			});
+		} catch (err) {
+			return json({
+				error: hideToken(err instanceof Error ? err.message : String(err)) || "Meta could not create the custom audience.",
+				ad_account_id: audienceAct
+			}, 502);
+		}
+	}
 	if (action === "page_lead_terms") {
 		const clientId = String(body.client_id || "").trim();
 		let client = null;
@@ -1303,6 +1613,35 @@ Deno.serve(async (req) => {
 					ad_account_id: pixelAct
 				}, 502);
 			}
+		}
+		if (action === "custom_audiences") try {
+			const read = await readCustomAudiences(account, token);
+			return json({
+				ok: true,
+				client: client.name,
+				ad_account_id: account,
+				audiences: read.audiences,
+				...read.truncated ? { truncated: true } : {}
+			});
+		} catch (err) {
+			return json({
+				error: hideToken(err instanceof Error ? err.message : String(err)) || "Meta could not list the custom audiences.",
+				ad_account_id: account
+			}, 502);
+		}
+		if (action === "instagram_accounts") try {
+			const instagram = await readInstagramAccounts(account, token);
+			return json({
+				ok: true,
+				client: client.name,
+				ad_account_id: account,
+				instagram_accounts: instagram
+			});
+		} catch (err) {
+			return json({
+				error: hideToken(err instanceof Error ? err.message : String(err)) || "Meta could not list the Instagram accounts.",
+				ad_account_id: account
+			}, 502);
 		}
 		if (action === "ad_preview") {
 			const adId = String(body.ad_id || "").trim();
@@ -2152,6 +2491,10 @@ Deno.serve(async (req) => {
 			if (restoring && (!stored || typeof stored !== "object" || Array.isArray(stored) || !Object.keys(stored).length)) return json({ error: "targeting has to be the targeting that was stored before the change." }, 400);
 			const change = restoring ? null : judgeUpdate(body);
 			if (change?.error) return json({ error: change.error }, 400);
+			if (!restoring) {
+				const missingAudience = await unknownAudienceError(account, token, wantedAudienceIds(change), client.name);
+				if (missingAudience) return json({ error: missingAudience }, 400);
+			}
 			if (!restoring && change?.replacingGeo) {
 				const places = replacementGeo({
 					...body,
@@ -2173,6 +2516,10 @@ Deno.serve(async (req) => {
 			}
 			const before = found?.targeting && typeof found.targeting === "object" && !Array.isArray(found.targeting) ? found.targeting : {};
 			const next = applyUpdate(before, change);
+			if (change?.custom_audiences_set || change?.excluded_custom_audiences_set) {
+				const clash = audienceOverlap(next.custom_audiences, next.excluded_custom_audiences);
+				if (clash) return json({ error: `Audience ${clash} is in both custom_audiences and excluded_custom_audiences. Nothing was changed.` }, 400);
+			}
 			try {
 				await graphPost(encodeURIComponent(adSetId), { targeting: next }, token, "update ad set targeting");
 			} catch (err) {
@@ -2211,6 +2558,8 @@ Deno.serve(async (req) => {
 			if (places.error) return json({ error: places.error }, 400);
 			const audience = audienceForCreate(body, { locationOn: !places.off });
 			if (audience.error) return json({ error: audience.error }, 400);
+			const missingWebsiteAudience = await unknownAudienceError(account, token, wantedAudienceIds(audience), client.name);
+			if (missingWebsiteAudience) return json({ error: missingWebsiteAudience }, 400);
 			if (String(body.fund_from_ad_set_id || "").trim()) return json({ error: "A website ad set is funded with fund_from, not fund_from_ad_set_id." }, 400);
 			const source = await graphGet(encodeURIComponent(sourceId), { fields: "id,name,account_id,campaign_id,daily_budget,lifetime_budget,targeting,campaign{id,objective,daily_budget,lifetime_budget}" }, token);
 			if (actId(String(source?.account_id || "")) !== account) return json({ error: `That ad set does not belong to ${client.name}'s ad account.` }, 400);
@@ -2336,6 +2685,8 @@ Deno.serve(async (req) => {
 			if (places.error) return json({ error: places.error }, 400);
 			const audience = audienceForCreate(body, { locationOn: !places.off });
 			if (audience.error) return json({ error: audience.error }, 400);
+			const missingLeadAudience = await unknownAudienceError(account, token, wantedAudienceIds(audience), client.name);
+			if (missingLeadAudience) return json({ error: missingLeadAudience }, 400);
 			const pageId = String(client.meta_page_id || "");
 			if (!pageId) return json({ error: `${client.name} has no Facebook Page set in the CRM.` }, 400);
 			const source = await graphGet(encodeURIComponent(sourceId), { fields: "id,name,account_id,campaign_id,daily_budget,lifetime_budget,targeting,bid_strategy,bid_amount,bid_constraints,campaign{id,daily_budget,lifetime_budget,bid_strategy}" }, token);

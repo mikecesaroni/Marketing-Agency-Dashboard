@@ -40,14 +40,16 @@
 // day. A name already in the account is refused. The Team page pauses it.
 //
 // ad_set_targeting only reads one ad set’s places, age, location types,
-// Advantage audience, platforms and interests. Any open key.
+// Advantage audience, platforms, interests and custom audiences. Any open key.
 // It does not write bot_actions and it does not count toward the day.
 //
-// update_ad_set_targeting changes location, location_types, advantage_audience
-// or placements. location is the same include and exclude as create_ad_set.
-// It replaces the places. With location and no location_types, it is ["home"].
-// Cities are written without a country list. Age, gender, interests and
-// custom audiences stay. The before targeting is stored on bot_actions.
+// update_ad_set_targeting changes location, location_types, advantage_audience,
+// placements, or custom audiences. location is the same include and exclude
+// as create_ad_set. It replaces the places. With location and no
+// location_types, it is ["home"]. Cities are written without a country list.
+// Age, gender and interests stay. Custom audiences stay unless
+// custom_audiences or excluded_custom_audiences is sent. [] clears that list.
+// The before targeting is stored on bot_actions.
 // The Team page puts it back. Meta can refuse advantage_audience 0.
 //
 // ad_lead_forms only reads which lead form and destination each ad uses.
@@ -576,12 +578,14 @@ async function readAdSetTargeting({ client, body, ask }) {
       audience_network_positions: Array.isArray(data.audience_network_positions) ? data.audience_network_positions : [],
       whatsapp_positions: Array.isArray(data.whatsapp_positions) ? data.whatsapp_positions : [],
       flexible_spec: Array.isArray(data.flexible_spec) ? data.flexible_spec : [],
+      custom_audiences: Array.isArray(data.custom_audiences) ? data.custom_audiences : [],
+      excluded_custom_audiences: Array.isArray(data.excluded_custom_audiences) ? data.excluded_custom_audiences : [],
       note: 'Read only. Nothing was changed, and this does not count toward the day’s limit.',
     },
   }
 }
 
-/** location_types and advantage_audience for a create, or an error. */
+/** location_types, advantage_audience and custom audiences for a create, or an error. */
 function audienceFields(body, location) {
   if (body.placements != null) return { error: 'placements is set with update_ad_set_targeting, not on a new ad set.' }
   const judged = audienceForCreate(body, { locationOn: location && !location.off })
@@ -591,7 +595,28 @@ function audienceFields(body, location) {
   if (judged.advantage_audience === 0 || judged.advantage_audience === 1) {
     fields.targeting_automation = { advantage_audience: judged.advantage_audience }
   }
+  if (judged.custom_audiences_set) fields.custom_audiences = judged.custom_audiences
+  if (judged.excluded_custom_audiences_set) fields.excluded_custom_audiences = judged.excluded_custom_audiences
   return { fields }
+}
+
+/** Every supplied audience id has to be on this client's ad account. Empty lists are a clear, not a lookup. */
+async function audiencesAllowed(ask, client, fields) {
+  const wanted = []
+  for (const key of ['custom_audiences', 'excluded_custom_audiences']) {
+    if (!Array.isArray(fields?.[key])) continue
+    for (const item of fields[key]) wanted.push(String(item?.id || ''))
+  }
+  if (!wanted.length) return null
+  const listed = await ask('meta-manage', { action: 'custom_audiences', client_id: client.id })
+  if (!listed.ok) return { status: 502, body: { error: `The CRM could not read this account’s custom audiences: ${clip(listed.error, 300)}` } }
+  const known = new Set((listed.data?.audiences || []).map((row) => String(row?.id || '')))
+  const missing = wanted.find((id) => !known.has(id))
+  if (!missing) return null
+  const why = listed.data?.truncated
+    ? `Custom audience ${missing} was not in the audiences read from ${client.name}'s ad account. Nothing was changed.`
+    : `Custom audience ${missing} is not on ${client.name}'s ad account. Nothing was changed.`
+  return { status: 400, body: { error: why } }
 }
 
 function metaSaid(sent) {
@@ -1347,11 +1372,12 @@ async function fundedCreateRow(supabase, client, kind, objectId) {
 }
 
 /**
- * Change the places, location types, Advantage audience, or placements on
- * one ad set. The current targeting is read and only those fields are
- * replaced. A location replaces the places. Cities are written without a
- * country list, because Meta rejects the two together. Age, gender,
- * interests and custom audiences stay. The before targeting is stored.
+ * Change the places, location types, Advantage audience, placements, or
+ * custom audiences on one ad set. The current targeting is read and only
+ * those fields are replaced. A location replaces the places. Cities are
+ * written without a country list, because Meta rejects the two together.
+ * Age, gender and interests stay. Custom audience lists stay unless they
+ * were sent. [] clears that list. The before targeting is stored.
  */
 async function updateAdSetTargeting({ supabase, client, body, bot, ask, post, why, limits, used }) {
   const location = judgeLocation(body.location)
@@ -1364,6 +1390,11 @@ async function updateAdSetTargeting({ supabase, client, body, bot, ask, post, wh
   if (!read.ok) return { status: 502, body: { error: `The CRM could not read this account from Meta: ${clip(read.error, 300)}` } }
   const found = (read.data?.adsets || []).find((s) => String(s.id) === id)
   if (!found) return { status: 400, body: { error: 'ad_set_id is not an ad set in this client’s ad account.' } }
+  const allowed = await audiencesAllowed(ask, client, {
+    ...(change.custom_audiences_set ? { custom_audiences: change.custom_audiences } : {}),
+    ...(change.excluded_custom_audiences_set ? { excluded_custom_audiences: change.excluded_custom_audiences } : {}),
+  })
+  if (allowed) return allowed
   let located = null
   if (!location.off) {
     const resolved = await resolveLocation({ ask, client, spec: location })
@@ -1380,6 +1411,8 @@ async function updateAdSetTargeting({ supabase, client, body, bot, ask, post, wh
     payload.targeting_automation = { advantage_audience: change.advantage_audience }
   }
   if (change.placements) payload.placements = change.placements
+  if (change.custom_audiences_set) payload.custom_audiences = change.custom_audiences
+  if (change.excluded_custom_audiences_set) payload.excluded_custom_audiences = change.excluded_custom_audiences
   if (located) {
     payload.replace_geo = true
     payload.geo_locations = located.geo_locations
@@ -1394,6 +1427,8 @@ async function updateAdSetTargeting({ supabase, client, body, bot, ask, post, wh
   if (change.location_types) after.location_types = change.location_types
   if (change.advantage_audience === 0 || change.advantage_audience === 1) after.targeting_automation = { advantage_audience: change.advantage_audience }
   if (change.placements) after.placements = change.placements
+  if (change.custom_audiences_set) after.custom_audiences = change.custom_audiences
+  if (change.excluded_custom_audiences_set) after.excluded_custom_audiences = change.excluded_custom_audiences
   const name = String(found.name || id)
   const bits = []
   if (located) bits.push(`places ${located.include.map((p) => (p.type === 'city' && p.radius_miles ? `${p.name} (${p.radius_miles} mi)` : p.name)).join(', ')}`)
@@ -1401,6 +1436,8 @@ async function updateAdSetTargeting({ supabase, client, body, bot, ask, post, wh
   if (change.advantage_audience === 0) bits.push('Advantage audience off')
   if (change.advantage_audience === 1) bits.push('Advantage audience on')
   if (change.placements) bits.push('placements')
+  if (change.custom_audiences_set) bits.push(change.custom_audiences.length ? 'custom audiences' : 'custom audiences cleared')
+  if (change.excluded_custom_audiences_set) bits.push(change.excluded_custom_audiences.length ? 'excluded custom audiences' : 'excluded custom audiences cleared')
   const summary = sent.ok
     ? `Set ${bits.join(', ')} on the ad set "${clip(name, 120)}"`
     : `Tried to change targeting on the ad set "${clip(name, 120)}"`
@@ -1448,8 +1485,8 @@ async function updateAdSetTargeting({ supabase, client, body, bot, ask, post, wh
       after,
       changes_left_today: limits.max_per_day - used - 1,
       note: withManageNote(located
-        ? 'The places were replaced. Age, gender, interests and custom audiences were left as they were. Cities are sent without a country list. The before targeting is in the log. Put it back from the Team page.'
-        : 'Only the fields you sent were changed. The rest of the targeting was left as it was. The before targeting is in the log. Put it back from the Team page.', sent),
+        ? `The places were replaced. Age, gender and interests were left as they were.${change.custom_audiences_set || change.excluded_custom_audiences_set ? ' Custom audience lists you sent were replaced. An empty list clears that side.' : ' Custom audiences were left as they were.'} Cities are sent without a country list. The before targeting is in the log. Put it back from the Team page.`
+        : 'Only the fields you sent were changed. The rest of the targeting was left as it was. An empty custom audience list clears that side. The before targeting is in the log. Put it back from the Team page.', sent),
     },
   }
 }
@@ -1767,6 +1804,8 @@ export async function metaFullActions({ supabase, supabaseUrl = '', action, body
   if (location.error) return { status: 400, body: { error: location.error } }
   const audience = audienceFields(body, location)
   if (audience.error) return { status: 400, body: { error: audience.error } }
+  const allowedAudiences = await audiencesAllowed(ask, client, audience.fields)
+  if (allowedAudiences) return allowedAudiences
   const campaignId = String(body.campaign_id || '').trim()
   const namedId = String(body.copy_targeting_from_ad_set_id || '').trim()
   const alias = String(body.copy_targeting || '').trim()
