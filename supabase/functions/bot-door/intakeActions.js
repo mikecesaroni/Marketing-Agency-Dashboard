@@ -203,13 +203,20 @@ export async function intakeActions({ supabase, action, body, bot, key, client, 
   delete answers.checkup
   const [uploadsRes, linkRes] = await Promise.all([
     supabase.from('intake_uploads').select('kind').eq('client_id', client.id),
-    supabase.from('onboarding_links').select('access_call_at, access_call_source, access_call_booking_id').eq('client_id', client.id).maybeSingle(),
+    // A client can have more than one link (a revoked one and a live one).
+    // maybeSingle throws on that. Prefer the active link, then the newest.
+    supabase.from('onboarding_links')
+      .select('access_call_at, access_call_source, access_call_booking_id, revoked, created_at')
+      .eq('client_id', client.id)
+      .order('revoked', { ascending: true })
+      .order('created_at', { ascending: false })
+      .limit(1),
   ])
   if (uploadsRes.error) throw new Error(uploadsRes.error.message)
   if (linkRes.error) throw new Error(linkRes.error.message)
   const uploads = {}
   for (const row of uploadsRes.data || []) uploads[row.kind] = (uploads[row.kind] || 0) + 1
-  const link = linkRes.data
+  const link = linkRes.data?.[0] || null
   const accessCall = link && (link.access_call_at || link.access_call_source || link.access_call_booking_id)
     ? { at: link.access_call_at || null, source: link.access_call_source || null, booking_id: link.access_call_booking_id || null }
     : null
