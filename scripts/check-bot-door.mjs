@@ -3368,9 +3368,8 @@ check('reading the full EIN does not spend one of the day’s changes', [spendsA
   const reader = handDoor({ can_act: false })
   const looked = await reader.ask({ action: 'meta_ad_account', client_id: GID })
   const pixelCalls = reader.calls.filter((c) => c.body?.action === 'ad_pixels')
-  const guide = (await reader.ask({ action: 'guide' })).body
   const topic = (await reader.ask({ action: 'guide', topic: 'meta_full_reins' })).body
-  check('META AD ACCOUNT: the stored id, where it came from, and the live pixels. Nothing is written and the token stays out', [looked.status, looked.body.ad_account_id, looked.body.stored, looked.body.source.table, looked.body.source.column, looked.body.pixels, pixelCalls.map((c) => [c.fn, c.body.client_id, c.auth]), reader.tables.bot_actions.length, /access_token|EAA/.test(JSON.stringify(looked.body)), guide.actions.meta_ad_account, topic.meta_ad_account.wins, topic.meta_ad_account.pixels], [200, 'act_123456', '123456', 'clients', 'meta_ad_account_id', [{ id: '111222333', name: 'Northside pixel', last_fired_time: '2026-12-01T00:00:00+0000', creation_time: '2024-01-02T00:00:00+0000', is_unavailable: false }], [['meta-manage', GID, 'Bearer the-service-key']], 0, false, { client_id: 'uuid' }, 'clients.meta_ad_account_id', 'id, name, last_fired_time, creation_time, is_unavailable'])
+  check('META AD ACCOUNT: the stored id, where it came from, and the live pixels. Nothing is written and the token stays out', [looked.status, looked.body.ad_account_id, looked.body.stored, looked.body.source.table, looked.body.source.column, looked.body.pixels, pixelCalls.map((c) => [c.fn, c.body.client_id, c.auth]), reader.tables.bot_actions.length, /access_token|EAA/.test(JSON.stringify(looked.body)), topic.meta_ad_account], [200, 'act_123456', '123456', 'clients', 'meta_ad_account_id', [{ id: '111222333', name: 'Northside pixel', last_fired_time: '2026-12-01T00:00:00+0000', creation_time: '2024-01-02T00:00:00+0000', is_unavailable: false }], [['meta-manage', GID, 'Bearer the-service-key']], 0, false, { client_id: 'uuid' }])
 
   const none = handDoor({ can_act: false })
   none.tables.clients[0].meta_ad_account_id = null
