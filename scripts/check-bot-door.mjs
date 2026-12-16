@@ -19,6 +19,7 @@ import { MAX_GOOGLE_CHANGES, googleAccountForBot, googleChangesInWords, judgeGoo
 import { einLast4, ghlSetupFlag, setupForBot } from '../supabase/functions/bot-door/ghlSetupActions.js'
 import { HANDS_USUAL, MAX_CHANGES, POWERS_USUAL, RAISE_EVERY_DAYS, YOU_MAY, accountForBot, changesInWords, handsLimits, handsPowers, judgeChange, spendsAChange, youMay } from '../supabase/functions/bot-door/handsActions.js'
 import { etDateKey, judgeNewAdSet, judgeNewBudget, judgeSpendFlat } from '../supabase/functions/bot-door/metaFullActions.js'
+import { pageActions } from '../supabase/functions/bot-door/pageActions.js'
 import { NO_LANDING_PAGE, pickPublishPage } from '../src/lib/landingPages.js'
 import { MAX_COPY_A_DAY, MAX_PUBLISH, READY_DAYS, adSetsForBot, copyFacts, copyForPublish, staticCopySnapshot, staticCopyToSave } from '../supabase/functions/bot-door/publishActions.js'
 import { MAX_ASSIGNMENTS, dayOne, roadmapActions, roadmapFlags } from '../supabase/functions/bot-door/roadmapActions.js'
@@ -3667,7 +3668,7 @@ function landClip(door, path, bytes, type = 'video/mp4') {
   const panel = read('src/components/BotsPanel.jsx')
   const store = read('src/lib/botsStore.js')
   check('THE GUIDE POINTS AT THE TOPIC, AND THE TOPIC STAYS UNDER 10,000 CHARACTERS', [guide.rules.some((r) => r === 'Videos: topic "videos".'), guide.actions.prepare_video_drop, guide.actions.confirm_video_drop, guide.you_may.drop_videos, JSON.stringify(guide).length < 10000, topic.topic, /PUT the raw bytes/.test(topic.rules.join(' ')), /you_may.drop_videos/.test(topic.rules.join(' ')), JSON.stringify(topic).length < 10000, topic.example[0].action, topic.example[1].action], [true, { topic: 'videos' }, { topic: 'videos' }, true, true, 'videos', true, true, true, 'prepare_video_drop', 'confirm_video_drop'])
-  check('THE DOOR DOES NOT PUBLISH OR TALK TO META, and the tick is its own admin function', [[...new Set([...src.matchAll(/\.from\('([a-z_]+)'\)\s*\.(insert|update|delete)\(/g)].map((m) => `${m[1]}.${m[2]}`))].sort(), /graph\.facebook|meta-publish|video-sweep|copy-ahead|functions\.invoke|META_ACCESS_TOKEN/.test(src), /create table if not exists public\.bot_video_uploads/.test(tickSql), /alter table public\.bot_video_uploads enable row level security/.test(tickSql), /revoke all on table public\.bot_video_uploads from public, anon, authenticated/.test(tickSql), /grant select, insert, update, delete on table public\.bot_video_uploads to service_role/.test(tickSql), /create policy/.test(tickSql), /create or replace function public\.bot_drop_videos_set/.test(tickSql), /if not public\.is_admin\(\)/.test(tickSql), /if not k\.can_act/.test(tickSql), /set search_path = ''/.test(tickSql), /revoke all on function public\.bot_drop_videos_set\(uuid, boolean\) from public, anon/.test(tickSql), /grant execute on function public\.bot_drop_videos_set\(uuid, boolean\) to authenticated/.test(tickSql), panel.includes('data-bot-power-drop-videos'), panel.includes('hands.full_access || hands.drop_videos'), store.includes("supabase.rpc('bot_drop_videos_set', { p_id: id, p_on: Boolean(on) })"), store.includes('undo.remove_drop'), handsLine({ can_act: true, act_limits: { drop_videos: true } }).endsWith('drops finished videos into the CRM'), read('supabase/functions/bot-door/index.ts').includes('814f71048304da977a4842cf1dc91b557b6ee20b')], [['ad_videos.delete', 'bot_actions.insert', 'bot_video_uploads.insert', 'bot_video_uploads.update', 'client_files.delete', 'client_files.insert'], false, true, true, true, true, false, true, true, true, true, true, true, true, true, true, true, true, true])
+  check('THE DOOR DOES NOT PUBLISH OR TALK TO META, and the tick is its own admin function', [[...new Set([...src.matchAll(/\.from\('([a-z_]+)'\)\s*\.(insert|update|delete)\(/g)].map((m) => `${m[1]}.${m[2]}`))].sort(), /graph\.facebook|meta-publish|video-sweep|copy-ahead|functions\.invoke|META_ACCESS_TOKEN/.test(src), /create table if not exists public\.bot_video_uploads/.test(tickSql), /alter table public\.bot_video_uploads enable row level security/.test(tickSql), /revoke all on table public\.bot_video_uploads from public, anon, authenticated/.test(tickSql), /grant select, insert, update, delete on table public\.bot_video_uploads to service_role/.test(tickSql), /create policy/.test(tickSql), /create or replace function public\.bot_drop_videos_set/.test(tickSql), /if not public\.is_admin\(\)/.test(tickSql), /if not k\.can_act/.test(tickSql), /set search_path = ''/.test(tickSql), /revoke all on function public\.bot_drop_videos_set\(uuid, boolean\) from public, anon/.test(tickSql), /grant execute on function public\.bot_drop_videos_set\(uuid, boolean\) to authenticated/.test(tickSql), panel.includes('data-bot-power-drop-videos'), panel.includes('hands.full_access || hands.drop_videos'), store.includes("supabase.rpc('bot_drop_videos_set', { p_id: id, p_on: Boolean(on) })"), store.includes('undo.remove_drop'), handsLine({ can_act: true, act_limits: { drop_videos: true } }).endsWith('drops finished videos into the CRM'), read('supabase/functions/bot-door/index.ts').includes('c7915b57e66adcfe11be463a97b2b843f6f19a10')], [['ad_videos.delete', 'bot_actions.insert', 'bot_video_uploads.insert', 'bot_video_uploads.update', 'client_files.delete', 'client_files.insert'], false, true, true, true, true, false, true, true, true, true, true, true, true, true, true, true, true, true])
   check('THE TEAM PAGE SHOWS THE DROP VIDEOS TICK OFF WHEN THE KEY SAYS FALSE', [panel.includes('hands.drop_videos === false ? false : Boolean(hands.full_access || hands.drop_videos)'), panel.includes('k.act_limits?.drop_videos === true || k.act_limits?.drop_videos === false ? k.act_limits.drop_videos : undefined'), panel.includes('if (hands.drop_videos === true || hands.drop_videos === false) await setBotDropVideos(hands.id, hands.drop_videos)'), panel.includes('checked={Boolean(hands.full_access || hands.google)}'), /An explicit off on the key overrides full access/.test(read('supabase/functions/bot-door/videoDropActions.js'))], [true, true, true, true, true])
 }
 
@@ -3724,6 +3725,111 @@ function landClip(door, path, bytes, type = 'video/mp4') {
   const guide = (await askDoor(handler, { action: 'guide' })).body
   const linkSrc = code(read('supabase/functions/bot-door/roadmapLinkActions.js'))
   check('AN UNSET PUBLIC ADDRESS USES THE CRM, the guide names the read, and the read writes nothing', [fallback.body.url, guide.actions.roadmap_link, read('docs/bot-door.md').includes('`roadmap_link` with `client_id`'), JSON.stringify(guide).length < 10000, [...linkSrc.matchAll(/\.from\('([a-z_]+)'\)\s*\.(insert|update|delete)\(/g)].map((m) => m[2])], [`https://crm.workingclassgroup.com/roadmap/${token}`, { client_id: 'uuid' }, true, true, []])
+}
+
+// set_meta_page. A numeric page_id is sent to page_lead_terms so a Page
+// assigned to the System User can be saved when promote_pages is empty.
+// An id neither list verifies is still refused.
+{
+  const PAGE_CLIENT = '22222222-3333-4444-8555-666666666666'
+  const ASSIGNED = '555444333222111'
+  const STRANGER = '123456789012345'
+  const WHY = 'The lead form needs this Page before the next ad.'
+  const TOS = (id) => `https://www.facebook.com/ads/leadgen/tos?page_id=${id}`
+  const pageSrc = code(read('supabase/functions/bot-door/pageActions.js'))
+  check('set_meta_page PASSES A NUMERIC page_id TO page_lead_terms', [
+    (pageSrc.match(/askTerms\(ask, client, PAGE_ID\.test\(requested\) \? requested : ''\)/g) || []).length,
+    pageSrc.includes("askTerms(ask, client, '')"),
+  ], [2, false])
+
+  function pageHarness({ promote = [], managed = [], tos = {} } = {}) {
+    const state = {
+      client: {
+        id: PAGE_CLIENT, name: 'MCL Construction', meta_ad_account_id: '1234567890', meta_page_id: null,
+        meta_pixel_id: null, paused_at: null, archived: false, bot_full_meta: false,
+      },
+      actions: [],
+      calls: [],
+    }
+    const supabase = {
+      from(table) {
+        const q = { filters: [], patch: null, row: null }
+        const api = {
+          select() { return api },
+          eq(k, v) { q.filters.push((r) => r[k] === v); return api },
+          gte(k, v) { q.filters.push((r) => String(r[k] || '') >= String(v)); return api },
+          update(patch) { q.patch = patch; return api },
+          insert(row) { q.row = row; return api },
+          then(done) {
+            if (table === 'bot_actions' && q.row) {
+              state.actions.push(q.row)
+              done({ error: null })
+              return
+            }
+            if (table === 'clients' && q.patch) {
+              if (q.filters.every((f) => f(state.client))) Object.assign(state.client, q.patch)
+              done({ error: null })
+              return
+            }
+            if (table === 'bot_actions') {
+              done({ data: state.actions.filter((r) => q.filters.every((f) => f(r))), error: null })
+              return
+            }
+            if (table === 'clients') {
+              done({ data: [state.client], error: null })
+              return
+            }
+            done({ data: [], error: null })
+          },
+        }
+        return api
+      },
+    }
+    const ask = async (fn, body) => {
+      state.calls.push({ fn, body })
+      const requested = String(body.page_id || '').trim()
+      const pageId = /^\d{5,30}$/.test(requested) ? requested : ''
+      const known = [...promote, ...managed].find((p) => p.id === pageId)
+      return {
+        ok: true,
+        data: {
+          ok: true,
+          client_id: PAGE_CLIENT,
+          page_id: pageId || null,
+          page_name: known?.name || null,
+          promote_pages: promote,
+          managed_pages: managed,
+          leadgen_tos_accepted: pageId && Object.prototype.hasOwnProperty.call(tos, pageId) ? tos[pageId] : null,
+          tos_url: pageId ? TOS(pageId) : null,
+        },
+      }
+    }
+    const run = (body) => pageActions({
+      supabase, action: 'set_meta_page', body: { client_id: PAGE_CLIENT, ...body }, bot: 'Ads Bot',
+      key: { can_act: true, act_limits: { meta_page: true, max_per_day: 40 } }, client: state.client, ask, post: async () => {}, now: new Date(),
+    })
+    return { state, run }
+  }
+
+  const passed = pageHarness({ promote: [{ id: ASSIGNED, name: 'MCL Construction' }] })
+  const sent = await passed.run({ why: WHY, page_id: ASSIGNED })
+  check('set_meta_page SENDS THE REQUESTED page_id ON THE page_lead_terms CALL', [
+    sent.status, passed.state.calls.map((c) => [c.fn, c.body.action, c.body.page_id || null]),
+  ], [200, [['meta-manage', 'page_lead_terms', ASSIGNED]]])
+
+  const verified = pageHarness({ promote: [], managed: [{ id: ASSIGNED, name: 'MCL Construction' }], tos: { [ASSIGNED]: true } })
+  const saved = await verified.run({ why: WHY, page_id: ASSIGNED })
+  check('set_meta_page SAVES A PAGE managed_pages VERIFIED WHEN promote_pages IS EMPTY', [
+    saved.status, saved.body, verified.state.calls.map((c) => c.body.page_id || null), verified.state.client.meta_page_id,
+  ], [200, {
+    ok: true, status: 'set', page_id: ASSIGNED, page_name: 'MCL Construction', leadgen_tos_accepted: true, tos_url: TOS(ASSIGNED),
+  }, [ASSIGNED], ASSIGNED])
+
+  const open = pageHarness({ promote: [], managed: [] })
+  const refused = await open.run({ why: WHY, page_id: STRANGER })
+  check('set_meta_page STILL REFUSES A PAGE ID NEITHER promote_pages NOR managed_pages VERIFIES', [
+    refused.status, /not a Page/.test(refused.body.error), refused.body.pages, open.state.calls.map((c) => c.body.page_id || null), open.state.client.meta_page_id,
+  ], [400, true, [], [STRANGER], null])
 }
 
 console.log(failures === 0 ? '\nAll Bot door checks pass' : `\n${failures} FAILED`)

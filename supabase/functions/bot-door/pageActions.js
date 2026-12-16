@@ -6,7 +6,9 @@
 //
 // A Page already saved on the client is left as it is. Exactly one
 // promote_page is adopted. A clear name match is adopted. More than one,
-// with no match, needs page_id. dry_run checks and writes nothing, even
+// with no match, needs page_id. A page_id is sent through so a Page
+// assigned to the System User can be confirmed when promote_pages and
+// me/accounts leave it off. dry_run checks and writes nothing, even
 // when the tick is off.
 //
 // Plain JavaScript, bundled into model.js (`npm run bot-model`).
@@ -154,7 +156,10 @@ async function setMetaPage({ supabase, body, bot, key, client, ask, post, now = 
     }
   }
 
-  const read = await askTerms(ask, client, '')
+  // A numeric page_id lets page_lead_terms confirm a Page the System User
+  // manages directly, even when promote_pages and me/accounts omit it.
+  const requested = body.page_id != null && String(body.page_id).trim() !== '' ? String(body.page_id).trim() : ''
+  const read = await askTerms(ask, client, PAGE_ID.test(requested) ? requested : '')
   if (!read.ok) {
     const message = clip(hideSecrets(read.error || 'Meta could not list the Pages.'), 500)
     if (!dryRun) {
@@ -171,7 +176,6 @@ async function setMetaPage({ supabase, body, bot, key, client, ask, post, now = 
   const promote = asPages(data.promote_pages)
   const managed = asPages(data.managed_pages)
   const pages = asPages([...promote, ...managed])
-  const requested = body.page_id != null && String(body.page_id).trim() !== '' ? String(body.page_id).trim() : ''
 
   const failChoice = async (error) => {
     if (!dryRun) {
