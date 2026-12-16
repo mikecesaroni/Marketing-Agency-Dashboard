@@ -317,8 +317,32 @@ function doorDb(tables) {
   const ranges = []
   const from = (name) => {
     const rows = tables[name] || (tables[name] = [])
-    const q = { filters: [], insert: null, update: null, range: null }
+    const q = { filters: [], insert: null, update: null, range: null, orders: [], limit: null }
     const hit = () => rows.filter((r) => q.filters.every((f) => f(r)))
+    // limit is what intake uses to take one onboarding link. Order is applied
+    // only then, so a revoked row listed first still loses to the active one.
+    const limited = (found) => {
+      if (q.limit == null) return found
+      let out = found
+      if (q.orders.length) {
+        out = found.slice().sort((a, b) => {
+          for (const { key, asc } of q.orders) {
+            const av = a[key]
+            const bv = b[key]
+            if (av === bv) continue
+            if (av == null || bv == null) {
+              if (av == null && bv == null) continue
+              if (av == null) return asc ? 1 : -1
+              return asc ? -1 : 1
+            }
+            if (av < bv) return asc ? -1 : 1
+            if (av > bv) return asc ? 1 : -1
+          }
+          return 0
+        })
+      }
+      return out.slice(0, q.limit)
+    }
     const api = {
       select: () => api,
       eq: (k, v) => (q.filters.push((r) => r[k] === v), api),
@@ -326,8 +350,8 @@ function doorDb(tables) {
       in: (k, vs) => (q.filters.push((r) => vs.includes(r[k])), api),
       gte: (k, v) => (q.filters.push((r) => String(r[k]) >= String(v)), api),
       not: (k, _is, v) => (q.filters.push((r) => (r[k] ?? null) !== v), api),
-      limit: () => api,
-      order: () => api,
+      limit: (n) => ((q.limit = n), api),
+      order: (key, opts = {}) => (q.orders.push({ key, asc: opts.ascending !== false }), api),
       range: (a, b) => (ranges.push(name), (q.range = [a, b]), api),
       insert: (row) => ((q.insert = row), api),
       update: (patch) => ((q.update = patch), api),
@@ -339,7 +363,7 @@ function doorDb(tables) {
         if (q.insert) rows.push(...[].concat(q.insert).map((r) => ({ created_at: new Date().toISOString(), ...r })))
         else if (q.update) hit().forEach((r) => Object.assign(r, q.update))
         else if (q.del) hit().forEach((r) => rows.splice(rows.indexOf(r), 1))
-        done({ data: q.insert || q.update || q.del ? null : q.range ? hit().slice(q.range[0], q.range[1] + 1) : hit(), error: null })
+        done({ data: q.insert || q.update || q.del ? null : q.range ? hit().slice(q.range[0], q.range[1] + 1) : limited(hit()), error: null })
       },
     }
     return api
@@ -2125,6 +2149,15 @@ check('reading the full EIN does not spend one of the day’s changes', [spendsA
   const twoFa = intake.body.contacts.find((row) => row.role === 'meta_2fa')
   const owner = intake.body.contacts.find((row) => row.role === 'owner')
   check('INTAKE KEEPS THE FORM AND ADDS THE CALL SHEET, without the full EIN, a secret, or a 2FA phone', [intake.status, intake.body.filled_in, intake.body.answers.most_profitable_service, intake.body.answers.service_area, /revenue figures and the team’s call notes are held back/.test(intake.body.note), intake.body.call_sheet.gate.financing_available, intake.body.call_sheet.gate.banned_claims, intake.body.call_sheet.answers['55'], intake.body.call_sheet.answers['20'], twoFa, owner.cell, intake.body.offers[0].name, bodyText.includes(EIN_FULL), bodyText.includes('123456789'), bodyText.includes('512-555-0199'), bodyText.includes('hunter2'), bodyText.includes('6789')], [200, true, 'System replacements', 'Round Rock', true, true, null, { question: 'Free estimates? For which jobs?', value: 'On replacements', confirmed: true }, { question: 'EIN', value: '6789', confirmed: false }, { role: 'meta_2fa', name: 'Sam Codes' }, '512-555-0100', '$79 tune-up', false, false, false, false, true])
+  // The revoked link is newer, and it is listed first. maybeSingle would throw
+  // "JSON object requested, multiple (or no) rows returned". The active one wins.
+  open.tables.onboarding_links = [
+    { client_id: GID, revoked: true, created_at: '2026-12-10T00:00:00.000Z', access_call_at: '2026-12-10T15:00:00.000Z', access_call_source: 'revoked-link', access_call_booking_id: 'book-revoked' },
+    { client_id: GID, revoked: false, created_at: '2026-12-01T00:00:00.000Z', access_call_at: '2026-12-08T15:00:00.000Z', access_call_source: 'form', access_call_booking_id: 'book-active' },
+  ]
+  const twoLinks = await open.ask({ action: 'intake', client_id: GID })
+  const twoText = JSON.stringify(twoLinks.body)
+  check('ONE REVOKED LINK AND ONE ACTIVE LINK: intake returns the active one and does not throw', [twoLinks.status, twoLinks.body.filled_in, twoLinks.body.access_call, twoText.includes('book-revoked'), twoText.includes('revoked-link'), /JSON object requested/.test(twoLinks.body.error || '')], [200, true, { at: '2026-12-08T15:00:00.000Z', source: 'form', booking_id: 'book-active' }, false, false, false])
   open.tables.clients[0].paused_at = '2026-12-01'
   const paused = await open.ask({ action: 'intake', client_id: GID })
   check('a paused client is still readable', [paused.status, paused.body.client.paused, paused.body.call_sheet.gate.financing_provider], [200, true, 'Wisetack'])
