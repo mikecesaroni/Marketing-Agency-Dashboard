@@ -1,13 +1,19 @@
-// The CRM updates post for a landing page: one short line, then a picture
-// of the live page. The post itself is sent from the database
-// (supabase/slack-page-and-optimize.sql) through the same incoming webhook
-// the ad publish updates use (public.slack_webhook, vault slack_webhook_url).
-// This module is that message, so a check can build a sample without a
-// database. The SQL builds the same shape. Change both together.
+// The CRM updates post for a landing page: one short line, then a phone
+// picture of the live page. The post itself is sent from the database
+// (supabase/slack-page-and-optimize.sql, and the same two functions in
+// supabase/slack-landing-page-preview-fix.sql) through the same incoming
+// webhook the ad publish updates use (public.slack_webhook, vault
+// slack_webhook_url). This module is that message, so a check can build a
+// sample without a database. The SQL builds the same shape. Change them
+// together.
 //
 // Screenshots are addresses Slack fetches. Nothing here runs a browser.
-// Microlink's embed link returns the picture. A key is not put in the
-// address: the address is visible in the channel.
+// Microlink's embed link returns the picture. The address waits until the
+// load event and then 8000 milliseconds (waitUntil=load&waitForTimeout=8000)
+// so an embedded HighLevel form is painted. A HighLevel form iframe
+// (api.leadconnectorhq.com) appears 3–6 seconds after load, and networkidle
+// never settles on those pages, so a shot taken earlier is a blank white
+// box. A key is not put in the address: the address is visible in the channel.
 
 const TEXT = 3000
 
@@ -111,14 +117,16 @@ export function urlKey(raw) {
 
 const SHOT = 'https://api.microlink.io/?url='
 
+// waitUntil=load&waitForTimeout=8000: the HighLevel form iframe paints after
+// the load event. An address longer than 2000 characters is left out.
 function shot(pageUrl, query) {
   const live = publicHttps(pageUrl)
   if (!live) return ''
-  const url = `${SHOT}${encodeURIComponent(live)}&screenshot=true&meta=false&embed=screenshot.url&${query}`
+  const url = `${SHOT}${encodeURIComponent(live)}&screenshot=true&meta=false&embed=screenshot.url&${query}&waitUntil=load&waitForTimeout=8000`
   return url.length <= 2000 ? url : ''
 }
 
-/** Desktop and phone pictures Slack can put in an image block. Empty when the page is not a public https address. */
+/** Desktop and phone Microlink addresses. The channel post uses the phone one. Empty when the page is not a public https address. Both wait for an embedded HighLevel form (waitUntil=load&waitForTimeout=8000). */
 export function screenshotUrls(pageUrl) {
   return {
     desktop: shot(pageUrl, 'viewport.width=1280&viewport.height=800'),
@@ -159,8 +167,8 @@ function imageBlock(url, alt, title) {
 
 /**
  * One Slack message. `verb` is "added" for a new page and "published" when
- * the link changes or the page is marked primary. The pictures follow the
- * sentence. Links do not unfurl.
+ * the link changes or the page is marked primary. The phone picture follows
+ * the sentence. There is no desktop picture. Links do not unfurl.
  */
 export function landingPageSlack({ clientName = '', pageName = '', offer = '', url = '', by = '', verb = 'added' } = {}) {
   const who = channelWords(by).slice(0, 80) || 'Someone'
@@ -177,7 +185,6 @@ export function landingPageSlack({ clientName = '', pageName = '', offer = '', u
   const shots = screenshotUrls(live)
   const blocks = [
     { type: 'section', text: { type: 'mrkdwn', text: section.slice(0, TEXT) } },
-    imageBlock(shots.desktop, `${page} on a desktop`, 'Desktop'),
     imageBlock(shots.phone, `${page} on a phone`, 'Phone'),
   ].filter(Boolean)
   const text = `${who} ${action} a landing page for ${client}: ${page}${line ? `. ${line}` : ''} ${live}`.trim()

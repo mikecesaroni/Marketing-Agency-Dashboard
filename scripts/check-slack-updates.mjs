@@ -14,6 +14,7 @@ const code = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*--.*$/gm, ''
 
 const sql = read('supabase/slack-page-and-optimize.sql')
 const src = code(sql)
+const fix = code(read('supabase/slack-landing-page-preview-fix.sql'))
 const door = read('supabase/functions/bot-door/handler.js')
 const pages = read('supabase/functions/bot-door/landingPageActions.js')
 const store = read('src/lib/landingPagesStore.js')
@@ -36,7 +37,7 @@ check('A LANDING PAGE POSTS WHEN IT IS ADDED OR THE LINK OR PRIMARY FLAG CHANGES
   /channel_words\(new\.added_by\)/.test(src),
   /'Someone'/.test(src),
 ], [true, true, true, true, true, true, true, true, true, true, true])
-check('THE POST IS ONE LINE AND TWO PICTURES, through the same webhook, with no key in the picture address', [
+check('THE POST IS ONE LINE AND A PHONE PICTURE, through the same webhook, with no key in the picture address', [
   /jsonb_build_object\('text', v_text, 'blocks', v_blocks, 'unfurl_links', false, 'unfurl_media', false\)/.test(src),
   /'type', 'image'/.test(src),
   /'text', 'Desktop'/.test(src),
@@ -45,9 +46,24 @@ check('THE POST IS ONE LINE AND TWO PICTURES, through the same webhook, with no 
   /screenshot=true&meta=false&embed=screenshot\.url/.test(src),
   /viewport\.width=1280&viewport\.height=800/.test(src),
   /viewport\.width=390&viewport\.height=844&viewport\.isMobile=true/.test(src),
+  /waitUntil=load&waitForTimeout=8000/.test(src),
+  /length\(shot\) > 2000/.test(src),
   /api\.microlink\.io\/[^'"\n]*\b(?:key|apikey|token)=/i.test(sql),
   /set slack_posted_url = v_url/.test(src),
-], [true, true, true, true, true, true, true, true, false, true])
+], [true, true, false, true, true, true, true, true, true, true, false, true])
+check('the preview fix posts the same phone picture, and still cannot be called by hand', [
+  /waitUntil=load&waitForTimeout=8000/.test(fix),
+  /length\(shot\) > 2000/.test(fix),
+  /'text', 'Phone'/.test(fix),
+  /'text', 'Desktop'/.test(fix),
+  /language plpgsql immutable set search_path = ''/.test(fix),
+  /language plpgsql security definer set search_path = ''/.test(fix),
+  /revoke all on function public\.landing_page_shot\(text, boolean\) from public, anon, authenticated;/.test(fix),
+  /revoke all on function public\.landing_page_channel_note\(\) from public, anon, authenticated;/.test(fix),
+  /set slack_posted_url = v_url/.test(fix),
+  /insert into public\.team_digests/.test(fix),
+  /api\.microlink\.io\/[^'"\n]*\b(?:key|apikey|token)=/i.test(fix),
+], [true, true, true, false, true, true, true, true, true, true, false])
 check('THE OFFER IS THE ONE THAT WAS TYPED, OR THE FIRST HEADLINE ON THE PAGE', [
   /add column if not exists offer text/.test(src),
   /add column if not exists slack_posted_url text/.test(src),
