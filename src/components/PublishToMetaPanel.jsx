@@ -216,7 +216,15 @@ function Preflight({ missing, client, onFixed }) {
       const found = await discoverAssets(client.id)
       setDetected(found)
       // Only fill blanks: a value already typed is a decision.
-      const suggested = pickPage(client.name, found.pages)
+      // The only promote_page wins. Otherwise the client name, then the ad
+      // account name and business name, when the client row is a person.
+      const bare = String(client.meta_ad_account_id || '').trim().replace(/^act_/i, '')
+      let extras = []
+      if (bare) {
+        const { data } = await supabase.from('meta_ad_accounts').select('name, business_name').eq('ad_account_id', bare).maybeSingle()
+        extras = [data?.name, data?.business_name].map((n) => String(n || '').trim()).filter(Boolean)
+      }
+      const suggested = found.suggested_page_id || pickPage(client.name, found.pages, extras)
       if (suggested && !pageId) setPageId(suggested)
       if (found.suggested_pixel_id && !pixelId) setPixelId(found.suggested_pixel_id)
     } catch (err) {

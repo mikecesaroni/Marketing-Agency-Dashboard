@@ -857,6 +857,96 @@ function pixelAccount(raw) {
 function hideToken(message) {
 	return String(message || "").replace(/access_token=[^&\s]+/gi, "access_token=(hidden)").replace(/input_token=[^&\s]+/gi, "input_token=(hidden)").replace(/\bEAA[A-Za-z0-9]{20,}\b/g, "(hidden)").replace(/\s+/g, " ").trim().slice(0, 500);
 }
+const PAGE_ID = /^\d{5,30}$/;
+function tosUrl(pageId) {
+	return PAGE_ID.test(pageId) ? `https://www.facebook.com/ads/leadgen/tos?page_id=${pageId}` : null;
+}
+function publicPage(row) {
+	const id = String(row?.id || "").trim();
+	if (!PAGE_ID.test(id)) return null;
+	return {
+		id,
+		name: hideToken(String(row?.name || "")).slice(0, 200)
+	};
+}
+/** Pages this ad account can promote. Throws when Meta refuses; the caller treats that as "none". */
+async function readPromotePages(account, token) {
+	const pages = [];
+	let after;
+	for (let i = 0; i < 5; i++) {
+		const body = await graphGet(`${account}/promote_pages`, {
+			fields: "id,name",
+			limit: "100",
+			...after ? { after } : {}
+		}, token);
+		for (const row of body?.data || []) {
+			const page = publicPage(row);
+			if (page && !pages.some((p) => p.id === page.id)) pages.push(page);
+		}
+		after = body?.paging?.cursors?.after;
+		if (!body?.paging?.next || !after) return pages;
+	}
+	return pages;
+}
+/**
+* Pages the token manages, with the Page token when Meta sent one.
+* The token stays in this list and is never copied into a reply.
+* A refusal is an empty list.
+*/
+async function readManagedPages(token) {
+	const pages = [];
+	let after;
+	try {
+		for (let i = 0; i < 5; i++) {
+			const params = new URLSearchParams({
+				fields: "id,name,access_token,tasks",
+				limit: "100",
+				access_token: token
+			});
+			if (after) params.set("after", after);
+			const res = await fetch(`${GRAPH}/me/accounts?${params}`);
+			const body = await res.json().catch(() => null);
+			if (!res.ok || !body) break;
+			for (const row of body.data || []) {
+				const page = publicPage(row);
+				if (!page || pages.some((p) => p.id === page.id)) continue;
+				const access = typeof row?.access_token === "string" && row.access_token ? String(row.access_token) : "";
+				pages.push(access ? {
+					...page,
+					access_token: access
+				} : page);
+			}
+			after = body?.paging?.cursors?.after;
+			if (!body?.paging?.next || !after) break;
+		}
+	} catch {
+		return pages;
+	}
+	return pages;
+}
+/** leadgen_tos_accepted for one Page. true, false, or null when Meta will not say. The Page token is not returned. */
+async function leadgenTos(pageId, token, managed) {
+	let pToken = managed.find((p) => p.id === pageId)?.access_token || "";
+	if (!pToken) try {
+		const body = await (await fetch(`${GRAPH}/${encodeURIComponent(pageId)}?fields=access_token&access_token=${encodeURIComponent(token)}`)).json().catch(() => null);
+		if (typeof body?.access_token === "string" && body.access_token) pToken = body.access_token;
+	} catch {
+		pToken = "";
+	}
+	if (!pToken) pToken = token;
+	try {
+		const body = await (await fetch(`${GRAPH}/${encodeURIComponent(pageId)}?fields=id,name,leadgen_tos_accepted&access_token=${encodeURIComponent(pToken)}`)).json().catch(() => null);
+		return {
+			accepted: typeof body?.leadgen_tos_accepted === "boolean" ? body.leadgen_tos_accepted : null,
+			name: hideToken(String(body?.name || "")).slice(0, 200)
+		};
+	} catch {
+		return {
+			accepted: null,
+			name: ""
+		};
+	}
+}
 const PIXEL_FIELDS = "id,name,last_fired_time,creation_time,is_unavailable";
 function pixelRow(row) {
 	const id = String(row?.id || "").trim();
@@ -1089,6 +1179,65 @@ Deno.serve(async (req) => {
 				ad_account_id: pixelAct
 			}, 502);
 		}
+	}
+	if (action === "page_lead_terms") {
+		const clientId = String(body.client_id || "").trim();
+		let client = null;
+		if (clientId) {
+			try {
+				const res = await fetch(`${supabaseUrl}/rest/v1/clients?select=id,name,meta_ad_account_id,meta_page_id&id=eq.${encodeURIComponent(clientId)}`, { headers: {
+					apikey: serviceKey,
+					Authorization: `Bearer ${serviceKey}`
+				} });
+				if (!res.ok) return json({ error: "Could not read that client." }, 502);
+				client = (await res.json())?.[0] || null;
+			} catch (err) {
+				return json({ error: hideToken(err instanceof Error ? err.message : String(err)) || "Could not read that client." }, 502);
+			}
+			if (!client) return json({ error: "That client was not found." }, 400);
+		}
+		const passedAccount = String(body.ad_account_id || "").trim();
+		let account = "";
+		if (passedAccount) {
+			account = pixelAccount(passedAccount);
+			if (!account) return json({ error: "ad_account_id has to be a Meta ad account id." }, 400);
+		} else if (client?.meta_ad_account_id) account = pixelAccount(String(client.meta_ad_account_id));
+		let promote = [];
+		if (account) try {
+			promote = await readPromotePages(account, token);
+		} catch {
+			promote = [];
+		}
+		const managedFull = await readManagedPages(token);
+		const requested = String(body.page_id || "").trim();
+		const savedRaw = String(client?.meta_page_id || "").trim();
+		const requestedId = PAGE_ID.test(requested) ? requested : "";
+		const savedId = PAGE_ID.test(savedRaw) ? savedRaw : "";
+		const sole = promote.length === 1 ? promote[0].id : "";
+		const target = requestedId || savedId || sole || "";
+		let accepted = null;
+		let pageName = "";
+		if (target) {
+			const tos = await leadgenTos(target, token, managedFull);
+			accepted = tos.accepted;
+			pageName = tos.name;
+		}
+		if (!pageName && target) pageName = promote.find((p) => p.id === target)?.name || managedFull.find((p) => p.id === target)?.name || "";
+		return json({
+			ok: true,
+			client_id: client?.id || null,
+			saved_page_id: savedRaw || null,
+			page_id: target || null,
+			page_name: pageName || null,
+			ad_account_id: account || null,
+			promote_pages: promote,
+			managed_pages: managedFull.map(({ id, name }) => ({
+				id,
+				name
+			})),
+			leadgen_tos_accepted: accepted,
+			tos_url: tosUrl(target)
+		});
 	}
 	const clientId = body.client_id;
 	if (!clientId) return json({ error: "client_id is required." }, 400);

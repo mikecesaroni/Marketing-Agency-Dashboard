@@ -5,6 +5,14 @@ import { discoverAssets } from '../lib/metaPublish'
 import { pickPage } from '../lib/pickPage'
 import { announceAccount } from '../lib/teamBriefClient'
 
+/** Ad account name and business name, so a Page can match when the client row is a person's name. */
+async function accountExtraNames(adAccountId) {
+  const bare = String(adAccountId || '').trim().replace(/^act_/i, '')
+  if (!bare) return []
+  const { data } = await supabase.from('meta_ad_accounts').select('name, business_name').eq('ad_account_id', bare).maybeSingle()
+  return [data?.name, data?.business_name].map((n) => String(n || '').trim()).filter(Boolean)
+}
+
 export default function MetaAdAccountCard({ client, weeklyKPIs = [], onUpdate }) {
   const [editing, setEditing] = useState(false)
   const [value, setValue] = useState(client.meta_ad_account_id || '')
@@ -38,10 +46,12 @@ export default function MetaAdAccountCard({ client, weeklyKPIs = [], onUpdate })
       setDetected(found)
       // Only fill blanks. A value already typed is a decision, and silently
       // replacing it would be worse than not detecting at all.
-      // The function's suggestion is list order once no ad uses any Page,
-      // which is how Perfect Breeze was saved with Tito's. Decide here from
-      // the evidence, and leave a blank when there is none.
-      const suggested = pickPage(client.name, found.pages)
+      // Ads already using a Page win, then the only promote_page, then a
+      // name match. The client name is tried first. The ad account name and
+      // the business name cover a row named for a person ("Anthony Sagrero")
+      // whose Page is the business ("ESM Electric"). A blank stays a blank.
+      const extras = await accountExtraNames(client.meta_ad_account_id)
+      const suggested = found.suggested_page_id || pickPage(client.name, found.pages, extras)
       if (suggested && !pageId) setPageId(suggested)
       if (found.suggested_pixel_id && !pixelId) setPixelId(found.suggested_pixel_id)
     } catch (err) {
@@ -200,7 +210,8 @@ export default function MetaAdAccountCard({ client, weeklyKPIs = [], onUpdate })
       try {
         const found = await discoverAssets(client.id)
         const fill = {}
-        const suggested = pickPage(client.name, found.pages)
+        const extras = await accountExtraNames(cleaned)
+        const suggested = found.suggested_page_id || pickPage(client.name, found.pages, extras)
         if (!pageId.trim() && suggested) fill.meta_page_id = suggested
         if (!pixelId.trim() && found.suggested_pixel_id) fill.meta_pixel_id = found.suggested_pixel_id
 
