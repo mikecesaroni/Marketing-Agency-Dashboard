@@ -112,6 +112,7 @@
 
 import { adImagesByHash, hashesFromCreative, placementFromCreative } from '../_shared/adPlacement.js'
 import { ageRangeNote, applyCreateAudience, applyUpdate, audienceForCreate, FREQUENTLY_IN_NOTE, judgeUpdate, readTargetingFields } from '../_shared/adSetTargeting.js'
+import { audienceOverlap, shapeCustomAudience } from '../_shared/customAudiences.js'
 import { leadFormFromCreative } from '../_shared/adLeadForm.js'
 import { createCallerGuard } from '../_shared/callerGuard.js'
 
@@ -404,6 +405,107 @@ async function readAdPixels(account: string, token: string) {
   return { pixels, truncated: false }
 }
 
+const AUDIENCE_FIELDS = 'id,name,subtype,approximate_count_lower_bound,approximate_count_upper_bound,delivery_status,operation_status,retention_days,time_created,rule'
+const AUDIENCE_FIELDS_NO_RULE = 'id,name,subtype,approximate_count_lower_bound,approximate_count_upper_bound,delivery_status,operation_status,retention_days,time_created'
+
+// GET act_<id>/customaudiences. The next-page address carries the token, so
+// only the after cursor is followed, and at most 1,000 rows come back.
+// Some subtypes refuse the rule field and fail the whole call. That retries
+// once without rule, and those rows come back with rule null.
+async function readCustomAudiences(account: string, token: string) {
+  const audiences: NonNullable<ReturnType<typeof shapeCustomAudience>>[] = []
+  let fields = AUDIENCE_FIELDS
+  let after = ''
+  let retriedWithoutRule = false
+  for (let page = 0; page < 10; page++) {
+    const params: Record<string, string> = { fields, limit: '100' }
+    if (after) params.after = after
+    let found: { data?: unknown; paging?: { cursors?: { after?: string }; next?: string } }
+    try {
+      found = await graphGet(`${account}/customaudiences`, params, token)
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      if (!retriedWithoutRule && page === 0 && /rule|reduce the amount of data/i.test(message)) {
+        retriedWithoutRule = true
+        fields = AUDIENCE_FIELDS_NO_RULE
+        page -= 1
+        continue
+      }
+      throw err
+    }
+    const rows = Array.isArray(found?.data) ? found.data : []
+    for (const row of rows) {
+      const shaped = shapeCustomAudience(row)
+      if (shaped) audiences.push(shaped)
+    }
+    const next = String(found?.paging?.cursors?.after || '')
+    const more = Boolean(found?.paging?.next) && Boolean(next) && next !== after && rows.length > 0
+    if (!more) return { audiences, truncated: false }
+    if (page === 9) return { audiences, truncated: true }
+    after = next
+  }
+  return { audiences, truncated: false }
+}
+
+// Instagram Business accounts linked to the ad account. A Page-backed
+// Instagram account is a different edge and is never read here.
+async function readInstagramAccounts(account: string, token: string) {
+  const accounts: { id: string; username: string }[] = []
+  let after = ''
+  for (let page = 0; page < 5; page++) {
+    const params: Record<string, string> = { fields: 'id,username', limit: '100' }
+    if (after) params.after = after
+    const found = await graphGet(`${account}/instagram_accounts`, params, token)
+    const rows = Array.isArray(found?.data) ? found.data : []
+    for (const row of rows) {
+      const id = String(row?.id || '').trim()
+      if (!/^\d{5,30}$/.test(id)) continue
+      const username = hideToken(String(row?.username || '')).slice(0, 80)
+      accounts.push({ id, username })
+    }
+    const next = String(found?.paging?.cursors?.after || '')
+    const more = Boolean(found?.paging?.next) && Boolean(next) && next !== after && rows.length > 0
+    if (!more || page === 4) break
+    after = next
+  }
+  return accounts
+}
+
+function wantedAudienceIds(change: { custom_audiences_set?: boolean; custom_audiences?: { id: string }[]; excluded_custom_audiences_set?: boolean; excluded_custom_audiences?: { id: string }[] } | null) {
+  if (!change) return [] as string[]
+  const ids: string[] = []
+  if (change.custom_audiences_set) for (const item of change.custom_audiences || []) ids.push(String(item.id))
+  if (change.excluded_custom_audiences_set) for (const item of change.excluded_custom_audiences || []) ids.push(String(item.id))
+  return ids
+}
+
+async function audienceIdsOnAccount(account: string, token: string) {
+  const ids = new Set<string>()
+  let after = ''
+  for (let page = 0; page < 10; page++) {
+    const params: Record<string, string> = { fields: 'id', limit: '100' }
+    if (after) params.after = after
+    const found = await graphGet(`${account}/customaudiences`, params, token)
+    const rows = Array.isArray(found?.data) ? found.data : []
+    for (const row of rows) {
+      const id = String(row?.id || '').trim()
+      if (id) ids.add(id)
+    }
+    const next = String(found?.paging?.cursors?.after || '')
+    const more = Boolean(found?.paging?.next) && Boolean(next) && next !== after && rows.length > 0
+    if (!more || page === 9) break
+    after = next
+  }
+  return ids
+}
+
+async function unknownAudienceError(account: string, token: string, ids: string[], clientName: string) {
+  if (!ids.length) return ''
+  const known = await audienceIdsOnAccount(account, token)
+  const missing = ids.find((id) => !known.has(id))
+  return missing ? `Custom audience ${missing} is not on ${clientName}'s ad account. Nothing was changed.` : ''
+}
+
 // Budgets are cents everywhere in this codebase and dollars in every
 // conversation, so the conversion happens once, here, rather than being
 // remembered at each call site.
@@ -621,6 +723,39 @@ Deno.serve(async (req) => {
   }
 
   // -----------------------------------------------------------------------
+  // CREATE CUSTOM AUDIENCE — one audience on an ad account. This spends
+  // nothing. After the caller check, before the client lookup. The Bot
+  // door passes the ad account it already resolved, plus the rule it built.
+  // subtype is WEBSITE or ENGAGEMENT. prefill is always on.
+  // -----------------------------------------------------------------------
+  if (action === 'create_custom_audience') {
+    const audienceAct = pixelAccount(String(body.ad_account_id || ''))
+    if (!audienceAct) return json({ error: 'ad_account_id has to be a Meta ad account id.' }, 400)
+    const name = String(body.name ?? '').trim()
+    if (!name) return json({ error: 'name is needed.' }, 400)
+    if (name.length > 200) return json({ error: 'name has to be 200 characters or less.' }, 400)
+    const subtype = String(body.subtype || '').trim()
+    if (subtype !== 'WEBSITE' && subtype !== 'ENGAGEMENT') {
+      return json({ error: 'subtype has to be WEBSITE or ENGAGEMENT.' }, 400)
+    }
+    const rule = body.rule
+    if (!rule || typeof rule !== 'object' || Array.isArray(rule)) {
+      return json({ error: 'rule has to be the audience rule object.' }, 400)
+    }
+    try {
+      const made = await graphPost(`${audienceAct}/customaudiences`, { name, subtype, prefill: true, rule }, token, 'create custom audience')
+      const id = String(made?.id || '').trim()
+      if (!/^\d{5,30}$/.test(id)) {
+        return json({ error: 'Meta did not return an audience id.', ad_account_id: audienceAct }, 502)
+      }
+      return json({ ok: true, id, name: String(made?.name || name).slice(0, 200) })
+    } catch (err) {
+      const message = hideToken(err instanceof Error ? err.message : String(err))
+      return json({ error: message || 'Meta could not create the custom audience.', ad_account_id: audienceAct }, 502)
+    }
+  }
+
+  // -----------------------------------------------------------------------
   // PAGE LEAD TERMS — which Page this ad account promotes, and whether that
   // Page has accepted Meta's Lead Ads terms. Read only.
   //
@@ -742,6 +877,40 @@ Deno.serve(async (req) => {
       } catch (err) {
         const message = hideToken(err instanceof Error ? err.message : String(err))
         return json({ error: message || 'Meta could not list the pixels.', ad_account_id: pixelAct }, 502)
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // CUSTOM AUDIENCES — the audiences on this client's ad account. Read
+    // only. The token stays out of the answer.
+    // -----------------------------------------------------------------------
+    if (action === 'custom_audiences') {
+      try {
+        const read = await readCustomAudiences(account, token)
+        return json({
+          ok: true,
+          client: client.name,
+          ad_account_id: account,
+          audiences: read.audiences,
+          ...(read.truncated ? { truncated: true } : {}),
+        })
+      } catch (err) {
+        const message = hideToken(err instanceof Error ? err.message : String(err))
+        return json({ error: message || 'Meta could not list the custom audiences.', ad_account_id: account }, 502)
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // INSTAGRAM BUSINESS — accounts linked on act_<id>/instagram_accounts.
+    // A Page-backed Instagram account is not this list and is not read.
+    // -----------------------------------------------------------------------
+    if (action === 'instagram_accounts') {
+      try {
+        const instagram = await readInstagramAccounts(account, token)
+        return json({ ok: true, client: client.name, ad_account_id: account, instagram_accounts: instagram })
+      } catch (err) {
+        const message = hideToken(err instanceof Error ? err.message : String(err))
+        return json({ error: message || 'Meta could not list the Instagram accounts.', ad_account_id: account }, 502)
       }
     }
 
@@ -2013,11 +2182,12 @@ Deno.serve(async (req) => {
     // -----------------------------------------------------------------------
     // UPDATE AD SET TARGETING — read the targeting, change only the fields
     // that were sent, and write that object back. A place list replaces
-    // geo_locations. Cities are written without countries. Age, gender,
-    // interests and custom audiences stay. restore_ad_set_targeting writes
-    // a stored snapshot as it was, including a location_types value this
-    // door would not accept on a new write (frequently_in). Neither call
-    // changes a budget.
+    // geo_locations. Cities are written without countries. Age, gender and
+    // interests stay. Custom audience lists stay unless they were sent.
+    // [] clears that list. An id has to already be on this ad account.
+    // restore_ad_set_targeting writes a stored snapshot as it was, including
+    // custom audiences and a location_types value this door would not accept
+    // on a new write (frequently_in). Neither call changes a budget.
     // -----------------------------------------------------------------------
     if (action === 'update_ad_set_targeting' || action === 'restore_ad_set_targeting') {
       const adSetId = String(body.ad_set_id || '').trim()
@@ -2029,6 +2199,10 @@ Deno.serve(async (req) => {
       }
       const change = restoring ? null : judgeUpdate(body)
       if (change?.error) return json({ error: change.error }, 400)
+      if (!restoring) {
+        const missingAudience = await unknownAudienceError(account, token, wantedAudienceIds(change), client.name)
+        if (missingAudience) return json({ error: missingAudience }, 400)
+      }
       if (!restoring && change?.replacingGeo) {
         const places = replacementGeo({ ...body, replace_geo: true })
         if (places.error || places.off) return json({ error: places.error || 'geo_locations needs at least one city or ZIP.' }, 400)
@@ -2045,6 +2219,10 @@ Deno.serve(async (req) => {
       }
       const before = found?.targeting && typeof found.targeting === 'object' && !Array.isArray(found.targeting) ? found.targeting : {}
       const next = applyUpdate(before, change)
+      if (change?.custom_audiences_set || change?.excluded_custom_audiences_set) {
+        const clash = audienceOverlap(next.custom_audiences, next.excluded_custom_audiences)
+        if (clash) return json({ error: `Audience ${clash} is in both custom_audiences and excluded_custom_audiences. Nothing was changed.` }, 400)
+      }
       try {
         await graphPost(encodeURIComponent(adSetId), { targeting: next }, token, 'update ad set targeting')
       } catch (err) {
@@ -2093,6 +2271,8 @@ Deno.serve(async (req) => {
       if (places.error) return json({ error: places.error }, 400)
       const audience = audienceForCreate(body, { locationOn: !places.off })
       if (audience.error) return json({ error: audience.error }, 400)
+      const missingWebsiteAudience = await unknownAudienceError(account, token, wantedAudienceIds(audience), client.name)
+      if (missingWebsiteAudience) return json({ error: missingWebsiteAudience }, 400)
       if (String(body.fund_from_ad_set_id || '').trim()) {
         return json({ error: 'A website ad set is funded with fund_from, not fund_from_ad_set_id.' }, 400)
       }
@@ -2276,6 +2456,8 @@ Deno.serve(async (req) => {
       if (places.error) return json({ error: places.error }, 400)
       const audience = audienceForCreate(body, { locationOn: !places.off })
       if (audience.error) return json({ error: audience.error }, 400)
+      const missingLeadAudience = await unknownAudienceError(account, token, wantedAudienceIds(audience), client.name)
+      if (missingLeadAudience) return json({ error: missingLeadAudience }, 400)
       const pageId = String(client.meta_page_id || '')
       if (!pageId) return json({ error: `${client.name} has no Facebook Page set in the CRM.` }, 400)
 

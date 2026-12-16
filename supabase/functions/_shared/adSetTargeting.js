@@ -34,6 +34,7 @@
 // back from an undo.
 
 import { PLACEMENT_SPEC_KEYS } from './adPlacement.js'
+import { audienceOverlap, namedAudiences, normalizeAudienceList } from './customAudiences.js'
 
 export const LIVE_IN_ONLY = ['home']
 
@@ -82,8 +83,6 @@ const UNAPPLIED_TARGETING_KEYS = [
   'age_range',
   'genders',
   'flexible_spec',
-  'custom_audiences',
-  'excluded_custom_audiences',
   'targeting',
   'interests',
   'behaviors',
@@ -99,6 +98,42 @@ const UNAPPLIED_TARGETING_KEYS = [
   'exclusions',
   'individual_setting',
 ]
+
+/**
+ * custom_audiences and excluded_custom_audiences, when the caller sent them.
+ * Omitted means leave them. [] clears that list. The same id in both is refused.
+ */
+function audienceChoice(body) {
+  const include = normalizeAudienceList(body.custom_audiences, 'custom_audiences')
+  if (include.error) return include
+  const exclude = normalizeAudienceList(body.excluded_custom_audiences, 'excluded_custom_audiences')
+  if (exclude.error) return exclude
+  if (!include.omitted && !exclude.omitted) {
+    const clash = audienceOverlap(include.list, exclude.list)
+    if (clash) return { error: `Audience ${clash} is in both custom_audiences and excluded_custom_audiences. Send it in one list.` }
+  }
+  const out = {}
+  if (!include.omitted) {
+    out.custom_audiences_set = true
+    out.custom_audiences = include.list
+  }
+  if (!exclude.omitted) {
+    out.excluded_custom_audiences_set = true
+    out.excluded_custom_audiences = exclude.list
+  }
+  return out
+}
+
+function putAudiences(targeting, change) {
+  if (change.custom_audiences_set) {
+    if (change.custom_audiences.length) targeting.custom_audiences = change.custom_audiences.map((item) => ({ id: item.id }))
+    else delete targeting.custom_audiences
+  }
+  if (change.excluded_custom_audiences_set) {
+    if (change.excluded_custom_audiences.length) targeting.excluded_custom_audiences = change.excluded_custom_audiences.map((item) => ({ id: item.id }))
+    else delete targeting.excluded_custom_audiences
+  }
+}
 
 function unappliedTargeting(body) {
   if (!plainObject(body)) return null
@@ -236,7 +271,17 @@ export function audienceForCreate(body, { locationOn = false } = {}) {
   if (body.placements != null) return { error: 'placements is set with update_ad_set_targeting, not on a new ad set.' }
   const advantage = advantageChoice(body)
   if (advantage.error) return advantage
+  const audiences = audienceChoice(body)
+  if (audiences.error) return audiences
   const out = {}
+  if (audiences.custom_audiences_set) {
+    out.custom_audiences_set = true
+    out.custom_audiences = audiences.custom_audiences
+  }
+  if (audiences.excluded_custom_audiences_set) {
+    out.excluded_custom_audiences_set = true
+    out.excluded_custom_audiences = audiences.excluded_custom_audiences
+  }
   if (body.location_types != null) {
     const judged = judgeLocationTypes(body.location_types)
     if (judged.error) return judged
@@ -264,6 +309,11 @@ export function applyCreateAudience(targeting, body, { replacingGeo = false } = 
   }
   settleAgeRange(targeting)
   if (judged.location_types || judged.advantage_audience === 0) lockLocationExpansion(targeting)
+  putAudiences(targeting, judged)
+  const clash = audienceOverlap(targeting.custom_audiences, targeting.excluded_custom_audiences)
+  if (clash && (judged.custom_audiences_set || judged.excluded_custom_audiences_set)) {
+    return { error: `Audience ${clash} is in both custom_audiences and excluded_custom_audiences. Send it in one list.` }
+  }
   return {}
 }
 
@@ -281,10 +331,13 @@ export function judgeUpdate(body) {
   const sentTypes = body.location_types != null
   const sentAuto = advantage.advantage_audience === 0 || advantage.advantage_audience === 1
   const sentPlaces = body.placements != null
+  const audiences = audienceChoice(body)
+  if (audiences.error) return audiences
   const sentLocation = body.location != null
   const sentGeo = body.replace_geo === true || body.geo_locations != null
-  if (!sentTypes && !sentAuto && !sentPlaces && !sentLocation && !sentGeo) {
-    return { error: 'Say what to change: location, location_types, advantage_audience, targeting_automation, or placements.' }
+  const sentAudiences = Boolean(audiences.custom_audiences_set || audiences.excluded_custom_audiences_set)
+  if (!sentTypes && !sentAuto && !sentPlaces && !sentLocation && !sentGeo && !sentAudiences) {
+    return { error: 'Say what to change: location, location_types, advantage_audience, targeting_automation, placements, custom_audiences, or excluded_custom_audiences.' }
   }
   const out = {}
   if (sentTypes) {
@@ -300,6 +353,14 @@ export function judgeUpdate(body) {
     const judged = judgePlacements(body.placements)
     if (judged.error) return judged
     out.placements = judged.placements
+  }
+  if (audiences.custom_audiences_set) {
+    out.custom_audiences_set = true
+    out.custom_audiences = audiences.custom_audiences
+  }
+  if (audiences.excluded_custom_audiences_set) {
+    out.excluded_custom_audiences_set = true
+    out.excluded_custom_audiences = audiences.excluded_custom_audiences
   }
   return out
 }
@@ -333,6 +394,7 @@ export function applyUpdate(targeting, change) {
   }
   settleAgeRange(next)
   if (change.location_types || change.advantage_audience === 0) lockLocationExpansion(next)
+  putAudiences(next, change)
   return next
 }
 
@@ -353,6 +415,8 @@ export function readTargetingFields(targeting) {
   const out = {
     targeting_automation: { advantage_audience: advantage === 0 || advantage === 1 ? advantage : null },
     flexible_spec: Array.isArray(t.flexible_spec) ? t.flexible_spec : [],
+    custom_audiences: namedAudiences(t.custom_audiences),
+    excluded_custom_audiences: namedAudiences(t.excluded_custom_audiences),
   }
   for (const key of POSITION_FIELDS) out[key] = Array.isArray(t[key]) ? t[key] : []
   return out
