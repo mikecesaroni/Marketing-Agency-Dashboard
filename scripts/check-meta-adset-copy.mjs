@@ -37,6 +37,7 @@ const THINGS = {
   'aPaused/insights': { data: [{ actions: [{ action_type: 'link_click', value: '4' }] }] },
   'aLeads/insights': { data: [{ actions: [{ action_type: 'onsite_conversion.lead_grouped', value: '3' }, { action_type: 'offsite_conversion.fb_pixel_lead', value: '3' }] }] },
   sUS: { id: 'sUS', name: 'Whole country', account_id: '111', campaign_id: 'c0', daily_budget: '5000', destination_type: 'ON_AD', campaign: { id: 'c0', name: 'WC_Leads', objective: 'OUTCOME_LEADS' }, targeting: { geo_locations: { countries: ['US'], regions: [{ key: '3847' }], location_types: ['home', 'recent'] }, age_min: 25, age_max: 54, genders: [1], custom_audiences: [{ id: 'aud1' }], excluded_custom_audiences: [{ id: 'aud2' }], flexible_spec: [{ interests: [{ id: '1', name: 'Home' }] }], targeting_automation: { advantage_audience: 1, individual_setting: { geo: 1 } } } },
+  sAud: { id: 'sAud', name: 'Retarget', account_id: '111', campaign_id: 'c0', daily_budget: '5000', destination_type: 'ON_AD', campaign: { id: 'c0', name: 'WC_Leads', objective: 'OUTCOME_LEADS' }, targeting: { geo_locations: { countries: ['US'], location_types: ['home'] }, age_min: 30, custom_audiences: [{ id: '12345', name: 'Site visitors' }], excluded_custom_audiences: [{ id: '67890', name: 'Too small' }] } },
   s2: { id: 's2', name: 'In the campaign budget', account_id: '111', campaign_id: 'c1', destination_type: 'ON_AD', bid_strategy: 'COST_CAP', bid_amount: '200', campaign: { id: 'c1', name: 'WC_CBO', objective: 'OUTCOME_LEADS', daily_budget: '9000', bid_strategy: 'LOWEST_COST_WITHOUT_CAP' }, targeting: { geo_locations: { countries: ['US'], location_types: ['home'] }, age_min: 25, bid_strategy: 'LOWEST_COST_WITH_BID_CAP', bid_amount: 200 } },
   c0: { id: 'c0', name: 'WC_Leads', account_id: '111', objective: 'OUTCOME_LEADS' },
   c1: { id: 'c1', name: 'WC_CBO', account_id: '111', objective: 'OUTCOME_LEADS', daily_budget: '9000', bid_strategy: 'LOWEST_COST_WITHOUT_CAP' },
@@ -82,6 +83,12 @@ const THINGS = {
 
 const sent = []
 let refuse = new Set()
+let audienceMode = ''
+const AUDIENCE_ROWS = [
+  { id: '12345', name: 'Site visitors', subtype: 'WEBSITE', approximate_count_lower_bound: 1500, approximate_count_upper_bound: 2000, delivery_status: { code: 200, description: 'Ready' }, operation_status: { code: 200, description: 'Normal' }, retention_days: 30, time_created: '1700000000', rule: { inclusions: { operator: 'or', rules: [] } } },
+  { id: '67890', name: 'Too small', subtype: 'ENGAGEMENT', approximate_count_lower_bound: 20, approximate_count_upper_bound: 40, retention_days: 30 },
+  { id: '55555', name: 'Still filling', subtype: 'WEBSITE', approximate_count_lower_bound: 400, approximate_count_upper_bound: 2000 },
+]
 let handler
 globalThis.Deno = { env: { get: (name) => env[name] }, serve: (h) => (handler = h) }
 globalThis.fetch = async (url, init = {}) => {
@@ -101,6 +108,21 @@ globalThis.fetch = async (url, init = {}) => {
       })
     }
     if (path === 'act_111/adsets') return answer({ data: [{ id: 's1', campaign_id: 'c0', daily_budget: '5000' }, { id: 's2', campaign_id: 'c0', daily_budget: '3000' }] })
+    if (path === 'act_111/customaudiences') {
+      if (audienceMode === 'rule_fails') {
+        if (String(u.searchParams.get('fields') || '').includes('rule')) {
+          return answer({ error: { message: "Please reduce the amount of data you're asking for, then retry your request", code: 1 } }, 400)
+        }
+        return answer({ data: AUDIENCE_ROWS.map(({ rule, ...row }) => row) })
+      }
+      if (audienceMode === 'pages') {
+        const after = u.searchParams.get('after')
+        if (!after) return answer({ data: [AUDIENCE_ROWS[0]], paging: { cursors: { after: 'cursor2' }, next: 'https://graph.facebook.com/v21.0/act_111/customaudiences?access_token=SECRET' } })
+        return answer({ data: [AUDIENCE_ROWS[1]] })
+      }
+      return answer({ data: AUDIENCE_ROWS })
+    }
+    if (path === 'act_111/instagram_accounts') return answer({ data: [{ id: '777888999', username: 'northside' }] })
     if (path === 'act_111/activities') {
       if (u.searchParams.get('oid') === 'a-locked') return answer({ error: { message: 'permission', code: 10 } }, 400)
       const oid = u.searchParams.get('oid')
@@ -121,6 +143,7 @@ globalThis.fetch = async (url, init = {}) => {
   const key = path.endsWith('/copies') ? 'copy' : path === 'act_111/adsets' ? 'create_adset' : path === 'act_111/campaigns' ? 'create_campaign' : path === 'act_111/ads' ? `ad:${JSON.parse(form.creative).creative_id}` : form.status && Object.keys(form).length === 1 ? 'turn_on' : 'daily_min_spend_target' in form ? 'share' : 'budget'
   if (refuse.has(key)) return answer({ error: { message: `Meta refused (${key})`, code: 100 } }, 400)
   if (key === 'copy') return answer({ copied_adset_id: 'new1', ad_object_ids: [] })
+  if (path === 'act_111/customaudiences' || path === 'act_11111/customaudiences') return answer({ id: '12345999', name: form.name })
   if (key === 'create_adset') return answer({ id: 'new-set' })
   if (key === 'create_campaign') return answer({ id: 'new-camp' })
   if (key.startsWith('ad:')) return answer({ id: `new-${key.slice(3)}` })
@@ -424,6 +447,62 @@ const callCopy = async (body, no = []) => {
   const activity = await callTarget({ action: 'ad_activity', ad_id: 'aPaused' })
   const locked = await callTarget({ action: 'ad_activity', ad_id: 'a-locked' })
   check('AN AD CAN BE ARCHIVED ONLY WHILE IT IS PAUSED, AND THE READS STAY READS', [archived.status, archived.posts.at(-1).form.status, archived.posts.length, stillOn.status, stillOn.posts.length, /paused in Meta/.test(stillOn.body.error), notAnAd.status, /only for an ad/.test(notAnAd.body.error), leads.body.leads, quiet.body.leads, activity.body.activities, locked.body.activities, /cannot read/.test(locked.body.note || '')], [200, 'ARCHIVED', 1, 400, 0, true, 400, true, 3, 0, [{ event_type: 'update_ad_run_status', event_time: '2026-12-01T00:00:00+0000', actor_name: 'Ada' }], [], true])
+
+  const list = await callTarget({ action: 'custom_audiences' })
+  audienceMode = 'pages'
+  const paged = await callTarget({ action: 'custom_audiences' })
+  audienceMode = 'rule_fails'
+  const noRule = await callTarget({ action: 'custom_audiences' })
+  audienceMode = ''
+  const ig = await callTarget({ action: 'instagram_accounts' })
+  check('CUSTOM AUDIENCES ARE LISTED WITH THE 1,000 FLAG, PAGES ARE FOLLOWED WITHOUT THE TOKEN URL, AND A RULE REFUSAL RETRIES', [
+    list.status,
+    list.body.audiences.map((a) => [a.id, a.meets_1000_minimum, a.subtype]),
+    list.body.audiences[0].rule.inclusions.operator,
+    paged.body.audiences.map((a) => a.id),
+    paged.gets.some((g) => String(g).includes('access_token=SECRET')),
+    noRule.body.audiences.map((a) => a.rule),
+    ig.body.instagram_accounts,
+    /page_backed_instagram_accounts/.test(read('supabase/functions/meta-manage/index.ts')),
+  ], [200, [['12345', true, 'WEBSITE'], ['67890', false, 'ENGAGEMENT'], ['55555', null, 'WEBSITE']], 'or', ['12345', '67890'], false, [null, null, null], [{ id: '777888999', username: 'northside' }], false])
+
+  const made = await callTarget({ action: 'create_custom_audience', ad_account_id: '11111', name: 'Site visitors', subtype: 'WEBSITE', rule: { inclusions: { operator: 'or', rules: [] } } })
+  check('CREATING AN AUDIENCE POSTS subtype, prefill AND THE RULE, AND DOES NOT NEED A CLIENT ROW', [made.status, made.body, made.posts[0].post, made.posts[0].form.subtype, made.posts[0].form.prefill, JSON.parse(made.posts[0].form.rule).inclusions.operator, made.gets.includes('clients')], [200, { ok: true, id: '12345999', name: 'Site visitors' }, 'act_11111/customaudiences', 'WEBSITE', 'true', 'or', false])
+
+  const base = { campaign_id: 'c0', copy_targeting_from_ad_set_id: 'sAud', name: 'Retarget copy', lead_form_id: '111111111111111', fund_from_ad_set_id: 'sAud', daily_budget_cents: 1000 }
+  const copied = await callCopy({ ...base, custom_audiences: ['12345'], excluded_custom_audiences: [{ id: '55555' }] })
+  const copiedTargeting = JSON.parse(copied.posts.find((p) => p.post === 'act_111/adsets').form.targeting)
+  const cleared = await callCopy({ ...base, name: 'Cleared', custom_audiences: [] })
+  const clearedTargeting = JSON.parse(cleared.posts.find((p) => p.post === 'act_111/adsets').form.targeting)
+  const unknownCopy = await callCopy({ ...base, name: 'Missing', custom_audiences: ['99999'] })
+  const audienceClash = await callCopy({ ...base, name: 'Clash', custom_audiences: ['67890'] })
+  const bothLists = await callCopy({ ...base, name: 'Both', custom_audiences: ['12345'], excluded_custom_audiences: ['12345'] })
+  check('A COPY SETS, CLEARS, AND REFUSES AUDIENCE IDS BEFORE ANY BUDGET MOVES', [
+    copied.status, copiedTargeting.custom_audiences, copiedTargeting.excluded_custom_audiences, copiedTargeting.age_min,
+    cleared.status, 'custom_audiences' in clearedTargeting, clearedTargeting.excluded_custom_audiences,
+    unknownCopy.status, /not on/.test(unknownCopy.body.error), unknownCopy.posts.length,
+    audienceClash.status, /both/.test(audienceClash.body.error), audienceClash.posts.length,
+    bothLists.status, bothLists.posts.length,
+  ], [200, [{ id: '12345' }], [{ id: '55555' }], 30, 200, false, [{ id: '67890', name: 'Too small' }], 400, true, 0, 400, true, 0, 400, 0])
+
+  const set = await callTarget({ action: 'update_ad_set_targeting', ad_set_id: 'sAud', custom_audiences: ['55555'] })
+  const setTargeting = JSON.parse(set.posts[0].form.targeting)
+  const clear = await callTarget({ action: 'update_ad_set_targeting', ad_set_id: 'sAud', excluded_custom_audiences: [] })
+  const clearTargeting = JSON.parse(clear.posts[0].form.targeting)
+  const keep = await callTarget({ action: 'update_ad_set_targeting', ad_set_id: 'sAud', location_types: ['home'] })
+  const keepTargeting = JSON.parse(keep.posts[0].form.targeting)
+  const missing = await callTarget({ action: 'update_ad_set_targeting', ad_set_id: 'sAud', custom_audiences: ['99999'] })
+  const overlap = await callTarget({ action: 'update_ad_set_targeting', ad_set_id: 'sAud', custom_audiences: ['67890'] })
+  const same = await callTarget({ action: 'update_ad_set_targeting', ad_set_id: 'sAud', custom_audiences: ['12345'], excluded_custom_audiences: ['12345'] })
+  const snapshot = { geo_locations: { countries: ['US'] }, custom_audiences: [{ id: '12345', name: 'Site visitors' }], excluded_custom_audiences: [{ id: '67890', name: 'Too small' }] }
+  const restoredAud = await callTarget({ action: 'restore_ad_set_targeting', ad_set_id: 'sAud', targeting: snapshot })
+  check('AN UPDATE REPLACES, CLEARS OR KEEPS AUDIENCE LISTS, AND RESTORE WRITES THE STORED ONES BACK', [
+    set.status, setTargeting.custom_audiences, setTargeting.excluded_custom_audiences,
+    'excluded_custom_audiences' in clearTargeting, clearTargeting.custom_audiences,
+    keepTargeting.custom_audiences, keepTargeting.excluded_custom_audiences, keep.gets.includes('act_111/customaudiences'),
+    missing.status, missing.posts.length, overlap.status, overlap.posts.length, same.status, same.posts.length,
+    restoredAud.status, JSON.parse(restoredAud.posts[0].form.targeting),
+  ], [200, [{ id: '55555' }], [{ id: '67890', name: 'Too small' }], false, [{ id: '12345', name: 'Site visitors' }], [{ id: '12345', name: 'Site visitors' }], [{ id: '67890', name: 'Too small' }], false, 400, 0, 400, 0, 400, 0, 200, snapshot])
 }
 
 console.log(failures ? `\n${failures} FAILED` : '\nAll ad set copy checks pass')

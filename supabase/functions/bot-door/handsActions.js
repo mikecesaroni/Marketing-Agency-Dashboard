@@ -88,6 +88,7 @@ export const YOU_MAY = [
   ['make_lead_forms', 'lead_forms'],
   ['make_pixels', 'pixels'],
   ['set_meta_page', 'meta_page'],
+  ['create_custom_audience', 'audiences'],
   ['upload_media', 'upload_media'],
   ['propose_intake', 'propose_intake'],
   ['link_drive', 'link_drive'],
