@@ -113,7 +113,7 @@
 // is the Ad Studio's job.
 
 import { adImagesByHash, hashesFromCreative, placementFromCreative } from '../_shared/adPlacement.js'
-import { ageRangeNote, applyCreateAudience, applyUpdate, audienceForCreate, FREQUENTLY_IN_NOTE, judgeUpdate, readTargetingFields } from '../_shared/adSetTargeting.js'
+import { advantageAgeClampNote, ageRangeNote, applyCreateAudience, applyUpdate, audienceForCreate, FREQUENTLY_IN_NOTE, judgeUpdate, readTargetingFields } from '../_shared/adSetTargeting.js'
 import { audienceOverlap, shapeCustomAudience } from '../_shared/customAudiences.js'
 import { leadFormFromCreative } from '../_shared/adLeadForm.js'
 import { createCallerGuard } from '../_shared/callerGuard.js'
@@ -218,6 +218,14 @@ async function targetingWriteNote(id: string, before: unknown, written: unknown,
   return parts.join(' ')
 }
 
+function withAgeClamp(note: string, clamped: { from: number; to: number } | null | undefined) {
+  const joined = [note, advantageAgeClampNote(clamped)].filter(Boolean).join(' ')
+  return {
+    ...(joined ? { note: joined } : {}),
+    ...(clamped ? { age_min_clamped: clamped } : {}),
+  }
+}
+
 // Same three lead action types as sync-meta-kpis. The first match wins:
 // the grouped type and the pixel type overlap, so they are not added.
 const LEAD_ACTION_TYPES = ['lead', 'onsite_conversion.lead_grouped', 'offsite_conversion.fb_pixel_lead']
@@ -242,6 +250,10 @@ async function graphGet(path: string, params: Record<string, string>, token: str
 
 // Meta's write endpoints take form-encoded bodies; nested structures go in as
 // JSON strings, which is why objects are stringified rather than flattened.
+// customaudiences `rule` is one of those objects: it is JSON.stringified once
+// here. A string would be sent as-is and would arrive double-encoded, so the
+// caller passes the object. prefill is the boolean true, which the form body
+// sends as the string "true".
 async function graphPost(
   path: string,
   params: Record<string, unknown>,
@@ -764,7 +776,11 @@ Deno.serve(async (req) => {
   // CREATE CUSTOM AUDIENCE — one audience on an ad account. This spends
   // nothing. After the caller check, before the client lookup. The Bot
   // door passes the ad account it already resolved, plus the rule it built.
-  // subtype is WEBSITE or ENGAGEMENT. prefill is always on.
+  // Graph v21 infers the subtype from the rule. subtype is not required and
+  // is not sent: with a rule, subtype ENGAGEMENT makes v21 run the legacy
+  // event-name check and answer (#2654) even when the event is page_engaged.
+  // The working shape is event_sources + retention_seconds + filter. prefill
+  // is always on. rule is posted as one JSON string by graphPost.
   // -----------------------------------------------------------------------
   if (action === 'create_custom_audience') {
     const audienceAct = pixelAccount(String(body.ad_account_id || ''))
@@ -772,16 +788,12 @@ Deno.serve(async (req) => {
     const name = String(body.name ?? '').trim()
     if (!name) return json({ error: 'name is needed.' }, 400)
     if (name.length > 200) return json({ error: 'name has to be 200 characters or less.' }, 400)
-    const subtype = String(body.subtype || '').trim()
-    if (subtype !== 'WEBSITE' && subtype !== 'ENGAGEMENT') {
-      return json({ error: 'subtype has to be WEBSITE or ENGAGEMENT.' }, 400)
-    }
     const rule = body.rule
     if (!rule || typeof rule !== 'object' || Array.isArray(rule)) {
       return json({ error: 'rule has to be the audience rule object.' }, 400)
     }
     try {
-      const made = await graphPost(`${audienceAct}/customaudiences`, { name, subtype, prefill: true, rule }, token, 'create custom audience')
+      const made = await graphPost(`${audienceAct}/customaudiences`, { name, prefill: true, rule }, token, 'create custom audience')
       const id = String(made?.id || '').trim()
       if (!/^\d{5,30}$/.test(id)) {
         return json({ error: 'Meta did not return an audience id.', ad_account_id: audienceAct }, 502)
@@ -2269,7 +2281,8 @@ Deno.serve(async (req) => {
         return json({ ok: true, ad_set_id: adSetId, name: String(found?.name || adSetId) })
       }
       const before = found?.targeting && typeof found.targeting === 'object' && !Array.isArray(found.targeting) ? found.targeting : {}
-      const next = applyUpdate(before, change)
+      const updated = applyUpdate(before, change)
+      const next = updated.targeting
       if (change?.custom_audiences_set || change?.excluded_custom_audiences_set) {
         const clash = audienceOverlap(next.custom_audiences, next.excluded_custom_audiences)
         if (clash) return json({ error: `Audience ${clash} is in both custom_audiences and excluded_custom_audiences. Nothing was changed.` }, 400)
@@ -2283,7 +2296,7 @@ Deno.serve(async (req) => {
         throw err
       }
       const note = await targetingWriteNote(adSetId, before, next, token)
-      return json({ ok: true, ad_set_id: adSetId, name: String(found?.name || adSetId), before_targeting: before, ...(note ? { note } : {}) })
+      return json({ ok: true, ad_set_id: adSetId, name: String(found?.name || adSetId), before_targeting: before, ...withAgeClamp(note, updated.age_min_clamped) })
     }
 
     // -----------------------------------------------------------------------
@@ -2457,6 +2470,7 @@ Deno.serve(async (req) => {
         throw err
       }
       const note = await targetingWriteNote(String(made?.id || ''), source.targeting, targeting, token)
+      const ageClamp = withAgeClamp(note, applied.age_min_clamped)
       return json({
         ok: true,
         adset_id: String(made?.id || ''),
@@ -2481,7 +2495,7 @@ Deno.serve(async (req) => {
               },
             }
           : {}),
-        ...(note ? { note } : {}),
+        ...ageClamp,
       })
     }
 
@@ -2652,6 +2666,7 @@ Deno.serve(async (req) => {
         throw err
       }
       const note = await targetingWriteNote(String(made?.id || ''), source.targeting, targeting, token)
+      const ageClamp = withAgeClamp(note, applied.age_min_clamped)
       return json({
         ok: true,
         adset_id: String(made?.id || ''),
@@ -2665,7 +2680,7 @@ Deno.serve(async (req) => {
         ...(fundSet && fundAfter != null
           ? { funded_from: { id: fundId, name: String(fundSet.name || fundId), before_cents: fundBefore, after_cents: fundAfter } }
           : {}),
-        ...(note ? { note } : {}),
+        ...ageClamp,
       })
     }
 

@@ -10,8 +10,10 @@
 //   website                        pixel, 1-180 days, optional url_contains
 //   fb_page_engagers               Page, 1-365 days
 //   ig_engagers                    Instagram Business, 1-365 days
-//   lead_form_openers_no_submit    form ids, 1-90 days, opened and not submitted
+//   lead_form_openers_no_submit    form ids, 1-90 days, lead_generation_dropoff
 //   lead_form_submitters           form ids, 1-90 days, submitted
+// Lead-form rules include owner_id, the client's Page. The Meta post is
+// { name, prefill: true, rule }. subtype is not sent. Graph v21 infers it.
 //
 // A name that already exists (trimmed, case-insensitive) is not created again.
 // dry_run checks and writes nothing, even when the tick is off.
@@ -147,7 +149,7 @@ async function resolvePage({ ask, client, body }) {
   return { error: `page_id ${requested} is not ${client.name}'s Facebook Page and not a Page this ad account can promote. Nothing was created.` }
 }
 
-async function resolveInstagram({ ask, client, body }) {
+async function resolveInstagram({ ask, client, body, adAccountId }) {
   const read = await ask('meta-manage', { action: 'instagram_accounts', client_id: client.id })
   if (!read.ok) return { error: clip(hideSecrets(read.error || 'Meta could not list the Instagram accounts.'), 500), status: 502 }
   const accounts = (Array.isArray(read.data?.instagram_accounts) ? read.data.instagram_accounts : [])
@@ -155,7 +157,7 @@ async function resolveInstagram({ ask, client, body }) {
     .filter((row) => IG_ID.test(row.id))
   const requested = body.ig_account_id != null && String(body.ig_account_id).trim() !== '' ? String(body.ig_account_id).trim() : ''
   if (!accounts.length) {
-    return { error: `${client.name}'s ad account has no Instagram Business account linked. A Page-backed Instagram account is not used. Link an Instagram Business account in Meta, then try again. Nothing was created.` }
+    return { error: `${client.name}'s ad account ${adAccountId} has no Instagram Business account linked. Page-backed Instagram accounts cannot be used for Instagram engagement audiences. Link an Instagram Business account on that ad account in Meta, then try again. Nothing was created.` }
   }
   if (requested) {
     if (!IG_ID.test(requested)) return { error: 'ig_account_id has to be an Instagram Business account id on this ad account.' }
@@ -232,6 +234,7 @@ async function createCustomAudience({ supabase, body, bot, key, client, ask, pos
   }
 
   let sourceId = ''
+  let ownerId = ''
   if (audienceType === 'website') {
     const pixel = await resolvePixel({ ask, client, body })
     if (pixel.error) return fail(pixel.error, pixel.status || 400)
@@ -241,9 +244,13 @@ async function createCustomAudience({ supabase, body, bot, key, client, ask, pos
     if (page.error) return fail(page.error, page.status || 400)
     sourceId = page.id
   } else if (audienceType === 'ig_engagers') {
-    const ig = await resolveInstagram({ ask, client, body })
+    const ig = await resolveInstagram({ ask, client, body, adAccountId })
     if (ig.error) return fail(ig.error, ig.status || 400)
     sourceId = ig.id
+  } else if (audienceType === 'lead_form_openers_no_submit' || audienceType === 'lead_form_submitters') {
+    const page = await resolvePage({ ask, client, body })
+    if (page.error) return fail(page.error, page.status || 400)
+    ownerId = page.id
   }
 
   const rule = buildAudienceRule({
@@ -252,8 +259,9 @@ async function createCustomAudience({ supabase, body, bot, key, client, ask, pos
     sourceIds: forms?.ids || [],
     retentionDays: days.days,
     urlContains,
+    ownerId,
   })
-  const payload = audiencePayload({ name: named.name, audienceType, rule })
+  const payload = audiencePayload({ name: named.name, rule })
 
   const listed = await ask('meta-manage', { action: 'custom_audiences', client_id: client.id })
   if (!listed.ok) return fail(clip(hideSecrets(listed.error || 'Meta could not list the custom audiences.'), 500), 502)

@@ -1,11 +1,22 @@
 // Custom audiences: the rule Meta is sent, and the list a caller can check
 // against Meta's 1,000-person minimum.
 //
-// A website audience is subtype WEBSITE. Page engagers, Instagram Business
-// engagers and lead-form audiences are subtype ENGAGEMENT. prefill is on so
-// Meta backfills people who already qualify. The rule is the standard
-// inclusions object: event_sources, retention_seconds, and a filter.
-// Lead-form openers who did not submit add an exclusion for the submit event.
+// Graph API v21 infers WEBSITE, ENGAGEMENT or IG_BUSINESS from
+// rule.inclusions.rules[].event_sources[].type. The create post is
+// { name, prefill: true, rule }. subtype is not sent. Sending subtype
+// ENGAGEMENT with a rule makes v21 run the legacy checker, which answers
+// (#2654) "Invalid Event Name" even for a short name like page_engaged.
+//
+// The rule that works on a live v21 account is inclusions only:
+// event_sources, retention_seconds, and a filter. No aggregation and no
+// object_id. Lead-form sources also carry owner_id, the Page that owns the
+// form. People who opened a form and did not submit are one inclusion,
+// event lead_generation_dropoff, not an opened inclusion plus a submitted
+// exclusion.
+//
+// subtype on AUDIENCE_TYPES is only the label Meta will infer. It is kept
+// on the Bot door answer so a caller can see which kind was built. It is
+// not part of the payload.
 //
 // Plain JavaScript. meta-manage and the Bot door both import it. Nothing
 // here talks to Meta.
@@ -16,7 +27,7 @@ export const AUDIENCE_ID = /^\d{5,30}$/
 export const AUDIENCE_TYPES = {
   website: { subtype: 'WEBSITE', minDays: 1, maxDays: 180 },
   fb_page_engagers: { subtype: 'ENGAGEMENT', minDays: 1, maxDays: 365 },
-  ig_engagers: { subtype: 'ENGAGEMENT', minDays: 1, maxDays: 365 },
+  ig_engagers: { subtype: 'IG_BUSINESS', minDays: 1, maxDays: 365 },
   lead_form_openers_no_submit: { subtype: 'ENGAGEMENT', minDays: 1, maxDays: 90 },
   lead_form_submitters: { subtype: 'ENGAGEMENT', minDays: 1, maxDays: 90 },
 }
@@ -131,7 +142,11 @@ export function leadFormIds(body) {
 }
 
 function source(id, type) {
-  return { id: String(id), type }
+  return { type, id: String(id) }
+}
+
+function leadSource(id, ownerId) {
+  return { type: 'lead', id: String(id), owner_id: String(ownerId) }
 }
 
 function eventFilter(event) {
@@ -153,9 +168,10 @@ function group(rules) {
 /**
  * The rule object posted as customaudiences `rule`.
  * sourceId is the pixel, Page or Instagram Business id.
- * sourceIds is the lead form id list.
+ * sourceIds is the lead form id list. ownerId is the Page that owns those
+ * forms, sent as owner_id on every lead event source.
  */
-export function buildAudienceRule({ audienceType, sourceId, sourceIds, retentionDays: days, urlContains }) {
+export function buildAudienceRule({ audienceType, sourceId, sourceIds, retentionDays: days, urlContains, ownerId }) {
   const seconds = days * DAY
   if (audienceType === 'website') {
     const filter = urlContains
@@ -175,23 +191,25 @@ export function buildAudienceRule({ audienceType, sourceId, sourceIds, retention
       inclusions: group([oneRule([source(sourceId, 'ig_business')], seconds, eventFilter('ig_business_profile_all'))]),
     }
   }
-  const forms = (sourceIds || []).map((id) => source(id, 'lead'))
+  const forms = (sourceIds || []).map((id) => leadSource(id, ownerId))
   if (audienceType === 'lead_form_submitters') {
     return {
       inclusions: group([oneRule(forms, seconds, eventFilter('lead_generation_submitted'))]),
     }
   }
   return {
-    inclusions: group([oneRule(forms, seconds, eventFilter('lead_generation_opened'))]),
-    exclusions: group([oneRule(forms, seconds, eventFilter('lead_generation_submitted'))]),
+    inclusions: group([oneRule(forms, seconds, eventFilter('lead_generation_dropoff'))]),
   }
 }
 
-/** The body meta-manage posts to act_<id>/customaudiences. */
-export function audiencePayload({ name, audienceType, rule }) {
+/**
+ * The body meta-manage posts to act_<id>/customaudiences.
+ * subtype is omitted. Graph v21 infers it from the rule, and sending it
+ * makes the legacy event-name check fail with (#2654).
+ */
+export function audiencePayload({ name, rule }) {
   return {
     name,
-    subtype: AUDIENCE_TYPES[audienceType].subtype,
     prefill: true,
     rule,
   }

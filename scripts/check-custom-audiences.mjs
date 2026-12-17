@@ -131,8 +131,8 @@ check('1,000 IS MET FROM THE LOWER BOUND, MISSED FROM THE UPPER, AND UNKNOWN WHI
   const would = await dry.run({ dry_run: true, name: ' Site visitors ', audience_type: 'website' })
   const rule = would.body.rule
   check('WEBSITE DRY RUN: the default is 30 days of PageViews on the one pixel, and nothing is written', [
-    would.status, would.body.dry_run, would.body.status, would.body.subtype, would.body.retention_days, would.body.payload.prefill, rule.inclusions.rules[0].event_sources, rule.inclusions.rules[0].retention_seconds, rule.inclusions.rules[0].filter.filters[0], calls(dry.state), dry.state.actions.length, dry.state.posts.length,
-  ], [200, true, 'would_create', 'WEBSITE', 30, true, [{ id: '111222333', type: 'pixel' }], 30 * 86400, { field: 'event', operator: 'eq', value: 'PageView' }, ['ad_pixels', 'custom_audiences'], 0, 0])
+    would.status, would.body.dry_run, would.body.status, would.body.audience_type, would.body.subtype, would.body.retention_days, would.body.payload, rule.inclusions.rules[0].event_sources, rule.inclusions.rules[0].retention_seconds, rule.inclusions.rules[0].filter.filters[0], calls(dry.state), dry.state.actions.length, dry.state.posts.length,
+  ], [200, true, 'would_create', 'website', 'WEBSITE', 30, { name: 'Site visitors', prefill: true, rule }, [{ type: 'pixel', id: '111222333' }], 30 * 86400, { field: 'event', operator: 'eq', value: 'PageView' }, ['ad_pixels', 'custom_audiences'], 0, 0])
 
   const url = harness({ client: clientOf() })
   const filtered = await url.run({ dry_run: true, name: 'Pricing visitors', audience_type: 'website', retention_days: '14', url_contains: ' /pricing ' })
@@ -162,7 +162,7 @@ check('1,000 IS MET FROM THE LOWER BOUND, MISSED FROM THE UPPER, AND UNKNOWN WHI
     would.status, would.body.subtype, would.body.rule.inclusions.rules[0].event_sources, would.body.rule.inclusions.rules[0].filter.filters[0].value, would.body.retention_days, calls(page.state).includes('page_lead_terms'),
     supplied.body.rule.inclusions.rules[0].event_sources[0].id, calls(other.state).includes('page_lead_terms'),
     refused.status, /not/.test(refused.body.error), none.status, /no Facebook Page/.test(none.body.error),
-  ], [200, 'ENGAGEMENT', [{ id: PAGE, type: 'page' }], 'page_engaged', 60, false, '888999000', true, 400, true, 400, true])
+  ], [200, 'ENGAGEMENT', [{ type: 'page', id: PAGE }], 'page_engaged', 60, false, '888999000', true, 400, true, 400, true])
 }
 
 {
@@ -176,9 +176,9 @@ check('1,000 IS MET FROM THE LOWER BOUND, MISSED FROM THE UPPER, AND UNKNOWN WHI
   const chosen = await picked.run({ dry_run: true, name: 'Instagram engagers', audience_type: 'ig_engagers', ig_account_id: '121212121' })
   check('INSTAGRAM BUSINESS IS REQUIRED, AND A PAGE-BACKED ACCOUNT IS NOT A FALLBACK', [
     would.status, would.body.rule.inclusions.rules[0].event_sources, would.body.rule.inclusions.rules[0].filter.filters[0].value,
-    none.status, /Page-backed Instagram account is not used/.test(none.body.error), calls(empty.state).some((a) => a === 'page_backed_instagram_accounts'),
+    none.status, none.body.error.includes("Northside Heating & Air's ad account act_1234567890") && /no Instagram Business account linked/.test(none.body.error) && /Page-backed Instagram accounts cannot be used for Instagram engagement audiences/.test(none.body.error), calls(empty.state).some((a) => a === 'page_backed_instagram_accounts'),
     held.status, /ig_account_id/.test(held.body.error), chosen.body.rule.inclusions.rules[0].event_sources[0],
-  ], [200, [{ id: IG, type: 'ig_business' }], 'ig_business_profile_all', 400, true, false, 400, true, { id: '121212121', type: 'ig_business' }])
+  ], [200, [{ type: 'ig_business', id: IG }], 'ig_business_profile_all', 400, true, false, 400, true, { type: 'ig_business', id: '121212121' }])
 }
 
 {
@@ -191,11 +191,14 @@ check('1,000 IS MET FROM THE LOWER BOUND, MISSED FROM THE UPPER, AND UNKNOWN WHI
   const noForm = await missing.run({ dry_run: true, name: 'Submitted', audience_type: 'lead_form_submitters' })
   const far = harness({ client: clientOf() })
   const tooLong = await far.run({ dry_run: true, name: 'Submitted', audience_type: 'lead_form_submitters', lead_form_id: FORM, retention_days: 91 })
-  check('LEAD FORM OPENERS EXCLUDE SUBMITTERS, AND SUBMITTERS ARE INCLUSIONS ONLY', [
-    opened.status, opened.body.subtype, rule.inclusions.rules[0].event_sources, rule.inclusions.rules[0].filter.filters[0].value, rule.exclusions.rules[0].filter.filters[0].value, rule.exclusions.rules[0].event_sources[0].type,
-    submitted.body.rule.inclusions.rules[0].filter.filters[0].value, submitted.body.rule.exclusions, submitted.body.retention_days,
+  const bare = harness({ client: clientOf({ meta_page_id: '' }) })
+  const noPage = await bare.run({ dry_run: true, name: 'Opened, not submitted', audience_type: 'lead_form_openers_no_submit', lead_form_id: FORM })
+  check('LEAD FORM OPENERS ARE lead_generation_dropoff WITH owner_id, AND SUBMITTERS INCLUDE owner_id', [
+    opened.status, opened.body.audience_type, 'subtype' in opened.body.payload, 'exclusions' in rule, rule.inclusions.rules[0].event_sources, rule.inclusions.rules[0].filter.filters[0].value,
+    submitted.body.rule.inclusions.rules[0].event_sources, submitted.body.rule.inclusions.rules[0].filter.filters[0].value, 'exclusions' in submitted.body.rule, submitted.body.retention_days,
     noForm.status, /lead_form_id/.test(noForm.body.error), tooLong.status, /1 to 90/.test(tooLong.body.error), calls(openers.state),
-  ], [200, 'ENGAGEMENT', [{ id: FORM, type: 'lead' }, { id: '666777888', type: 'lead' }], 'lead_generation_opened', 'lead_generation_submitted', 'lead', 'lead_generation_submitted', undefined, 90, 400, true, 400, true, ['custom_audiences']])
+    noPage.status, /Facebook Page/.test(noPage.body.error),
+  ], [200, 'lead_form_openers_no_submit', false, false, [{ type: 'lead', id: FORM, owner_id: PAGE }, { type: 'lead', id: '666777888', owner_id: PAGE }], 'lead_generation_dropoff', [{ type: 'lead', id: '666777888', owner_id: PAGE }], 'lead_generation_submitted', false, 90, 400, true, 400, true, ['custom_audiences'], 400, true])
 }
 
 {
@@ -215,12 +218,12 @@ check('1,000 IS MET FROM THE LOWER BOUND, MISSED FROM THE UPPER, AND UNKNOWN WHI
   const row = real.state.actions[0]
   const sent = real.state.calls.find((c) => c.body.action === 'create_custom_audience').body
   check('A REAL RUN CREATES IT, LOGS kind audience, AND DOES NOT NEED FULL REINS', [
-    made.status, made.body, real.state.client.bot_full_meta, logged(real.state), row.after, row.summary, real.state.posts.length, undoOf(row), sent.subtype, sent.prefill, sent.ad_account_id,
-  ], [200, { ok: true, status: 'created', id: '999888777', name: 'Site visitors', audience_type: 'website', subtype: 'WEBSITE', retention_days: 30, ad_account_id: ACT, changes_left_today: 39 }, false, [['audience', 'account', 'meta', '999888777', 'done']], { id: '999888777', name: 'Site visitors', audience_type: 'website', subtype: 'WEBSITE', retention_days: 30, ad_account_id: ACT }, 'Created the custom audience "Site visitors" on Northside Heating & Air\'s ad account', 1, null, 'WEBSITE', true, ACT])
+    made.status, made.body, real.state.client.bot_full_meta, logged(real.state), row.after, row.summary, real.state.posts.length, undoOf(row), 'subtype' in sent, sent.prefill, sent.rule.inclusions.operator, sent.ad_account_id,
+  ], [200, { ok: true, status: 'created', id: '999888777', name: 'Site visitors', audience_type: 'website', subtype: 'WEBSITE', retention_days: 30, ad_account_id: ACT, changes_left_today: 39 }, false, [['audience', 'account', 'meta', '999888777', 'done']], { id: '999888777', name: 'Site visitors', audience_type: 'website', subtype: 'WEBSITE', retention_days: 30, ad_account_id: ACT }, 'Created the custom audience "Site visitors" on Northside Heating & Air\'s ad account', 1, null, false, true, 'or', ACT])
 
   const open = harness({ client: clientOf(), key: { can_act: false, act_limits: { full_access: true, max_per_day: 40 } } })
   const via = await open.run({ name: 'From full access', audience_type: 'ig_engagers', why: WHY })
-  check('FULL ACCESS TURNS create_custom_audience ON WITHOUT THE TICK STORED', [via.status, via.body.status, via.body.subtype, open.state.client.bot_full_meta], [200, 'created', 'ENGAGEMENT', false])
+  check('FULL ACCESS TURNS create_custom_audience ON WITHOUT THE TICK STORED', [via.status, via.body.status, via.body.subtype, open.state.client.bot_full_meta], [200, 'created', 'IG_BUSINESS', false])
 }
 
 {
