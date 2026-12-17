@@ -27,6 +27,12 @@
 // a real range. When they are missing, or when Advantage had widened them
 // to a floor of 18–25 and a ceiling of 65, they are taken from age_range.
 //
+// While Advantage+ audience stays on, Meta refuses age_min above 25
+// ("the minimum age audience control can't be set to higher than 25").
+// A copy or an update that leaves it on lowers age_min to 25 and reports
+// age_min_clamped. advantage_audience false turns it off and keeps the
+// higher age as a hard control. true and 1 turn it on. false and 0 turn it off.
+//
 // A copy keeps the source location_types and advantage_audience unless the
 // caller sets them. A new place list with neither set uses ["home"].
 // frequently_in already on a copy is left in place when location_types is
@@ -61,16 +67,24 @@ export function judgeLocationTypes(raw) {
   return { location_types: WRITABLE.filter((name) => seen.has(name)) }
 }
 
+/** true and 1 turn Advantage+ audience on. false and 0 turn it off. */
+export function advantageFlag(raw) {
+  if (raw === 0 || raw === false) return 0
+  if (raw === 1 || raw === true) return 1
+  return null
+}
+
 export function judgeAdvantage(raw) {
   if (!plainObject(raw)) return { error: 'targeting_automation has to be { advantage_audience: 0 or 1 }.' }
   const keys = Object.keys(raw)
   if (keys.length !== 1 || keys[0] !== 'advantage_audience') {
     return { error: 'targeting_automation has to be { advantage_audience: 0 or 1 } and nothing else.' }
   }
-  if (raw.advantage_audience !== 0 && raw.advantage_audience !== 1) {
-    return { error: 'advantage_audience has to be 0 or 1.' }
+  const advantage = advantageFlag(raw.advantage_audience)
+  if (advantage == null) {
+    return { error: 'advantage_audience has to be true, false, 0 or 1.' }
   }
-  return { advantage_audience: raw.advantage_audience }
+  return { advantage_audience: advantage }
 }
 
 // Targeting fields a caller can put on the action itself. None of them are
@@ -139,7 +153,7 @@ function unappliedTargeting(body) {
   if (!plainObject(body)) return null
   for (const key of UNAPPLIED_TARGETING_KEYS) {
     if (body[key] !== undefined && body[key] !== null) {
-      return { error: `${key} is not changed by this call, so it was refused rather than ignored. Age, gender, interests and custom audiences stay as they are. Placements go under placements. Advantage audience is advantage_audience (0 or 1) or targeting_automation.` }
+      return { error: `${key} is not changed by this call, so it was refused rather than ignored. Age, gender, interests and custom audiences stay as they are. Placements go under placements. Advantage audience is advantage_audience (true, false, 0 or 1) or targeting_automation.` }
     }
   }
   return null
@@ -147,7 +161,8 @@ function unappliedTargeting(body) {
 
 /**
  * advantage_audience may sit on the action itself or inside
- * targeting_automation. Both mean the same 0 or 1. Different values refuse.
+ * targeting_automation. true and 1 are on. false and 0 are off.
+ * Different values refuse.
  */
 function advantageChoice(body) {
   const topSet = body.advantage_audience !== undefined && body.advantage_audience !== null
@@ -159,16 +174,44 @@ function advantageChoice(body) {
     if (judged.error) return judged
     nested = judged.advantage_audience
   }
-  if (topSet && body.advantage_audience !== 0 && body.advantage_audience !== 1) {
-    return { error: 'advantage_audience has to be 0 or 1. It can sit on its own or inside targeting_automation.' }
+  let top = null
+  if (topSet) {
+    top = advantageFlag(body.advantage_audience)
+    if (top == null) {
+      return { error: 'advantage_audience has to be true, false, 0 or 1. It can sit on its own or inside targeting_automation.' }
+    }
   }
-  if (topSet && nestedSet && body.advantage_audience !== nested) {
+  if (topSet && nestedSet && top !== nested) {
     return { error: 'advantage_audience and targeting_automation.advantage_audience disagree. Send one of them, or the same 0 or 1 in both.' }
   }
-  return { advantage_audience: topSet ? body.advantage_audience : nested }
+  return { advantage_audience: topSet ? top : nested }
 }
 
 export const AGE_RANGE_NOTE = 'age_range was removed because Advantage audience is off. Meta refuses that field unless targeting_automation is on (error 1487079). age_min and age_max were kept, or taken from age_range when they were missing or Advantage had widened them to 18–65.'
+
+export const ADVANTAGE_AGE_FLOOR = 25
+
+/**
+ * Meta rejects age_min above 25 while Advantage+ audience is on.
+ * When the resulting switch is on and age_min is higher, lower it to 25.
+ * advantage_audience false leaves the switch off, so this does nothing
+ * and the higher age stays a hard control. Mutates targeting.
+ * Returns { from, to: 25 }, or null when nothing changed.
+ */
+export function clampAdvantageAgeMin(targeting) {
+  if (!plainObject(targeting)) return null
+  const auto = plainObject(targeting.targeting_automation) ? targeting.targeting_automation : {}
+  if (auto.advantage_audience !== 1) return null
+  const min = ageNumber(targeting.age_min)
+  if (min == null || !(min > ADVANTAGE_AGE_FLOOR)) return null
+  targeting.age_min = ADVANTAGE_AGE_FLOOR
+  return { from: min, to: ADVANTAGE_AGE_FLOOR }
+}
+
+export function advantageAgeClampNote(clamped) {
+  if (!clamped) return ''
+  return `Advantage+ audience is on, so age_min was lowered from ${clamped.from} to ${clamped.to}. Meta refuses a minimum age above 25 while Advantage+ audience is on. Pass advantage_audience false to keep a higher minimum as a hard control.`
+}
 
 export const FREQUENTLY_IN_NOTE = 'Meta still reports location_types with frequently_in beside home. frequently_in is not a value the Marketing API accepts on a write (only home and recent). Advantage geo expansion (targeting_automation.individual_setting.geo) was turned off and frequently_in was not sent. Meta kept it, so it cannot be removed through the API.'
 
@@ -314,7 +357,8 @@ export function applyCreateAudience(targeting, body, { replacingGeo = false } = 
   if (clash && (judged.custom_audiences_set || judged.excluded_custom_audiences_set)) {
     return { error: `Audience ${clash} is in both custom_audiences and excluded_custom_audiences. Send it in one list.` }
   }
-  return {}
+  const age_min_clamped = clampAdvantageAgeMin(targeting)
+  return age_min_clamped ? { age_min_clamped } : {}
 }
 
 /**
@@ -365,7 +409,12 @@ export function judgeUpdate(body) {
   return out
 }
 
-/** A copy of the current targeting with only the asked fields replaced. */
+/**
+ * A copy of the current targeting with only the asked fields replaced.
+ * Returns { targeting, age_min_clamped }. age_min_clamped is { from, to: 25 }
+ * when Advantage+ audience stayed on and age_min was above 25, otherwise null.
+ * The targeting object itself does not carry that note, so it can be posted as-is.
+ */
 export function applyUpdate(targeting, change) {
   const next = JSON.parse(JSON.stringify(plainObject(targeting) ? targeting : {}))
   if (change.replacingGeo && plainObject(change.geo_locations)) {
@@ -395,7 +444,7 @@ export function applyUpdate(targeting, change) {
   settleAgeRange(next)
   if (change.location_types || change.advantage_audience === 0) lockLocationExpansion(next)
   putAudiences(next, change)
-  return next
+  return { targeting: next, age_min_clamped: clampAdvantageAgeMin(next) }
 }
 
 const POSITION_FIELDS = [

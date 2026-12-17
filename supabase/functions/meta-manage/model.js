@@ -401,12 +401,19 @@ function judgeLocationTypes(raw) {
 	}
 	return { location_types: WRITABLE.filter((name) => seen.has(name)) };
 }
+/** true and 1 turn Advantage+ audience on. false and 0 turn it off. */
+function advantageFlag(raw) {
+	if (raw === 0 || raw === false) return 0;
+	if (raw === 1 || raw === true) return 1;
+	return null;
+}
 function judgeAdvantage(raw) {
 	if (!plainObject(raw)) return { error: "targeting_automation has to be { advantage_audience: 0 or 1 }." };
 	const keys = Object.keys(raw);
 	if (keys.length !== 1 || keys[0] !== "advantage_audience") return { error: "targeting_automation has to be { advantage_audience: 0 or 1 } and nothing else." };
-	if (raw.advantage_audience !== 0 && raw.advantage_audience !== 1) return { error: "advantage_audience has to be 0 or 1." };
-	return { advantage_audience: raw.advantage_audience };
+	const advantage = advantageFlag(raw.advantage_audience);
+	if (advantage == null) return { error: "advantage_audience has to be true, false, 0 or 1." };
+	return { advantage_audience: advantage };
 }
 const UNAPPLIED_TARGETING_KEYS = [
 	"age_min",
@@ -461,12 +468,13 @@ function putAudiences(targeting, change) {
 }
 function unappliedTargeting(body) {
 	if (!plainObject(body)) return null;
-	for (const key of UNAPPLIED_TARGETING_KEYS) if (body[key] !== void 0 && body[key] !== null) return { error: `${key} is not changed by this call, so it was refused rather than ignored. Age, gender, interests and custom audiences stay as they are. Placements go under placements. Advantage audience is advantage_audience (0 or 1) or targeting_automation.` };
+	for (const key of UNAPPLIED_TARGETING_KEYS) if (body[key] !== void 0 && body[key] !== null) return { error: `${key} is not changed by this call, so it was refused rather than ignored. Age, gender, interests and custom audiences stay as they are. Placements go under placements. Advantage audience is advantage_audience (true, false, 0 or 1) or targeting_automation.` };
 	return null;
 }
 /**
 * advantage_audience may sit on the action itself or inside
-* targeting_automation. Both mean the same 0 or 1. Different values refuse.
+* targeting_automation. true and 1 are on. false and 0 are off.
+* Different values refuse.
 */
 function advantageChoice(body) {
 	const topSet = body.advantage_audience !== void 0 && body.advantage_audience !== null;
@@ -478,11 +486,37 @@ function advantageChoice(body) {
 		if (judged.error) return judged;
 		nested = judged.advantage_audience;
 	}
-	if (topSet && body.advantage_audience !== 0 && body.advantage_audience !== 1) return { error: "advantage_audience has to be 0 or 1. It can sit on its own or inside targeting_automation." };
-	if (topSet && nestedSet && body.advantage_audience !== nested) return { error: "advantage_audience and targeting_automation.advantage_audience disagree. Send one of them, or the same 0 or 1 in both." };
-	return { advantage_audience: topSet ? body.advantage_audience : nested };
+	let top = null;
+	if (topSet) {
+		top = advantageFlag(body.advantage_audience);
+		if (top == null) return { error: "advantage_audience has to be true, false, 0 or 1. It can sit on its own or inside targeting_automation." };
+	}
+	if (topSet && nestedSet && top !== nested) return { error: "advantage_audience and targeting_automation.advantage_audience disagree. Send one of them, or the same 0 or 1 in both." };
+	return { advantage_audience: topSet ? top : nested };
 }
 const AGE_RANGE_NOTE = "age_range was removed because Advantage audience is off. Meta refuses that field unless targeting_automation is on (error 1487079). age_min and age_max were kept, or taken from age_range when they were missing or Advantage had widened them to 18–65.";
+/**
+* Meta rejects age_min above 25 while Advantage+ audience is on.
+* When the resulting switch is on and age_min is higher, lower it to 25.
+* advantage_audience false leaves the switch off, so this does nothing
+* and the higher age stays a hard control. Mutates targeting.
+* Returns { from, to: 25 }, or null when nothing changed.
+*/
+function clampAdvantageAgeMin(targeting) {
+	if (!plainObject(targeting)) return null;
+	if ((plainObject(targeting.targeting_automation) ? targeting.targeting_automation : {}).advantage_audience !== 1) return null;
+	const min = ageNumber(targeting.age_min);
+	if (min == null || !(min > 25)) return null;
+	targeting.age_min = 25;
+	return {
+		from: min,
+		to: 25
+	};
+}
+function advantageAgeClampNote(clamped) {
+	if (!clamped) return "";
+	return `Advantage+ audience is on, so age_min was lowered from ${clamped.from} to ${clamped.to}. Meta refuses a minimum age above 25 while Advantage+ audience is on. Pass advantage_audience false to keep a higher minimum as a hard control.`;
+}
 const FREQUENTLY_IN_NOTE = "Meta still reports location_types with frequently_in beside home. frequently_in is not a value the Marketing API accepts on a write (only home and recent). Advantage geo expansion (targeting_automation.individual_setting.geo) was turned off and frequently_in was not sent. Meta kept it, so it cannot be removed through the API.";
 function ageNumber(value) {
 	const n = Number(value);
@@ -606,7 +640,8 @@ function applyCreateAudience(targeting, body, { replacingGeo = false } = {}) {
 	putAudiences(targeting, judged);
 	const clash = audienceOverlap(targeting.custom_audiences, targeting.excluded_custom_audiences);
 	if (clash && (judged.custom_audiences_set || judged.excluded_custom_audiences_set)) return { error: `Audience ${clash} is in both custom_audiences and excluded_custom_audiences. Send it in one list.` };
-	return {};
+	const age_min_clamped = clampAdvantageAgeMin(targeting);
+	return age_min_clamped ? { age_min_clamped } : {};
 }
 /**
 * At least one of location, location_types, targeting_automation, or
@@ -651,7 +686,12 @@ function judgeUpdate(body) {
 	}
 	return out;
 }
-/** A copy of the current targeting with only the asked fields replaced. */
+/**
+* A copy of the current targeting with only the asked fields replaced.
+* Returns { targeting, age_min_clamped }. age_min_clamped is { from, to: 25 }
+* when Advantage+ audience stayed on and age_min was above 25, otherwise null.
+* The targeting object itself does not carry that note, so it can be posted as-is.
+*/
 function applyUpdate(targeting, change) {
 	const next = JSON.parse(JSON.stringify(plainObject(targeting) ? targeting : {}));
 	if (change.replacingGeo && plainObject(change.geo_locations)) {
@@ -673,7 +713,10 @@ function applyUpdate(targeting, change) {
 	settleAgeRange(next);
 	if (change.location_types || change.advantage_audience === 0) lockLocationExpansion(next);
 	putAudiences(next, change);
-	return next;
+	return {
+		targeting: next,
+		age_min_clamped: clampAdvantageAgeMin(next)
+	};
 }
 const POSITION_FIELDS = [
 	"publisher_platforms",
@@ -979,6 +1022,13 @@ async function targetingWriteNote(id, before, written, token) {
 		if (Array.isArray(types) && types.includes("frequently_in") && !sentHas) parts.push(FREQUENTLY_IN_NOTE);
 	} catch {}
 	return parts.join(" ");
+}
+function withAgeClamp(note, clamped) {
+	const joined = [note, advantageAgeClampNote(clamped)].filter(Boolean).join(" ");
+	return {
+		...joined ? { note: joined } : {},
+		...clamped ? { age_min_clamped: clamped } : {}
+	};
 }
 const LEAD_ACTION_TYPES = [
 	"lead",
@@ -1492,14 +1542,11 @@ Deno.serve(async (req) => {
 		const name = String(body.name ?? "").trim();
 		if (!name) return json({ error: "name is needed." }, 400);
 		if (name.length > 200) return json({ error: "name has to be 200 characters or less." }, 400);
-		const subtype = String(body.subtype || "").trim();
-		if (subtype !== "WEBSITE" && subtype !== "ENGAGEMENT") return json({ error: "subtype has to be WEBSITE or ENGAGEMENT." }, 400);
 		const rule = body.rule;
 		if (!rule || typeof rule !== "object" || Array.isArray(rule)) return json({ error: "rule has to be the audience rule object." }, 400);
 		try {
 			const made = await graphPost(`${audienceAct}/customaudiences`, {
 				name,
-				subtype,
 				prefill: true,
 				rule
 			}, token, "create custom audience");
@@ -2515,7 +2562,8 @@ Deno.serve(async (req) => {
 				});
 			}
 			const before = found?.targeting && typeof found.targeting === "object" && !Array.isArray(found.targeting) ? found.targeting : {};
-			const next = applyUpdate(before, change);
+			const updated = applyUpdate(before, change);
+			const next = updated.targeting;
 			if (change?.custom_audiences_set || change?.excluded_custom_audiences_set) {
 				const clash = audienceOverlap(next.custom_audiences, next.excluded_custom_audiences);
 				if (clash) return json({ error: `Audience ${clash} is in both custom_audiences and excluded_custom_audiences. Nothing was changed.` }, 400);
@@ -2536,7 +2584,7 @@ Deno.serve(async (req) => {
 				ad_set_id: adSetId,
 				name: String(found?.name || adSetId),
 				before_targeting: before,
-				...note ? { note } : {}
+				...withAgeClamp(note, updated.age_min_clamped)
 			});
 		}
 		if (action === "create_adset_copy" && String(body.destination || "") === "website") {
@@ -2644,7 +2692,7 @@ Deno.serve(async (req) => {
 				}
 				throw err;
 			}
-			const note = await targetingWriteNote(String(made?.id || ""), source.targeting, targeting, token);
+			const ageClamp = withAgeClamp(await targetingWriteNote(String(made?.id || ""), source.targeting, targeting, token), applied.age_min_clamped);
 			return json({
 				ok: true,
 				adset_id: String(made?.id || ""),
@@ -2665,7 +2713,7 @@ Deno.serve(async (req) => {
 					before_cents: fundBefore,
 					after_cents: fundAfter
 				} } : {},
-				...note ? { note } : {}
+				...ageClamp
 			});
 		}
 		if (action === "create_adset_copy") {
@@ -2775,7 +2823,7 @@ Deno.serve(async (req) => {
 				}
 				throw err;
 			}
-			const note = await targetingWriteNote(String(made?.id || ""), source.targeting, targeting, token);
+			const ageClamp = withAgeClamp(await targetingWriteNote(String(made?.id || ""), source.targeting, targeting, token), applied.age_min_clamped);
 			return json({
 				ok: true,
 				adset_id: String(made?.id || ""),
@@ -2792,7 +2840,7 @@ Deno.serve(async (req) => {
 					before_cents: fundBefore,
 					after_cents: fundAfter
 				} } : {},
-				...note ? { note } : {}
+				...ageClamp
 			});
 		}
 		if (action === "set_bid_strategy") {

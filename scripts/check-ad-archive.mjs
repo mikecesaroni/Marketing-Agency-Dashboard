@@ -1,7 +1,7 @@
 // Archive, pause history, and the age_range / frequently_in targeting fix.
 // Run: node scripts/check-ad-archive.mjs
 import { readFileSync } from 'node:fs'
-import { audienceForCreate, judgeUpdate, settleAgeRange, lockLocationExpansion, ageRangeNote, AGE_RANGE_NOTE, FREQUENTLY_IN_NOTE } from '../supabase/functions/_shared/adSetTargeting.js'
+import { applyCreateAudience, applyUpdate, audienceForCreate, judgeUpdate, settleAgeRange, lockLocationExpansion, ageRangeNote, AGE_RANGE_NOTE, FREQUENTLY_IN_NOTE } from '../supabase/functions/_shared/adSetTargeting.js'
 import { ARCHIVE_CANNOT, judgeChange, pauseMarks } from '../supabase/functions/bot-door/handsActions.js'
 import { undoOf } from '../src/lib/bots.js'
 
@@ -73,6 +73,29 @@ const created = audienceForCreate({ client_id: 'c', name: 'Winter', advantage_au
 const createdClash = audienceForCreate({ advantage_audience: 1, targeting_automation: { advantage_audience: 0 } })
 const createdAge = audienceForCreate({ location_types: ['home'], age_range: [25, 54] })
 check('A TOP-LEVEL advantage_audience IS THE NESTED FIELD', [alias.advantage_audience, same.advantage_audience, /disagree/.test(clash.error), /0 or 1/.test(bad.error), /age_min/.test(age.error), created.advantage_audience, /disagree/.test(createdClash.error), /age_range/.test(createdAge.error)], [0, 0, true, true, true, 1, true, true])
+
+const offBool = judgeUpdate({ advantage_audience: false })
+const onBool = audienceForCreate({ advantage_audience: true })
+const boolSame = judgeUpdate({ advantage_audience: false, targeting_automation: { advantage_audience: 0 } })
+const boolClash = judgeUpdate({ advantage_audience: false, targeting_automation: { advantage_audience: true } })
+check('advantage_audience true AND false ARE 1 AND 0', [offBool.advantage_audience, onBool.advantage_audience, boolSame.advantage_audience, /disagree/.test(boolClash.error)], [0, 1, 0, true])
+
+const broad = { age_min: 32, age_max: 65, targeting_automation: { advantage_audience: 1, individual_setting: { geo: 1 } }, geo_locations: { countries: ['US'], location_types: ['home', 'recent'] } }
+const copied = JSON.parse(JSON.stringify(broad))
+const copiedResult = applyCreateAudience(copied, {})
+const keptAge = JSON.parse(JSON.stringify(broad))
+const keptResult = applyCreateAudience(keptAge, { advantage_audience: false })
+const turnedOn = { age_min: 28, age_max: 60, targeting_automation: { advantage_audience: 0 } }
+const turnedResult = applyCreateAudience(turnedOn, { advantage_audience: true })
+const updatedOff = applyUpdate(JSON.parse(JSON.stringify(broad)), { advantage_audience: 0 })
+const updatedOn = applyUpdate(JSON.parse(JSON.stringify(broad)), { location_types: ['home'] })
+check('ADVANTAGE ON CLAMPS age_min ABOVE 25, AND false KEEPS IT', [
+  copied.age_min, copiedResult.age_min_clamped, copied.targeting_automation.advantage_audience,
+  keptAge.age_min, keptAge.targeting_automation.advantage_audience, keptResult.age_min_clamped,
+  turnedOn.age_min, turnedOn.targeting_automation.advantage_audience, turnedResult.age_min_clamped,
+  updatedOff.targeting.age_min, updatedOff.targeting.targeting_automation.advantage_audience, updatedOff.age_min_clamped,
+  updatedOn.targeting.age_min, updatedOn.targeting.targeting_automation.advantage_audience, updatedOn.age_min_clamped,
+], [25, { from: 32, to: 25 }, 1, 32, 0, undefined, 25, 1, { from: 28, to: 25 }, 32, 0, null, 25, 1, { from: 32, to: 25 }])
 
 const panel = read('src/components/BotsPanel.jsx')
 const store = read('src/lib/botsStore.js')

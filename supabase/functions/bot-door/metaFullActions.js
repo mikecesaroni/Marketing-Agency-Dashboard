@@ -1053,6 +1053,7 @@ async function createFreshLeadAdSet({ supabase, client, body, bot, ask, post, wh
         ...audience,
       },
       changes_left_today: limits.max_per_day - used - 1,
+      ...(sent.data?.age_min_clamped ? { age_min_clamped: sent.data.age_min_clamped } : {}),
       note: withManageNote(`Created paused, on its own $${dollarsADay.toFixed(2)} a day. No other ad set was lowered. The 20 percent raise limit does not apply, because this budget is new. Pause it from the Team page to undo. Publish into it to attach the lead form.`, sent),
     },
   }
@@ -1342,6 +1343,7 @@ async function createWebsiteAdSet({ supabase, client, body, bot, ask, post, why,
       },
       funded_from: fundedAfter,
       changes_left_today: limits.max_per_day - used - slots,
+      ...(sent.data?.age_min_clamped ? { age_min_clamped: sent.data.age_min_clamped } : {}),
       note: withManageNote(judged.cbo
         ? 'Created paused, on the campaign’s budget. No budget was changed. Publish into it to open the landing page.'
         : 'Created paused. The funding campaign or ad set was lowered by the same amount, and it kept at least $5. Turn the new one on with set_meta_status. Publish into it to open the landing page.', sent),
@@ -1484,6 +1486,7 @@ async function updateAdSetTargeting({ supabase, client, body, bot, ask, post, wh
       before: { targeting: beforeTargeting },
       after,
       changes_left_today: limits.max_per_day - used - 1,
+      ...(sent.data?.age_min_clamped ? { age_min_clamped: sent.data.age_min_clamped } : {}),
       note: withManageNote(located
         ? `The places were replaced. Age, gender and interests were left as they were.${change.custom_audiences_set || change.excluded_custom_audiences_set ? ' Custom audience lists you sent were replaced. An empty list clears that side.' : ' Custom audiences were left as they were.'} Cities are sent without a country list. The before targeting is in the log. Put it back from the Team page.`
         : 'Only the fields you sent were changed. The rest of the targeting was left as it was. An empty custom audience list clears that side. The before targeting is in the log. Put it back from the Team page.', sent),
@@ -1964,6 +1967,7 @@ export async function metaFullActions({ supabase, supabaseUrl = '', action, body
         ...audience.fields,
       },
       changes_left_today: limits.max_per_day - used - slots,
+      ...(sent.data?.age_min_clamped ? { age_min_clamped: sent.data.age_min_clamped } : {}),
       note: withManageNote(judged.cbo
         ? 'Created paused, on the campaign’s budget. No budget was changed.'
         : 'Created paused. The source ad set was lowered by the same amount, and it kept at least $1. Turn the new one on with set_meta_status. Publish into it to attach the lead form.', sent),

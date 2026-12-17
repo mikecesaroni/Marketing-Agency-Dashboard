@@ -102,9 +102,9 @@
 //                                location is optional: { include: [{ city: 'Meridian, MS', radius_miles: 20 } | { zip: '39301' }], exclude: [...] }.
 //                                It replaces only the places. Age and interests still come from the copied ad set.
 //                                location_types is "home", "recent", or both. With location and no location_types, it is ["home"].
-//                                Left off with no location, the copy's location_types stay. advantage_audience is 0 or 1, on its own or inside targeting_automation. The two must match. Topic "meta_full_reins".
-//   update_ad_set_targeting { client_id, ad_set_id, location_types?, targeting_automation?, placements?, why }
-//                                change only those fields on one ad set. Needs full Meta reins and you_may.run_meta_ads. Topic "meta_full_reins".
+//                                Left off with no location, the copy's location_types stay. advantage_audience is true or false (0 or 1 still works), on its own or inside targeting_automation. The two must match. false keeps age_min above 25. Left off, Advantage+ audience on lowers age_min above 25 to 25. Topic "meta_full_reins".
+//   update_ad_set_targeting { client_id, ad_set_id, location_types?, advantage_audience?, targeting_automation?, placements?, why }
+//                                change only those fields on one ad set. advantage_audience true or false. Needs full Meta reins and you_may.run_meta_ads. Topic "meta_full_reins".
 //   ad_set_targeting { client_id, ad_set_id }   places, age, location_types, advantage_audience, platforms, flexible_spec. Read only. Any open key. Does not count toward the day.
 //   ad_lead_forms { client_id, ad_set_id?, ad_ids? }   which lead form and destination each ad uses. Read only. Any open key. Does not count toward the day.
 //   ad_placement_assets { client_id, ad_id }   which image serves Stories, Reels and the feed. Read only. Any open key. Does not count toward the day.
@@ -116,7 +116,8 @@
 //   custom_audiences { client_id }   list this ad account's custom audiences, with meets_1000_minimum. Read only. Any open key. Does not count toward the day. Topic "meta_full_reins".
 //   create_custom_audience { client_id, name, audience_type, retention_days?, pixel_id?, url_contains?, page_id?, ig_account_id?, lead_form_id?, lead_form_ids?, dry_run?, why? }
 //                                one custom audience. audience_type is website, fb_page_engagers, ig_engagers, lead_form_openers_no_submit or lead_form_submitters.
-//                                Does not need full Meta reins. A real run needs you_may.create_custom_audience. dry_run writes nothing. A matching name is not created again. Topic "meta_full_reins".
+//                                Does not need full Meta reins. A real run needs you_may.create_custom_audience. dry_run writes nothing. A matching name is not created again.
+//                                The Meta post is name, prefill and rule. subtype is not sent. lead_form_openers_no_submit is lead_generation_dropoff with owner_id. Topic "meta_full_reins".
 //   set_meta_status { client_id, object_type, object_id, status, why }   pause or turn on an ad or an ad set. Needs full Meta reins and you_may.run_meta_ads.
 //   set_bid_strategy { client_id, level, id, bid_strategy, why }   LOWEST_COST_WITHOUT_CAP only, on a campaign or an ad set in this account. Clears a cap. Same gates.
 //   return_funding { client_id, campaign_id or ad_set_id, why }   puts a logged fund_from lowering back and deletes that empty paused object, only if this door created it. The 20 percent raise limit does not apply. Same gates.
@@ -513,14 +514,14 @@ const META_FULL_GUIDE = {
   what: 'Meta end to end. Needs you_may.run_meta_ads. Full access does not turn that on. full_meta_reins is the client flag.',
   rules: [
     'publish with approve: true approves a static this key dropped, then publishes it.',
-    'create_ad_set makes one paused ad set. form_id is lead_form_id. location_types is "home", "recent", or both. With location and none sent, it is ["home"]. advantage_audience is 0 or 1. frequently_in is refused.',
+    'create_ad_set makes one paused ad set. form_id is lead_form_id. location_types is "home", "recent", or both. With location and none sent, it is ["home"]. advantage_audience is true or false (0 or 1 still works). false turns Advantage+ audience off and keeps age_min above 25. Left off, age_min is lowered to 25. frequently_in is refused.',
     'location is include and exclude. A city radius is 10 to 50 miles, or 0 or left off for the city itself. A ZIP has no radius. An ambiguous place is refused.',
     'When the ad set holds the budget, fund_from_ad_set_id is required. The source keeps at least $1. When the campaign holds the budget, leave it off. No call raises a budget.',
     'create_campaign makes one paused website campaign, leads or sales. cbo takes daily_budget from fund_from and that source keeps at least $5. abo sets no campaign budget.',
     'new_daily_budget is $1 to $50 instead of fund_from. $50 per client per Eastern day.',
     'destination "website" is a landing-page ad set. A lead form uses fund_from_ad_set_id.',
     'ad_set_targeting reads places, age, custom_audiences and excluded_custom_audiences ([{ id, name }]). It writes nothing.',
-    'update_ad_set_targeting changes location, location_types, advantage_audience, placements, or custom_audiences and excluded_custom_audiences. With location and no location_types, it is ["home"]. Age, gender and interests stay. [] clears an audience list. The same id in both is refused. advantage_audience 0 removes age_range (error 1487079). frequently_in is not sent.',
+    'update_ad_set_targeting changes location, location_types, advantage_audience, placements, or custom_audiences and excluded_custom_audiences. With location and no location_types, it is ["home"]. Age, gender and interests stay. [] clears an audience list. The same id in both is refused. advantage_audience false (or 0) turns Advantage+ audience off and removes age_range (error 1487079). true (or 1) turns it on. Left on, age_min is lowered to 25. frequently_in is not sent.',
     'Archive is act, do "archive", level "ad", with why. The ad must be paused, with 0 lifetime leads. It sets ARCHIVED. Meta cannot un-archive it.',
     'A paused ad on account has paused_by, paused_at and paused_why. ad_activity reads Meta’s activity log. Read only.',
     'ad_lead_forms reads the lead form. destination is instant_form, website, other or unknown. It writes nothing.',
@@ -535,7 +536,7 @@ const META_FULL_GUIDE = {
     'meta_page reads the Page, promote_pages, leadgen_tos_accepted and tos_url. Any open key. Writes nothing. Works with no Page saved.',
     'set_meta_page saves clients.meta_page_id. No full reins. One Page or page_id. A real run needs you_may.set_meta_page and why. dry_run writes nothing.',
     'custom_audiences lists audiences. meets_1000_minimum is true at 1,000+, false under 1,000, null while Meta is filling it. Any open key. Writes nothing.',
-    'create_custom_audience makes one audience. audience_type is website, fb_page_engagers, ig_engagers, lead_form_openers_no_submit or lead_form_submitters. retention_days defaults to 30. website uses a pixel. Page engagers use the Page. ig_engagers needs an Instagram Business account, never Page-backed. Forms use lead_form_id or lead_form_ids. A matching name is already_exists. No full reins. Real run needs you_may.create_custom_audience and why. dry_run returns payload and rule.',
+    'create_custom_audience makes one audience. audience_type is website, fb_page_engagers, ig_engagers, lead_form_openers_no_submit or lead_form_submitters. retention_days defaults to 30. website uses a pixel. Page engagers use the Page. ig_engagers needs an Instagram Business account, never Page-backed. Forms use the Page as owner_id. Openers are lead_generation_dropoff. The Meta post is name, prefill and rule. subtype is not sent. A matching name is already_exists. No full reins. Real run needs you_may.create_custom_audience and why. dry_run returns the payload.',
     'save_static_copy writes 1 to 3 primary texts, 1 to 3 headlines and 0 to 3 descriptions. It does not publish.',
     'write_copy can ask for words on a static this key dropped, only while both gates are on. It saves nothing.',
     'publish with the copy fields left off sends the saved 3/3/3. Pass primary_texts, headlines or descriptions to replace that part.',
@@ -588,6 +589,7 @@ const META_FULL_GUIDE = {
       include: [{ city: 'Meridian, MS', radius_miles: 20 }, { zip: '39301' }],
     },
     location_types: ['home'],
+    advantage_audience: 'true or false. false keeps age_min above 25. Left off, age_min is lowered to 25.',
     targeting_automation: { advantage_audience: 0 },
     custom_audiences: ['id or { id }. Off keeps. [] clears'],
     excluded_custom_audiences: ['same. Not the same id twice'],
@@ -598,6 +600,7 @@ const META_FULL_GUIDE = {
     ad_set_id: 'from account',
     location: 'replaces the places',
     location_types: ['home'],
+    advantage_audience: 'true or false. false is off and keeps age_min above 25. true is on.',
     targeting_automation: { advantage_audience: 0 },
     custom_audiences: ['optional. Off keeps. [] clears'],
     excluded_custom_audiences: ['optional. Same'],
