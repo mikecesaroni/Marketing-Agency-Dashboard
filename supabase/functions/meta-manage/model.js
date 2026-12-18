@@ -957,6 +957,217 @@ function leadFormFromCreative(creative) {
 	};
 }
 //#endregion
+//#region supabase/functions/_shared/adDescription.js
+const DESC_MAX = 255;
+const textOf = (value) => String(value ?? "").trim();
+function texts(arr) {
+	if (!Array.isArray(arr)) return [];
+	return arr.map((row) => textOf(row?.text)).filter(Boolean);
+}
+function first(...vals) {
+	const found = vals.map(textOf).find(Boolean);
+	return found ? [found] : [];
+}
+/** The description lines ad_copy would show for this creative. */
+function shownDescriptions(creative) {
+	const feed = creative?.asset_feed_spec || {};
+	const story = creative?.object_story_spec || {};
+	const link = story.link_data || {};
+	const video = story.video_data || {};
+	const fromFeed = texts(feed.descriptions);
+	if (fromFeed.length) return fromFeed;
+	return first(link.description, video.link_description, story.template_data?.description);
+}
+function labelName(label) {
+	return label && typeof label === "object" ? textOf(label.name) : "";
+}
+function feedCarriesCopy(feed) {
+	if (!feed || typeof feed !== "object") return false;
+	if (feed.optimization_type === "PLACEMENT" || feed.optimization_type === "DEGREES_OF_FREEDOM") return true;
+	if (Array.isArray(feed.asset_customization_rules) && feed.asset_customization_rules.length) return true;
+	if (Array.isArray(feed.bodies) && feed.bodies.length) return true;
+	if (Array.isArray(feed.titles) && feed.titles.length) return true;
+	if (Array.isArray(feed.descriptions) && feed.descriptions.length) return true;
+	return false;
+}
+function isCarousel(story, feed) {
+	if (Array.isArray(story?.link_data?.child_attachments) && story.link_data.child_attachments.length) return true;
+	if (Array.isArray(feed?.carousels) && feed.carousels.length) return true;
+	return (Array.isArray(feed?.ad_formats) ? feed.ad_formats : []).some((format) => String(format).toUpperCase().includes("CAROUSEL"));
+}
+function replayValue(value) {
+	if (Array.isArray(value)) return value.map((item) => replayValue(item));
+	if (!value || typeof value !== "object") return value;
+	const dropId = Object.prototype.hasOwnProperty.call(value, "name") || Object.prototype.hasOwnProperty.call(value, "customization_spec") || Object.prototype.hasOwnProperty.call(value, "image_label") || Object.prototype.hasOwnProperty.call(value, "body_label");
+	const dropUrl = Boolean(value.hash || value.video_id);
+	const out = {};
+	for (const [key, item] of Object.entries(value)) {
+		if (key === "id" && dropId) continue;
+		if (key === "url" && dropUrl) continue;
+		if ((key === "width" || key === "height") && value.hash) continue;
+		out[key] = replayValue(item);
+	}
+	return out;
+}
+function enhancementsForReplay(spec) {
+	if (!spec || typeof spec !== "object") return void 0;
+	const copy = replayValue(spec);
+	const features = copy.creative_features_spec;
+	if (features && typeof features === "object") {
+		delete features.standard_enhancements;
+		if (!Object.keys(features).length) delete copy.creative_features_spec;
+	}
+	return Object.keys(copy).length ? copy : void 0;
+}
+function replayCreative(creative) {
+	const payload = {};
+	const name = textOf(creative.name);
+	if (name) payload.name = name.slice(0, 255);
+	if (creative.object_story_spec && typeof creative.object_story_spec === "object") {
+		const actor = creative.object_story_spec.instagram_actor_id;
+		const story = replayValue(creative.object_story_spec);
+		if (!story.instagram_user_id && actor) story.instagram_user_id = String(actor);
+		delete story.instagram_actor_id;
+		if (story.link_data?.image_hash) delete story.link_data.picture;
+		payload.object_story_spec = story;
+	}
+	if (creative.asset_feed_spec && typeof creative.asset_feed_spec === "object") payload.asset_feed_spec = replayValue(creative.asset_feed_spec);
+	const freedom = enhancementsForReplay(creative.degrees_of_freedom_spec);
+	if (freedom) payload.degrees_of_freedom_spec = freedom;
+	if (typeof creative.url_tags === "string" && creative.url_tags.trim()) payload.url_tags = creative.url_tags;
+	for (const key of [
+		"contextual_multi_ads",
+		"platform_customizations",
+		"template_url_spec"
+	]) if (creative[key] && typeof creative[key] === "object") payload[key] = replayValue(creative[key]);
+	if (typeof creative.use_page_actor_override === "boolean") payload.use_page_actor_override = creative.use_page_actor_override;
+	return payload;
+}
+function applyFeedDescriptions(feed, text) {
+	const rules = Array.isArray(feed.asset_customization_rules) ? feed.asset_customization_rules : [];
+	const fromRules = [];
+	for (const rule of rules) {
+		const name = labelName(rule?.description_label);
+		if (name && !fromRules.includes(name)) fromRules.push(name);
+	}
+	if (rules.length && fromRules.length === 0) {
+		feed.descriptions = [{
+			text,
+			adlabels: [{ name: "desc" }]
+		}];
+		for (const rule of rules) rule.description_label = { name: "desc" };
+		return;
+	}
+	if (fromRules.length >= 1) {
+		if (fromRules.length === 1) feed.descriptions = [{
+			text,
+			adlabels: [{ name: fromRules[0] }]
+		}];
+		else feed.descriptions = fromRules.map((name) => ({
+			text,
+			adlabels: [{ name }]
+		}));
+		const shared = fromRules.length === 1 ? fromRules[0] : "";
+		if (shared) {
+			for (const rule of rules) if (!labelName(rule.description_label)) rule.description_label = { name: shared };
+		}
+		return;
+	}
+	feed.descriptions = [{ text }];
+}
+function setStoryDescription(story, text) {
+	if (story?.video_data) story.video_data.link_description = text;
+	if (story?.link_data) story.link_data.description = text;
+	if (!story?.video_data && !story?.link_data && story?.template_data) story.template_data.description = text;
+	return Boolean(story?.video_data || story?.link_data || story?.template_data);
+}
+function syncExistingStoryDescription(story, text) {
+	if (!story) return;
+	if (story.link_data && textOf(story.link_data.description)) story.link_data.description = text;
+	if (story.video_data && textOf(story.video_data.link_description)) story.video_data.link_description = text;
+	if (story.template_data && textOf(story.template_data.description)) story.template_data.description = text;
+}
+/** What must stay put, so a caller can see the copy did not touch it. */
+function keptOf(creative) {
+	const feed = creative?.asset_feed_spec || {};
+	const story = creative?.object_story_spec || {};
+	const link = story.link_data || {};
+	const video = story.video_data || {};
+	const images = [];
+	if (link.image_hash) images.push(String(link.image_hash));
+	for (const image of feed.images || []) if (image?.hash) images.push(String(image.hash));
+	const videos = [];
+	if (video.video_id) videos.push(String(video.video_id));
+	for (const row of feed.videos || []) if (row?.video_id) videos.push(String(row.video_id));
+	const leadForms = [];
+	const ctas = [];
+	const takeCta = (cta) => {
+		if (!cta || typeof cta !== "object") return;
+		if (cta.type && !ctas.includes(String(cta.type))) ctas.push(String(cta.type));
+		const form = textOf(cta.value?.lead_gen_form_id);
+		if (form && !leadForms.includes(form)) leadForms.push(form);
+	};
+	takeCta(link.call_to_action);
+	takeCta(video.call_to_action);
+	for (const row of feed.call_to_actions || []) takeCta(row);
+	for (const type of feed.call_to_action_types || []) if (type && !ctas.includes(String(type))) ctas.push(String(type));
+	const rules = Array.isArray(feed.asset_customization_rules) ? feed.asset_customization_rules : [];
+	return {
+		page_id: textOf(story.page_id) || null,
+		instagram_user_id: textOf(story.instagram_user_id) || null,
+		images,
+		videos,
+		primary_texts: texts(feed.bodies).length ? texts(feed.bodies) : first(link.message, video.message),
+		headlines: texts(feed.titles).length ? texts(feed.titles) : first(link.name, video.title),
+		lead_form_ids: leadForms,
+		call_to_action_types: ctas,
+		link: textOf(link.link) || textOf((feed.link_urls || [])[0]?.website_url) || null,
+		rules: rules.length,
+		description_labels: rules.map((rule) => labelName(rule.description_label)).filter(Boolean),
+		image_labels: rules.map((rule) => labelName(rule.image_label)).filter(Boolean)
+	};
+}
+/**
+* The new creative body, or unchanged when every current description is
+* already this text. error when this creative is not one this can copy.
+* The creative argument is not modified.
+*/
+function planAdDescription(creative, description) {
+	const text = textOf(description);
+	if (!text) return { error: "description is needed." };
+	if (text.length > DESC_MAX) return { error: `description has to be ${DESC_MAX} characters or fewer.` };
+	if (!creative || typeof creative !== "object") return { error: "This ad has no creative to copy. Nothing was changed." };
+	if (creative.source_instagram_media_id) return { error: "This ad uses an Instagram post. Its description cannot be changed from here. Nothing was changed." };
+	if (creative.product_set_id) return { error: "This ad is a catalog ad. Its description cannot be changed from here. Nothing was changed." };
+	const story = creative.object_story_spec;
+	const feed = creative.asset_feed_spec;
+	if (isCarousel(story, feed)) return { error: "This ad is a carousel. update_ad_description changes the description on a single image or video ad. Nothing was changed." };
+	if (!story && !feed) {
+		if (creative.object_story_id) return { error: "This ad uses an existing post. Its description cannot be changed without replacing that post. Nothing was changed." };
+		return { error: "This ad has no creative spec to copy. Nothing was changed." };
+	}
+	const before = shownDescriptions(creative);
+	const keptBefore = keptOf(creative);
+	if (before.length > 0 && before.every((line) => line === text)) return {
+		unchanged: true,
+		descriptions_before: before,
+		descriptions_after: before,
+		kept: keptBefore
+	};
+	const payload = replayCreative(creative);
+	if (feedCarriesCopy(payload.asset_feed_spec)) {
+		applyFeedDescriptions(payload.asset_feed_spec, text);
+		syncExistingStoryDescription(payload.object_story_spec, text);
+	} else if (!setStoryDescription(payload.object_story_spec, text)) return { error: "This ad has no description field the CRM can set. Nothing was changed." };
+	return {
+		unchanged: false,
+		descriptions_before: before,
+		descriptions_after: shownDescriptions(payload),
+		creative: payload,
+		kept: keptOf(payload)
+	};
+}
+//#endregion
 //#region supabase/functions/_shared/callerGuard.js
 const same = (a, b) => {
 	if (a.length !== b.length) return false;
@@ -1216,6 +1427,87 @@ async function graphPost(path, params, token, step) {
 	return body;
 }
 const actId = (raw) => raw.startsWith("act_") ? raw : `act_${raw}`;
+const AD_ID = /^[A-Za-z0-9_]{1,40}$/;
+const DESCRIPTION_ADS_MAX = 10;
+const CREATIVE_REPLAY_FIELDS = [
+	"id",
+	"name",
+	"account_id",
+	"object_story_spec",
+	"asset_feed_spec",
+	"degrees_of_freedom_spec",
+	"url_tags",
+	"contextual_multi_ads",
+	"platform_customizations",
+	"template_url_spec",
+	"use_page_actor_override",
+	"object_story_id",
+	"source_instagram_media_id",
+	"product_set_id"
+].join(",");
+function safeAdId(value) {
+	const id = String(value ?? "").trim();
+	return AD_ID.test(id) ? id : "";
+}
+function descriptionAdIds(body) {
+	const raw = [];
+	if (body.ad_ids != null) {
+		if (!Array.isArray(body.ad_ids)) return { error: "ad_ids has to be a list of ad ids, 10 at most." };
+		raw.push(...body.ad_ids);
+	}
+	if (Array.isArray(body.ad_id)) raw.push(...body.ad_id);
+	else if (body.ad_id != null && String(body.ad_id).trim()) raw.push(body.ad_id);
+	if (!raw.length) return { error: "ad_id is needed: an ad in this client’s ad account." };
+	const ids = [];
+	const seen = /* @__PURE__ */ new Set();
+	for (const item of raw) {
+		if (item == null || typeof item === "object") return { error: "Each ad id has to be an id from this client’s ad account." };
+		const id = safeAdId(item);
+		if (!id) return { error: "Each ad id has to be an id from this client’s ad account." };
+		if (!seen.has(id)) {
+			seen.add(id);
+			ids.push(id);
+		}
+	}
+	if (ids.length > DESCRIPTION_ADS_MAX) return { error: "10 ads at most in one call." };
+	return { ids };
+}
+async function readOwnedAd(adId, fields, token, account, clientName) {
+	let ad;
+	try {
+		ad = await graphGet(encodeURIComponent(adId), { fields }, token);
+	} catch (err) {
+		const status = err instanceof GraphError ? Number(err.detail?.status) : 0;
+		if (status === 400 || status === 404) return {
+			error: `That ad does not belong to ${clientName}'s ad account.`,
+			status: 400
+		};
+		throw err;
+	}
+	if (actId(String(ad?.account_id || "")) !== account) return {
+		error: `That ad does not belong to ${clientName}'s ad account.`,
+		status: 400
+	};
+	return { ad };
+}
+async function readOwnedCreative(creativeId, token, account, clientName) {
+	let creative;
+	try {
+		creative = await graphGet(encodeURIComponent(creativeId), { fields: "id,account_id" }, token);
+	} catch (err) {
+		const status = err instanceof GraphError ? Number(err.detail?.status) : 0;
+		if (status === 400 || status === 404) return {
+			error: `That creative does not belong to ${clientName}'s ad account.`,
+			status: 400
+		};
+		throw err;
+	}
+	if (actId(String(creative?.account_id || "")) !== account) return {
+		error: `That creative does not belong to ${clientName}'s ad account.`,
+		status: 400
+	};
+	return { creative };
+}
 function pixelAccount(raw) {
 	const bare = String(raw || "").trim().replace(/^act_/i, "");
 	return /^\d{5,20}$/.test(bare) ? `act_${bare}` : "";
@@ -3133,6 +3425,135 @@ Deno.serve(async (req) => {
 				source_before_cents: now,
 				source_after_cents: target,
 				budget_changed: target !== now
+			});
+		}
+		if (action === "set_ad_creative") {
+			const adId = safeAdId(body.ad_id);
+			const creativeId = safeAdId(body.creative_id);
+			if (!adId || !creativeId) return json({ error: "ad_id and creative_id are required, and each has to be an id from this ad account." }, 400);
+			const ad = await readOwnedAd(adId, "id,name,account_id,status,creative{id,account_id}", token, account, client.name);
+			if (ad.error) return json({ error: ad.error }, ad.status || 400);
+			const creative = await readOwnedCreative(creativeId, token, account, client.name);
+			if (creative.error) return json({ error: creative.error }, creative.status || 400);
+			await graphPost(encodeURIComponent(adId), { creative: { creative_id: creativeId } }, token, "point the ad at the previous creative");
+			return json({
+				ok: true,
+				ad_id: adId,
+				name: String(ad.ad?.name || adId),
+				creative_id: creativeId,
+				previous_creative_id: ad.ad?.creative?.id ? String(ad.ad.creative.id) : null,
+				status: String(ad.ad?.status || "")
+			});
+		}
+		if (action === "update_ad_description") {
+			const description = String(body.description ?? "").trim();
+			if (!description) return json({ error: "description is needed." }, 400);
+			if (description.length > 255) return json({ error: "description has to be 255 characters or fewer." }, 400);
+			const ids = descriptionAdIds(body);
+			if (ids.error || !ids.ids) return json({ error: ids.error || "ad_id is needed: an ad in this client’s ad account." }, 400);
+			const dry = body.dry_run === true;
+			const fields = `id,name,account_id,status,effective_status,creative{${CREATIVE_REPLAY_FIELDS}}`;
+			const loaded = [];
+			for (const adId of ids.ids) {
+				const read = await readOwnedAd(adId, fields, token, account, client.name);
+				if (read.error || !read.ad) return json({ error: read.error || `That ad does not belong to ${client.name}'s ad account.` }, read.status || 400);
+				loaded.push({
+					id: adId,
+					ad: read.ad
+				});
+			}
+			const planned = loaded.map(({ id, ad }) => {
+				const creative = ad.creative && typeof ad.creative === "object" ? ad.creative : null;
+				if (!creative?.id) return {
+					ok: false,
+					refused: true,
+					ad_id: id,
+					name: String(ad.name || id),
+					error: "This ad has no creative to copy. Nothing was changed."
+				};
+				const plan = planAdDescription(creative, description);
+				if (plan.error) return {
+					ok: false,
+					refused: true,
+					ad_id: id,
+					name: String(ad.name || id),
+					creative_id: String(creative.id),
+					error: plan.error
+				};
+				return {
+					ok: true,
+					ad_id: id,
+					name: String(ad.name || id),
+					status: String(ad.status || ""),
+					effective_status: String(ad.effective_status || ""),
+					unchanged: plan.unchanged === true,
+					creative_id: String(creative.id),
+					descriptions_before: plan.descriptions_before,
+					descriptions_after: plan.descriptions_after,
+					kept: plan.kept,
+					creative: plan.creative
+				};
+			});
+			if (dry) return json({
+				ok: true,
+				dry_run: true,
+				description,
+				ads: planned.map(({ creative: _creative, ...row }) => row)
+			});
+			const ads = [];
+			for (const row of planned) {
+				if (!row.ok || row.unchanged || !row.creative) {
+					const { creative: _creative, ...rest } = row;
+					ads.push(rest);
+					continue;
+				}
+				try {
+					const made = await graphPost(`${account}/adcreatives`, row.creative, token, "create ad creative");
+					const newId = String(made?.id || "");
+					if (!newId) throw new GraphError("create ad creative: Meta did not return a creative id.", { step: "create ad creative" });
+					try {
+						await graphPost(encodeURIComponent(row.ad_id), { creative: { creative_id: newId } }, token, "point the ad at the new creative");
+					} catch (err) {
+						const why = err instanceof Error ? err.message : String(err);
+						ads.push({
+							ok: false,
+							ad_id: row.ad_id,
+							name: row.name,
+							status: row.status,
+							creative_id: row.creative_id,
+							unused_creative_id: newId,
+							descriptions_before: row.descriptions_before,
+							descriptions_after: row.descriptions_after,
+							kept: row.kept,
+							error: `The new creative was created, and the ad was not pointed at it (${why}). The ad still uses ${row.creative_id}.`
+						});
+						continue;
+					}
+					const { creative: _creative, ...rest } = row;
+					ads.push({
+						...rest,
+						new_creative_id: newId
+					});
+				} catch (err) {
+					const why = err instanceof Error ? err.message : String(err);
+					ads.push({
+						ok: false,
+						ad_id: row.ad_id,
+						name: row.name,
+						status: row.status,
+						creative_id: row.creative_id,
+						descriptions_before: row.descriptions_before,
+						descriptions_after: row.descriptions_after,
+						kept: row.kept,
+						error: why
+					});
+				}
+			}
+			return json({
+				ok: true,
+				dry_run: false,
+				description,
+				ads
 			});
 		}
 		return json({ error: `Unknown action "${action}".` }, 400);

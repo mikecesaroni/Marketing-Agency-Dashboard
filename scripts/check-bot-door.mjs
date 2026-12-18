@@ -10,6 +10,7 @@ import { GOOGLE_DAYS, GOOGLE_LISTED, campaignFlag, campaignTotals, googleAds, go
 import { ADSET_WEEK_DAYS, MAX_TRIAL_ADS, judgeTrial } from '../supabase/functions/bot-door/adsetActions.js'
 import { applyEdits, buildPayload, formForBot, specFromForm } from '../supabase/functions/bot-door/leadFormActions.js'
 import { FACEBOOK_FEED_SPEC, FACEBOOK_ONLY_NOTE } from '../supabase/functions/_shared/adPlacement.js'
+import { planAdDescription } from '../supabase/functions/_shared/adDescription.js'
 import { MAX_BOT_WAITING, MAX_IMAGE_BYTES, MIN_IMAGE_WIDTH, safeImageUrl, shapeOf, sniffImage } from '../supabase/functions/bot-door/dropActions.js'
 import { MAX_VIDEO_BYTES } from '../src/lib/adVideos.js'
 import { aspectOf, inspectMp4, removeVideoDrop, videoRequestProblem } from '../supabase/functions/bot-door/videoDropActions.js'
@@ -227,7 +228,7 @@ check('day one of their 90 days does not move from one run to the next: the day 
   const mod = code(read('supabase/functions/bot-door/roadmapActions.js'))
   check('handing out writes tasks and nothing else, and reaches no ad platform, no client and no other function', [[...mod.matchAll(/\.from\('([a-z_]+)'\)\s*\.(insert|update|upsert|delete)\(/g)].map((m) => `${m[1]}.${m[2]}`), /graph\.facebook\.com|googleads|meta-manage|functions\.invoke|\/functions\/v1\/|resend|fetch\(/.test(mod)], [['tasks.insert'], false])
   check('the task\'s title is the step\'s, never the Bot\'s', [mod.includes("insert({ title: step.title, description,"), /title: (a|raw|body)\./.test(mod)], [true, false])
-  check('the door hands the three new actions to that logic, and the guide lists them', [[...new Set([...doorCode.matchAll(/action === '([a-z_]+)'/g)].map((m) => m[1]))], /roadmap: \{ client_id: 'uuid from clients' \},\s*team: \{\},\s*delegate: \{ client_id: 'uuid', assignments:/.test(doorCode), doorCode.includes('const out = await roadmapActions({ supabase, action, body, bot, clientId: client?.id || \'\', post })'), doorCode.includes('roadmap: roadmaps.get(c.id) || { ready: false },')], [['guide', 'clients', 'calls', 'contacts', 'ads', 'propose', 'my_proposals', 'withdraw_proposal', 'report', 'roadmap_link', 'team', 'roadmap', 'delegate', 'drop_static', 'withdraw_static', 'prepare_video_drop', 'confirm_video_drop', 'onboarding_board', 'access_instructions', 'ghl_queue', 'ghl_job', 'update_ghl_job', 'set_client_paused', 'set_google_customer_id', 'add_landing_page', 'update_landing_page', 'set_meta_page', 'meta_page', 'create_pixel', 'custom_audiences', 'create_custom_audience', 'meta_ad_account', 'create_campaign', 'create_ad_set', 'update_ad_set_targeting', 'set_meta_status', 'set_bid_strategy', 'return_funding', 'ad_set_targeting', 'ad_lead_forms', 'ad_placement_assets', 'ad_activity', 'intake', 'launch_gate', 'propose_intake', 'ghl_setup', 'landing_pages', 'link_drive_folder', 'account', 'act', 'google_account', 'google_act', 'trial_adset'], true, true, true])
+  check('the door hands the three new actions to that logic, and the guide lists them', [[...new Set([...doorCode.matchAll(/action === '([a-z_]+)'/g)].map((m) => m[1]))], /roadmap: \{ client_id: 'uuid from clients' \},\s*team: \{\},\s*delegate: \{ client_id: 'uuid', assignments:/.test(doorCode), doorCode.includes('const out = await roadmapActions({ supabase, action, body, bot, clientId: client?.id || \'\', post })'), doorCode.includes('roadmap: roadmaps.get(c.id) || { ready: false },')], [['guide', 'clients', 'calls', 'contacts', 'ads', 'propose', 'my_proposals', 'withdraw_proposal', 'report', 'roadmap_link', 'team', 'roadmap', 'delegate', 'drop_static', 'withdraw_static', 'prepare_video_drop', 'confirm_video_drop', 'onboarding_board', 'access_instructions', 'ghl_queue', 'ghl_job', 'update_ghl_job', 'set_client_paused', 'set_google_customer_id', 'add_landing_page', 'update_landing_page', 'set_meta_page', 'meta_page', 'create_pixel', 'custom_audiences', 'create_custom_audience', 'meta_ad_account', 'create_campaign', 'create_ad_set', 'update_ad_set_targeting', 'set_meta_status', 'set_bid_strategy', 'return_funding', 'ad_set_targeting', 'ad_lead_forms', 'ad_placement_assets', 'ad_activity', 'ad_copy', 'update_ad_description', 'intake', 'launch_gate', 'propose_intake', 'ghl_setup', 'landing_pages', 'link_drive_folder', 'account', 'act', 'google_account', 'google_act', 'trial_adset'], true, true, true])
   check('the function is only the hand-over: the door, bundled, from a pinned commit of this repo, given its library', [/import \{ createBotDoorHandler \} from 'https:\/\/cdn\.jsdelivr\.net\/gh\/mikecesaroni\/Marketing-Agency-Dashboard@[0-9a-f]{40}\/supabase\/functions\/bot-door\/model\.js'/.test(doorShim), code(doorShim).includes("Deno.serve(createBotDoorHandler({ createClient, env: (name: string) => Deno.env.get(name) || '' }))"), /\.from\(|action ===/.test(code(doorShim)), /Deno\./.test(doorCode)], [true, true, false, false])
   check('the guide tells a Bot the hand-out rule, and never to write to a client', [doorCode.includes('Only steps the roadmap gives you, each one once, never one marked outside their plan.'), doorCode.includes('Never write to a client, and never promise one anything.')], [true, true])
   const bundle = await rolldown({ input: new URL('../supabase/functions/bot-door/model.entry.js', import.meta.url).pathname, platform: 'neutral', logLevel: 'silent' })
@@ -883,6 +884,37 @@ function crm({ refuse = new Set(), meta = META, pictures = {}, formsByClient = {
     if (fn === 'drive-folders' && body.action === 'share') {
       if (refuse.has('share')) return answer({ ok: true, sharing: 'edit', sharing_error: 'Drive refused anyone-with-the-link.' })
       return answer({ ok: true, sharing: 'edit', sharing_error: null })
+    }
+    if (fn === 'meta-manage' && body.action === 'ad_copy') {
+      if (body.ad_id === 'notmine') return answer({ error: "That ad does not belong to Northside Heating & Air's ad account." }, 400)
+      const sample = [
+        { ad_id: 'a1', name: 'CoolVantage FloridaHeatTuneUp', adset_id: 's1', status: 'ACTIVE', creative_id: '2239795353273078', primary_texts: ['Florida heat tune-up'], headlines: ['$89 tune-up'], descriptions: ['Old line'], call_to_action_types: ['GET_OFFER'] },
+        { ad_id: 'a2', name: 'CoolVantage NewSystem500', adset_id: 's1', status: 'ACTIVE', creative_id: '1009599031806890', primary_texts: ['New system'], headlines: ['$500 off'], descriptions: ['Old line'], call_to_action_types: ['GET_OFFER'] },
+      ]
+      const ads = body.ad_id ? sample.filter((ad) => ad.ad_id === body.ad_id) : sample
+      return answer({ client: 'Northside Heating & Air', ads })
+    }
+    if (fn === 'meta-manage' && body.action === 'update_ad_description') {
+      const ids = [...(body.ad_ids || []), ...(body.ad_id ? [body.ad_id] : [])]
+      if (ids.includes('notmine')) return answer({ error: "That ad does not belong to Northside Heating & Air's ad account." }, 400)
+      if (!body.dry_run && ids.includes('refused')) return answer({ error: 'create ad creative: Meta refused the creative' }, 502)
+      const ads = ids.map((id) => {
+        const before = id === 'same' ? [body.description] : id === 'multi' ? ['One line', 'Another line'] : ['Old line']
+        const unchanged = before.length === 1 && before[0] === body.description
+        return {
+          ok: true,
+          ad_id: id,
+          name: id === 'a1' ? 'CoolVantage FloridaHeatTuneUp' : `Ad ${id}`,
+          status: 'ACTIVE',
+          unchanged,
+          creative_id: id === 'a1' ? '2239795353273078' : `cr-${id}`,
+          ...(unchanged || body.dry_run ? {} : { new_creative_id: `new-${id}` }),
+          descriptions_before: before,
+          descriptions_after: unchanged ? before : [body.description],
+          kept: { images: ['feedhash', 'storyhash'], primary_texts: ['Primary stays'], headlines: ['Headline stays'], lead_form_ids: ['1206398961721901'], call_to_action_types: ['GET_OFFER'], page_id: '111', instagram_user_id: '222' },
+        }
+      })
+      return answer({ ok: true, dry_run: body.dry_run === true, description: body.description, ads })
     }
     if (fn === 'team-digest') return answer({ ok: true, posted: true })
     return answer({ error: `no stand-in for ${fn}` }, 400)
@@ -3905,6 +3937,391 @@ function landClip(door, path, bytes, type = 'video/mp4') {
   check('set_meta_page STILL REFUSES A PAGE ID NEITHER promote_pages NOR managed_pages VERIFIES', [
     refused.status, /not a Page/.test(refused.body.error), refused.body.pages, open.state.calls.map((c) => c.body.page_id || null), open.state.client.meta_page_id,
   ], [400, true, [], [STRANGER], null])
+}
+
+// update_ad_description keeps the ad id and changes only the description.
+// Meta will not edit a creative, so the plan is a new creative body.
+{
+  const LICENSE = 'Licensed & insured, License #CAC1825307'
+  const placement = {
+    id: '2239795353273078',
+    name: 'CoolVantage FloridaHeatTuneUp',
+    object_story_id: '999_888',
+    object_story_spec: { page_id: '111', instagram_actor_id: '222' },
+    asset_feed_spec: {
+      ad_formats: ['SINGLE_IMAGE'],
+      optimization_type: 'PLACEMENT',
+      images: [
+        { hash: 'feedhash', url: 'https://cdn.example/feed.jpg?access_token=SECRET', width: 1080, height: 1350, adlabels: [{ id: '1', name: 'img_feed' }] },
+        { hash: 'storyhash', url: 'https://cdn.example/story.jpg?access_token=SECRET', adlabels: [{ id: '2', name: 'img_story' }] },
+      ],
+      bodies: [{ text: 'Primary stays', adlabels: [{ id: '3', name: 'body' }] }],
+      titles: [{ text: 'Headline stays', adlabels: [{ id: '4', name: 'title' }] }],
+      descriptions: [
+        { text: 'Old desc', adlabels: [{ id: '5', name: 'desc' }] },
+        { text: 'Other desc', adlabels: [{ id: '5', name: 'desc' }] },
+      ],
+      link_urls: [{ website_url: 'https://fb.me/', adlabels: [{ id: '6', name: 'link' }] }],
+      call_to_action_types: ['GET_OFFER'],
+      call_to_actions: [{ type: 'GET_OFFER', value: { lead_gen_form_id: '1206398961721901' } }],
+      asset_customization_rules: [
+        {
+          id: 'rule1',
+          customization_spec: { publisher_platforms: ['facebook', 'instagram'], facebook_positions: ['story'], instagram_positions: ['story', 'reels'] },
+          priority: 1,
+          image_label: { id: '2', name: 'img_story' },
+          body_label: { id: '3', name: 'body' },
+          title_label: { id: '4', name: 'title' },
+          description_label: { id: '5', name: 'desc' },
+          link_url_label: { id: '6', name: 'link' },
+        },
+        {
+          customization_spec: {},
+          is_default: true,
+          priority: 2,
+          image_label: { name: 'img_feed' },
+          body_label: { name: 'body' },
+          title_label: { name: 'title' },
+          description_label: { name: 'desc' },
+          link_url_label: { name: 'link' },
+        },
+      ],
+    },
+    degrees_of_freedom_spec: {
+      creative_features_spec: {
+        image_touchups: { enroll_status: 'OPT_OUT' },
+        standard_enhancements: { enroll_status: 'OPT_OUT' },
+      },
+    },
+  }
+  const before = JSON.stringify(placement)
+  const planned = planAdDescription(placement, LICENSE)
+  const body = planned.creative
+  const feed = body.asset_feed_spec
+  const rules = feed.asset_customization_rules
+  check('A PLACEMENT AD KEEPS ITS IMAGES, RULES, COPY AND FORM, AND REPLACES EVERY DESCRIPTION WITH ONE', [
+    before === JSON.stringify(placement),
+    planned.unchanged,
+    planned.descriptions_before,
+    planned.descriptions_after,
+    feed.images.map((image) => [image.hash, image.adlabels, image.url, image.width]),
+    feed.bodies,
+    feed.titles,
+    feed.descriptions,
+    feed.call_to_action_types,
+    feed.call_to_actions,
+    feed.link_urls,
+    rules.map((rule) => [rule.priority, rule.customization_spec, rule.image_label, rule.description_label, rule.id]),
+    body.object_story_spec,
+    body.object_story_id,
+    body.degrees_of_freedom_spec,
+    JSON.stringify(body).includes('SECRET'),
+    JSON.stringify(body).includes('standard_enhancements'),
+  ], [
+    true,
+    false,
+    ['Old desc', 'Other desc'],
+    [LICENSE],
+    [['feedhash', [{ name: 'img_feed' }], undefined, undefined], ['storyhash', [{ name: 'img_story' }], undefined, undefined]],
+    [{ text: 'Primary stays', adlabels: [{ name: 'body' }] }],
+    [{ text: 'Headline stays', adlabels: [{ name: 'title' }] }],
+    [{ text: LICENSE, adlabels: [{ name: 'desc' }] }],
+    ['GET_OFFER'],
+    [{ type: 'GET_OFFER', value: { lead_gen_form_id: '1206398961721901' } }],
+    [{ website_url: 'https://fb.me/', adlabels: [{ name: 'link' }] }],
+    [
+      [1, placement.asset_feed_spec.asset_customization_rules[0].customization_spec, { name: 'img_story' }, { name: 'desc' }, undefined],
+      [2, {}, { name: 'img_feed' }, { name: 'desc' }, undefined],
+    ],
+    { page_id: '111', instagram_user_id: '222' },
+    undefined,
+    { creative_features_spec: { image_touchups: { enroll_status: 'OPT_OUT' } } },
+    false,
+    false,
+  ])
+
+  const same = planAdDescription({ ...placement, asset_feed_spec: { ...placement.asset_feed_spec, descriptions: [{ text: LICENSE, adlabels: [{ name: 'desc' }] }, { text: LICENSE, adlabels: [{ name: 'desc' }] }] } }, LICENSE)
+  check('THE SAME DESCRIPTION ON EVERY OPTION IS LEFT ALONE', [same.unchanged, same.creative, same.descriptions_after], [true, undefined, [LICENSE, LICENSE]])
+
+  const bareRules = JSON.parse(JSON.stringify(placement))
+  delete bareRules.asset_feed_spec.descriptions
+  for (const rule of bareRules.asset_feed_spec.asset_customization_rules) delete rule.description_label
+  const added = planAdDescription(bareRules, LICENSE)
+  check('A PLACEMENT AD WITH NO DESCRIPTION GETS ONE, AND EACH RULE POINTS AT IT', [
+    added.descriptions_before,
+    added.creative.asset_feed_spec.descriptions,
+    added.creative.asset_feed_spec.asset_customization_rules.map((rule) => rule.description_label),
+    added.creative.asset_feed_spec.images.map((image) => image.hash),
+  ], [[], [{ text: LICENSE, adlabels: [{ name: 'desc' }] }], [{ name: 'desc' }, { name: 'desc' }], ['feedhash', 'storyhash']])
+
+  const split = planAdDescription({
+    object_story_spec: { page_id: '111', instagram_user_id: '222' },
+    asset_feed_spec: {
+      optimization_type: 'PLACEMENT',
+      images: [{ hash: 'feedhash', adlabels: [{ name: 'img_feed' }] }, { hash: 'storyhash', adlabels: [{ name: 'img_story' }] }],
+      descriptions: [
+        { text: 'Feed line', adlabels: [{ name: 'desc_feed' }] },
+        { text: 'Story line', adlabels: [{ name: 'desc_story' }] },
+      ],
+      asset_customization_rules: [
+        { customization_spec: { facebook_positions: ['feed'] }, image_label: { name: 'img_feed' }, description_label: { name: 'desc_feed' } },
+        { customization_spec: { facebook_positions: ['story'] }, image_label: { name: 'img_story' }, description_label: { name: 'desc_story' } },
+      ],
+    },
+  }, LICENSE)
+  check('TWO DESCRIPTION LABELS STAY TWO ASSETS, BOTH WITH THE NEW TEXT', [
+    split.creative.asset_feed_spec.descriptions,
+    split.creative.asset_feed_spec.asset_customization_rules.map((rule) => [rule.image_label, rule.description_label]),
+  ], [
+    [{ text: LICENSE, adlabels: [{ name: 'desc_feed' }] }, { text: LICENSE, adlabels: [{ name: 'desc_story' }] }],
+    [[{ name: 'img_feed' }, { name: 'desc_feed' }], [{ name: 'img_story' }, { name: 'desc_story' }]],
+  ])
+
+  const freedom = planAdDescription({
+    object_story_spec: {
+      page_id: '9',
+      link_data: { link: 'https://fb.me/', image_hash: 'onehash', message: 'Do not put the description here', call_to_action: { type: 'GET_OFFER', value: { lead_gen_form_id: '1838462830709427' } } },
+    },
+    asset_feed_spec: {
+      optimization_type: 'DEGREES_OF_FREEDOM',
+      bodies: [{ text: 'First primary' }, { text: 'Second primary' }],
+      titles: [{ text: 'First headline' }, { text: 'Second headline' }],
+      descriptions: [{ text: 'D1' }, { text: 'D2' }, { text: 'D3' }],
+    },
+  }, LICENSE)
+  check('TEXT OPTIONS COLLAPSE TO ONE DESCRIPTION AND LEAVE THE PRIMARY TEXTS AND THE STORY ALONE', [
+    freedom.creative.asset_feed_spec.descriptions,
+    freedom.creative.asset_feed_spec.bodies,
+    freedom.creative.asset_feed_spec.titles,
+    freedom.creative.object_story_spec.link_data,
+  ], [
+    [{ text: LICENSE }],
+    [{ text: 'First primary' }, { text: 'Second primary' }],
+    [{ text: 'First headline' }, { text: 'Second headline' }],
+    { link: 'https://fb.me/', image_hash: 'onehash', message: 'Do not put the description here', call_to_action: { type: 'GET_OFFER', value: { lead_gen_form_id: '1838462830709427' } } },
+  ])
+
+  const plain = planAdDescription({
+    name: 'Plain',
+    object_story_spec: {
+      page_id: '111',
+      link_data: {
+        link: 'https://example.com/offer',
+        message: 'Primary stays',
+        name: 'Headline stays',
+        description: 'Old',
+        image_hash: 'onlyhash',
+        picture: 'https://cdn.example/pic.jpg?access_token=SECRET',
+        call_to_action: { type: 'GET_OFFER', value: { lead_gen_form_id: '1838462830709427', link: 'https://example.com/offer' } },
+      },
+    },
+  }, `  ${LICENSE}  `)
+  check('A PLAIN IMAGE AD CHANGES link_data.description AND DROPS THE GENERATED PICTURE', [
+    plain.creative.object_story_spec.link_data,
+    plain.creative.asset_feed_spec,
+    JSON.stringify(plain.creative).includes('SECRET'),
+  ], [{
+    link: 'https://example.com/offer',
+    message: 'Primary stays',
+    name: 'Headline stays',
+    description: LICENSE,
+    image_hash: 'onlyhash',
+    call_to_action: { type: 'GET_OFFER', value: { lead_gen_form_id: '1838462830709427', link: 'https://example.com/offer' } },
+  }, undefined, false])
+
+  const emptyPlain = planAdDescription({
+    object_story_spec: { page_id: '111', link_data: { link: 'https://example.com/offer', message: 'Primary stays', image_hash: 'onlyhash', call_to_action: { type: 'GET_OFFER', value: { link: 'https://example.com/offer' } } } },
+  }, LICENSE)
+  check('A PLAIN AD WITH NO DESCRIPTION YET GETS ONE', emptyPlain.creative.object_story_spec.link_data.description, LICENSE)
+
+  const video = planAdDescription({
+    object_story_spec: {
+      page_id: '111',
+      instagram_user_id: '222',
+      video_data: {
+        video_id: 'vid9',
+        message: 'Primary stays',
+        title: 'Headline stays',
+        image_url: 'https://thumb.example/t.jpg',
+        call_to_action: { type: 'GET_OFFER', value: { lead_gen_form_id: '1516408513713930' } },
+      },
+    },
+  }, LICENSE)
+  check('A VIDEO AD SETS link_description AND DOES NOT INVENT A description FIELD', [
+    video.creative.object_story_spec.video_data,
+    'description' in video.creative.object_story_spec.video_data,
+  ], [{
+    video_id: 'vid9',
+    message: 'Primary stays',
+    title: 'Headline stays',
+    image_url: 'https://thumb.example/t.jpg',
+    call_to_action: { type: 'GET_OFFER', value: { lead_gen_form_id: '1516408513713930' } },
+    link_description: LICENSE,
+  }, false])
+
+  check('A CAROUSEL, AN EXISTING POST AND A BLANK DESCRIPTION ARE REFUSED', [
+    planAdDescription({ object_story_spec: { link_data: { child_attachments: [{ description: 'Card' }] } } }, LICENSE).error,
+    planAdDescription({ object_story_id: '1_2' }, LICENSE).error,
+    planAdDescription(placement, '   ').error,
+  ], [
+    'This ad is a carousel. update_ad_description changes the description on a single image or video ad. Nothing was changed.',
+    'This ad uses an existing post. Its description cannot be changed without replacing that post. Nothing was changed.',
+    'description is needed.',
+  ])
+
+  const manageSrc = read('supabase/functions/meta-manage/index.ts')
+  check('THE AD IS POINTED AT THE NEW CREATIVE AND NOTHING ELSE IS SENT', [
+    manageSrc.includes("graphPost(encodeURIComponent(row.ad_id), { creative: { creative_id: newId } }, token, 'point the ad at the new creative')"),
+    manageSrc.includes("graphPost(encodeURIComponent(adId), { creative: { creative_id: creativeId } }, token, 'point the ad at the previous creative')"),
+    /standard_enhancements/.test(read('supabase/functions/_shared/adDescription.js')),
+  ], [true, true, true])
+
+  const open = (limits = { ...LIMITS, run_meta_ads: true }) => {
+    const d = handDoor({ can_act: true, limits })
+    const client = d.tables.clients.find((c) => c.id === GID)
+    client.bot_full_meta = true
+    return d
+  }
+  const previews = (d) => d.calls.filter((c) => c.body?.action === 'update_ad_description' && c.body.dry_run === true)
+  const writes = (d) => d.calls.filter((c) => c.body?.action === 'update_ad_description' && c.body.dry_run !== true)
+  const why = 'Put the license in the description.'
+
+  const dry = await open().ask({ action: 'update_ad_description', client_id: GID, ad_ids: ['a1', 'a2'], description: LICENSE, why, dry_run: true })
+  const dryDoor = open()
+  await dryDoor.ask({ action: 'update_ad_description', client_id: GID, ad_id: 'a1', description: LICENSE, why, dry_run: true })
+  check('DRY RUN SHOWS THE PLAN AND DOES NOT WRITE', [
+    dry.status,
+    dry.body.dry_run,
+    dry.body.ads.map((ad) => [ad.ad_id, ad.descriptions_before, ad.descriptions_after, ad.new_creative_id, ad.kept.images]),
+    dryDoor.tables.bot_actions.length,
+    writes(dryDoor).length,
+    previews(dryDoor).length,
+    previews(dryDoor)[0].auth,
+    /Nothing was written/.test(dry.body.note),
+  ], [200, true, [['a1', ['Old line'], [LICENSE], undefined, ['feedhash', 'storyhash']], ['a2', ['Old line'], [LICENSE], undefined, ['feedhash', 'storyhash']]], 0, 0, 1, 'Bearer the-service-key', true])
+
+  const live = open()
+  const changed = await live.ask({ action: 'update_ad_description', client_id: GID, ad_id: 'a1', description: LICENSE, why })
+  const row = live.tables.bot_actions[0]
+  check('A REAL CHANGE KEEPS THE AD ID, LOGS THE OLD CREATIVE, AND COUNTS', [
+    changed.status,
+    changed.body.ads[0].ad_id,
+    changed.body.ads[0].new_creative_id,
+    changed.body.changes_left_today,
+    live.tables.bot_actions.length,
+    [row.kind, row.level, row.object_id, row.status, row.before, row.after, row.why],
+    spendsAChange(row),
+    undoOf(row),
+    writes(live).map((c) => c.body.ad_ids),
+    previews(live).length,
+    live.calls.filter((c) => c.fn === 'channel').length,
+    writes(live)[0].body.status,
+  ], [
+    200,
+    'a1',
+    'new-a1',
+    39,
+    1,
+    ['update_ad_description', 'ad', 'a1', 'done', { creative_id: '2239795353273078', descriptions: ['Old line'], status: 'ACTIVE' }, { creative_id: 'new-a1', descriptions: [LICENSE], status: 'ACTIVE' }, why],
+    true,
+    { fn: 'meta-manage', label: 'Put the previous description back', body: { action: 'set_ad_creative', client_id: GID, ad_id: 'a1', creative_id: '2239795353273078' }, done: 'The ad points at the previous creative again.' },
+    [['a1']],
+    1,
+    1,
+    undefined,
+  ])
+
+  const batch = open()
+  const many = await batch.ask({ action: 'update_ad_description', client_id: GID, ad_ids: ['a1', 'multi'], description: LICENSE, why })
+  check('A LIST CHANGES EACH AD AND REPLACES EVERY DESCRIPTION OPTION', [
+    many.status,
+    many.body.changes_left_today,
+    batch.tables.bot_actions.map((item) => [item.object_id, item.before.descriptions, item.after.descriptions, item.before.creative_id, item.after.creative_id]),
+  ], [200, 38, [['a1', ['Old line'], [LICENSE], '2239795353273078', 'new-a1'], ['multi', ['One line', 'Another line'], [LICENSE], 'cr-multi', 'new-multi']]])
+
+  const matched = open()
+  const already = await matched.ask({ action: 'update_ad_description', client_id: GID, ad_id: 'same', description: LICENSE, why })
+  check('A MATCHING DESCRIPTION WRITES NOTHING AND DOES NOT COUNT', [
+    already.status,
+    already.body.unchanged,
+    matched.tables.bot_actions.length,
+    writes(matched).length,
+    matched.calls.filter((c) => c.fn === 'channel').length,
+  ], [200, true, 0, 0, 0])
+
+  const paused = open()
+  paused.tables.clients.find((c) => c.id === GID).paused_at = iso(0)
+  const held = await paused.ask({ action: 'update_ad_description', client_id: GID, ad_id: 'a1', description: LICENSE, why })
+  const shut = open()
+  shut.tables.clients.find((c) => c.id === GID).bot_full_meta = false
+  const noReins = await shut.ask({ action: 'update_ad_description', client_id: GID, ad_id: 'a1', description: LICENSE, why })
+  const noTick = handDoor({ can_act: true, limits: LIMITS })
+  noTick.tables.clients.find((c) => c.id === GID).bot_full_meta = true
+  const unticked = await noTick.ask({ action: 'update_ad_description', client_id: GID, ad_id: 'a1', description: LICENSE, why })
+  const noWhy = await open().ask({ action: 'update_ad_description', client_id: GID, ad_id: 'a1', description: LICENSE })
+  const strangerDoor = open()
+  const stranger = await strangerDoor.ask({ action: 'update_ad_description', client_id: GID, ad_id: 'notmine', description: LICENSE, why })
+  check('THE WRITE IS REFUSED WITHOUT REINS, THE TICK, A REASON, A PAUSED CLIENT, OR THIS ACCOUNT', [
+    held.status, /paused/.test(held.body.error), paused.calls.filter((c) => c.body?.action === 'update_ad_description').length,
+    noReins.status, /full Meta reins/.test(noReins.body.error),
+    unticked.status, /cannot run Meta ads/.test(unticked.body.error),
+    noWhy.status, /why is needed/.test(noWhy.body.error),
+    stranger.status, /does not belong/.test(stranger.body.error), strangerDoor.tables.bot_actions.length,
+  ], [400, true, 0, 403, true, 403, true, 400, true, 400, true, 0])
+
+  const capped = open({ ...LIMITS, run_meta_ads: true, max_per_day: 1 })
+  const over = await capped.ask({ action: 'update_ad_description', client_id: GID, ad_ids: ['a1', 'a2'], description: LICENSE, why })
+  const full = open({ ...LIMITS, run_meta_ads: true, max_per_day: 1 })
+  full.tables.bot_actions.push({ bot: 'Grok Bot 2.0', kind: 'pause', status: 'done', created_at: new Date().toISOString() })
+  const spent = await full.ask({ action: 'update_ad_description', client_id: GID, ad_id: 'a1', description: LICENSE, why })
+  const looked = await full.ask({ action: 'update_ad_description', client_id: GID, ad_id: 'a1', description: LICENSE, why, dry_run: true })
+  check('THE DAY’S LIMIT COUNTS A REAL CHANGE AND STILL ALLOWS A DRY RUN', [
+    over.status, /2 changes/.test(over.body.error), writes(capped).length,
+    spent.status, /left today/.test(spent.body.error), writes(full).length,
+    looked.status, looked.body.dry_run, full.tables.bot_actions.filter((item) => item.kind === 'update_ad_description').length,
+  ], [400, true, 0, 400, true, 0, 200, true, 0])
+
+  const broke = open()
+  const failed = await broke.ask({ action: 'update_ad_description', client_id: GID, ad_id: 'refused', description: LICENSE, why })
+  const failedRow = broke.tables.bot_actions[0]
+  check('META’S NO IS WRITTEN DOWN AS FAILED AND CANNOT BE PUT BACK', [
+    failed.status,
+    /Meta said no/.test(failed.body.error),
+    failedRow.status,
+    failedRow.before.creative_id,
+    failedRow.after.creative_id,
+    spendsAChange(failedRow),
+    undoOf(failedRow),
+  ], [502, true, 'failed', 'cr-refused', 'cr-refused', false, null])
+
+  const reader = handDoor({ can_act: false })
+  reader.tables.clients.find((c) => c.id === GID).paused_at = iso(0)
+  const copy = await reader.ask({ action: 'ad_copy', client_id: GID, ad_id: 'a1' })
+  const copyAll = await reader.ask({ action: 'ad_copy', client_id: GID })
+  const copyNo = await reader.ask({ action: 'ad_copy', client_id: GID, ad_id: 'notmine' })
+  check('ad_copy READS THE WORDS FOR ANY OPEN KEY, INCLUDING A PAUSED CLIENT', [
+    copy.status,
+    copy.body.ads[0],
+    copyAll.body.ads.map((ad) => ad.ad_id),
+    reader.tables.bot_actions.length,
+    copyNo.status,
+    /does not belong/.test(copyNo.body.error),
+  ], [200, { ad_id: 'a1', name: 'CoolVantage FloridaHeatTuneUp', adset_id: 's1', status: 'ACTIVE', creative_id: '2239795353273078', primary_texts: ['Florida heat tune-up'], headlines: ['$89 tune-up'], descriptions: ['Old line'], call_to_action_types: ['GET_OFFER'] }, ['a1', 'a2'], 0, 400, true])
+
+  const topicDoor = open()
+  const topic = await topicDoor.ask({ action: 'guide', topic: 'meta_full_reins' })
+  const whole = await topicDoor.ask({ action: 'guide' })
+  check('THE GUIDE NAMES THE DESCRIPTION CALLS AND STAYS UNDER 10,000 CHARACTERS', [
+    /update_ad_description/.test(topic.body.rules.join(' ')),
+    /ad_copy/.test(topic.body.rules.join(' ')),
+    topic.body.update_ad_description.why,
+    topic.body.ad_copy.client_id,
+    JSON.stringify(topic.body).length < 10000,
+    JSON.stringify(whole.body).length < 10000,
+    whole.body.actions.ad_copy,
+    whole.body.actions.update_ad_description,
+    /update_ad_description/.test(read('docs/bot-door.md')) && /ad_copy/.test(read('docs/bot-door.md')),
+  ], [true, true, 'required', 'uuid', true, true, { topic: 'meta_full_reins' }, { topic: 'meta_full_reins' }, true])
 }
 
 console.log(failures === 0 ? '\nAll Bot door checks pass' : `\n${failures} FAILED`)

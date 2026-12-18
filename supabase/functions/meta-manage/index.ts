@@ -106,6 +106,15 @@
 //   ad_preview      {client_id, ad_id}         -> the creative and rendered previews
 //   ad_copy         {client_id, ad_id?}        -> the words on every ad (or one): every
 //                                                 primary text, headline and description
+//   update_ad_description {client_id, ad_id|ad_ids, description, dry_run?}
+//                                              -> a new creative with only the description
+//                                                 changed, then the same ad points at it.
+//                                                 The ad id, name and status are not sent.
+//                                                 dry_run reads and writes nothing.
+//   set_ad_creative {client_id, ad_id, creative_id}
+//                                              -> point an ad at a creative already in
+//                                                 this account. The Team page undo.
+//                                                 Not a Bot door action. Status is not sent.
 //
 // What it will NOT do, and why: it does not delete an object that has ads, and
 // it does not delete one that is on. return_funding is the exception, and only
@@ -119,6 +128,7 @@ import { advantageAgeClampNote, ageRangeNote, applyCreateAudience, applyUpdate, 
 import { judgeSpecialAdCategories, prepareRestrictedTargeting, restrictedSpecial, specialGeoProblem } from '../_shared/specialAdCategory.js'
 import { audienceOverlap, shapeCustomAudience } from '../_shared/customAudiences.js'
 import { leadFormFromCreative } from '../_shared/adLeadForm.js'
+import { planAdDescription } from '../_shared/adDescription.js'
 import { createCallerGuard } from '../_shared/callerGuard.js'
 
 const META_API_VERSION = 'v21.0'
@@ -281,6 +291,84 @@ async function graphPost(
 }
 
 const actId = (raw: string) => (raw.startsWith('act_') ? raw : `act_${raw}`)
+
+const AD_ID = /^[A-Za-z0-9_]{1,40}$/
+const DESCRIPTION_ADS_MAX = 10
+const CREATIVE_REPLAY_FIELDS = [
+  'id',
+  'name',
+  'account_id',
+  'object_story_spec',
+  'asset_feed_spec',
+  'degrees_of_freedom_spec',
+  'url_tags',
+  'contextual_multi_ads',
+  'platform_customizations',
+  'template_url_spec',
+  'use_page_actor_override',
+  'object_story_id',
+  'source_instagram_media_id',
+  'product_set_id',
+].join(',')
+
+function safeAdId(value: unknown): string {
+  const id = String(value ?? '').trim()
+  return AD_ID.test(id) ? id : ''
+}
+
+function descriptionAdIds(body: Record<string, any>): { ids?: string[]; error?: string } {
+  const raw: unknown[] = []
+  if (body.ad_ids != null) {
+    if (!Array.isArray(body.ad_ids)) return { error: 'ad_ids has to be a list of ad ids, 10 at most.' }
+    raw.push(...body.ad_ids)
+  }
+  if (Array.isArray(body.ad_id)) raw.push(...body.ad_id)
+  else if (body.ad_id != null && String(body.ad_id).trim()) raw.push(body.ad_id)
+  if (!raw.length) return { error: 'ad_id is needed: an ad in this client’s ad account.' }
+  const ids: string[] = []
+  const seen = new Set<string>()
+  for (const item of raw) {
+    if (item == null || typeof item === 'object') return { error: 'Each ad id has to be an id from this client’s ad account.' }
+    const id = safeAdId(item)
+    if (!id) return { error: 'Each ad id has to be an id from this client’s ad account.' }
+    if (!seen.has(id)) {
+      seen.add(id)
+      ids.push(id)
+    }
+  }
+  if (ids.length > DESCRIPTION_ADS_MAX) return { error: '10 ads at most in one call.' }
+  return { ids }
+}
+
+async function readOwnedAd(adId: string, fields: string, token: string, account: string, clientName: string): Promise<{ error?: string; status?: number; ad?: Record<string, any> }> {
+  let ad: Record<string, any>
+  try {
+    ad = await graphGet(encodeURIComponent(adId), { fields }, token)
+  } catch (err) {
+    const status = err instanceof GraphError ? Number(err.detail?.status) : 0
+    if (status === 400 || status === 404) return { error: `That ad does not belong to ${clientName}'s ad account.`, status: 400 }
+    throw err
+  }
+  if (actId(String(ad?.account_id || '')) !== account) {
+    return { error: `That ad does not belong to ${clientName}'s ad account.`, status: 400 }
+  }
+  return { ad }
+}
+
+async function readOwnedCreative(creativeId: string, token: string, account: string, clientName: string) {
+  let creative: Record<string, any>
+  try {
+    creative = await graphGet(encodeURIComponent(creativeId), { fields: 'id,account_id' }, token)
+  } catch (err) {
+    const status = err instanceof GraphError ? Number(err.detail?.status) : 0
+    if (status === 400 || status === 404) return { error: `That creative does not belong to ${clientName}'s ad account.`, status: 400 }
+    throw err
+  }
+  if (actId(String(creative?.account_id || '')) !== account) {
+    return { error: `That creative does not belong to ${clientName}'s ad account.`, status: 400 }
+  }
+  return { creative }
+}
 
 // The same act_ form the rest of this file builds, plus a case-insensitive
 // prefix, and only when the rest is digits. A free-text value is not asked of Meta.
@@ -2871,6 +2959,132 @@ Deno.serve(async (req) => {
         source_after_cents: target,
         budget_changed: target !== now,
       })
+    }
+
+    // -----------------------------------------------------------------------
+    // POINT AN AD AT A CREATIVE — the Team page undo for a description
+    // change. The creative has to already be in this ad account. Only
+    // creative_id is posted, so the ad name and status stay.
+    // -----------------------------------------------------------------------
+    if (action === 'set_ad_creative') {
+      const adId = safeAdId(body.ad_id)
+      const creativeId = safeAdId(body.creative_id)
+      if (!adId || !creativeId) return json({ error: 'ad_id and creative_id are required, and each has to be an id from this ad account.' }, 400)
+      const ad = await readOwnedAd(adId, 'id,name,account_id,status,creative{id,account_id}', token, account, client.name)
+      if (ad.error) return json({ error: ad.error }, ad.status || 400)
+      const creative = await readOwnedCreative(creativeId, token, account, client.name)
+      if (creative.error) return json({ error: creative.error }, creative.status || 400)
+      await graphPost(encodeURIComponent(adId), { creative: { creative_id: creativeId } }, token, 'point the ad at the previous creative')
+      return json({
+        ok: true,
+        ad_id: adId,
+        name: String(ad.ad?.name || adId),
+        creative_id: creativeId,
+        previous_creative_id: ad.ad?.creative?.id ? String(ad.ad.creative.id) : null,
+        status: String(ad.ad?.status || ''),
+      })
+    }
+
+    // -----------------------------------------------------------------------
+    // UPDATE AD DESCRIPTION — Meta will not edit a creative's words. Read
+    // the creative, post a copy with only the description changed, then
+    // point this same ad at the new creative. Images, placement rules,
+    // primary text, headlines, the lead form, the button, the Page and
+    // Instagram are copied. The ad's name and status are not sent.
+    // dry_run returns the plan and posts nothing.
+    // -----------------------------------------------------------------------
+    if (action === 'update_ad_description') {
+      const description = String(body.description ?? '').trim()
+      if (!description) return json({ error: 'description is needed.' }, 400)
+      if (description.length > 255) return json({ error: 'description has to be 255 characters or fewer.' }, 400)
+      const ids = descriptionAdIds(body)
+      if (ids.error || !ids.ids) return json({ error: ids.error || 'ad_id is needed: an ad in this client’s ad account.' }, 400)
+      const dry = body.dry_run === true
+      const fields = `id,name,account_id,status,effective_status,creative{${CREATIVE_REPLAY_FIELDS}}`
+      const loaded: { id: string; ad: Record<string, any> }[] = []
+      for (const adId of ids.ids) {
+        const read = await readOwnedAd(adId, fields, token, account, client.name)
+        if (read.error || !read.ad) return json({ error: read.error || `That ad does not belong to ${client.name}'s ad account.` }, read.status || 400)
+        loaded.push({ id: adId, ad: read.ad })
+      }
+      const planned = loaded.map(({ id, ad }) => {
+        const creative = ad.creative && typeof ad.creative === 'object' ? ad.creative : null
+        if (!creative?.id) {
+          return { ok: false, refused: true, ad_id: id, name: String(ad.name || id), error: 'This ad has no creative to copy. Nothing was changed.' }
+        }
+        const plan = planAdDescription(creative, description)
+        if (plan.error) {
+          return { ok: false, refused: true, ad_id: id, name: String(ad.name || id), creative_id: String(creative.id), error: plan.error }
+        }
+        return {
+          ok: true,
+          ad_id: id,
+          name: String(ad.name || id),
+          status: String(ad.status || ''),
+          effective_status: String(ad.effective_status || ''),
+          unchanged: plan.unchanged === true,
+          creative_id: String(creative.id),
+          descriptions_before: plan.descriptions_before,
+          descriptions_after: plan.descriptions_after,
+          kept: plan.kept,
+          creative: plan.creative,
+        }
+      })
+      if (dry) {
+        return json({
+          ok: true,
+          dry_run: true,
+          description,
+          ads: planned.map(({ creative: _creative, ...row }) => row),
+        })
+      }
+      const ads = []
+      for (const row of planned) {
+        if (!row.ok || row.unchanged || !row.creative) {
+          const { creative: _creative, ...rest } = row
+          ads.push(rest)
+          continue
+        }
+        try {
+          const made = await graphPost(`${account}/adcreatives`, row.creative, token, 'create ad creative')
+          const newId = String(made?.id || '')
+          if (!newId) throw new GraphError('create ad creative: Meta did not return a creative id.', { step: 'create ad creative' })
+          try {
+            await graphPost(encodeURIComponent(row.ad_id), { creative: { creative_id: newId } }, token, 'point the ad at the new creative')
+          } catch (err) {
+            const why = err instanceof Error ? err.message : String(err)
+            ads.push({
+              ok: false,
+              ad_id: row.ad_id,
+              name: row.name,
+              status: row.status,
+              creative_id: row.creative_id,
+              unused_creative_id: newId,
+              descriptions_before: row.descriptions_before,
+              descriptions_after: row.descriptions_after,
+              kept: row.kept,
+              error: `The new creative was created, and the ad was not pointed at it (${why}). The ad still uses ${row.creative_id}.`,
+            })
+            continue
+          }
+          const { creative: _creative, ...rest } = row
+          ads.push({ ...rest, new_creative_id: newId })
+        } catch (err) {
+          const why = err instanceof Error ? err.message : String(err)
+          ads.push({
+            ok: false,
+            ad_id: row.ad_id,
+            name: row.name,
+            status: row.status,
+            creative_id: row.creative_id,
+            descriptions_before: row.descriptions_before,
+            descriptions_after: row.descriptions_after,
+            kept: row.kept,
+            error: why,
+          })
+        }
+      }
+      return json({ ok: true, dry_run: false, description, ads })
     }
 
     return json({ error: `Unknown action "${action}".` }, 400)

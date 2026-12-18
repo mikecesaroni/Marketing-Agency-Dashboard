@@ -255,6 +255,19 @@ export function undoOf(a) {
     const back = was === 'on' ? 'ACTIVE' : 'PAUSED'
     return { fn, label: was === 'on' ? 'Turn it back on' : 'Pause it again', body: { ...base, level, status: back }, done: was === 'on' ? 'Turned back on.' : 'Paused again.' }
   }
+  // A description change points the ad at a new creative. The previous
+  // creative is still in the account. Point the ad back at it. The ad id
+  // stays. Nothing else is sent.
+  if (a.kind === 'update_ad_description') {
+    const was = String(a.before?.creative_id || '')
+    if (!/^[A-Za-z0-9_]{1,40}$/.test(was)) return null
+    return {
+      fn,
+      label: 'Put the previous description back',
+      body: { action: 'set_ad_creative', client_id: a.client_id, ad_id: a.object_id, creative_id: was },
+      done: 'The ad points at the previous creative again.',
+    }
+  }
   // Targeting this Bot changed. The log holds the targeting as Meta had it.
   // Put that object back. The budget is not part of the change.
   if (a.kind === 'update_ad_set_targeting') {
