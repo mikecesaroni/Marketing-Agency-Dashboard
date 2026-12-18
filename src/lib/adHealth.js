@@ -81,6 +81,26 @@ const daysBetween = (from, to) =>
   Math.round((new Date(`${to}T00:00:00Z`) - new Date(`${from}T00:00:00Z`)) / 86400000)
 
 /**
+ * Client ids whose own Meta campaigns have spent at least once.
+ *
+ * `starts` is the client_ad_start rows (first_meta_spend_date). That date
+ * leaves out campaigns the client was already running before the account
+ * was connected (legacy_ad_campaigns), so a null date means our Meta ads
+ * have not started. Returns null when the rows were not read, so a failed
+ * read does not look like "nobody has started".
+ */
+export function ourMetaStartedIds(starts) {
+  if (!Array.isArray(starts)) return null
+  return starts.filter((r) => r?.client_id && r.first_meta_spend_date).map((r) => r.client_id)
+}
+
+function startedSet(ourMetaStarted) {
+  if (ourMetaStarted instanceof Set) return ourMetaStarted
+  if (Array.isArray(ourMetaStarted)) return new Set(ourMetaStarted)
+  return null
+}
+
+/**
  * Clients whose ads should be running and are not.
  *
  * `delivery` is the client_ad_delivery view keyed by client id: last_spend_date
@@ -89,9 +109,18 @@ const daysBetween = (from, to) =>
  * Only clients marked meta_ads_active are considered. Somebody not launched yet
  * is a different job, already on the dashboard as "Meta not live yet", and
  * mixing the two would bury a real outage among clients who were never on.
+ *
+ * `ourMetaStarted` is the client ids from ourMetaStartedIds(), or that Set.
+ * When it is passed, "days without spend" is only for a client whose own
+ * Meta campaigns have spent. The delivery view counts every campaign on the
+ * account, including the ones a previous agency left behind, and those can
+ * go quiet days before we launch. A disabled account is still reported.
+ * Omit the list when the start dates could not be read, and the older check
+ * stands so a real stop is not hidden.
  */
-export function adDeliveryAlerts(clients, delivery, todayDate) {
+export function adDeliveryAlerts(clients, delivery, todayDate, ourMetaStarted) {
   const out = []
+  const started = startedSet(ourMetaStarted)
 
   for (const client of clients || []) {
     // Whoever is handed in: the dashboard's roster is clients only, the
@@ -134,6 +163,13 @@ export function adDeliveryAlerts(clients, delivery, todayDate) {
       })
       continue
     }
+
+    // Our Meta campaigns have not spent. A last-spend date on the account
+    // can still be the previous agency's, from before we launched
+    // (2026-12-18: Cool Vantage, "we havent even started"). That is
+    // onboarding, not an outage. A client in the started list who then
+    // went quiet is still flagged below.
+    if (started && !started.has(client.id)) continue
 
     // A client who has never spent is not an outage — they may have launched
     // today, or the sync may not have caught up. "Meta not live yet" and the

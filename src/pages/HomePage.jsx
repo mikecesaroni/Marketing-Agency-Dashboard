@@ -188,7 +188,7 @@ export default function HomePage() {
     )
   }
 
-  const { clients, deliverables, kpis, delivery } = data
+  const { clients, deliverables, kpis, delivery, ourMetaStarted } = data
   const now = today()
 
   const live = clients.filter((c) => !c.archived)
@@ -294,7 +294,7 @@ export default function HomePage() {
       {/* A client whose ads have stopped is losing money right now, and it
           is the one thing here nobody would otherwise notice. Renders nothing
           when all is well. */}
-      <AdDeliveryAlerts clients={clients} delivery={delivery} todayDate={now} />
+      <AdDeliveryAlerts clients={clients} delivery={delivery} todayDate={now} ourMetaStarted={ourMetaStarted} />
 
       {/* Then a client waiting on us, which is more urgent than a number that
           has not moved since yesterday. Also renders nothing when there is

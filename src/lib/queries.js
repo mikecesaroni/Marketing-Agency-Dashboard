@@ -280,14 +280,28 @@ export async function fetchAdDelivery() {
   return Object.fromEntries((data || []).map((r) => [r.client_id, r]))
 }
 
+/**
+ * Client ids whose own Meta campaigns have spent, from client_ad_start.
+ * An array, so the dashboard cache can store it. Null when the read fails,
+ * and the quiet-ads alert then keeps its older check.
+ */
+export async function fetchOurMetaStarted() {
+  const { data, error } = await supabase
+    .from('client_ad_start')
+    .select('client_id, first_meta_spend_date')
+  if (error) return null
+  return (data || []).filter((r) => r.client_id && r.first_meta_spend_date).map((r) => r.client_id)
+}
+
 // No payments: the dashboard is an operations view and does not show money,
 // so pulling every payment row on each load was fetching a few hundred rows to
 // throw them away.
 export async function fetchDashboardData() {
-  const [clients, kpis, delivery] = await Promise.all([
+  const [clients, kpis, delivery, ourMetaStarted] = await Promise.all([
     fetchClientsWithKPIs(),
     fetchKPIHistory(2),
     fetchAdDelivery(),
+    fetchOurMetaStarted(),
   ])
 
   let deliverables = []
@@ -298,7 +312,7 @@ export async function fetchDashboardData() {
     deliverables = []
   }
 
-  return { clients, deliverables, kpis, delivery }
+  return { clients, deliverables, kpis, delivery, ourMetaStarted }
 }
 
 // ---------- per-ad performance ----------
