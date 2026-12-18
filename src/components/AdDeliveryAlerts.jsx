@@ -13,8 +13,8 @@ import { Card } from './ui'
  * Renders nothing when all is well, so it costs no space on a normal day —
  * which is also what keeps it credible when it does appear.
  */
-export default function AdDeliveryAlerts({ clients, delivery, todayDate }) {
-  const alerts = adDeliveryAlerts(clients, delivery, todayDate)
+export default function AdDeliveryAlerts({ clients, delivery, todayDate, ourMetaStarted }) {
+  const alerts = adDeliveryAlerts(clients, delivery, todayDate, ourMetaStarted)
   if (alerts.length === 0) return null
 
   const worst = alerts.some((a) => a.severity === 'critical') ? 'critical' : 'warning'

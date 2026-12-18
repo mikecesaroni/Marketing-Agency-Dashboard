@@ -10,7 +10,8 @@
 // every morning for every client gets ignored, and then the next real outage is
 // missed too.
 
-import { adDeliveryAlerts, accountStatusOk, accountStatusLabel, QUIET_DAYS } from '../src/lib/adHealth.js'
+import { adDeliveryAlerts, accountStatusOk, accountStatusLabel, ourMetaStartedIds, QUIET_DAYS } from '../src/lib/adHealth.js'
+import { statusFromRows } from '../src/lib/statusRows.js'
 
 const TODAY = '2026-08-31'
 const client = (over) => ({
@@ -103,6 +104,27 @@ const check = (name, got, want) => {
   check('a live client who has never spent is not an outage',
     adDeliveryAlerts([client({ name: 'brandnew' })], {}, TODAY).length, 0)
 
+  // 2026-12-18: Cool Vantage. Marked Meta live, previous agency campaigns
+  // last spent three days ago, our campaigns not launched. The delivery
+  // view still sees that old spend. Our start date does not.
+  const waiting = client({ name: 'Cool Vantage' })
+  const oldSpend = { 'Cool Vantage': spend('2026-08-28') }
+  check('previous-agency spend that stopped is not an outage before our campaigns have spent',
+    adDeliveryAlerts([waiting], oldSpend, TODAY, []).length, 0)
+  check('...and the same client is flagged once our Meta campaigns have spent and then stopped',
+    adDeliveryAlerts([waiting], oldSpend, TODAY, ['Cool Vantage']).map((a) => a.kind), ['quiet'])
+  check('a disabled account is still flagged before our campaigns have spent',
+    adDeliveryAlerts([client({ name: 'Cool Vantage', meta_account_status: 2 })], oldSpend, TODAY, []).map((a) => a.kind), ['account'])
+  check('without the start list the older check still flags three quiet days',
+    adDeliveryAlerts([waiting], oldSpend, TODAY).map((a) => a.kind), ['quiet'])
+  check('start rows name only clients whose own Meta campaigns have spent',
+    ourMetaStartedIds([
+      { client_id: 'ours', first_meta_spend_date: '2026-08-01' },
+      { client_id: 'waiting', first_meta_spend_date: null },
+      { client_id: 'google-only', first_spend_date: '2026-08-20', first_meta_spend_date: null, first_google_spend_date: '2026-08-20' },
+    ]), ['ours'])
+  check('a failed start read is not an empty started list', ourMetaStartedIds(null), null)
+
   check('paused clients are ignored',
     adDeliveryAlerts([client({ name: 'resting', paused_at: '2026-09-25T00:00:00Z', meta_account_status: 2 })], {}, TODAY).length, 0)
   check('archived clients are ignored',
@@ -153,6 +175,22 @@ const check = (name, got, want) => {
   check('longest outage first',
     adDeliveryAlerts(clients, delivery, TODAY).map((a) => a.client.name),
     ['long', 'middle', 'short'])
+}
+
+// The morning brief reads the same status rows as the Client status board.
+{
+  const row = (starts) => statusFromRows({
+    day: TODAY,
+    pipeline: { clients: [client({ id: 'cv', name: 'Cool Vantage', meta_ads_active: true })] },
+    delivery: { cv: spend('2026-08-28') },
+    starts,
+  })[0]
+  check('the brief leaves out a live client whose own Meta campaigns have not spent',
+    row([{ client_id: 'cv', first_meta_spend_date: null }]).flags.some((f) => f.key === 'ads-off'), false)
+  check('the brief still flags a client whose own Meta campaigns spent and then stopped',
+    row([{ client_id: 'cv', first_meta_spend_date: '2026-08-01' }]).flags.map((f) => f.label).includes('Meta ads stopped: 3 days without spend'), true)
+  check('a failed start read still flags the quiet account',
+    row(null).flags.some((f) => f.key === 'ads-off'), true)
 }
 
 console.log(failures === 0 ? '\nAll checks passed' : `\n${failures} FAILED`)

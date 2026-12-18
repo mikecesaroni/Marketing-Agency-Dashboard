@@ -10,7 +10,7 @@ import { fetchAllRows } from './pagedQuery.js'
 import { addDays, today } from './dates.js'
 import { fetchPipelineRows, pipelineFromRows } from './pipelineRows.js'
 import { DROPS_RESET_KEY, syncedAdRows, videoDrops } from './videoLaunch.js'
-import { adDeliveryAlerts } from './adHealth.js'
+import { adDeliveryAlerts, ourMetaStartedIds } from './adHealth.js'
 import { channelDays, clientStatus, leadTotals } from './clientStatus.js'
 import { callWindow } from './callLeads.js'
 import { waitingStatics } from './staticDrops.js'
@@ -43,8 +43,10 @@ export async function fetchStatusRows(supabase, { internalColumn = true, day = t
     supabase.from('legacy_ad_campaigns').select('client_id, channel, campaign_id').then((r) => r.data || []).catch(() => []),
     // The first day our ads spent anything, per client (supabase/ad-start.sql),
     // so a client two weeks in is told apart from one running a year: the
-    // low-leads flag says "still in learning phase" on the former.
-    supabase.from('client_ad_start').select('client_id, first_spend_date, first_meta_spend_date, first_google_spend_date').then((r) => r.data || []).catch(() => []),
+    // low-leads flag says "still in learning phase" on the former. A failed
+    // read is null, not an empty list: an empty list would say no client
+    // has started, and the quiet-ads alert would go silent for everyone.
+    supabase.from('client_ad_start').select('client_id, first_spend_date, first_meta_spend_date, first_google_spend_date').then((r) => (r.error ? null : (r.data || []))).catch(() => null),
     // The editor's dropped statics (src/lib/staticDrops.js), so the channel
     // and the brief can say one is waiting, the way they do for a clip.
     supabase.from('client_files').select('client_id,storage_path,file_name,date_uploaded,uploaded_by,drop_note,drop_dismissed_at,made_by_bot,bot_approved_at,bot_approved_by').eq('drop_kind', 'static').then((r) => r.data || []).catch(() => []),
@@ -109,7 +111,11 @@ export function statusFromRows(raw, { now = new Date() } = {}) {
   const pipeline = pipelineFromRows(raw.pipeline)
   const clients = pipeline.map((p) => p.client)
   const drops = new Map(videoDrops(clients, [...(raw.published || []), ...syncedAdRows(raw.newest || [])], raw.videos || [], now, raw.files || [], raw.reset || '').map((d) => [d.id, d]))
-  const alerts = new Map(adDeliveryAlerts(clients, raw.delivery || {}, day).map((a) => [a.client.id, a]))
+  // Quiet spend is judged only once our own Meta campaigns have spent.
+  // The delivery view still sees a previous agency's last spend, and a
+  // client waiting to launch is not an outage (2026-12-18).
+  const ourMetaStarted = ourMetaStartedIds(raw.starts)
+  const alerts = new Map(adDeliveryAlerts(clients, raw.delivery || {}, day, ourMetaStarted || undefined).map((a) => [a.client.id, a]))
 
   const adDays = new Map()
   const push = (id, row) => {
