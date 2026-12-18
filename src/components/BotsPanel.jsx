@@ -523,7 +523,7 @@ export default function BotsPanel({ by = '' }) {
                           <label className="mt-2 flex items-start gap-2 text-xs text-slate-700">
                             <input type="checkbox" checked={Boolean(hands.run_meta_ads)} onChange={(e) => setHands({ ...hands, run_meta_ads: e.target.checked })} className="mt-0.5" data-bot-power-run-meta-ads />
                             <span>
-                              <span className="font-medium">Run Meta ads.</span> On a client with full Meta reins, this key may approve a static it dropped, publish it, create a paused lead ad set, and pause or turn on an ad or ad set. It cannot raise a budget or delete anything. Full access does not turn this on. It has to be ticked on this key. An admin turns the client on separately.
+                              <span className="font-medium">Run Meta ads.</span> On a client with full Meta reins, this key may approve a static it dropped, publish it, create a paused lead ad set, and pause or turn on an ad or ad set. It cannot raise a budget or delete anything. Full access does not turn this on. It has to be ticked on this key. A new client starts with full Meta reins on. An admin can turn that off for one client. The Bot door cannot.
                             </span>
                           </label>
                           <div className="mt-2 grid gap-2 sm:grid-cols-3">
