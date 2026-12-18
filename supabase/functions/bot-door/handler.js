@@ -91,8 +91,9 @@
 //   set_google_customer_id { client_id, customer_id, kind, why, replace? }   save a Google Ads or LSA customer id. Needs you_may.set_google_ids. Topic "google_ids".
 //   add_landing_page { client_id, name, url, primary?, offer?, why }   add a landing page. Needs you_may.edit_landing_pages. Topic "landing_pages".
 //   update_landing_page { client_id, landing_page_id, name?, url?, primary?, offer?, why }   edit one. Same tick. No delete.
-//   create_campaign { client_id, name, objective, budget_mode, daily_budget?, fund_from?, pixel_id?, new_daily_budget?, why }
+//   create_campaign { client_id, name, objective, budget_mode, daily_budget?, fund_from?, pixel_id?, new_daily_budget?, special_ad_categories?, special_ad_category_country?, why }
 //                                one paused website campaign. cbo takes daily_budget from fund_from and that source keeps at least $5. abo sets no campaign budget.
+//                                special_ad_categories left off stays []. A real category with no country uses ["US"].
 //                                new_daily_budget (dollars, $1 to $50) instead of fund_from makes one paused lead campaign on its own budget. $50 per client per Eastern day.
 //                                Needs full Meta reins and you_may.run_meta_ads. Topic "meta_full_reins".
 //   create_ad_set { client_id, campaign_id, name, lead_form_id, copy_targeting_from_ad_set_id, fund_from_ad_set_id?, daily_budget?, new_daily_budget?, location?, location_types?, targeting_automation?, why }
@@ -515,7 +516,7 @@ const META_FULL_GUIDE = {
   rules: [
     'publish with approve: true approves a static this key dropped, then publishes it.',
     'create_ad_set makes one paused ad set. form_id is lead_form_id. location_types is "home", "recent", or both. With location and none sent, it is ["home"]. advantage_audience is true or false (0 or 1 still works). false turns Advantage+ audience off and keeps age_min above 25. Left off, age_min is lowered to 25. frequently_in is refused.',
-    'location is include and exclude. A city radius is 10 to 50 miles, or 0 or left off for the city itself. A ZIP has no radius. An ambiguous place is refused.',
+    'location is include and exclude. A city radius is 10 to 50 miles, or 0 or left off for the city itself. A ZIP has no radius. An ambiguous place is refused. Special-category cities: 15+ miles.',
     'When the ad set holds the budget, fund_from_ad_set_id is required. The source keeps at least $1. When the campaign holds the budget, leave it off. No call raises a budget.',
     'create_campaign makes one paused website campaign, leads or sales. cbo takes daily_budget from fund_from and that source keeps at least $5. abo sets no campaign budget.',
     'new_daily_budget is $1 to $50 instead of fund_from. $50 per client per Eastern day.',
@@ -536,7 +537,7 @@ const META_FULL_GUIDE = {
     'meta_page reads the Page, promote_pages, leadgen_tos_accepted and tos_url. Any open key. Writes nothing. Works with no Page saved.',
     'set_meta_page saves clients.meta_page_id. No full reins. One Page or page_id. A real run needs you_may.set_meta_page and why. dry_run writes nothing.',
     'custom_audiences lists audiences. meets_1000_minimum is true at 1,000+, false under 1,000, null while Meta is filling it. Any open key. Writes nothing.',
-    'create_custom_audience makes one audience. audience_type is website, fb_page_engagers, ig_engagers, lead_form_openers_no_submit or lead_form_submitters. retention_days defaults to 30. website uses a pixel. Page engagers use the Page. ig_engagers needs an Instagram Business account, never Page-backed. Forms use the Page as owner_id. Openers are lead_generation_dropoff. The Meta post is name, prefill and rule. subtype is not sent. A matching name is already_exists. No full reins. Real run needs you_may.create_custom_audience and why. dry_run returns the payload.',
+    'create_custom_audience makes one audience. audience_type is website, fb_page_engagers, ig_engagers, lead_form_openers_no_submit or lead_form_submitters. retention_days defaults to 30. website uses a pixel. Page engagers use the Page. ig_engagers needs an Instagram Business account, never Page-backed. Forms use the Page as owner_id. Openers are lead_generation_dropoff. The Meta post is name, prefill and rule. subtype is not sent.',
     'save_static_copy writes 1 to 3 primary texts, 1 to 3 headlines and 0 to 3 descriptions. It does not publish.',
     'write_copy can ask for words on a static this key dropped, only while both gates are on. It saves nothing.',
     'publish with the copy fields left off sends the saved 3/3/3. Pass primary_texts, headlines or descriptions to replace that part.',
@@ -568,6 +569,8 @@ const META_FULL_GUIDE = {
     new_daily_budget: '$1 to $50',
     reason: 'same as why when new_daily_budget is set and why is off',
     pixel_id: 'digits, or off when one is stored on the client',
+    special_ad_categories: ['FINANCIAL_PRODUCTS_SERVICES'],
+    special_ad_category_country: ['US'],
     why: 'required, 500 characters or fewer',
   },
   create_ad_set: {

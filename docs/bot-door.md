@@ -224,6 +224,12 @@ and a JSON body.
 | `upload_media` with `client_id`, `files` | **Upload to the Meta library.** One to six files, each with a `label` (or `name`). A picture is PNG or JPEG, up to 8 MB, each side at least 600 px, as `data` (base64) or an https `url` (a `drive_file` link is fine). A video is an https `url` only, up to 400 MB when the address says how big it is. `dry_run: true` checks and uploads nothing, even when the tick is off. A real upload needs **Upload to the Meta library**. It makes no ad, ad set or campaign. A paused client is refused. |
 | `media_uploads` with `client_id` | **Any open key.** The last 50 files sent to that client's Meta library: label, type, Meta image hash or video id, status, who, when. Read only. A paused client is refused. |
 
+### Special ad categories
+
+`create_campaign` accepts `special_ad_categories`. The allowed values are `FINANCIAL_PRODUCTS_SERVICES`, `CREDIT`, `EMPLOYMENT`, `HOUSING`, `ISSUES_ELECTIONS_POLITICS`, `ONLINE_GAMBLING_AND_GAMING`, and `NONE`. Leave the field off and the campaign is created with `special_ad_categories: []`, the same as before. A real category with no `special_ad_category_country` uses `["US"]`. `NONE` does not take a country. The campaign is still created paused, and the category is written on the action log.
+
+Housing, employment, credit, and financial products campaigns can take an ad set place that is a city with a radius of 15 to 50 miles, such as New Britain, CT at 15 miles, with no ZIP codes and no location exclusions. A shorter radius, a ZIP, or an exclusion is refused. Age and gender from the copied ad set are not copied onto that campaign: age is 18 to 65 and gender is everyone. Other campaigns still use a city radius of 10 to 50 miles. `{"action":"guide","topic":"meta_full_reins"}` lists the fields.
+
 ### Location types, Advantage audience, and the spend split
 
 `update_ad_set_targeting` (full Meta reins, `you_may.run_meta_ads`, `why` required). `location` uses the same include and exclude as `create_ad_set` and replaces the places. With `location` and no `location_types`, the door sends `["home"]`. Cities are written without `countries`. Age, gender and interests stay. Custom audiences stay unless `custom_audiences` or `excluded_custom_audiences` is sent. `[]` clears that list. The before targeting is logged so it can be put back, including those audience lists.

@@ -22,7 +22,7 @@
 //                                              -> status ARCHIVED is only for an ad, and only when
 //                                                 that ad is already PAUSED. Nothing is deleted.
 //   create_campaign {client_id, name, objective, ...}
-//   create_funded_campaign {client_id, name, objective, budget_mode, pixel_id?, daily_budget_cents?, fund_from?, new_budget?}
+//   create_funded_campaign {client_id, name, objective, budget_mode, pixel_id?, daily_budget_cents?, fund_from?, new_budget?, special_ad_categories?, special_ad_category_country?}
 //                                              -> one paused website campaign (leads or sales).
 //                                                 cbo takes daily_budget_cents from fund_from first.
 //                                                 That campaign or ad set keeps at least $5.
@@ -30,6 +30,8 @@
 //                                                 If the create fails, the budget is put back.
 //                                                 new_budget true is a paused lead campaign on its
 //                                                 own daily_budget_cents ($1 to $50). No fund_from.
+//                                                 special_ad_categories left off stays [].
+//                                                 A real category without a country uses ["US"].
 //   create_adset    {client_id, campaign_id, name, daily_budget_cents, ...}
 //   duplicate_ad    {client_id, ad_id, adset_id, name?}
 //   duplicate_adset {client_id, adset_id, ad_ids, daily_budget_cents, name?, status?, validate_only?}
@@ -114,6 +116,7 @@
 
 import { adImagesByHash, hashesFromCreative, placementFromCreative } from '../_shared/adPlacement.js'
 import { advantageAgeClampNote, ageRangeNote, applyCreateAudience, applyUpdate, audienceForCreate, FREQUENTLY_IN_NOTE, judgeUpdate, readTargetingFields } from '../_shared/adSetTargeting.js'
+import { judgeSpecialAdCategories, prepareRestrictedTargeting, restrictedSpecial, specialGeoProblem } from '../_shared/specialAdCategory.js'
 import { audienceOverlap, shapeCustomAudience } from '../_shared/customAudiences.js'
 import { leadFormFromCreative } from '../_shared/adLeadForm.js'
 import { createCallerGuard } from '../_shared/callerGuard.js'
@@ -662,6 +665,36 @@ function clampRadius(miles: unknown): number {
  * A radius outside that band is refused. Nothing is clamped into range.
  * Returns { off: true } when the caller is not replacing places.
  */
+/**
+ * Categories for a campaign create. Checked before any budget is moved.
+ * Omitted stays []. A real category with no country uses ["US"].
+ */
+function campaignCategoryFields(body: Record<string, any>): { error?: string; fields: Record<string, unknown> } {
+  const judged = judgeSpecialAdCategories(body.special_ad_categories, body.special_ad_category_country)
+  if (judged.error) return { error: judged.error, fields: {} }
+  const fields: Record<string, unknown> = { special_ad_categories: judged.special_ad_categories }
+  if (judged.special_ad_category_country) fields.special_ad_category_country = judged.special_ad_category_country
+  return { fields }
+}
+
+/**
+ * A copied ad set going into a restricted special ad category.
+ * A bad place list is an error. Age and gender are cleared so the copy
+ * does not send a restriction Meta rejects. Other campaigns are unchanged.
+ */
+function guardSpecialCopy(
+  parent: { special_ad_categories?: unknown } | null | undefined,
+  targeting: Record<string, any>,
+  places: { off?: boolean; geo_locations?: Record<string, unknown>; excluded_geo_locations?: Record<string, unknown> | null }
+): { error?: string; note?: string } {
+  if (!restrictedSpecial(parent?.special_ad_categories)) return {}
+  if (!places.off) {
+    const problem = specialGeoProblem(places.geo_locations, places.excluded_geo_locations, 'created')
+    if (problem) return { error: problem }
+  }
+  return prepareRestrictedTargeting(targeting, { auditPlaces: Boolean(places.off), stopped: 'created' })
+}
+
 function replacementGeo(body: Record<string, any>): { off?: boolean; error?: string; geo_locations?: Record<string, unknown>; excluded_geo_locations?: Record<string, unknown> | null } {
   if (body.replace_geo !== true) return { off: true }
   const include = normalizeGeoSide(body.geo_locations, 'geo_locations')
@@ -1120,7 +1153,7 @@ Deno.serve(async (req) => {
           `${account}/campaigns`,
           {
             fields:
-              'id,name,objective,status,effective_status,daily_budget,lifetime_budget,created_time',
+              'id,name,objective,status,effective_status,daily_budget,lifetime_budget,created_time,special_ad_categories,special_ad_category_country',
             limit: '100',
           },
           token
@@ -1677,10 +1710,11 @@ Deno.serve(async (req) => {
     // CREATE FUNDED CAMPAIGN — one paused website campaign, spend flat.
     //
     // The chat's create_campaign is unchanged. This one is the Bot door:
-    // leads or sales, conversion on the website, always PAUSED, special ad
-    // categories empty. cbo sets the daily budget on the campaign and takes
-    // that amount from fund_from first. The source keeps at least $5. abo
-    // sets no campaign budget. If the create fails, the source is put back.
+    // leads or sales, conversion on the website, always PAUSED. A special
+    // ad category is passed through when the caller declares one. Left off,
+    // it stays []. cbo sets the daily budget on the campaign and takes that
+    // amount from fund_from first. The source keeps at least $5. abo sets
+    // no campaign budget. If the create fails, the source is put back.
     // Nothing here raises a budget.
     // -----------------------------------------------------------------------
     if (action === 'create_funded_campaign') {
@@ -1695,9 +1729,8 @@ Deno.serve(async (req) => {
       }
       const mode = String(body.budget_mode || '').toLowerCase()
       if (mode !== 'cbo' && mode !== 'abo') return json({ error: 'budget_mode has to be cbo or abo.' }, 400)
-      if (body.special_ad_categories != null && !(Array.isArray(body.special_ad_categories) && body.special_ad_categories.length === 0)) {
-        return json({ error: 'special_ad_categories is left empty. Nothing was created.' }, 400)
-      }
+      const categories = campaignCategoryFields(body)
+      if (categories.error) return json({ error: categories.error }, 400)
       // New spend, not moved from another campaign. $1 to $50. No pixel:
       // an instant form uses the Page. fund_from below is unchanged.
       if (body.new_budget === true) {
@@ -1714,7 +1747,7 @@ Deno.serve(async (req) => {
             name,
             objective,
             status: 'PAUSED',
-            special_ad_categories: [],
+            ...categories.fields,
             daily_budget: want,
             bid_strategy: 'LOWEST_COST_WITHOUT_CAP',
           },
@@ -1786,7 +1819,7 @@ Deno.serve(async (req) => {
             name,
             objective,
             status: 'PAUSED',
-            special_ad_categories: [],
+            ...categories.fields,
             ...(dailyBudget == null
               ? { is_adset_budget_sharing_enabled: false }
               : {
@@ -2272,7 +2305,7 @@ Deno.serve(async (req) => {
         change.geo_locations = places.geo_locations
         change.excluded_geo_locations = places.excluded_geo_locations || null
       }
-      const found = await graphGet(encodeURIComponent(adSetId), { fields: 'id,name,account_id,targeting' }, token)
+      const found = await graphGet(encodeURIComponent(adSetId), { fields: 'id,name,account_id,targeting,campaign{special_ad_categories,special_ad_category_country}' }, token)
       if (actId(String(found?.account_id || '')) !== account) {
         return json({ error: `That ad set does not belong to ${client.name}'s ad account.` }, 400)
       }
@@ -2281,7 +2314,17 @@ Deno.serve(async (req) => {
         return json({ ok: true, ad_set_id: adSetId, name: String(found?.name || adSetId) })
       }
       const before = found?.targeting && typeof found.targeting === 'object' && !Array.isArray(found.targeting) ? found.targeting : {}
+      const restricted = !restoring && restrictedSpecial(found?.campaign?.special_ad_categories)
+      if (restricted && change?.replacingGeo) {
+        const problem = specialGeoProblem(change.geo_locations, change.excluded_geo_locations, 'changed')
+        if (problem) return json({ error: problem }, 400)
+      }
       const updated = applyUpdate(before, change)
+      let specialNote = ''
+      if (restricted) {
+        const shaped = prepareRestrictedTargeting(updated.targeting, { auditPlaces: false, stopped: 'changed' })
+        specialNote = shaped.note || ''
+      }
       const next = updated.targeting
       if (change?.custom_audiences_set || change?.excluded_custom_audiences_set) {
         const clash = audienceOverlap(next.custom_audiences, next.excluded_custom_audiences)
@@ -2295,8 +2338,8 @@ Deno.serve(async (req) => {
         }
         throw err
       }
-      const note = await targetingWriteNote(adSetId, before, next, token)
-      return json({ ok: true, ad_set_id: adSetId, name: String(found?.name || adSetId), before_targeting: before, ...withAgeClamp(note, updated.age_min_clamped) })
+      const note = [await targetingWriteNote(adSetId, before, next, token), specialNote].filter(Boolean).join(' ')
+      return json({ ok: true, ad_set_id: adSetId, name: String(found?.name || adSetId), before_targeting: before, ...withAgeClamp(note, specialNote ? null : updated.age_min_clamped) })
     }
 
     // -----------------------------------------------------------------------
@@ -2343,7 +2386,7 @@ Deno.serve(async (req) => {
 
       const source = await graphGet(
         encodeURIComponent(sourceId),
-        { fields: 'id,name,account_id,campaign_id,daily_budget,lifetime_budget,targeting,campaign{id,objective,daily_budget,lifetime_budget}' },
+        { fields: 'id,name,account_id,campaign_id,daily_budget,lifetime_budget,targeting,campaign{id,objective,daily_budget,lifetime_budget,special_ad_categories,special_ad_category_country}' },
         token
       )
       if (actId(String(source?.account_id || '')) !== account) {
@@ -2356,7 +2399,7 @@ Deno.serve(async (req) => {
       // this account. The budget and the conversion event follow campaign_id.
       const parent = await graphGet(
         encodeURIComponent(campaignId),
-        { fields: 'id,account_id,objective,daily_budget,lifetime_budget,bid_strategy' },
+        { fields: 'id,account_id,objective,daily_budget,lifetime_budget,bid_strategy,special_ad_categories,special_ad_category_country' },
         token
       )
       if (actId(String(parent?.account_id || '')) !== account) {
@@ -2424,6 +2467,8 @@ Deno.serve(async (req) => {
       }
       const applied = applyCreateAudience(targeting, body, { replacingGeo: !places.off })
       if (applied.error) return json({ error: applied.error }, 400)
+      const guarded = guardSpecialCopy(parent, targeting, places)
+      if (guarded.error) return json({ error: guarded.error }, 400)
       const name = wcName(rawName).slice(0, 200)
       if (fund && dailyBudget != null) {
         await graphPost(encodeURIComponent(fund.id), { daily_budget: fundAfter }, token, 'lower the budget the new ad set is funded from')
@@ -2469,8 +2514,8 @@ Deno.serve(async (req) => {
         }
         throw err
       }
-      const note = await targetingWriteNote(String(made?.id || ''), source.targeting, targeting, token)
-      const ageClamp = withAgeClamp(note, applied.age_min_clamped)
+      const note = [await targetingWriteNote(String(made?.id || ''), source.targeting, targeting, token), guarded.note || ''].filter(Boolean).join(' ')
+      const ageClamp = withAgeClamp(note, guarded.note ? null : applied.age_min_clamped)
       return json({
         ok: true,
         adset_id: String(made?.id || ''),
@@ -2528,7 +2573,7 @@ Deno.serve(async (req) => {
 
       const source = await graphGet(
         encodeURIComponent(sourceId),
-        { fields: 'id,name,account_id,campaign_id,daily_budget,lifetime_budget,targeting,bid_strategy,bid_amount,bid_constraints,campaign{id,daily_budget,lifetime_budget,bid_strategy}' },
+        { fields: 'id,name,account_id,campaign_id,daily_budget,lifetime_budget,targeting,bid_strategy,bid_amount,bid_constraints,campaign{id,daily_budget,lifetime_budget,bid_strategy,special_ad_categories,special_ad_category_country}' },
         token
       )
       if (actId(String(source?.account_id || '')) !== account) {
@@ -2544,7 +2589,7 @@ Deno.serve(async (req) => {
       if (String(source?.campaign_id || '') !== campaignId) {
         parent = await graphGet(
           encodeURIComponent(campaignId),
-          { fields: 'id,account_id,daily_budget,lifetime_budget,bid_strategy' },
+          { fields: 'id,account_id,daily_budget,lifetime_budget,bid_strategy,special_ad_categories,special_ad_category_country' },
           token
         )
         if (actId(String(parent?.account_id || '')) !== account) {
@@ -2625,6 +2670,8 @@ Deno.serve(async (req) => {
       }
       const applied = applyCreateAudience(targeting, body, { replacingGeo: !places.off })
       if (applied.error) return json({ error: applied.error }, 400)
+      const guarded = guardSpecialCopy(parent, targeting, places)
+      if (guarded.error) return json({ error: guarded.error }, 400)
       const name = wcName(rawName).slice(0, 200)
       const fundAfter = dailyBudget == null ? null : fundBefore - dailyBudget
       if (fundSet && fundAfter != null) {
@@ -2665,8 +2712,8 @@ Deno.serve(async (req) => {
         }
         throw err
       }
-      const note = await targetingWriteNote(String(made?.id || ''), source.targeting, targeting, token)
-      const ageClamp = withAgeClamp(note, applied.age_min_clamped)
+      const note = [await targetingWriteNote(String(made?.id || ''), source.targeting, targeting, token), guarded.note || ''].filter(Boolean).join(' ')
+      const ageClamp = withAgeClamp(note, guarded.note ? null : applied.age_min_clamped)
       return json({
         ok: true,
         adset_id: String(made?.id || ''),

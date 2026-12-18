@@ -253,13 +253,21 @@ export function accountForBot(overview) {
       allPausedReason: 'all ads paused',
       isAllPaused: (list) => list.every((s) => s.not_delivering_because === 'all ads paused'),
     })
-    return withReason({
+    const country = Array.isArray(c.special_ad_category_country)
+      ? c.special_ad_category_country.map((code) => String(code)).filter(Boolean)
+      : []
+    const row = withReason({
       id,
       name: String(c.name || c.id),
       status: state(c),
       delivering: rolled.delivering,
       daily_budget: dollars(cents(c.daily_budget)),
     }, rolled.because)
+    return {
+      ...row,
+      special_ad_categories: Array.isArray(c.special_ad_categories) ? c.special_ad_categories.map((name) => String(name)) : [],
+      ...(country.length ? { special_ad_category_country: country } : {}),
+    }
   })
   return { campaigns, ad_sets: adSets, ads }
 }
