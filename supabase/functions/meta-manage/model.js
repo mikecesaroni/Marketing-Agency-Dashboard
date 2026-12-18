@@ -740,6 +740,153 @@ function readTargetingFields(targeting) {
 	return out;
 }
 //#endregion
+//#region supabase/functions/_shared/specialAdCategory.js
+const SPECIAL_AD_CATEGORIES = [
+	"FINANCIAL_PRODUCTS_SERVICES",
+	"CREDIT",
+	"EMPLOYMENT",
+	"HOUSING",
+	"ISSUES_ELECTIONS_POLITICS",
+	"ONLINE_GAMBLING_AND_GAMING",
+	"NONE"
+];
+const RESTRICTED = /* @__PURE__ */ new Set([
+	"FINANCIAL_PRODUCTS_SERVICES",
+	"CREDIT",
+	"EMPLOYMENT",
+	"HOUSING"
+]);
+const ALLOWED = new Set(SPECIAL_AD_CATEGORIES);
+function endOf(stopped) {
+	return stopped === "changed" ? "Nothing was changed." : "Nothing was created.";
+}
+function categoryList(raw) {
+	if (!Array.isArray(raw)) return [];
+	return raw.map((item) => String(item ?? "").trim().toUpperCase()).filter(Boolean);
+}
+/** True when the campaign declares housing, employment, credit, or financial products. */
+function restrictedSpecial(raw) {
+	return categoryList(raw).some((name) => RESTRICTED.has(name));
+}
+/**
+* special_ad_categories and special_ad_category_country on create_campaign.
+* Omitted, or [], stays an empty category list and is not sent as a country.
+* A real category with no country uses ["US"]. NONE is not a declaration.
+*/
+function judgeSpecialAdCategories(raw, countryRaw) {
+	const countrySent = countryRaw !== void 0 && countryRaw !== null && !(Array.isArray(countryRaw) && countryRaw.length === 0);
+	if (raw === void 0 || raw === null) {
+		if (countrySent) return { error: "special_ad_category_country needs a special ad category. Nothing was created." };
+		return {
+			omitted: true,
+			special_ad_categories: []
+		};
+	}
+	if (!Array.isArray(raw)) return { error: "special_ad_categories has to be a list, such as [\"FINANCIAL_PRODUCTS_SERVICES\"]. Nothing was created." };
+	if (!raw.length) {
+		if (countrySent) return { error: "special_ad_category_country needs a special ad category. Nothing was created." };
+		return {
+			omitted: true,
+			special_ad_categories: []
+		};
+	}
+	if (raw.length > SPECIAL_AD_CATEGORIES.length) return { error: `special_ad_categories takes ${SPECIAL_AD_CATEGORIES.length} values at most. Nothing was created.` };
+	const categories = [];
+	const seen = /* @__PURE__ */ new Set();
+	for (const item of raw) {
+		if (typeof item !== "string") return { error: "Each special_ad_categories value has to be one of the category names. Nothing was created." };
+		const name = item.trim().toUpperCase();
+		if (!ALLOWED.has(name)) return { error: `"${name.slice(0, 80)}" is not a special ad category Meta accepts. Use ${SPECIAL_AD_CATEGORIES.join(", ")}. Nothing was created.` };
+		if (seen.has(name)) return { error: `special_ad_categories lists ${name} twice. Nothing was created.` };
+		seen.add(name);
+		categories.push(name);
+	}
+	if (categories.includes("NONE") && categories.length > 1) return { error: "NONE cannot be combined with another special ad category. Nothing was created." };
+	if (!categories.some((name) => name !== "NONE")) {
+		if (countrySent) return { error: "NONE does not take a special_ad_category_country. Leave the country off. Nothing was created." };
+		return {
+			omitted: false,
+			special_ad_categories: categories,
+			restricted: false
+		};
+	}
+	const country = judgeCountry(countryRaw);
+	if (country.error) return country;
+	return {
+		omitted: false,
+		special_ad_categories: categories,
+		special_ad_category_country: country.countries,
+		restricted: categories.some((name) => RESTRICTED.has(name))
+	};
+}
+function judgeCountry(raw) {
+	if (raw === void 0 || raw === null || Array.isArray(raw) && raw.length === 0) return { countries: ["US"] };
+	if (!Array.isArray(raw)) return { error: "special_ad_category_country has to be a list of country codes, such as [\"US\"]. Nothing was created." };
+	if (raw.length > 25) return { error: "special_ad_category_country takes 25 countries at most. Nothing was created." };
+	const countries = [];
+	const seen = /* @__PURE__ */ new Set();
+	for (const item of raw) {
+		if (typeof item !== "string") return { error: "Each special_ad_category_country value has to be a 2-letter country code. Nothing was created." };
+		const code = item.trim().toUpperCase();
+		if (!/^[A-Z]{2}$/.test(code)) return { error: `"${code.slice(0, 20)}" is not a 2-letter country code. special_ad_category_country looks like ["US"]. Nothing was created.` };
+		if (seen.has(code)) return { error: `special_ad_category_country lists ${code} twice. Nothing was created.` };
+		seen.add(code);
+		countries.push(code);
+	}
+	return { countries };
+}
+function hasPlaces(side) {
+	if (!side || typeof side !== "object" || Array.isArray(side)) return false;
+	return Object.values(side).some((value) => Array.isArray(value) ? value.length > 0 : Boolean(value));
+}
+/**
+* Places copied from another ad set. A ZIP, a location exclusion, or a city
+* under 15 miles cannot go onto a restricted special ad category. A country
+* or a region can. Returns an error string, or null.
+*/
+function copiedPlacesProblem(targeting, stopped = "created") {
+	const end = endOf(stopped);
+	const geo = targeting?.geo_locations && typeof targeting.geo_locations === "object" ? targeting.geo_locations : {};
+	if (hasPlaces(targeting?.excluded_geo_locations)) return `The ad set being copied excludes locations. A housing, employment, or financial special ad category cannot. Send a city with a radius of 15 miles or more, and no exclusions. ${end}`;
+	if (Array.isArray(geo.zips) && geo.zips.length) return `The ad set being copied targets ZIP codes. A housing, employment, or financial special ad category cannot. Send a city with a radius of 15 miles or more, and no ZIP codes. ${end}`;
+	for (const city of Array.isArray(geo.cities) ? geo.cities : []) {
+		const radius = city?.radius == null || city?.radius === "" ? null : Number(city.radius);
+		if (radius == null || !Number.isFinite(radius) || radius < 15) return `${String(city?.name || "A city")} on the ad set being copied is under a 15 mile radius. A housing, employment, or financial special ad category needs 15 to 50 miles. ${end}`;
+	}
+	for (const pin of Array.isArray(geo.custom_locations) ? geo.custom_locations : []) {
+		const radius = Number(pin?.radius);
+		if (!Number.isFinite(radius) || radius < 15) return `A dropped pin on the ad set being copied is under a 15 mile radius. A housing, employment, or financial special ad category needs 15 to 50 miles. ${end}`;
+	}
+	return null;
+}
+/** The replacement geo on a write, same rules as a copied place list. */
+function specialGeoProblem(geo, excluded, stopped = "created") {
+	return copiedPlacesProblem({
+		geo_locations: geo || {},
+		excluded_geo_locations: excluded || null
+	}, stopped);
+}
+const SPECIAL_NOTE = "This campaign is in a special ad category, so age was set to 18–65 and gender was cleared. Meta rejects a narrower age or a gender on housing, employment, and financial ads. ZIP codes and location exclusions were not added.";
+/**
+* Drop age, gender, and detailed-targeting exclusions Meta rejects for a
+* restricted special ad category. Mutates targeting. When auditPlaces is
+* set and the places were not replaced, a ZIP, an exclusion, or a short
+* radius is an error instead of a silent rewrite.
+*/
+function prepareRestrictedTargeting(targeting, { auditPlaces = false, stopped = "created" } = {}) {
+	if (!targeting || typeof targeting !== "object" || Array.isArray(targeting)) return {};
+	if (auditPlaces) {
+		const problem = copiedPlacesProblem(targeting, stopped);
+		if (problem) return { error: problem };
+	}
+	delete targeting.genders;
+	delete targeting.age_range;
+	delete targeting.exclusions;
+	targeting.age_min = 18;
+	targeting.age_max = 65;
+	return { note: SPECIAL_NOTE };
+}
+//#endregion
 //#region supabase/functions/_shared/adLeadForm.js
 const text = (v) => String(v ?? "").replace(/\s+/g, " ").trim();
 function pushCta(out, cta) {
@@ -1444,6 +1591,36 @@ function clampRadius(miles) {
 * A radius outside that band is refused. Nothing is clamped into range.
 * Returns { off: true } when the caller is not replacing places.
 */
+/**
+* Categories for a campaign create. Checked before any budget is moved.
+* Omitted stays []. A real category with no country uses ["US"].
+*/
+function campaignCategoryFields(body) {
+	const judged = judgeSpecialAdCategories(body.special_ad_categories, body.special_ad_category_country);
+	if (judged.error) return {
+		error: judged.error,
+		fields: {}
+	};
+	const fields = { special_ad_categories: judged.special_ad_categories };
+	if (judged.special_ad_category_country) fields.special_ad_category_country = judged.special_ad_category_country;
+	return { fields };
+}
+/**
+* A copied ad set going into a restricted special ad category.
+* A bad place list is an error. Age and gender are cleared so the copy
+* does not send a restriction Meta rejects. Other campaigns are unchanged.
+*/
+function guardSpecialCopy(parent, targeting, places) {
+	if (!restrictedSpecial(parent?.special_ad_categories)) return {};
+	if (!places.off) {
+		const problem = specialGeoProblem(places.geo_locations, places.excluded_geo_locations, "created");
+		if (problem) return { error: problem };
+	}
+	return prepareRestrictedTargeting(targeting, {
+		auditPlaces: Boolean(places.off),
+		stopped: "created"
+	});
+}
 function replacementGeo(body) {
 	if (body.replace_geo !== true) return { off: true };
 	const include = normalizeGeoSide(body.geo_locations, "geo_locations");
@@ -1779,7 +1956,7 @@ Deno.serve(async (req) => {
 		if (action === "overview") {
 			const [campaigns, adsets, ads] = await Promise.all([
 				graphGet(`${account}/campaigns`, {
-					fields: "id,name,objective,status,effective_status,daily_budget,lifetime_budget,created_time",
+					fields: "id,name,objective,status,effective_status,daily_budget,lifetime_budget,created_time,special_ad_categories,special_ad_category_country",
 					limit: "100"
 				}, token),
 				graphGet(`${account}/adsets`, {
@@ -2179,7 +2356,8 @@ Deno.serve(async (req) => {
 			if (objective !== "OUTCOME_LEADS" && objective !== "OUTCOME_SALES") return json({ error: "objective has to be OUTCOME_LEADS or OUTCOME_SALES." }, 400);
 			const mode = String(body.budget_mode || "").toLowerCase();
 			if (mode !== "cbo" && mode !== "abo") return json({ error: "budget_mode has to be cbo or abo." }, 400);
-			if (body.special_ad_categories != null && !(Array.isArray(body.special_ad_categories) && body.special_ad_categories.length === 0)) return json({ error: "special_ad_categories is left empty. Nothing was created." }, 400);
+			const categories = campaignCategoryFields(body);
+			if (categories.error) return json({ error: categories.error }, 400);
 			if (body.new_budget === true) {
 				if (mode !== "cbo") return json({ error: "new_budget sits on the campaign, so budget_mode has to be cbo. Nothing was created." }, 400);
 				if (objective !== "OUTCOME_LEADS") return json({ error: "new_budget creates a lead campaign. objective has to be OUTCOME_LEADS. Nothing was created." }, 400);
@@ -2190,7 +2368,7 @@ Deno.serve(async (req) => {
 					name,
 					objective,
 					status: "PAUSED",
-					special_ad_categories: [],
+					...categories.fields,
 					daily_budget: want,
 					bid_strategy: "LOWEST_COST_WITHOUT_CAP"
 				}, token, "create campaign");
@@ -2240,7 +2418,7 @@ Deno.serve(async (req) => {
 					name,
 					objective,
 					status: "PAUSED",
-					special_ad_categories: [],
+					...categories.fields,
 					...dailyBudget == null ? { is_adset_budget_sharing_enabled: false } : {
 						daily_budget: dailyBudget,
 						bid_strategy: "LOWEST_COST_WITHOUT_CAP"
@@ -2551,7 +2729,7 @@ Deno.serve(async (req) => {
 				change.geo_locations = places.geo_locations;
 				change.excluded_geo_locations = places.excluded_geo_locations || null;
 			}
-			const found = await graphGet(encodeURIComponent(adSetId), { fields: "id,name,account_id,targeting" }, token);
+			const found = await graphGet(encodeURIComponent(adSetId), { fields: "id,name,account_id,targeting,campaign{special_ad_categories,special_ad_category_country}" }, token);
 			if (actId(String(found?.account_id || "")) !== account) return json({ error: `That ad set does not belong to ${client.name}'s ad account.` }, 400);
 			if (restoring) {
 				await graphPost(encodeURIComponent(adSetId), { targeting: stored }, token, "restore ad set targeting");
@@ -2562,7 +2740,17 @@ Deno.serve(async (req) => {
 				});
 			}
 			const before = found?.targeting && typeof found.targeting === "object" && !Array.isArray(found.targeting) ? found.targeting : {};
+			const restricted = !restoring && restrictedSpecial(found?.campaign?.special_ad_categories);
+			if (restricted && change?.replacingGeo) {
+				const problem = specialGeoProblem(change.geo_locations, change.excluded_geo_locations, "changed");
+				if (problem) return json({ error: problem }, 400);
+			}
 			const updated = applyUpdate(before, change);
+			let specialNote = "";
+			if (restricted) specialNote = prepareRestrictedTargeting(updated.targeting, {
+				auditPlaces: false,
+				stopped: "changed"
+			}).note || "";
 			const next = updated.targeting;
 			if (change?.custom_audiences_set || change?.excluded_custom_audiences_set) {
 				const clash = audienceOverlap(next.custom_audiences, next.excluded_custom_audiences);
@@ -2578,13 +2766,13 @@ Deno.serve(async (req) => {
 				}, 502);
 				throw err;
 			}
-			const note = await targetingWriteNote(adSetId, before, next, token);
+			const note = [await targetingWriteNote(adSetId, before, next, token), specialNote].filter(Boolean).join(" ");
 			return json({
 				ok: true,
 				ad_set_id: adSetId,
 				name: String(found?.name || adSetId),
 				before_targeting: before,
-				...withAgeClamp(note, updated.age_min_clamped)
+				...withAgeClamp(note, specialNote ? null : updated.age_min_clamped)
 			});
 		}
 		if (action === "create_adset_copy" && String(body.destination || "") === "website") {
@@ -2609,10 +2797,10 @@ Deno.serve(async (req) => {
 			const missingWebsiteAudience = await unknownAudienceError(account, token, wantedAudienceIds(audience), client.name);
 			if (missingWebsiteAudience) return json({ error: missingWebsiteAudience }, 400);
 			if (String(body.fund_from_ad_set_id || "").trim()) return json({ error: "A website ad set is funded with fund_from, not fund_from_ad_set_id." }, 400);
-			const source = await graphGet(encodeURIComponent(sourceId), { fields: "id,name,account_id,campaign_id,daily_budget,lifetime_budget,targeting,campaign{id,objective,daily_budget,lifetime_budget}" }, token);
+			const source = await graphGet(encodeURIComponent(sourceId), { fields: "id,name,account_id,campaign_id,daily_budget,lifetime_budget,targeting,campaign{id,objective,daily_budget,lifetime_budget,special_ad_categories,special_ad_category_country}" }, token);
 			if (actId(String(source?.account_id || "")) !== account) return json({ error: `That ad set does not belong to ${client.name}'s ad account.` }, 400);
 			if (!source?.targeting || typeof source.targeting !== "object") return json({ error: "That ad set has no targeting to copy." }, 400);
-			const parent = await graphGet(encodeURIComponent(campaignId), { fields: "id,account_id,objective,daily_budget,lifetime_budget,bid_strategy" }, token);
+			const parent = await graphGet(encodeURIComponent(campaignId), { fields: "id,account_id,objective,daily_budget,lifetime_budget,bid_strategy,special_ad_categories,special_ad_category_country" }, token);
 			if (actId(String(parent?.account_id || "")) !== account) return json({ error: `That campaign does not belong to ${client.name}'s ad account.` }, 400);
 			if (event === "PURCHASE" && String(parent?.objective || "").toUpperCase() !== "OUTCOME_SALES") return json({ error: "custom_event_type PURCHASE is only for a sales campaign. A leads campaign uses LEAD." }, 400);
 			const campaignDaily = Number(parent?.daily_budget) || 0;
@@ -2655,6 +2843,8 @@ Deno.serve(async (req) => {
 			}
 			const applied = applyCreateAudience(targeting, body, { replacingGeo: !places.off });
 			if (applied.error) return json({ error: applied.error }, 400);
+			const guarded = guardSpecialCopy(parent, targeting, places);
+			if (guarded.error) return json({ error: guarded.error }, 400);
 			const name = wcName(rawName).slice(0, 200);
 			if (fund && dailyBudget != null) await graphPost(encodeURIComponent(fund.id), { daily_budget: fundAfter }, token, "lower the budget the new ad set is funded from");
 			let made;
@@ -2692,7 +2882,7 @@ Deno.serve(async (req) => {
 				}
 				throw err;
 			}
-			const ageClamp = withAgeClamp(await targetingWriteNote(String(made?.id || ""), source.targeting, targeting, token), applied.age_min_clamped);
+			const ageClamp = withAgeClamp([await targetingWriteNote(String(made?.id || ""), source.targeting, targeting, token), guarded.note || ""].filter(Boolean).join(" "), guarded.note ? null : applied.age_min_clamped);
 			return json({
 				ok: true,
 				adset_id: String(made?.id || ""),
@@ -2737,12 +2927,12 @@ Deno.serve(async (req) => {
 			if (missingLeadAudience) return json({ error: missingLeadAudience }, 400);
 			const pageId = String(client.meta_page_id || "");
 			if (!pageId) return json({ error: `${client.name} has no Facebook Page set in the CRM.` }, 400);
-			const source = await graphGet(encodeURIComponent(sourceId), { fields: "id,name,account_id,campaign_id,daily_budget,lifetime_budget,targeting,bid_strategy,bid_amount,bid_constraints,campaign{id,daily_budget,lifetime_budget,bid_strategy}" }, token);
+			const source = await graphGet(encodeURIComponent(sourceId), { fields: "id,name,account_id,campaign_id,daily_budget,lifetime_budget,targeting,bid_strategy,bid_amount,bid_constraints,campaign{id,daily_budget,lifetime_budget,bid_strategy,special_ad_categories,special_ad_category_country}" }, token);
 			if (actId(String(source?.account_id || "")) !== account) return json({ error: `That ad set does not belong to ${client.name}'s ad account.` }, 400);
 			if (!source?.targeting || typeof source.targeting !== "object") return json({ error: "That ad set has no targeting to copy." }, 400);
 			let parent = source?.campaign;
 			if (String(source?.campaign_id || "") !== campaignId) {
-				parent = await graphGet(encodeURIComponent(campaignId), { fields: "id,account_id,daily_budget,lifetime_budget,bid_strategy" }, token);
+				parent = await graphGet(encodeURIComponent(campaignId), { fields: "id,account_id,daily_budget,lifetime_budget,bid_strategy,special_ad_categories,special_ad_category_country" }, token);
 				if (actId(String(parent?.account_id || "")) !== account) return json({ error: `That campaign does not belong to ${client.name}'s ad account.` }, 400);
 			}
 			const campaignDaily = Number(parent?.daily_budget) || 0;
@@ -2789,6 +2979,8 @@ Deno.serve(async (req) => {
 			}
 			const applied = applyCreateAudience(targeting, body, { replacingGeo: !places.off });
 			if (applied.error) return json({ error: applied.error }, 400);
+			const guarded = guardSpecialCopy(parent, targeting, places);
+			if (guarded.error) return json({ error: guarded.error }, 400);
 			const name = wcName(rawName).slice(0, 200);
 			const fundAfter = dailyBudget == null ? null : fundBefore - dailyBudget;
 			if (fundSet && fundAfter != null) await graphPost(encodeURIComponent(fundId), { daily_budget: fundAfter }, token, "lower the ad set the budget comes from");
@@ -2823,7 +3015,7 @@ Deno.serve(async (req) => {
 				}
 				throw err;
 			}
-			const ageClamp = withAgeClamp(await targetingWriteNote(String(made?.id || ""), source.targeting, targeting, token), applied.age_min_clamped);
+			const ageClamp = withAgeClamp([await targetingWriteNote(String(made?.id || ""), source.targeting, targeting, token), guarded.note || ""].filter(Boolean).join(" "), guarded.note ? null : applied.age_min_clamped);
 			return json({
 				ok: true,
 				adset_id: String(made?.id || ""),

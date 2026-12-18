@@ -33,6 +33,9 @@
 // cbo takes its daily budget from fund_from first (the source keeps at
 // least $5). abo sets no campaign budget. Always paused. The pixel is the
 // one stored on the client, or pixel_id when none is stored.
+// special_ad_categories left off stays []. A declared category is passed
+// through, and a missing country becomes ["US"]. The category is written
+// on the action log.
 // new_daily_budget instead of fund_from makes one paused lead campaign
 // (objective leads, budget_mode cbo) on its own budget. No pixel is
 // required. why, or reason when why is left off, is required. At most $50
@@ -47,7 +50,10 @@
 // placements, or custom audiences. location is the same include and exclude
 // as create_ad_set. It replaces the places. With location and no
 // location_types, it is ["home"]. Cities are written without a country list.
-// Age, gender and interests stay. Custom audiences stay unless
+// Age, gender and interests stay, except on a housing, employment, or
+// financial special ad category, where a narrowed age or a gender is not
+// sent. A city of 15 miles or more is accepted there. A ZIP, an exclusion,
+// or a shorter radius is refused. Custom audiences stay unless
 // custom_audiences or excluded_custom_audiences is sent. [] clears that list.
 // The before targeting is stored on bot_actions.
 // The Team page puts it back. Meta can refuse advantage_audience 0.
@@ -87,7 +93,13 @@
 import { adCreativeSlack, adsForStatus, storedCreatives } from '../../../src/lib/adSlack.js'
 import { checkPublishLink } from '../../../src/lib/landingPages.js'
 import { audienceForCreate, judgeUpdate } from '../_shared/adSetTargeting.js'
+import { categoryAsk, categoryLog, copiedPlacesProblem, judgeSpecialAdCategories, restrictedSpecial, specialLocationProblem } from '../_shared/specialAdCategory.js'
 import { MIN_BUDGET, handsLimits, handsPowers, pauseMarks, spendsAChange } from './handsActions.js'
+
+function categoryPhrase(special) {
+  const names = (special?.special_ad_categories || []).filter((name) => name && name !== 'NONE')
+  return names.length ? `, declared ${names.join(' and ')}` : ''
+}
 
 function withManageNote(note, sent) {
   const extra = String(sent?.data?.note || '').trim()
@@ -876,7 +888,7 @@ async function websiteOf({ supabase, client, body, campaign, overview }) {
  * One paused lead campaign on its own daily budget. Nothing else is
  * lowered. The 20 percent raise cap does not apply. Always paused.
  */
-async function createFreshLeadCampaign({ supabase, client, body, bot, ask, post, why, limits, used, now, name, objective, mode }) {
+async function createFreshLeadCampaign({ supabase, client, body, bot, ask, post, why, limits, used, now, name, objective, mode, special }) {
   if (body.fund_from != null && body.fund_from !== '') {
     return { status: 400, body: { error: 'Send new_daily_budget or fund_from, not both. Nothing was created.' } }
   }
@@ -908,12 +920,14 @@ async function createFreshLeadCampaign({ supabase, client, body, bot, ask, post,
     budget_mode: 'cbo',
     new_budget: true,
     daily_budget_cents: judged.daily_budget_cents,
+    ...categoryAsk(special),
   })
   const madeId = sent.ok ? String(sent.data?.campaign_id || '') : ''
   const madeName = String(sent.data?.name || name)
   const dollarsADay = judged.daily_budget
+  const declared = categoryPhrase(special)
   const summary = sent.ok && madeId
-    ? `Created the paused leads campaign "${clip(madeName, 120)}" for an instant form, at $${dollarsADay.toFixed(2)} a day of new budget`
+    ? `Created the paused leads campaign "${clip(madeName, 120)}" for an instant form, at $${dollarsADay.toFixed(2)} a day of new budget${declared}`
     : `Tried to create a lead campaign "${clip(name, 120)}" on a new budget`
   await logAction(supabase, {
     client_id: client.id,
@@ -930,6 +944,7 @@ async function createFreshLeadCampaign({ supabase, client, body, bot, ask, post,
       budget_mode: 'cbo',
       daily_budget: sent.ok && madeId ? dollarsADay : null,
       ...(sent.ok && madeId ? { new_budget: true, undo: 'pause' } : {}),
+      ...categoryLog(special),
     },
     summary,
     why,
@@ -955,6 +970,7 @@ async function createFreshLeadCampaign({ supabase, client, body, bot, ask, post,
         budget_mode: 'cbo',
         daily_budget: dollarsADay,
         new_budget: true,
+        ...categoryLog(special),
       },
       changes_left_today: limits.max_per_day - used - 1,
       note: `Created paused, at lowest cost without a cap, on its own $${dollarsADay.toFixed(2)} a day. No other campaign was lowered. The 20 percent raise limit does not apply, because this budget is new. $50 a day is the most in one call, and $50 of new daily budget per client per Eastern day. Pause it from the Team page to undo. It stays paused until somebody turns it on.`,
@@ -1066,9 +1082,8 @@ async function createCampaignAction({ supabase, client, body, bot, ask, post, wh
   if (body.status != null && String(body.status).trim() && String(body.status).trim().toUpperCase() !== 'PAUSED') {
     return { status: 400, body: { error: 'A new campaign is created paused. Turn it on afterwards.' } }
   }
-  if (body.special_ad_categories != null && !(Array.isArray(body.special_ad_categories) && body.special_ad_categories.length === 0)) {
-    return { status: 400, body: { error: 'special_ad_categories is left empty. Nothing was created.' } }
-  }
+  const special = judgeSpecialAdCategories(body.special_ad_categories, body.special_ad_category_country)
+  if (special.error) return { status: 400, body: { error: special.error } }
   const objective = objectiveOf(body.objective)
   if (objective.error) return { status: 400, body: { error: objective.error } }
   const mode = budgetModeOf(body.budget_mode)
@@ -1076,7 +1091,7 @@ async function createCampaignAction({ supabase, client, body, bot, ask, post, wh
   const name = clip(body.name, 150)
   if (!name) return { status: 400, body: { error: 'name is needed.' } }
   if (freshBudgetSent(body)) {
-    return createFreshLeadCampaign({ supabase, client, body, bot, ask, post, why, limits, used, now, name, objective, mode })
+    return createFreshLeadCampaign({ supabase, client, body, bot, ask, post, why, limits, used, now, name, objective, mode, special })
   }
   const pixel = pixelOf(body, client)
   if (pixel.error) return { status: 400, body: { error: pixel.error } }
@@ -1111,6 +1126,7 @@ async function createCampaignAction({ supabase, client, body, bot, ask, post, wh
     budget_mode: mode.mode,
     pixel_id: pixel.pixel_id,
     ...(cbo ? { daily_budget_cents: judged.daily_budget_cents, fund_from: { level: fund.level, id: fund.id } } : {}),
+    ...categoryAsk(special),
   })
   const madeId = sent.ok ? String(sent.data?.campaign_id || '') : ''
   const moved = sent.data?.funded_from
@@ -1137,8 +1153,9 @@ async function createCampaignAction({ supabase, client, body, bot, ask, post, wh
   const fundedBefore = lowerStuck ? { level: fund.level, id: String(moved?.id || fund.id), name: sourceName, daily_budget: movedBefore } : null
   const fundedAfter = lowerStuck ? { level: fund.level, id: String(moved?.id || fund.id), name: sourceName, daily_budget: movedAfter, before: movedBefore, after: movedAfter } : null
   const madeName = String(sent.data?.name || name)
+  const declared = categoryPhrase(special)
   const summary = sent.ok && madeId
-    ? `Created the paused ${objective.objective === 'OUTCOME_SALES' ? 'sales' : 'leads'} campaign "${clip(madeName, 120)}" for the website${cbo ? `, at $${(judged.daily_budget_cents / 100).toFixed(2)} a day taken from "${clip(sourceName, 80)}"` : ', with the budget on the ad sets'}`
+    ? `Created the paused ${objective.objective === 'OUTCOME_SALES' ? 'sales' : 'leads'} campaign "${clip(madeName, 120)}" for the website${cbo ? `, at $${(judged.daily_budget_cents / 100).toFixed(2)} a day taken from "${clip(sourceName, 80)}"` : ', with the budget on the ad sets'}${declared}`
     : `Tried to create a campaign "${clip(name, 120)}"`
   await logAction(supabase, {
     client_id: client.id,
@@ -1156,6 +1173,7 @@ async function createCampaignAction({ supabase, client, body, bot, ask, post, wh
       daily_budget: cbo ? dollars(judged.daily_budget_cents) : null,
       pixel_id: pixel.pixel_id,
       ...(fundedAfter ? { funded_from: fundedAfter } : {}),
+      ...categoryLog(special),
     },
     summary,
     why,
@@ -1181,6 +1199,7 @@ async function createCampaignAction({ supabase, client, body, bot, ask, post, wh
         budget_mode: mode.mode,
         daily_budget: cbo ? dollars(judged.daily_budget_cents) : null,
         pixel_id: pixel.pixel_id,
+        ...categoryLog(special),
       },
       funded_from: fundedAfter,
       changes_left_today: limits.max_per_day - used - slots,
@@ -1392,6 +1411,12 @@ async function updateAdSetTargeting({ supabase, client, body, bot, ask, post, wh
   if (!read.ok) return { status: 502, body: { error: `The CRM could not read this account from Meta: ${clip(read.error, 300)}` } }
   const found = (read.data?.adsets || []).find((s) => String(s.id) === id)
   if (!found) return { status: 400, body: { error: 'ad_set_id is not an ad set in this client’s ad account.' } }
+  const campaign = (read.data?.campaigns || []).find((c) => String(c.id) === String(found.campaign_id))
+  const restricted = restrictedSpecial(campaign?.special_ad_categories)
+  if (restricted) {
+    const placeProblem = specialLocationProblem(location, 'changed')
+    if (placeProblem) return { status: 400, body: { error: placeProblem } }
+  }
   const allowed = await audiencesAllowed(ask, client, {
     ...(change.custom_audiences_set ? { custom_audiences: change.custom_audiences } : {}),
     ...(change.excluded_custom_audiences_set ? { excluded_custom_audiences: change.excluded_custom_audiences } : {}),
@@ -1488,8 +1513,12 @@ async function updateAdSetTargeting({ supabase, client, body, bot, ask, post, wh
       changes_left_today: limits.max_per_day - used - 1,
       ...(sent.data?.age_min_clamped ? { age_min_clamped: sent.data.age_min_clamped } : {}),
       note: withManageNote(located
-        ? `The places were replaced. Age, gender and interests were left as they were.${change.custom_audiences_set || change.excluded_custom_audiences_set ? ' Custom audience lists you sent were replaced. An empty list clears that side.' : ' Custom audiences were left as they were.'} Cities are sent without a country list. The before targeting is in the log. Put it back from the Team page.`
-        : 'Only the fields you sent were changed. The rest of the targeting was left as it was. An empty custom audience list clears that side. The before targeting is in the log. Put it back from the Team page.', sent),
+        ? restricted
+          ? `The places were replaced. Age was opened to 18–65 and gender was cleared, because this campaign is in a special ad category. Interests were left as they were.${change.custom_audiences_set || change.excluded_custom_audiences_set ? ' Custom audience lists you sent were replaced. An empty list clears that side.' : ' Custom audiences were left as they were.'} Cities are sent without a country list. ZIP codes and location exclusions are not added. The before targeting is in the log. Put it back from the Team page.`
+          : `The places were replaced. Age, gender and interests were left as they were.${change.custom_audiences_set || change.excluded_custom_audiences_set ? ' Custom audience lists you sent were replaced. An empty list clears that side.' : ' Custom audiences were left as they were.'} Cities are sent without a country list. The before targeting is in the log. Put it back from the Team page.`
+        : restricted
+          ? 'Only the fields you sent were changed. Age was opened to 18–65 and gender was cleared, because this campaign is in a special ad category. An empty custom audience list clears that side. The before targeting is in the log. Put it back from the Team page.'
+          : 'Only the fields you sent were changed. The rest of the targeting was left as it was. An empty custom audience list clears that side. The before targeting is in the log. Put it back from the Team page.', sent),
     },
   }
 }
@@ -1835,6 +1864,16 @@ export async function metaFullActions({ supabase, supabaseUrl = '', action, body
   }
   if (!source) return { status: 400, body: { error: 'copy_targeting_from_ad_set_id is not an ad set in this client’s ad account.' } }
   const sourceId = String(source.id)
+  if (restrictedSpecial(campaign.special_ad_categories)) {
+    const placeProblem = specialLocationProblem(location, 'created')
+    if (placeProblem) return { status: 400, body: { error: placeProblem } }
+    if (location.off) {
+      const detail = await ask('meta-manage', { action: 'adset_targeting', client_id: client.id, ad_set_id: sourceId })
+      if (!detail.ok) return { status: 502, body: { error: `The CRM could not read that ad set’s targeting: ${clip(detail.error, 300)}` } }
+      const copied = copiedPlacesProblem(detail.data, 'created')
+      if (copied) return { status: 400, body: { error: copied } }
+    }
+  }
   const mode = await websiteOf({ supabase, client, body, campaign, overview })
   if (mode.error) return { status: 400, body: { error: mode.error } }
   // A lead form copies any ad set in this account. A website ad set does too.
