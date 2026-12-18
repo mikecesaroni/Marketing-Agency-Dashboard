@@ -66,6 +66,15 @@
 // one serves. Any open key, including a paused client. It does not write
 // bot_actions and it does not count toward the day.
 //
+// ad_copy only reads the primary texts, headlines and descriptions on an
+// ad, or on the ads in the account. Any open key, including a paused
+// client. It does not write bot_actions and it does not count toward the day.
+//
+// update_ad_description changes only the description. Meta will not edit a
+// creative, so meta-manage makes a new one and points the same ad at it.
+// One description replaces every description option. The same text already
+// on the ad is left alone. dry_run writes nothing and does not count.
+//
 // set_meta_status pauses or turns on an ad or an ad set in this client's
 // account. Campaigns and budgets are refused. Pausing an old ad is how
 // related media is turned off. Nothing is deleted.
@@ -1725,10 +1734,259 @@ async function readAdActivity({ supabase, client, body, ask }) {
   }
 }
 
+const DESC_ADS = 10
+const DESCRIPTION_NOTE = 'The ad id stays the same. Meta cannot edit a creative, so a new creative is made with this description and the ad points at it. Images, primary text, headlines, the lead form, the button, the Page, Instagram and the ad status are copied and not changed. One description replaces every description option. Meta may review the ad again. Likes and comments stay on the old post.'
+
+function descriptionAdIds(body) {
+  const raw = []
+  if (body?.ad_ids != null) {
+    if (!Array.isArray(body.ad_ids)) return { error: `ad_ids has to be a list of ad ids, ${DESC_ADS} at most.` }
+    raw.push(...body.ad_ids)
+  }
+  if (Array.isArray(body?.ad_id)) raw.push(...body.ad_id)
+  else if (body?.ad_id != null && String(body.ad_id).trim()) raw.push(body.ad_id)
+  if (!raw.length) return { error: 'ad_id is needed: an ad from the account action.' }
+  const ids = []
+  const seen = new Set()
+  for (const item of raw) {
+    if (item == null || typeof item === 'object') return { error: 'Each ad id has to be an id from this client’s ad account.' }
+    const id = String(item).trim()
+    if (!/^[A-Za-z0-9_]{1,40}$/.test(id)) return { error: 'Each ad id has to be an id from this client’s ad account.' }
+    if (!seen.has(id)) {
+      seen.add(id)
+      ids.push(id)
+    }
+  }
+  if (ids.length > DESC_ADS) return { error: `${DESC_ADS} ads at most in one call.` }
+  return { ids }
+}
+
+function manageRefusal(sent) {
+  const message = clip(sent.error || 'Meta refused the change.', 400)
+  if (/does not belong/.test(message)) return { status: 400, body: { error: message } }
+  return { status: sent.status && sent.status < 500 ? sent.status : 502, body: { error: message.startsWith('Meta said no') ? message : `Meta said no: ${message}` } }
+}
+
+function publicDescriptionAd(row) {
+  return {
+    ad_id: row.ad_id,
+    name: row.name || row.ad_id,
+    ...(row.status ? { status: row.status } : {}),
+    unchanged: row.unchanged === true,
+    ...(row.refused ? { refused: true } : {}),
+    creative_id: row.creative_id || null,
+    ...(row.new_creative_id ? { new_creative_id: row.new_creative_id } : {}),
+    descriptions_before: row.descriptions_before || [],
+    descriptions_after: row.descriptions_after || row.descriptions_before || [],
+    ...(row.kept ? { kept: row.kept } : {}),
+    ...(row.error ? { error: clip(row.error, 400) } : {}),
+  }
+}
+
+/** Ads this call left alone because the creative cannot take a description. */
+function refusedAds(rows) {
+  return (rows || []).filter((row) => row && row.refused === true)
+}
+
+function refusalNote(rows, changed) {
+  const refused = refusedAds(rows)
+  if (!refused.length) return ''
+  const named = refused.map((row) => `${row.ad_id}: ${clip(row.error || 'Refused.', 180)}`).join(' ')
+  const left = `${plural(refused.length, 'ad was', 'ads were')} refused and left unchanged.`
+  const rest = changed ? ' The other ads in this call were still changed.' : ''
+  return `${left}${rest} ${named}`
+}
+
+/**
+ * The words on one ad, or on the ads in the account. Any open key, including
+ * a paused client. Nothing is written and the day’s limit is not touched.
+ */
+async function readAdCopy({ client, body, ask }) {
+  if (!client?.meta_ad_account_id) return { status: 400, body: { error: `${client.name} has no Meta ad account connected.` } }
+  const sentId = body?.ad_id == null ? '' : String(body.ad_id).trim()
+  if (sentId && !/^[A-Za-z0-9_]{1,40}$/.test(sentId)) {
+    return { status: 400, body: { error: 'ad_id has to be an ad id from this client’s ad account.' } }
+  }
+  const sent = await ask('meta-manage', { action: 'ad_copy', client_id: client.id, ...(sentId ? { ad_id: sentId } : {}) })
+  if (!sent.ok) return manageRefusal(sent)
+  const ads = (Array.isArray(sent.data?.ads) ? sent.data.ads : []).map((ad) => ({
+    ad_id: ad.ad_id,
+    name: ad.name || null,
+    adset_id: ad.adset_id || null,
+    status: ad.status || null,
+    creative_id: ad.creative_id || null,
+    primary_texts: Array.isArray(ad.primary_texts) ? ad.primary_texts : [],
+    headlines: Array.isArray(ad.headlines) ? ad.headlines : [],
+    descriptions: Array.isArray(ad.descriptions) ? ad.descriptions : [],
+    call_to_action_types: Array.isArray(ad.call_to_action_types) ? ad.call_to_action_types : [],
+  }))
+  return {
+    status: 200,
+    body: {
+      ads,
+      note: 'Read only. Nothing was changed, and this does not count toward the day’s limit.',
+    },
+  }
+}
+
+async function logDescription(supabase, row) {
+  const { error } = await supabase.from('bot_actions').insert(row)
+  if (error) throw new Error(error.message)
+}
+
+/**
+ * Replace the description on one or more existing ads. Both gates, why,
+ * and the daily limit. dry_run shows the plan and writes nothing.
+ */
+async function updateAdDescription({ supabase, client, body, bot, key, ask, post, now }) {
+  const gate = metaReinsBlock(key, client)
+  if (gate) return gate
+  const why = whyOf(body?.why)
+  if (why.error) return { status: 400, body: { error: why.error } }
+  if (!client.meta_ad_account_id) return { status: 400, body: { error: `${client.name} has no Meta ad account connected.` } }
+  const description = String(body?.description ?? '').trim()
+  if (!description) return { status: 400, body: { error: 'description is needed.' } }
+  if (description.length > 255) return { status: 400, body: { error: 'description has to be 255 characters or fewer.' } }
+  const ids = descriptionAdIds(body)
+  if (ids.error) return { status: 400, body: { error: ids.error } }
+  const dry = body.dry_run === true
+  const preview = await ask('meta-manage', {
+    action: 'update_ad_description',
+    client_id: client.id,
+    ad_ids: ids.ids,
+    description,
+    dry_run: true,
+  })
+  if (!preview.ok) return manageRefusal(preview)
+  const previewAds = Array.isArray(preview.data?.ads) ? preview.data.ads : []
+  const willChange = previewAds.filter((row) => row && row.ok && !row.unchanged)
+  const refusedOf = (rows) => refusedAds(rows).map((row) => ({ ad_id: String(row.ad_id), error: clip(row.error || 'Refused.', 400) }))
+  if (dry) {
+    const refused = refusedOf(previewAds)
+    return {
+      status: 200,
+      body: {
+        ok: previewAds.every((row) => row.ok),
+        dry_run: true,
+        description,
+        ads: previewAds.map(publicDescriptionAd),
+        ...(refused.length ? { refused } : {}),
+        note: [`Nothing was written.`, refusalNote(previewAds, false), DESCRIPTION_NOTE].filter(Boolean).join(' '),
+      },
+    }
+  }
+  if (!willChange.length) {
+    const refused = previewAds.filter((row) => row && !row.ok)
+    if (refused.length) {
+      return {
+        status: 400,
+        body: {
+          error: clip(refused[0].error || 'Nothing was changed.', 400),
+          refused: refusedOf(previewAds),
+          ads: previewAds.map(publicDescriptionAd),
+        },
+      }
+    }
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        unchanged: true,
+        description,
+        ads: previewAds.map(publicDescriptionAd),
+        note: 'The description already matches. Nothing was changed.',
+      },
+    }
+  }
+  const limits = handsLimits(key)
+  const used = await usedToday(supabase, bot, now)
+  if (used + willChange.length > limits.max_per_day) {
+    const left = limits.max_per_day - used
+    return { status: 400, body: { error: `This takes ${plural(willChange.length, 'change')} and you have ${left} left today. Propose it instead.`, changes_left_today: left } }
+  }
+  const sent = await ask('meta-manage', {
+    action: 'update_ad_description',
+    client_id: client.id,
+    ad_ids: ids.ids,
+    description,
+  })
+  if (!sent.ok) {
+    for (const row of willChange) {
+      await logDescription(supabase, {
+        client_id: client.id,
+        bot,
+        kind: 'update_ad_description',
+        level: 'ad',
+        object_id: String(row.ad_id),
+        object_name: clip(row.name || row.ad_id, 200),
+        before: { creative_id: row.creative_id || null, descriptions: row.descriptions_before || [], status: row.status || null },
+        after: { creative_id: row.creative_id || null, descriptions: row.descriptions_before || [], status: row.status || null },
+        summary: `Tried to change the description on the ad "${clip(row.name || row.ad_id, 120)}"`,
+        why: why.why,
+        status: 'failed',
+        result: clip(sent.error, 500),
+      })
+    }
+    return manageRefusal(sent)
+  }
+  const ads = Array.isArray(sent.data?.ads) ? sent.data.ads : []
+  const done = []
+  for (const row of ads) {
+    if (!row || row.refused || row.unchanged) continue
+    const landed = row.ok && row.new_creative_id
+    await logDescription(supabase, {
+      client_id: client.id,
+      bot,
+      kind: 'update_ad_description',
+      level: 'ad',
+      object_id: String(row.ad_id),
+      object_name: clip(row.name || row.ad_id, 200),
+      before: { creative_id: row.creative_id || null, descriptions: row.descriptions_before || [], status: row.status || null },
+      after: {
+        creative_id: landed ? row.new_creative_id : row.creative_id || null,
+        descriptions: landed ? row.descriptions_after || [description] : row.descriptions_before || [],
+        status: row.status || null,
+      },
+      summary: landed
+        ? `Changed only the description on the ad "${clip(row.name || row.ad_id, 120)}". The ad id stayed the same.`
+        : `Tried to change the description on the ad "${clip(row.name || row.ad_id, 120)}"`,
+      why: why.why,
+      status: landed ? 'done' : 'failed',
+      result: landed ? null : clip(row.error || 'The ad was not changed.', 500),
+    })
+    if (landed) done.push(row)
+  }
+  if (done.length) {
+    try {
+      const safe = (value) => String(value || '').replace(/[<>&]/g, '')
+      const line = done.length === 1
+        ? `:robot_face: *${safe(bot)}* changed the description on the ad *${safe(done[0].name)}* for *${safe(client.name)}*. The ad id stayed the same.`
+        : `:robot_face: *${safe(bot)}* changed the description on ${done.length} ads for *${safe(client.name)}*. The ad ids stayed the same.`
+      await post(line)
+    } catch {
+      // written down either way
+    }
+  }
+  const failed = ads.filter((row) => row && !row.ok && !row.refused && !row.unchanged)
+  const refused = refusedOf(ads)
+  return {
+    status: failed.length ? 502 : 200,
+    body: {
+      ok: failed.length === 0 && refused.length === 0,
+      description,
+      ads: ads.map(publicDescriptionAd),
+      ...(refused.length ? { refused } : {}),
+      changes_left_today: limits.max_per_day - used - done.length,
+      ...(failed.length ? { error: clip(failed[0].error || 'Meta said no.', 300) } : {}),
+      note: [refusalNote(ads, done.length > 0), DESCRIPTION_NOTE].filter(Boolean).join(' '),
+    },
+  }
+}
+
 /**
  * create_ad_set, create_campaign, update_ad_set_targeting, set_meta_status,
  * set_bid_strategy and return_funding. Refused unless both gates are on.
- * The reads above are not, including ad_activity.
+ * The reads above are not, including ad_activity and ad_copy.
  */
 export async function metaFullActions({ supabase, supabaseUrl = '', action, body, bot, key, client, ask, post, now = new Date() }) {
   // A read of this client's own account. Same door as account: any open key,
@@ -1737,6 +1995,8 @@ export async function metaFullActions({ supabase, supabaseUrl = '', action, body
   if (action === 'ad_lead_forms') return readAdLeadForms({ client, body, ask })
   if (action === 'ad_placement_assets') return readAdPlacementAssets({ supabase, client, body, ask })
   if (action === 'ad_activity') return readAdActivity({ supabase, client, body, ask })
+  if (action === 'ad_copy') return readAdCopy({ client, body, ask })
+  if (action === 'update_ad_description') return updateAdDescription({ supabase, client, body, bot, key, ask, post, now })
   const blocked = metaReinsBlock(key, client)
   if (blocked) return blocked
   const why = whyOf(whyText(body))
