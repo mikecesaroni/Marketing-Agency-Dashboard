@@ -1783,6 +1783,20 @@ function publicDescriptionAd(row) {
   }
 }
 
+/** Ads this call left alone because the creative cannot take a description. */
+function refusedAds(rows) {
+  return (rows || []).filter((row) => row && row.refused === true)
+}
+
+function refusalNote(rows, changed) {
+  const refused = refusedAds(rows)
+  if (!refused.length) return ''
+  const named = refused.map((row) => `${row.ad_id}: ${clip(row.error || 'Refused.', 180)}`).join(' ')
+  const left = `${plural(refused.length, 'ad was', 'ads were')} refused and left unchanged.`
+  const rest = changed ? ' The other ads in this call were still changed.' : ''
+  return `${left}${rest} ${named}`
+}
+
 /**
  * The words on one ad, or on the ads in the account. Any open key, including
  * a paused client. Nothing is written and the day’s limit is not touched.
@@ -1825,8 +1839,8 @@ async function logDescription(supabase, row) {
  * and the daily limit. dry_run shows the plan and writes nothing.
  */
 async function updateAdDescription({ supabase, client, body, bot, key, ask, post, now }) {
-  const blocked = metaReinsBlock(key, client)
-  if (blocked) return blocked
+  const gate = metaReinsBlock(key, client)
+  if (gate) return gate
   const why = whyOf(body?.why)
   if (why.error) return { status: 400, body: { error: why.error } }
   if (!client.meta_ad_account_id) return { status: 400, body: { error: `${client.name} has no Meta ad account connected.` } }
@@ -1846,7 +1860,9 @@ async function updateAdDescription({ supabase, client, body, bot, key, ask, post
   if (!preview.ok) return manageRefusal(preview)
   const previewAds = Array.isArray(preview.data?.ads) ? preview.data.ads : []
   const willChange = previewAds.filter((row) => row && row.ok && !row.unchanged)
+  const refusedOf = (rows) => refusedAds(rows).map((row) => ({ ad_id: String(row.ad_id), error: clip(row.error || 'Refused.', 400) }))
   if (dry) {
+    const refused = refusedOf(previewAds)
     return {
       status: 200,
       body: {
@@ -1854,13 +1870,23 @@ async function updateAdDescription({ supabase, client, body, bot, key, ask, post
         dry_run: true,
         description,
         ads: previewAds.map(publicDescriptionAd),
-        note: `Nothing was written. ${DESCRIPTION_NOTE}`,
+        ...(refused.length ? { refused } : {}),
+        note: [`Nothing was written.`, refusalNote(previewAds, false), DESCRIPTION_NOTE].filter(Boolean).join(' '),
       },
     }
   }
   if (!willChange.length) {
     const refused = previewAds.filter((row) => row && !row.ok)
-    if (refused.length) return { status: 400, body: { error: clip(refused[0].error || 'Nothing was changed.', 400), ads: previewAds.map(publicDescriptionAd) } }
+    if (refused.length) {
+      return {
+        status: 400,
+        body: {
+          error: clip(refused[0].error || 'Nothing was changed.', 400),
+          refused: refusedOf(previewAds),
+          ads: previewAds.map(publicDescriptionAd),
+        },
+      }
+    }
     return {
       status: 200,
       body: {
@@ -1942,15 +1968,17 @@ async function updateAdDescription({ supabase, client, body, bot, key, ask, post
     }
   }
   const failed = ads.filter((row) => row && !row.ok && !row.refused && !row.unchanged)
+  const refused = refusedOf(ads)
   return {
     status: failed.length ? 502 : 200,
     body: {
-      ok: failed.length === 0,
+      ok: failed.length === 0 && refused.length === 0,
       description,
       ads: ads.map(publicDescriptionAd),
+      ...(refused.length ? { refused } : {}),
       changes_left_today: limits.max_per_day - used - done.length,
       ...(failed.length ? { error: clip(failed[0].error || 'Meta said no.', 300) } : {}),
-      note: DESCRIPTION_NOTE,
+      note: [refusalNote(ads, done.length > 0), DESCRIPTION_NOTE].filter(Boolean).join(' '),
     },
   }
 }

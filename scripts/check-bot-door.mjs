@@ -899,6 +899,9 @@ function crm({ refuse = new Set(), meta = META, pictures = {}, formsByClient = {
       if (ids.includes('notmine')) return answer({ error: "That ad does not belong to Northside Heating & Air's ad account." }, 400)
       if (!body.dry_run && ids.includes('refused')) return answer({ error: 'create ad creative: Meta refused the creative' }, 502)
       const ads = ids.map((id) => {
+        if (id === 'carousel') {
+          return { ok: false, refused: true, ad_id: id, name: 'Carousel', error: 'This ad is a carousel. update_ad_description changes the description on a single image or video ad. Nothing was changed.' }
+        }
         const before = id === 'same' ? [body.description] : id === 'multi' ? ['One line', 'Another line'] : ['Old line']
         const unchanged = before.length === 1 && before[0] === body.description
         return {
@@ -4238,6 +4241,18 @@ function landClip(door, path, bytes, type = 'video/mp4') {
     many.body.changes_left_today,
     batch.tables.bot_actions.map((item) => [item.object_id, item.before.descriptions, item.after.descriptions, item.before.creative_id, item.after.creative_id]),
   ], [200, 38, [['a1', ['Old line'], [LICENSE], '2239795353273078', 'new-a1'], ['multi', ['One line', 'Another line'], [LICENSE], 'cr-multi', 'new-multi']]])
+
+  const mixedDoor = open()
+  const mixed = await mixedDoor.ask({ action: 'update_ad_description', client_id: GID, ad_ids: ['carousel', 'a1'], description: LICENSE, why })
+  check('A REFUSED AD IN A LIST IS NAMED AND THE OTHERS ARE STILL CHANGED', [
+    mixed.status,
+    mixed.body.ok,
+    mixed.body.refused,
+    mixed.body.ads.find((ad) => ad.ad_id === 'a1').new_creative_id,
+    /left unchanged/.test(mixed.body.note) && /other ads in this call were still changed/.test(mixed.body.note) && /carousel/.test(mixed.body.note),
+    mixedDoor.tables.bot_actions.map((item) => [item.object_id, item.status]),
+    writes(mixedDoor).map((call) => call.body.ad_ids),
+  ], [200, false, [{ ad_id: 'carousel', error: 'This ad is a carousel. update_ad_description changes the description on a single image or video ad. Nothing was changed.' }], 'new-a1', true, [['a1', 'done']], [['carousel', 'a1']]])
 
   const matched = open()
   const already = await matched.ask({ action: 'update_ad_description', client_id: GID, ad_id: 'same', description: LICENSE, why })
