@@ -297,6 +297,21 @@ export function googleLoginHeaders(customerId, managerId) {
  * The customer id and every login-customer-id header that was sent.
  * No token, no developer token.
  */
+/**
+ * Which HighLevel location the nightly call sync uses. The build job wins,
+ * then a Bot-door link, then the location saved with a token. Empty means
+ * no_location. No token is returned.
+ */
+export function pickGhlLocation({ buildJob = '', link = '', token = '' } = {}) {
+  const job = String(buildJob || '').trim()
+  const linked = String(link || '').trim()
+  const tok = String(token || '').trim()
+  if (job) return { location_id: job, from: 'build_job' }
+  if (linked) return { location_id: linked, from: 'link' }
+  if (tok) return { location_id: tok, from: 'token' }
+  return { location_id: '', from: null }
+}
+
 export function permissionRecord({ customerId, loginCustomerIds } = {}) {
   const customer = phoneDigits(customerId)
   const logins = (Array.isArray(loginCustomerIds) ? loginCustomerIds : [loginCustomerIds]).map((id) => phoneDigits(id) || '(not set)')

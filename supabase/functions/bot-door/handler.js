@@ -341,7 +341,7 @@ const ONBOARDING_GUIDE = {
   },
 }
 
-// {"action":"guide","topic":"ghl"}. The queue, one job, and the one write.
+// {"action":"guide","topic":"ghl"}. The queue, one job, the location link, and the writes.
 // Kept off the default guide so that page stays under 10,000 characters.
 const GHL_QUEUE_GUIDE = {
   what: 'The GoHighLevel build queue. One job per client, created when their intake or GHL registration form is submitted. The sub-account is built before the access call. This does not write into GoHighLevel and does not message the client.',
@@ -352,18 +352,28 @@ const GHL_QUEUE_GUIDE = {
     'ein_last4 is the last 4 digits. ein, the full number, is included only when the call passes a2p_prep: true and you_may.read_full_ein is true. Otherwise that key is left off. Full access does not turn read_full_ein on.',
     'A full-EIN read is written to bot_actions without the number. It cannot be put back and it does not count as a change.',
     'update_ghl_job needs you_may.update_ghl_job. Full access turns that on. do is claim, built, blocked or location. blocked needs a reason. location_id is the GoHighLevel location id, letters and numbers.',
+    'ghl_location reads the location the nightly call sync would use: build job, then a saved link, then a token row. token_saved is true or false. The token is never returned. Any open key. It does not count as a change.',
+    'link_ghl_location saves a location id for a client that may have no build job. Same tick as update_ghl_job. why is required. dry_run writes nothing. do unlink, or location_id null, clears the link. A location already on another client is refused. If the build job has a different location, use update_ghl_job do location.',
     'Claiming moves the onboarding stage to Building. Marking built moves it to GHL ready for the call, through the same stage rules as the Onboarding board. A blocked job names the reason on the board.',
     'Each real change is written to bot_actions, can be put back on the Team page, and counts toward the daily limit. Doing it again when nothing changed does not count.',
     'Nothing here emails, texts or Slacks the client. The channel post happens once, when the job is queued, from the CRM.',
   ],
   ghl_queue: { status: 'open (the usual), all, queued, in_progress, built or blocked', client_id: 'optional' },
   ghl_job: { client_id: 'uuid from clients', a2p_prep: 'true, with you_may.read_full_ein, for the full EIN. Otherwise the last 4 digits' },
+  ghl_location: { client_id: 'uuid from clients' },
   update_ghl_job: {
     client_id: 'uuid from clients',
     do: 'claim, built, blocked or location',
     reason: 'required for blocked. A few words. No password, PIN or EIN',
     location_id: 'required for location. Optional on built. Letters and numbers, the GoHighLevel location id',
     why: 'optional, up to 500 characters',
+  },
+  link_ghl_location: {
+    client_id: 'uuid from clients',
+    location_id: 'the GoHighLevel location id, letters and numbers. null to unlink',
+    do: 'unlink, to clear the link',
+    why: 'required, up to 500 characters',
+    dry_run: 'true checks and writes nothing',
   },
 }
 
@@ -1377,7 +1387,7 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
 
       // The GoHighLevel build queue. Reads are any open key. The write is
       // refused in ghlQueueActions unless this key may update the queue.
-      if (action === 'ghl_queue' || action === 'ghl_job' || action === 'update_ghl_job') {
+      if (action === 'ghl_queue' || action === 'ghl_job' || action === 'ghl_location' || action === 'update_ghl_job' || action === 'link_ghl_location') {
         const client = action === 'ghl_queue' ? null : await clientFor()
         if (action !== 'ghl_queue' && !client) return json({ error: 'client_id is needed: the id of an active client, from the clients action.' }, 400)
         const out = await ghlQueueActions({ supabase, action, body, bot, key: holder, client, appUrl })

@@ -14,6 +14,7 @@ import {
   qualifyGoogleCall,
   toE164,
 } from '../src/lib/callLeads.js'
+import { pickGhlLocation } from '../supabase/functions/sync-call-leads/rules.js'
 import { sumDays } from '../src/lib/clientDashboard.js'
 import { buildWeeklyStatus } from '../src/lib/weeklyStatus.js'
 import { briefSections, buildBrief } from '../src/lib/teamBrief.js'
@@ -136,6 +137,36 @@ const detail = readFileSync(new URL('../src/pages/ClientDetailPage.jsx', import.
 check('the token screen is admin only, saves through the existing function, and does not put a saved token back in the box', [detail.includes('{admin && <GhlLocationTokenPanel'), panel.includes("rpc('ghl_location_token_set'"), panel.includes("rpc('ghl_location_token_status'"), panel.includes('type="password"'), panel.includes('value={draft}'), /setDraft\([^)]*token/.test(panel), panel.includes('data.token'), panel.includes('status.token')], [true, true, true, true, true, false, false, false])
 check('no_phone is a result, not a failure', [/calls_source: 'no_phone'/.test(sync), /not a failure/i.test(sql)], [true, true])
 check('the nightly Meta sync writes the two columns, and the call sync only reads them', [meta.includes('contacts: contactsFrom(actions)'), meta.includes('call_ad_calls: callAdCallsFrom(actions)'), meta.includes('leads: leadsFrom({ actions })'), sync.includes('select=contacts,call_ad_calls'), /ad_daily\?on_conflict/.test(sync)], [true, true, true, true, false])
+check('the call sync takes the build job location, then the link, then the token row', [
+  pickGhlLocation({ buildJob: 'jobLoc12', link: 'linkLoc12', token: 'tokLoc12' }),
+  pickGhlLocation({ buildJob: '', link: 'linkLoc12', token: 'tokLoc12' }),
+  pickGhlLocation({ buildJob: '', link: '', token: 'tokLoc12' }),
+  pickGhlLocation({}),
+  sync.includes('ghl_location_links?select=client_id,location_id'),
+  sync.includes('pickGhlLocation'),
+  /A sub-account private integration token must be saved for this client/.test(sync),
+], [
+  { location_id: 'jobLoc12', from: 'build_job' },
+  { location_id: 'linkLoc12', from: 'link' },
+  { location_id: 'tokLoc12', from: 'token' },
+  { location_id: '', from: null },
+  true,
+  true,
+  true,
+])
+const linksSql = readFileSync(new URL('../supabase/ghl-location-links.sql', import.meta.url), 'utf8')
+check('the location-link table holds no secret, staff can read it, and anon cannot', [
+  /create table if not exists public\.ghl_location_links/.test(linksSql),
+  /client_id uuid primary key references public\.clients\(id\) on delete cascade/.test(linksSql),
+  /location_id text unique not null/.test(linksSql),
+  /location_id ~ '\^\[A-Za-z0-9\]\{8,40\}\$'/.test(linksSql),
+  /alter table public\.ghl_location_links enable row level security/.test(linksSql),
+  /for select to authenticated/.test(linksSql),
+  /grant select on public\.ghl_location_links to authenticated/.test(linksSql),
+  /revoke all on public\.ghl_location_links from public, anon/.test(linksSql),
+  /token text/.test(linksSql),
+  /drop table/.test(linksSql),
+], [true, true, true, true, true, true, true, true, false, false])
 
 console.log(failures === 0 ? '\nAll call-lead checks pass' : `\n${failures} FAILED`)
 process.exit(failures ? 1 : 0)

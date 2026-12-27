@@ -16,7 +16,7 @@
 // calls_source on each client:
 //   connected       the read worked (zero calls is still connected)
 //   no_phone        LC Phone is off, or on with no number. Not an error.
-//   no_location     no HighLevel location id on the build job
+//   no_location     no HighLevel location id on the build job, the link, or a token row
 //   no_account      no Google Ads customer id, or no Meta ad account
 //   not_connected   the token for that source is not set, or HighLevel
 //                   refused the agency token and no location token is saved
@@ -26,7 +26,7 @@
 // successful read still takes 30 days.
 
 import { createCallerGuard } from '../_shared/callerGuard.js'
-import { googleLoginHeaders, permissionRecord, qualifyGhlCall, qualifyGoogleCall, toE164 } from './rules.js'
+import { googleLoginHeaders, permissionRecord, pickGhlLocation, qualifyGhlCall, qualifyGoogleCall, toE164 } from './rules.js'
 
 const GHL = 'https://services.leadconnectorhq.com'
 const GHL_VERSION = '2021-07-28'
@@ -384,7 +384,7 @@ async function pullGhl(db: Db, client: any, locationId: string, locationToken: s
   }
   const agency = Deno.env.get('GHL_AGENCY_TOKEN') || ''
   if (!agency && !locationToken) {
-    await stamp(db, client.id, 'ghl', 'not_connected')
+    await stamp(db, client.id, 'ghl', 'not_connected', { error: 'A sub-account private integration token must be saved for this client.' })
     return { calls_source: 'not_connected', pulled: 0, counted: 0 }
   }
   let token = ''
@@ -573,8 +573,17 @@ async function serve(req: Request): Promise<Response> {
     rest(db, 'ghl_location_tokens?select=client_id,location_id,token'),
     rest(db, 'call_sync_state?select=client_id,source,backfilled_at'),
   ])
+  let links: any[] = []
+  try {
+    links = (await rest(db, 'ghl_location_links?select=client_id,location_id')) || []
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    if (!/ghl_location_links|schema cache|does not exist/i.test(message)) throw err
+  }
   const jobBy = new Map((jobs || []).map((j: any) => [j.client_id, j.location_id || '']))
+  const linkBy = new Map((links || []).map((row: any) => [row.client_id, row.location_id || '']))
   const tokenBy = new Map((tokens || []).filter((t: any) => t.client_id).map((t: any) => [t.client_id, t]))
+  const tokenByLocation = new Map((tokens || []).filter((t: any) => t.location_id).map((t: any) => [t.location_id, t]))
   const backfilled = (id: string, source: string) => (state || []).some((s: any) => s.client_id === id && s.source === source && s.backfilled_at)
   const asked = Math.max(0, Math.min(90, Number(body.days) || 0))
 
@@ -585,8 +594,13 @@ async function serve(req: Request): Promise<Response> {
       const ghlDays = Math.max(asked, backfilled(client.id, 'ghl') ? 14 : 30)
       const googleDays = Math.max(asked, backfilled(client.id, 'google_ads') ? 14 : 30)
       const metaDays = Math.max(asked, backfilled(client.id, 'meta') ? 14 : 30)
-      const location = tokenBy.get(client.id)
-      one.ghl = await pullGhl(db, client, String(jobBy.get(client.id) || location?.location_id || ''), location?.token || '', dayStamp(ghlDays - 1), !backfilled(client.id, 'ghl'))
+      const picked = pickGhlLocation({
+        buildJob: jobBy.get(client.id) || '',
+        link: linkBy.get(client.id) || '',
+        token: tokenBy.get(client.id)?.location_id || '',
+      })
+      const location = tokenBy.get(client.id) || tokenByLocation.get(picked.location_id) || null
+      one.ghl = await pullGhl(db, client, picked.location_id, location?.token || '', dayStamp(ghlDays - 1), !backfilled(client.id, 'ghl'))
       one.google = await pullGoogle(db, client, dayStamp(googleDays - 1), dayStamp(0), !backfilled(client.id, 'google_ads'))
       one.meta = await pullMeta(db, client, dayStamp(metaDays - 1), dayStamp(0), !backfilled(client.id, 'meta'))
     } catch (err) {
