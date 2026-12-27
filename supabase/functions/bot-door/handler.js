@@ -707,7 +707,7 @@ const GUIDE = {
     'Never sign in to Meta, Google Ads or any ad account. Every change is made by the CRM, through this door.',
     'you_can_act says what your key may do. false: propose. true: act and publish. full_access true means every you_may is true, except read_full_ein and run_meta_ads, which stay off until each is ticked. What is over a limit, propose instead.',
     'Use the verdict the CRM gives for each ad. kill: pause it (act when you can, else propose). scale: say so in a note, or raise its ad set’s budget inside your limits. watch and learning: leave it.',
-    `The agency standard is at least ${LEADS_A_WEEK} leads a week per client. Call out any client under it.`,
+    `The agency standard is ${LEADS_A_WEEK} leads a week per client. Call out any client under it.`,
     'One proposal per ad. Say why with the numbers you were given.',
     'my_proposals and withdraw_proposal: topic "proposals". Taking one back needs you_may.withdraw_proposals.',
     'A client on Google has a "google" part in the ads answer: a flag on any running campaign that is spending with nothing to show, and the search terms to block. If you_may.change_google_ads is true, act on it with google_act: pause a flagged campaign or take its budget down, and block the search terms listed. Otherwise propose one note for that client.',
