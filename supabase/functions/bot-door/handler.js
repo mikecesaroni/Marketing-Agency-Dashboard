@@ -709,7 +709,7 @@ const GUIDE = {
     'Use the verdict the CRM gives for each ad. kill: pause it (act when you can, else propose). scale: say so in a note, or raise its ad set’s budget inside your limits. watch and learning: leave it.',
     `The agency standard is at least ${LEADS_A_WEEK} leads a week per client. Call out any client under it.`,
     'One proposal per ad. Say why with the numbers you were given.',
-    'my_proposals and withdraw_proposal: topic "proposals". Taking one back needs you_may.withdraw_proposals. Full access turns that on.',
+    'my_proposals and withdraw_proposal: topic "proposals". Taking one back needs you_may.withdraw_proposals.',
     'A client on Google has a "google" part in the ads answer: a flag on any running campaign that is spending with nothing to show, and the search terms to block. If you_may.change_google_ads is true, act on it with google_act: pause a flagged campaign or take its budget down, and block the search terms listed. Otherwise propose one note for that client.',
     'If you_may.start_trial_ad_sets is true you can start a trial ad set with trial_adset. You cannot make a campaign or an audience. Otherwise propose it in a note.',
     'make_lead_form creates a new instant form. dry_run checks it and creates nothing, even when you_may.make_lead_forms is false. lead_forms only reads. Topic "lead_form".',
