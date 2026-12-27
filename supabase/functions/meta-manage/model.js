@@ -1009,6 +1009,24 @@ function replayValue(value) {
 	}
 	return out;
 }
+/** Meta returns both halves of these pairs on read and refuses both on create. */
+function keepOneThumb(obj, hashKey, urlKey) {
+	if (!obj || typeof obj !== "object") return;
+	if (textOf$1(obj[hashKey])) delete obj[urlKey];
+}
+function stripRedundantThumbs(value) {
+	if (Array.isArray(value)) {
+		for (const item of value) stripRedundantThumbs(item);
+		return;
+	}
+	if (!value || typeof value !== "object") return;
+	keepOneThumb(value, "image_hash", "image_url");
+	keepOneThumb(value, "image_hash", "picture");
+	keepOneThumb(value, "image_hash", "url");
+	keepOneThumb(value, "thumbnail_hash", "thumbnail_url");
+	keepOneThumb(value, "hash", "url");
+	for (const item of Object.values(value)) stripRedundantThumbs(item);
+}
 function enhancementsForReplay(spec) {
 	if (!spec || typeof spec !== "object") return void 0;
 	const copy = replayValue(spec);
@@ -1028,7 +1046,6 @@ function replayCreative(creative) {
 		const story = replayValue(creative.object_story_spec);
 		if (!story.instagram_user_id && actor) story.instagram_user_id = String(actor);
 		delete story.instagram_actor_id;
-		if (story.link_data?.image_hash) delete story.link_data.picture;
 		payload.object_story_spec = story;
 	}
 	if (creative.asset_feed_spec && typeof creative.asset_feed_spec === "object") payload.asset_feed_spec = replayValue(creative.asset_feed_spec);
@@ -1041,6 +1058,7 @@ function replayCreative(creative) {
 		"template_url_spec"
 	]) if (creative[key] && typeof creative[key] === "object") payload[key] = replayValue(creative[key]);
 	if (typeof creative.use_page_actor_override === "boolean") payload.use_page_actor_override = creative.use_page_actor_override;
+	stripRedundantThumbs(payload);
 	return payload;
 }
 function applyFeedDescriptions(feed, text) {
