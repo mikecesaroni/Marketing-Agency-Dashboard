@@ -439,6 +439,23 @@ export function undoOf(a) {
       done: 'The GHL build job was put back.',
     }
   }
+  // A HighLevel location id this Bot linked or unlinked. Put the previous
+  // id back, or delete the row when there was none. HighLevel is not asked.
+  if (a.kind === 'ghl_location') {
+    const before = a.before || {}
+    const after = a.after || {}
+    if (!Object.prototype.hasOwnProperty.call(after, 'location_id')) return null
+    return {
+      rpc: 'ghl_location_restore',
+      label: after.location_id ? 'Put the HighLevel location link back' : 'Link the HighLevel location again',
+      args: {
+        p_client_id: a.client_id,
+        p_location_id: before.location_id || '',
+        p_expect_location_id: after.location_id || '',
+      },
+      done: 'The HighLevel location link was put back.',
+    }
+  }
   if (a.kind === 'link_drive') {
     const was = a.before && Object.prototype.hasOwnProperty.call(a.before, 'drive_folder_id') ? a.before.drive_folder_id : undefined
     const now = String(a.after?.drive_folder_id || a.object_id || '')

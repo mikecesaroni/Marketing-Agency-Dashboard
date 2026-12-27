@@ -167,6 +167,59 @@ export function judgeGhlUpdate(job, { do: action, reason = '', locationId = '', 
   return { error: 'do has to be claim, built, blocked or location.' }
 }
 
+/**
+ * Link or unlink a HighLevel location id for a client that may have no
+ * build job. `taken` is the other client that already holds this location
+ * in ghl_location_links, ghl_build_jobs or ghl_location_tokens, if any.
+ * Returns { error }, { already: true }, or { next, summary }.
+ * `next` is the location id to store, or null to delete the row.
+ */
+export function judgeGhlLocationLink({
+  clientId = '',
+  currentLink = '',
+  jobLocation = '',
+  locationId,
+  unlink = false,
+  why = '',
+  taken = null,
+} = {}) {
+  if (containsSecret(why) || containsSecret(locationId)) {
+    return { error: 'That looks like a password or code. Leave it out.' }
+  }
+  const reason = text(why)
+  if (!reason) return { error: 'Say why, in a few words.' }
+  if (reason.length > 500) return { error: 'Keep why under 500 characters.' }
+
+  const held = text(currentLink)
+  const jobLoc = text(jobLocation)
+
+  if (unlink) {
+    if (!held) return { already: true, location_id: null }
+    return { next: null, before: held, after: null, summary: 'Unlinked the HighLevel location id' }
+  }
+
+  if (locationId === null) return { error: 'A location id is needed, or pass do: "unlink".' }
+  const locErr = locationProblem(locationId)
+  const loc = text(locationId)
+  if (!loc) return { error: 'A location id is needed, or pass do: "unlink".' }
+  if (locErr) return { error: locErr }
+
+  if (jobLoc && jobLoc !== loc) {
+    return { error: `This client already has location ${jobLoc} on the GHL build job. Change it with update_ghl_job do:'location'.` }
+  }
+  if (taken && taken.client_id && taken.client_id !== clientId) {
+    const who = text(taken.name) || 'another client'
+    return { error: `That location id is already linked to ${who}.` }
+  }
+  if (held === loc) return { already: true, location_id: loc }
+  return {
+    next: loc,
+    before: held || null,
+    after: loc,
+    summary: held ? 'Changed the HighLevel location id' : 'Linked the HighLevel location id',
+  }
+}
+
 const OPEN = new Set(['queued', 'in_progress', 'blocked'])
 
 /** status open (the default) is everything not built. all is every job. */

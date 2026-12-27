@@ -10,13 +10,20 @@
 //             Written to bot_actions, put-backable, and it counts toward the
 //             day's changes. Marking it built is what moves the onboarding
 //             stage (src/lib/onboardingStage.js). Nothing here writes to a client.
+// ghl_location     the location the nightly call sync would use, where it
+//             came from, whether a location token is saved (true/false),
+//             and this client's ghl call_sync_state. Any open key. No token.
+// link_ghl_location  save or clear a location id for a client that may have
+//             no build job. Same tick as update_ghl_job. Nothing is sent to
+//             the client or to HighLevel.
 
 import { handsLimits, handsPowers, spendsAChange } from './handsActions.js'
 import { einLast4, ghlSetupFlag, setupForBot } from './ghlSetupActions.js'
 import { loadBoardRecords } from '../../../src/lib/onboardingBoardData.js'
 import { boardRow, snapshotsFromRecords } from '../../../src/lib/onboardingStage.js'
-import { GHL_SNAPSHOT, crmClientUrl, filterGhlJobs, ghlReadiness, judgeGhlUpdate, scrubEin } from '../../../src/lib/ghlQueue.js'
+import { GHL_SNAPSHOT, crmClientUrl, filterGhlJobs, ghlReadiness, judgeGhlLocationLink, judgeGhlUpdate, scrubEin } from '../../../src/lib/ghlQueue.js'
 import { containsSecret } from '../../../src/lib/callSheet.js'
+import { pickGhlLocation } from '../sync-call-leads/rules.js'
 
 const NOT_ON = 'This key can only propose. An admin turns on "Let it act on its own" for it on the Team page. Until then, use propose.'
 const NOT_TICKED = 'This key may not update the GHL build queue. An admin ticks "Update the GHL build queue" for it on the Team page. Until then, propose it in a note.'
@@ -111,6 +118,9 @@ export async function ghlQueueActions({ supabase, action, body = {}, bot, key, c
   }
 
   if (!client) return { status: 400, body: { error: 'client_id is needed: the id of an active client, from the clients action.' } }
+
+  if (action === 'ghl_location') return readGhlLocation({ supabase, client })
+  if (action === 'link_ghl_location') return writeGhlLocation({ supabase, body, bot, key, client })
 
   const { data: job, error } = await supabase.from('ghl_build_jobs').select('*').eq('client_id', client.id).maybeSingle()
   if (error) throw new Error(error.message)
@@ -269,6 +279,171 @@ export async function ghlQueueActions({ supabase, action, body = {}, bot, key, c
       onboarding_stage: stage,
       changes_left_today: Math.max(0, limits.max_per_day - used - 1),
       note: 'Saved. The onboarding stage follows the job. Nothing was sent to the client. Put it back from the Team page.',
+    },
+  }
+}
+
+async function clientName(supabase, id) {
+  if (!id) return ''
+  const { data } = await supabase.from('clients').select('id, name').eq('id', id).maybeSingle()
+  return clip(data?.name, 80)
+}
+
+async function takenLocation(supabase, locationId, clientId) {
+  const loc = clip(locationId, 40)
+  if (!loc) return null
+  const [{ data: links, error: linkError }, { data: jobs, error: jobError }, { data: tokens, error: tokenError }] = await Promise.all([
+    supabase.from('ghl_location_links').select('client_id, location_id').eq('location_id', loc),
+    supabase.from('ghl_build_jobs').select('client_id, location_id').eq('location_id', loc),
+    supabase.from('ghl_location_tokens').select('client_id, location_id').eq('location_id', loc),
+  ])
+  if (linkError) throw new Error(linkError.message)
+  if (jobError) throw new Error(jobError.message)
+  if (tokenError) throw new Error(tokenError.message)
+  const hit = [...(links || []), ...(jobs || []), ...(tokens || [])].find((row) => row.client_id && row.client_id !== clientId)
+  if (!hit) {
+    const orphan = (tokens || []).find((row) => !row.client_id)
+    if (orphan) return { client_id: 'token', name: 'another client' }
+    return null
+  }
+  return { client_id: hit.client_id, name: (await clientName(supabase, hit.client_id)) || 'another client' }
+}
+
+async function readGhlLocation({ supabase, client }) {
+  const [{ data: job, error: jobError }, { data: link, error: linkError }, { data: tokenRows, error: tokenError }, { data: state, error: stateError }] = await Promise.all([
+    supabase.from('ghl_build_jobs').select('client_id, location_id').eq('client_id', client.id).maybeSingle(),
+    supabase.from('ghl_location_links').select('client_id, location_id, linked_by, linked_at').eq('client_id', client.id).maybeSingle(),
+    supabase.from('ghl_location_tokens').select('client_id, location_id').eq('client_id', client.id),
+    supabase.from('call_sync_state').select('calls_source, last_synced_at, last_error').eq('client_id', client.id).eq('source', 'ghl').maybeSingle(),
+  ])
+  if (jobError) throw new Error(jobError.message)
+  if (linkError) throw new Error(linkError.message)
+  if (tokenError) throw new Error(tokenError.message)
+  if (stateError) throw new Error(stateError.message)
+  const token = (tokenRows || [])[0] || null
+  const picked = pickGhlLocation({
+    buildJob: job?.location_id || '',
+    link: link?.location_id || '',
+    token: token?.location_id || '',
+  })
+  return {
+    status: 200,
+    body: {
+      client_id: client.id,
+      name: client.name,
+      location_id: picked.location_id || null,
+      from: picked.from,
+      token_saved: Boolean(token?.location_id),
+      call_sync: {
+        calls_source: state?.calls_source || null,
+        last_synced_at: state?.last_synced_at || null,
+        last_error: state?.last_error || null,
+      },
+      note: 'Read only. token_saved is true or false. The token itself is never returned. Nothing was sent.',
+    },
+  }
+}
+
+async function writeGhlLocation({ supabase, body, bot, key, client }) {
+  const powers = handsPowers(key)
+  if (!powers.acting) return { status: 403, body: { error: NOT_ON, you_can_act: false } }
+  if (!powers.ghl_job) return { status: 403, body: { error: NOT_TICKED, you_may: { update_ghl_job: false } } }
+
+  const unlink = clip(body.do, 20) === 'unlink' || body.location_id === null
+  const [{ data: job, error: jobError }, { data: link, error: linkError }] = await Promise.all([
+    supabase.from('ghl_build_jobs').select('client_id, location_id').eq('client_id', client.id).maybeSingle(),
+    supabase.from('ghl_location_links').select('client_id, location_id').eq('client_id', client.id).maybeSingle(),
+  ])
+  if (jobError) throw new Error(jobError.message)
+  if (linkError) throw new Error(linkError.message)
+
+  const asked = unlink ? '' : body.location_id
+  const taken = unlink ? null : await takenLocation(supabase, asked, client.id)
+  const judged = judgeGhlLocationLink({
+    clientId: client.id,
+    currentLink: link?.location_id || '',
+    jobLocation: job?.location_id || '',
+    locationId: unlink ? '' : body.location_id,
+    unlink,
+    why: body.why,
+    taken,
+  })
+  if (judged.error) return { status: 400, body: { error: judged.error, you_may: { update_ghl_job: true } } }
+  if (judged.already) {
+    return { status: 200, body: { already: true, location_id: judged.location_id, note: 'Already there. Nothing was written, and it does not count as a change.' } }
+  }
+  if (body.dry_run === true) {
+    return {
+      status: 200,
+      body: {
+        dry_run: true,
+        location_id: judged.next,
+        before: judged.before,
+        after: judged.after,
+        note: 'Dry run. Nothing was written, and it does not count as a change. Nothing was sent to the client or to HighLevel.',
+      },
+    }
+  }
+
+  const limits = handsLimits(key)
+  const dayAgo = new Date(Date.now() - 86400000).toISOString()
+  const mine = await supabase.from('bot_actions').select('kind, status').eq('bot', bot).gte('created_at', dayAgo)
+  if (mine.error) throw new Error(mine.error.message)
+  const used = (mine.data || []).filter(spendsAChange).length
+  if (used >= limits.max_per_day) {
+    return { status: 400, body: { error: `You have made ${limits.max_per_day} changes in the last day, which is your limit. Propose the rest.`, changes_left_today: 0 } }
+  }
+
+  const before = { location_id: judged.before }
+  const after = { location_id: judged.after }
+  let saved
+  if (judged.next) {
+    if (link) saved = await supabase.from('ghl_location_links').update({ location_id: judged.next, linked_by: bot, linked_at: new Date().toISOString() }).eq('client_id', client.id)
+    else saved = await supabase.from('ghl_location_links').insert({ client_id: client.id, location_id: judged.next, linked_by: bot, linked_at: new Date().toISOString() })
+  } else {
+    saved = await supabase.from('ghl_location_links').delete().eq('client_id', client.id)
+  }
+  if (saved.error) {
+    await supabase.from('bot_actions').insert({
+      client_id: client.id,
+      bot,
+      kind: 'ghl_location',
+      platform: 'crm',
+      level: 'ghl',
+      object_id: client.id,
+      object_name: client.name,
+      before,
+      after,
+      summary: `Could not save the HighLevel location for ${client.name}`,
+      why: clip(body.why, 500) || null,
+      status: 'failed',
+      result: clip(saved.error.message, 500),
+    })
+    return { status: 500, body: { error: 'The HighLevel location link could not be saved.' } }
+  }
+
+  const written = await supabase.from('bot_actions').insert({
+    client_id: client.id,
+    bot,
+    kind: 'ghl_location',
+    platform: 'crm',
+    level: 'ghl',
+    object_id: client.id,
+    object_name: client.name,
+    before,
+    after,
+    summary: `${judged.summary} for ${client.name}`,
+    why: clip(body.why, 500) || null,
+    status: 'done',
+  })
+  if (written.error) throw new Error(written.error.message)
+
+  return {
+    status: 200,
+    body: {
+      location_id: judged.next,
+      changes_left_today: Math.max(0, limits.max_per_day - used - 1),
+      note: 'Saved. Nothing was sent to the client or to HighLevel. Put it back from the Team page.',
     },
   }
 }
