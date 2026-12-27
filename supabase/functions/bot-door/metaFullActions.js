@@ -75,6 +75,17 @@
 // One description replaces every description option. The same text already
 // on the ad is left alone. dry_run writes nothing and does not count.
 //
+// swap_ad_lead_form changes only the lead form id, the same way: a new
+// creative, the same ad id. The form has to be on the creative's Page and
+// ACTIVE. dry_run writes nothing.
+//
+// duplicate_ad makes one new ad in the same ad set from a creative rebuilt
+// from a published ad. Default PAUSED. One ad a call, inside the four-ads
+// publish limit. pause_original pauses the source ad. Both are logged.
+//
+// ad_media only reads the pictures and video on one published ad. Any open
+// key. It does not write bot_actions and it does not count toward the day.
+//
 // set_meta_status pauses or turns on an ad or an ad set in this client's
 // account. Campaigns and budgets are refused. Pausing an old ad is how
 // related media is turned off. Nothing is deleted.
@@ -1983,10 +1994,343 @@ async function updateAdDescription({ supabase, client, body, bot, key, ask, post
   }
 }
 
+const LEAD_FORM_NOTE = 'The ad id stays the same. Meta cannot edit a creative, so a new creative is made with this lead form and the ad points at it. Images, video, primary text, headlines, the button, the Page, Instagram and the ad status are copied and not changed. Meta may review the ad again. Likes and comments stay on the old post.'
+const DUPLICATE_NOTE = 'A new ad is made in the same ad set from a creative rebuilt from the original. Meta may review the new ad. Likes and comments stay on the original post. One call makes one ad, inside the four-ads publish limit. The new ad is paused unless status is ACTIVE.'
+
+function publicLeadFormAd(row) {
+  return {
+    ad_id: row.ad_id,
+    name: row.name || row.ad_id,
+    ...(row.status ? { status: row.status } : {}),
+    unchanged: row.unchanged === true,
+    ...(row.refused ? { refused: true } : {}),
+    creative_id: row.creative_id || null,
+    ...(row.new_creative_id ? { new_creative_id: row.new_creative_id } : {}),
+    lead_form_id_before: row.lead_form_id_before || null,
+    lead_form_id_after: row.lead_form_id_after || row.lead_form_id_before || null,
+    ...(row.kept ? { kept: row.kept } : {}),
+    ...(row.error ? { error: clip(row.error, 400) } : {}),
+  }
+}
+
+async function readAdMedia({ client, body, ask }) {
+  if (!client?.meta_ad_account_id) return { status: 400, body: { error: `${client.name} has no Meta ad account connected.` } }
+  const sentId = body?.ad_id == null ? '' : String(body.ad_id).trim()
+  if (!sentId || !/^[A-Za-z0-9_]{1,40}$/.test(sentId)) {
+    return { status: 400, body: { error: 'ad_id has to be an ad id from this client’s ad account.' } }
+  }
+  const sent = await ask('meta-manage', { action: 'ad_media', client_id: client.id, ad_id: sentId })
+  if (!sent.ok) return manageRefusal(sent)
+  const data = sent.data || {}
+  return {
+    status: 200,
+    body: {
+      ad_id: data.ad_id || sentId,
+      name: data.name || null,
+      status: data.status || null,
+      adset_id: data.adset_id || null,
+      creative_id: data.creative_id || null,
+      images: Array.isArray(data.images) ? data.images : [],
+      videos: Array.isArray(data.videos) ? data.videos : [],
+      note: 'Read only. Nothing was changed, and this does not count toward the day’s limit.',
+    },
+  }
+}
+
+async function swapAdLeadForm({ supabase, client, body, bot, key, ask, post, now }) {
+  const gate = metaReinsBlock(key, client)
+  if (gate) return gate
+  const why = whyOf(body?.why)
+  if (why.error) return { status: 400, body: { error: why.error } }
+  if (!client.meta_ad_account_id) return { status: 400, body: { error: `${client.name} has no Meta ad account connected.` } }
+  const formId = String(body?.lead_form_id ?? '').trim()
+  if (!/^\d{5,30}$/.test(formId)) return { status: 400, body: { error: 'lead_form_id has to be the form’s id from lead_forms.' } }
+  const ids = descriptionAdIds(body)
+  if (ids.error) return { status: 400, body: { error: ids.error } }
+  const dry = body.dry_run === true
+  const preview = await ask('meta-manage', {
+    action: 'swap_ad_lead_form',
+    client_id: client.id,
+    ad_ids: ids.ids,
+    lead_form_id: formId,
+    dry_run: true,
+  })
+  if (!preview.ok) return manageRefusal(preview)
+  const previewAds = Array.isArray(preview.data?.ads) ? preview.data.ads : []
+  const willChange = previewAds.filter((row) => row && row.ok && !row.unchanged)
+  const refusedOf = (rows) => refusedAds(rows).map((row) => ({ ad_id: String(row.ad_id), error: clip(row.error || 'Refused.', 400) }))
+  if (dry) {
+    const refused = refusedOf(previewAds)
+    return {
+      status: 200,
+      body: {
+        ok: previewAds.every((row) => row.ok),
+        dry_run: true,
+        lead_form_id: formId,
+        ads: previewAds.map(publicLeadFormAd),
+        ...(refused.length ? { refused } : {}),
+        note: [`Nothing was written.`, refusalNote(previewAds, false), LEAD_FORM_NOTE].filter(Boolean).join(' '),
+      },
+    }
+  }
+  if (!willChange.length) {
+    const refused = previewAds.filter((row) => row && !row.ok)
+    if (refused.length) {
+      return {
+        status: 400,
+        body: {
+          error: clip(refused[0].error || 'Nothing was changed.', 400),
+          refused: refusedOf(previewAds),
+          ads: previewAds.map(publicLeadFormAd),
+        },
+      }
+    }
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        unchanged: true,
+        lead_form_id: formId,
+        ads: previewAds.map(publicLeadFormAd),
+        note: 'The lead form already matches. Nothing was changed.',
+      },
+    }
+  }
+  const limits = handsLimits(key)
+  const used = await usedToday(supabase, bot, now)
+  if (used + willChange.length > limits.max_per_day) {
+    const left = limits.max_per_day - used
+    return { status: 400, body: { error: `This takes ${plural(willChange.length, 'change')} and you have ${left} left today. Propose it instead.`, changes_left_today: left } }
+  }
+  const sent = await ask('meta-manage', {
+    action: 'swap_ad_lead_form',
+    client_id: client.id,
+    ad_ids: ids.ids,
+    lead_form_id: formId,
+  })
+  if (!sent.ok) {
+    for (const row of willChange) {
+      await logDescription(supabase, {
+        client_id: client.id,
+        bot,
+        kind: 'swap_ad_lead_form',
+        level: 'ad',
+        object_id: String(row.ad_id),
+        object_name: clip(row.name || row.ad_id, 200),
+        before: { creative_id: row.creative_id || null, lead_form_id: row.lead_form_id_before || null, status: row.status || null },
+        after: { creative_id: row.creative_id || null, lead_form_id: row.lead_form_id_before || null, status: row.status || null },
+        summary: `Tried to change the lead form on the ad "${clip(row.name || row.ad_id, 120)}"`,
+        why: why.why,
+        status: 'failed',
+        result: clip(sent.error, 500),
+      })
+    }
+    return manageRefusal(sent)
+  }
+  const ads = Array.isArray(sent.data?.ads) ? sent.data.ads : []
+  const done = []
+  for (const row of ads) {
+    if (!row || row.refused || row.unchanged) continue
+    const landed = row.ok && row.new_creative_id
+    await logDescription(supabase, {
+      client_id: client.id,
+      bot,
+      kind: 'swap_ad_lead_form',
+      level: 'ad',
+      object_id: String(row.ad_id),
+      object_name: clip(row.name || row.ad_id, 200),
+      before: { creative_id: row.creative_id || null, lead_form_id: row.lead_form_id_before || null, status: row.status || null },
+      after: {
+        creative_id: landed ? row.new_creative_id : row.creative_id || null,
+        lead_form_id: landed ? row.lead_form_id_after || formId : row.lead_form_id_before || null,
+        status: row.status || null,
+      },
+      summary: landed
+        ? `Changed only the lead form on the ad "${clip(row.name || row.ad_id, 120)}". The ad id stayed the same.`
+        : `Tried to change the lead form on the ad "${clip(row.name || row.ad_id, 120)}"`,
+      why: why.why,
+      status: landed ? 'done' : 'failed',
+      result: landed ? null : clip(row.error || 'The ad was not changed.', 500),
+    })
+    if (landed) done.push(row)
+  }
+  if (done.length) {
+    try {
+      const safe = (value) => String(value || '').replace(/[<>&]/g, '')
+      const line = done.length === 1
+        ? `:robot_face: *${safe(bot)}* changed the lead form on the ad *${safe(done[0].name)}* for *${safe(client.name)}*. The ad id stayed the same.`
+        : `:robot_face: *${safe(bot)}* changed the lead form on ${done.length} ads for *${safe(client.name)}*. The ad ids stayed the same.`
+      await post(line)
+    } catch {
+      // written down either way
+    }
+  }
+  const failed = ads.filter((row) => row && !row.ok && !row.refused && !row.unchanged)
+  const refused = refusedOf(ads)
+  return {
+    status: failed.length ? 502 : 200,
+    body: {
+      ok: failed.length === 0 && refused.length === 0,
+      lead_form_id: formId,
+      ads: ads.map(publicLeadFormAd),
+      ...(refused.length ? { refused } : {}),
+      changes_left_today: limits.max_per_day - used - done.length,
+      ...(failed.length ? { error: clip(failed[0].error || 'Meta said no.', 300) } : {}),
+      note: [refusalNote(ads, done.length > 0), LEAD_FORM_NOTE].filter(Boolean).join(' '),
+    },
+  }
+}
+
+async function duplicateAd({ supabase, client, body, bot, key, ask, post, now }) {
+  const gate = metaReinsBlock(key, client)
+  if (gate) return gate
+  const why = whyOf(body?.why)
+  if (why.error) return { status: 400, body: { error: why.error } }
+  if (!client.meta_ad_account_id) return { status: 400, body: { error: `${client.name} has no Meta ad account connected.` } }
+  const adId = String(body?.ad_id ?? '').trim()
+  if (!adId || !/^[A-Za-z0-9_]{1,40}$/.test(adId)) {
+    return { status: 400, body: { error: 'ad_id has to be an ad id from this client’s ad account.' } }
+  }
+  const statusAsked = body?.status == null || String(body.status).trim() === '' ? 'PAUSED' : String(body.status).trim().toUpperCase()
+  if (statusAsked !== 'ACTIVE' && statusAsked !== 'PAUSED') return { status: 400, body: { error: 'status has to be ACTIVE or PAUSED.' } }
+  const formAsked = body?.lead_form_id == null || String(body.lead_form_id).trim() === '' ? '' : String(body.lead_form_id).trim()
+  if (formAsked && !/^\d{5,30}$/.test(formAsked)) return { status: 400, body: { error: 'lead_form_id has to be the form’s id from lead_forms.' } }
+  const pauseOriginal = body?.pause_original === true
+  const dry = body?.dry_run === true
+  const preview = await ask('meta-manage', {
+    action: 'copy_published_ad',
+    client_id: client.id,
+    ad_id: adId,
+    status: statusAsked,
+    pause_original: pauseOriginal,
+    ...(formAsked ? { lead_form_id: formAsked } : {}),
+    ...(body?.name ? { name: String(body.name) } : {}),
+    dry_run: true,
+  })
+  if (!preview.ok) return manageRefusal(preview)
+  const plan = preview.data || {}
+  if (dry) {
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        dry_run: true,
+        ad_id: plan.ad_id || adId,
+        name: plan.name || adId,
+        adset_id: plan.adset_id || null,
+        creative_id: plan.creative_id || null,
+        lead_form_id_before: plan.lead_form_id_before || null,
+        lead_form_id_after: plan.lead_form_id_after || null,
+        kept: plan.kept || null,
+        new_name: plan.new_name || null,
+        new_status: plan.new_status || statusAsked,
+        pause_original: pauseOriginal,
+        note: `Nothing was written. ${DUPLICATE_NOTE}`,
+      },
+    }
+  }
+  const pauseNeeded = pauseOriginal && String(plan.status || '').toUpperCase() !== 'PAUSED'
+  const takes = 1 + (pauseNeeded ? 1 : 0)
+  const limits = handsLimits(key)
+  const used = await usedToday(supabase, bot, now)
+  if (used + takes > limits.max_per_day) {
+    const left = limits.max_per_day - used
+    return { status: 400, body: { error: `This takes ${plural(takes, 'change')} and you have ${left} left today. Propose it instead.`, changes_left_today: left } }
+  }
+  const sent = await ask('meta-manage', {
+    action: 'copy_published_ad',
+    client_id: client.id,
+    ad_id: adId,
+    status: statusAsked,
+    pause_original: pauseOriginal,
+    ...(formAsked ? { lead_form_id: formAsked } : {}),
+    ...(body?.name ? { name: String(body.name) } : {}),
+  })
+  if (!sent.ok || !sent.data?.new_ad_id) {
+    await logDescription(supabase, {
+      client_id: client.id,
+      bot,
+      kind: 'duplicate_ad',
+      level: 'ad',
+      object_id: adId,
+      object_name: clip(plan.name || adId, 200),
+      before: { ad_id: adId, creative_id: plan.creative_id || null, status: plan.status || null },
+      after: { ad_id: adId, creative_id: plan.creative_id || null, status: plan.status || null },
+      summary: `Tried to duplicate the ad "${clip(plan.name || adId, 120)}"`,
+      why: why.why,
+      status: 'failed',
+      result: clip(sent.error || sent.data?.error || 'The ad was not created.', 500),
+    })
+    return manageRefusal({ ok: false, error: sent.error || sent.data?.error || 'The ad was not created.', status: sent.status })
+  }
+  const made = sent.data
+  await logDescription(supabase, {
+    client_id: client.id,
+    bot,
+    kind: 'duplicate_ad',
+    level: 'ad',
+    object_id: String(made.new_ad_id),
+    object_name: clip(made.new_name || made.new_ad_id, 200),
+    before: { from_ad_id: adId, creative_id: plan.creative_id || null, status: plan.status || null },
+    after: { ad_id: made.new_ad_id, creative_id: made.new_creative_id || null, status: made.new_status || statusAsked, lead_form_id: made.lead_form_id_after || null },
+    summary: `Duplicated the ad "${clip(plan.name || adId, 120)}" into the same ad set, ${statusAsked === 'ACTIVE' ? 'on' : 'paused'}.`,
+    why: why.why,
+    status: 'done',
+    result: null,
+  })
+  let pausedLogged = false
+  if (made.original_paused) {
+    await logDescription(supabase, {
+      client_id: client.id,
+      bot,
+      kind: 'set_meta_status',
+      level: 'ad',
+      object_id: adId,
+      object_name: clip(plan.name || adId, 200),
+      before: { status: String(plan.status || '').toUpperCase() === 'ACTIVE' ? 'on' : 'paused' },
+      after: { status: 'paused' },
+      summary: `Paused the original ad "${clip(plan.name || adId, 120)}" after duplicating it`,
+      why: why.why,
+      status: 'done',
+      result: null,
+    })
+    pausedLogged = true
+  }
+  try {
+    const safe = (value) => String(value || '').replace(/[<>&]/g, '')
+    await post(`:robot_face: *${safe(bot)}* duplicated the ad *${safe(plan.name || adId)}* for *${safe(client.name)}*. The new ad is ${statusAsked === 'ACTIVE' ? 'on' : 'paused'}.`)
+  } catch {
+    // written down either way
+  }
+  const spent = 1 + (pausedLogged ? 1 : 0)
+  return {
+    status: made.ok === false ? 502 : 200,
+    body: {
+      ok: made.ok !== false,
+      ad_id: adId,
+      name: plan.name || adId,
+      adset_id: made.adset_id || plan.adset_id || null,
+      creative_id: plan.creative_id || null,
+      new_ad_id: made.new_ad_id,
+      new_creative_id: made.new_creative_id || null,
+      new_name: made.new_name || plan.new_name || null,
+      new_status: made.new_status || statusAsked,
+      lead_form_id_before: made.lead_form_id_before || plan.lead_form_id_before || null,
+      lead_form_id_after: made.lead_form_id_after || plan.lead_form_id_after || null,
+      kept: made.kept || plan.kept || null,
+      pause_original: pauseOriginal,
+      original_paused: made.original_paused === true,
+      changes_left_today: limits.max_per_day - used - spent,
+      ...(made.error ? { error: clip(made.error, 300) } : {}),
+      note: DUPLICATE_NOTE,
+    },
+  }
+}
+
 /**
  * create_ad_set, create_campaign, update_ad_set_targeting, set_meta_status,
  * set_bid_strategy and return_funding. Refused unless both gates are on.
- * The reads above are not, including ad_activity and ad_copy.
+ * The reads above are not, including ad_activity, ad_copy and ad_media.
  */
 export async function metaFullActions({ supabase, supabaseUrl = '', action, body, bot, key, client, ask, post, now = new Date() }) {
   // A read of this client's own account. Same door as account: any open key,
@@ -1996,7 +2340,10 @@ export async function metaFullActions({ supabase, supabaseUrl = '', action, body
   if (action === 'ad_placement_assets') return readAdPlacementAssets({ supabase, client, body, ask })
   if (action === 'ad_activity') return readAdActivity({ supabase, client, body, ask })
   if (action === 'ad_copy') return readAdCopy({ client, body, ask })
+  if (action === 'ad_media') return readAdMedia({ client, body, ask })
   if (action === 'update_ad_description') return updateAdDescription({ supabase, client, body, bot, key, ask, post, now })
+  if (action === 'swap_ad_lead_form') return swapAdLeadForm({ supabase, client, body, bot, key, ask, post, now })
+  if (action === 'duplicate_ad') return duplicateAd({ supabase, client, body, bot, key, ask, post, now })
   const blocked = metaReinsBlock(key, client)
   if (blocked) return blocked
   const why = whyOf(whyText(body))

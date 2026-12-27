@@ -1,0 +1,545 @@
+// Self-check for swap_ad_lead_form, duplicate_ad and ad_media.
+// Run: node scripts/check-ad-lead-form-swap.mjs
+//
+// The swap keeps every creative field except the lead form id. A form on
+// another Page, or one that is not ACTIVE, is refused. A button that is not
+// a lead form is refused. dry_run writes nothing. duplicate_ad defaults to
+// PAUSED. The undo log records the old creative. An ad outside the client's
+// account is refused. ad_media reads and does not write.
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { planAdLeadForm, planCopiedCreative } from '../supabase/functions/_shared/adLeadFormSwap.js'
+import { createBotDoorHandler } from '../supabase/functions/bot-door/handler.js'
+import { undoOf } from '../src/lib/bots.js'
+
+let failures = 0
+const check = (name, got, want) => {
+  const ok = JSON.stringify(got) === JSON.stringify(want)
+  if (!ok) failures += 1
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}`)
+  if (!ok) console.log(`        want ${JSON.stringify(want)}\n        got  ${JSON.stringify(got)}`)
+}
+const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
+
+const OLD_FORM = '1165523702720582'
+const NEW_FORM = '1134812489606022'
+const PAGE = '555001'
+const OTHER_PAGE = '555002'
+
+const imageCreative = {
+  id: 'cr-image',
+  name: 'Hometown image',
+  object_story_spec: {
+    page_id: PAGE,
+    instagram_user_id: 'ig1',
+    link_data: {
+      link: 'https://fb.me/',
+      message: 'Primary stays',
+      name: 'Headline stays',
+      description: 'Desc stays',
+      image_hash: 'imghash',
+      picture: 'https://cdn.example/pic.jpg?access_token=SECRET',
+      call_to_action: { type: 'GET_QUOTE', value: { lead_gen_form_id: OLD_FORM, link: 'https://fb.me/' } },
+    },
+  },
+  degrees_of_freedom_spec: {
+    creative_features_spec: {
+      image_touchups: { enroll_status: 'OPT_OUT' },
+      standard_enhancements: { enroll_status: 'OPT_OUT' },
+    },
+  },
+}
+
+const videoCreative = {
+  id: 'cr-video',
+  name: 'Hometown video',
+  object_story_spec: {
+    page_id: PAGE,
+    video_data: {
+      video_id: '1803308117578511',
+      message: 'Video primary',
+      title: 'Video headline',
+      image_url: 'https://thumb.example/t.jpg',
+      call_to_action: { type: 'GET_QUOTE', value: { lead_gen_form_id: OLD_FORM } },
+    },
+  },
+}
+
+const feedCreative = {
+  id: 'cr-feed',
+  object_story_spec: { page_id: PAGE },
+  asset_feed_spec: {
+    optimization_type: 'PLACEMENT',
+    images: [{ hash: 'feedhash', url: 'https://cdn.example/feed.jpg?access_token=SECRET', adlabels: [{ id: '1', name: 'img_feed' }] }],
+    bodies: [{ text: 'Feed primary', adlabels: [{ name: 'body' }] }],
+    titles: [{ text: 'Feed headline', adlabels: [{ name: 'title' }] }],
+    descriptions: [{ text: 'Feed desc', adlabels: [{ name: 'desc' }] }],
+    call_to_action_types: ['GET_QUOTE'],
+    call_to_actions: [{ type: 'GET_QUOTE', value: { lead_gen_form_id: OLD_FORM } }],
+    link_urls: [{ website_url: 'https://fb.me/' }],
+  },
+}
+
+const websiteCreative = {
+  id: 'cr-web',
+  object_story_spec: {
+    page_id: PAGE,
+    link_data: {
+      link: 'https://hometown.example/quote',
+      message: 'Visit us',
+      image_hash: 'webhash',
+      call_to_action: { type: 'LEARN_MORE', value: { link: 'https://hometown.example/quote' } },
+    },
+  },
+}
+
+{
+  const before = JSON.stringify(imageCreative)
+  const planned = planAdLeadForm(imageCreative, NEW_FORM)
+  const link = planned.creative.object_story_spec.link_data
+  check('THE SWAP KEEPS EVERY CREATIVE FIELD EXCEPT THE FORM ID', [
+    before === JSON.stringify(imageCreative),
+    planned.unchanged,
+    planned.lead_form_id_before,
+    planned.lead_form_id_after,
+    link.message,
+    link.name,
+    link.description,
+    link.image_hash,
+    link.link,
+    link.call_to_action,
+    planned.creative.object_story_spec.page_id,
+    planned.creative.object_story_spec.instagram_user_id,
+    planned.creative.degrees_of_freedom_spec,
+    JSON.stringify(planned.creative).includes('SECRET'),
+    JSON.stringify(planned.creative).includes('standard_enhancements'),
+    planned.kept.images,
+    planned.kept.primary_texts,
+    planned.kept.headlines,
+    planned.kept.call_to_action_types,
+  ], [
+    true,
+    false,
+    OLD_FORM,
+    NEW_FORM,
+    'Primary stays',
+    'Headline stays',
+    'Desc stays',
+    'imghash',
+    'https://fb.me/',
+    { type: 'GET_QUOTE', value: { lead_gen_form_id: NEW_FORM, link: 'https://fb.me/' } },
+    PAGE,
+    'ig1',
+    { creative_features_spec: { image_touchups: { enroll_status: 'OPT_OUT' } } },
+    false,
+    false,
+    ['imghash'],
+    ['Primary stays'],
+    ['Headline stays'],
+    ['GET_QUOTE'],
+  ])
+
+  const video = planAdLeadForm(videoCreative, NEW_FORM)
+  check('A VIDEO AD SWAPS THE FORM AND KEEPS THE VIDEO', [
+    video.creative.object_story_spec.video_data.video_id,
+    video.creative.object_story_spec.video_data.message,
+    video.creative.object_story_spec.video_data.title,
+    video.creative.object_story_spec.video_data.call_to_action.value.lead_gen_form_id,
+    video.kept.videos,
+  ], ['1803308117578511', 'Video primary', 'Video headline', NEW_FORM, ['1803308117578511']])
+
+  const feed = planAdLeadForm(feedCreative, NEW_FORM)
+  check('A PLACEMENT AD SWAPS THE FORM IN asset_feed_spec AND KEEPS THE IMAGE AND COPY', [
+    feed.creative.asset_feed_spec.call_to_actions,
+    feed.creative.asset_feed_spec.images.map((image) => image.hash),
+    feed.creative.asset_feed_spec.bodies,
+    feed.creative.asset_feed_spec.titles,
+    feed.creative.asset_feed_spec.descriptions,
+    feed.creative.asset_feed_spec.call_to_action_types,
+  ], [
+    [{ type: 'GET_QUOTE', value: { lead_gen_form_id: NEW_FORM } }],
+    ['feedhash'],
+    [{ text: 'Feed primary', adlabels: [{ name: 'body' }] }],
+    [{ text: 'Feed headline', adlabels: [{ name: 'title' }] }],
+    [{ text: 'Feed desc', adlabels: [{ name: 'desc' }] }],
+    ['GET_QUOTE'],
+  ])
+
+  check('A NON-LEAD BUTTON IS REFUSED', planAdLeadForm(websiteCreative, NEW_FORM).error, 'This ad’s button is not a lead form. Nothing was changed.')
+  check('THE SAME FORM IS LEFT ALONE', planAdLeadForm(imageCreative, OLD_FORM).unchanged, true)
+  const copied = planCopiedCreative(videoCreative)
+  check('A COPY REBUILDS THE CREATIVE AND KEEPS THE FORM', [
+    copied.creative.object_story_spec.video_data.video_id,
+    copied.creative.object_story_spec.video_data.call_to_action.value.lead_gen_form_id,
+  ], ['1803308117578511', OLD_FORM])
+}
+
+// ---------------------------------------------------------------- meta-manage
+const URL_ = 'https://x.supabase.co'
+const SERVICE = 'service-key-0123456789abcdef'
+const env = { SUPABASE_URL: URL_, SUPABASE_SERVICE_ROLE_KEY: SERVICE, META_ACCESS_TOKEN: 'meta-token' }
+const answer = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
+
+const ADS = {
+  '120252548107580524': {
+    id: '120252548107580524',
+    name: 'Hometown image',
+    account_id: '111',
+    status: 'ACTIVE',
+    effective_status: 'ACTIVE',
+    adset_id: 'adset1',
+    creative: imageCreative,
+  },
+  '120252377105250524': {
+    id: '120252377105250524',
+    name: 'Hometown video',
+    account_id: '111',
+    status: 'ACTIVE',
+    effective_status: 'ACTIVE',
+    adset_id: 'adset1',
+    creative: videoCreative,
+  },
+  website: {
+    id: 'website',
+    name: 'Website ad',
+    account_id: '111',
+    status: 'ACTIVE',
+    effective_status: 'ACTIVE',
+    adset_id: 'adset1',
+    creative: websiteCreative,
+  },
+  notmine: {
+    id: 'notmine',
+    name: 'Somebody else',
+    account_id: '999',
+    status: 'ACTIVE',
+    effective_status: 'ACTIVE',
+    adset_id: 'x',
+    creative: imageCreative,
+  },
+}
+
+const FORMS = {
+  [NEW_FORM]: { id: NEW_FORM, name: 'New Hometown form', status: 'ACTIVE', page_id: PAGE },
+  [OLD_FORM]: { id: OLD_FORM, name: 'Old Hometown form', status: 'ACTIVE', page_id: PAGE },
+  '999999999999999': { id: '999999999999999', name: 'Other Page', status: 'ACTIVE', page_id: OTHER_PAGE },
+  '888888888888888': { id: '888888888888888', name: 'Paused form', status: 'ARCHIVED', page_id: PAGE },
+}
+
+const posts = []
+const gets = []
+let handler
+globalThis.Deno = { env: { get: (name) => env[name] }, serve: (h) => (handler = h) }
+globalThis.fetch = async (url, init = {}) => {
+  const u = new URL(String(url))
+  const method = init.method || 'GET'
+  if (u.origin === URL_ && u.pathname.startsWith('/rest/v1/clients')) {
+    return answer([{ id: 'c1', name: 'Hometown Roofing', meta_ad_account_id: '111', meta_page_id: PAGE, meta_pixel_id: null }])
+  }
+  if (u.origin !== 'https://graph.facebook.com') return answer({}, 404)
+  const path = u.pathname.replace(/^\/v[0-9.]+\//, '').replace(/\/$/, '')
+  if (method === 'GET') {
+    gets.push(path)
+    if (path === 'act_111/adimages') {
+      return answer({ data: [{ hash: 'imghash', url: 'https://cdn.example/img.jpg?access_token=SECRET' }] })
+    }
+    if (path === '1803308117578511') {
+      return answer({
+        id: '1803308117578511',
+        title: 'Roof clip',
+        length: 18.5,
+        source: 'https://video.example/play.mp4?access_token=SECRET',
+        picture: 'https://video.example/thumb.jpg?access_token=SECRET',
+      })
+    }
+    if (path === '1803308117578511/captions') {
+      return answer({ data: [{ id: 'cap1', locale: 'en_US', uri: 'https://video.example/cap.vtt?access_token=SECRET' }] })
+    }
+    if (FORMS[path]) return answer(FORMS[path])
+    if (ADS[path]) return answer(ADS[path])
+    return answer({ error: { message: 'Unsupported get request.', code: 100 } }, 400)
+  }
+  const body = Object.fromEntries(new URLSearchParams(String(init.body || '')))
+  posts.push({ path, body })
+  if (path === 'act_111/adcreatives') return answer({ id: `new-cr-${posts.length}` })
+  if (path === 'act_111/ads') return answer({ id: 'new-ad-1' })
+  if (ADS[path] || path === '120252548107580524' || path === '120252377105250524') return answer({ success: true })
+  return answer({ error: { message: 'Unsupported post.', code: 100 } }, 400)
+}
+await import('../supabase/functions/meta-manage/model.js')
+
+const manage = async (body) => {
+  posts.length = 0
+  gets.length = 0
+  const res = await handler(new Request(`${URL_}/functions/v1/meta-manage`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${SERVICE}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ client_id: 'c1', ...body }),
+  }))
+  return { status: res.status, body: await res.json().catch(() => null), posts: posts.slice(), gets: gets.slice() }
+}
+
+{
+  const dry = await manage({ action: 'swap_ad_lead_form', ad_id: '120252548107580524', lead_form_id: NEW_FORM, dry_run: true })
+  check('DRY RUN RETURNS BEFORE AND AFTER AND WRITES NOTHING', [
+    dry.status,
+    dry.body.dry_run,
+    dry.body.ads[0].lead_form_id_before,
+    dry.body.ads[0].lead_form_id_after,
+    dry.body.ads[0].kept.images,
+    dry.body.ads[0].kept.primary_texts,
+    dry.posts.length,
+  ], [200, true, OLD_FORM, NEW_FORM, ['imghash'], ['Primary stays'], 0])
+
+  const swapped = await manage({ action: 'swap_ad_lead_form', ad_id: '120252548107580524', lead_form_id: NEW_FORM })
+  const created = swapped.posts.find((p) => p.path === 'act_111/adcreatives')
+  const pointed = swapped.posts.find((p) => p.path === '120252548107580524')
+  const story = created ? JSON.parse(created.body.object_story_spec) : {}
+  check('A REAL SWAP POSTS A NEW CREATIVE AND POINTS THE SAME AD AT IT, STATUS NOT SENT', [
+    swapped.status,
+    swapped.body.ads[0].new_creative_id,
+    story.link_data.call_to_action.value.lead_gen_form_id,
+    story.link_data.message,
+    story.link_data.image_hash,
+    pointed && JSON.parse(pointed.body.creative).creative_id,
+    pointed && pointed.body.status,
+  ], [200, swapped.body.ads[0].new_creative_id, NEW_FORM, 'Primary stays', 'imghash', swapped.body.ads[0].new_creative_id, undefined])
+
+  const wrong = await manage({ action: 'swap_ad_lead_form', ad_id: '120252548107580524', lead_form_id: '999999999999999', dry_run: true })
+  const inactive = await manage({ action: 'swap_ad_lead_form', ad_id: '120252548107580524', lead_form_id: '888888888888888', dry_run: true })
+  check('A WRONG-PAGE OR INACTIVE FORM IS REFUSED', [
+    /same Facebook Page/.test(wrong.body.ads[0].error),
+    /not active/.test(inactive.body.ads[0].error),
+    wrong.posts.length,
+    inactive.posts.length,
+  ], [true, true, 0, 0])
+
+  const notLead = await manage({ action: 'swap_ad_lead_form', ad_id: 'website', lead_form_id: NEW_FORM, dry_run: true })
+  check('A NON-LEAD CTA IS REFUSED', [/not a lead form/.test(notLead.body.ads[0].error), notLead.posts.length], [true, 0])
+
+  const stranger = await manage({ action: 'swap_ad_lead_form', ad_id: 'notmine', lead_form_id: NEW_FORM })
+  check('AN AD NOT IN THIS CLIENT’S ACCOUNT IS REFUSED', [stranger.status, /does not belong/.test(stranger.body.error), stranger.posts.length], [400, true, 0])
+
+  const dupDry = await manage({ action: 'copy_published_ad', ad_id: '120252377105250524', dry_run: true })
+  check('DUPLICATE DEFAULTS TO PAUSED AND DRY RUN WRITES NOTHING', [
+    dupDry.status,
+    dupDry.body.dry_run,
+    dupDry.body.new_status,
+    dupDry.body.adset_id,
+    dupDry.body.kept.videos,
+    dupDry.posts.length,
+  ], [200, true, 'PAUSED', 'adset1', ['1803308117578511'], 0])
+
+  const dup = await manage({ action: 'copy_published_ad', ad_id: '120252377105250524', lead_form_id: NEW_FORM, pause_original: true })
+  const adPost = dup.posts.find((p) => p.path === 'act_111/ads')
+  const pausePost = dup.posts.find((p) => p.path === '120252377105250524')
+  check('A REAL DUPLICATE CREATES A PAUSED AD IN THE SAME AD SET AND CAN PAUSE THE ORIGINAL', [
+    dup.status,
+    dup.body.new_ad_id,
+    dup.body.new_status,
+    adPost && adPost.body.status,
+    adPost && adPost.body.adset_id,
+    pausePost && pausePost.body.status,
+    dup.body.original_paused,
+  ], [200, 'new-ad-1', 'PAUSED', 'PAUSED', 'adset1', 'PAUSED', true])
+
+  const media = await manage({ action: 'ad_media', ad_id: '120252377105250524' })
+  check('AD MEDIA READS THE VIDEO WITHOUT WRITING, AND STRIPS THE TOKEN', [
+    media.status,
+    media.posts.length,
+    media.body.videos[0].video_id,
+    media.body.videos[0].title,
+    media.body.videos[0].length,
+    media.body.videos[0].source,
+    media.body.videos[0].thumbnail,
+    media.body.videos[0].captions[0],
+    /SECRET|access_token=meta-token/.test(JSON.stringify(media.body)),
+  ], [200, 0, '1803308117578511', 'Roof clip', 18.5, 'https://video.example/play.mp4', 'https://video.example/thumb.jpg', { id: 'cap1', locale: 'en_US', uri: 'https://video.example/cap.vtt', text: null }, false])
+
+  const imageMedia = await manage({ action: 'ad_media', ad_id: '120252548107580524' })
+  check('AD MEDIA READS IMAGE HASHES AND URLS', [
+    imageMedia.body.images.some((image) => image.hash === 'imghash'),
+    imageMedia.posts.length,
+  ], [true, 0])
+
+  const mediaStranger = await manage({ action: 'ad_media', ad_id: 'notmine' })
+  check('AD MEDIA REFUSES AN AD OUTSIDE THE ACCOUNT', [mediaStranger.status, /does not belong/.test(mediaStranger.body.error), mediaStranger.posts.length], [400, true, 0])
+}
+
+// ---------------------------------------------------------------- Bot door
+const GID = '22222222-3333-4444-8555-666666666666'
+const HAND_KEY = `wcb_${'12ab34cd'.repeat(6)}`
+const sha = (t) => createHash('sha256').update(t).digest('hex')
+
+function doorDb(tables) {
+  const from = (name) => {
+    const rows = tables[name] || (tables[name] = [])
+    const q = { filters: [], insert: null, update: null }
+    const hit = () => rows.filter((r) => q.filters.every((f) => f(r)))
+    const api = {
+      select: () => api,
+      eq: (k, v) => (q.filters.push((r) => r[k] === v), api),
+      is: (k, v) => (q.filters.push((r) => (r[k] ?? null) === v), api),
+      in: (k, vs) => (q.filters.push((r) => vs.includes(r[k])), api),
+      gte: (k, v) => (q.filters.push((r) => String(r[k]) >= String(v)), api),
+      not: (k, _is, v) => (q.filters.push((r) => (r[k] ?? null) !== v), api),
+      limit: () => api,
+      order: () => api,
+      insert: (row) => ((q.insert = row), api),
+      update: (patch) => ((q.update = patch), api),
+      maybeSingle: async () => ({ data: hit()[0] || null, error: null }),
+      then: (done) => {
+        if (q.insert) rows.push(...[].concat(q.insert).map((r) => ({ created_at: new Date().toISOString(), ...r })))
+        else if (q.update) hit().forEach((r) => Object.assign(r, q.update))
+        done({ data: q.insert || q.update ? null : hit(), error: null })
+      },
+    }
+    return api
+  }
+  return { from, rpc: async () => ({ data: null, error: null }) }
+}
+
+function door() {
+  const tables = {
+    bot_keys: [{ id: 'h1', name: 'Grok Bot 2.0', key_hash: sha(HAND_KEY), revoked_at: null, can_act: true, act_limits: { run_meta_ads: true, max_per_day: 40 } }],
+    clients: [{ id: GID, name: 'Hometown Roofing', archived: false, paused_at: null, meta_ad_account_id: '111', bot_full_meta: true }],
+    bot_actions: [],
+  }
+  const calls = []
+  const fetch = async (url, init) => {
+    const body = JSON.parse(init.body)
+    const fn = String(url).split('/functions/v1/')[1] || 'channel'
+    calls.push({ fn, body, auth: init.headers.Authorization || '' })
+    if (fn === 'channel') return answer({ ok: true })
+    if (fn === 'meta-manage' && body.action === 'swap_ad_lead_form') {
+      if ((body.ad_ids || []).includes('notmine') || body.ad_id === 'notmine') {
+        return answer({ error: "That ad does not belong to Hometown Roofing's ad account." }, 400)
+      }
+      const ids = body.ad_ids || [body.ad_id]
+      const ads = ids.map((id) => ({
+        ok: true,
+        ad_id: id,
+        name: 'Hometown image',
+        status: 'ACTIVE',
+        unchanged: false,
+        creative_id: '2239795353273078',
+        ...(body.dry_run ? {} : { new_creative_id: '3349795353273078' }),
+        lead_form_id_before: OLD_FORM,
+        lead_form_id_after: body.lead_form_id,
+        kept: { images: ['imghash'], videos: [], primary_texts: ['Primary stays'], headlines: ['Headline stays'], lead_form_ids: [body.dry_run ? OLD_FORM : body.lead_form_id], call_to_action_types: ['GET_QUOTE'] },
+      }))
+      return answer({ ok: true, dry_run: body.dry_run === true, lead_form_id: body.lead_form_id, ads })
+    }
+    if (fn === 'meta-manage' && body.action === 'copy_published_ad') {
+      if (body.ad_id === 'notmine') return answer({ error: "That ad does not belong to Hometown Roofing's ad account." }, 400)
+      const status = body.status || 'PAUSED'
+      return answer({
+        ok: true,
+        dry_run: body.dry_run === true,
+        ad_id: body.ad_id,
+        name: 'Hometown video',
+        status: 'ACTIVE',
+        adset_id: 'adset1',
+        creative_id: 'cr-video',
+        lead_form_id_before: OLD_FORM,
+        lead_form_id_after: body.lead_form_id || OLD_FORM,
+        kept: { videos: ['1803308117578511'] },
+        new_name: 'WC_Hometown video (copy)',
+        new_status: status,
+        pause_original: body.pause_original === true,
+        ...(body.dry_run ? {} : { new_ad_id: '120259999999999999', new_creative_id: '3349795353273078', original_paused: body.pause_original === true }),
+      })
+    }
+    if (fn === 'meta-manage' && body.action === 'ad_media') {
+      if (body.ad_id === 'notmine') return answer({ error: "That ad does not belong to Hometown Roofing's ad account." }, 400)
+      return answer({
+        ok: true,
+        ad_id: body.ad_id,
+        name: 'Hometown video',
+        status: 'ACTIVE',
+        adset_id: 'adset1',
+        creative_id: 'cr-video',
+        images: [],
+        videos: [{ video_id: '1803308117578511', title: 'Roof clip', length: 18.5, source: 'https://video.example/play.mp4', thumbnail: 'https://video.example/thumb.jpg', captions: [] }],
+      })
+    }
+    return answer({ error: `no stand-in for ${fn} ${body.action}` }, 400)
+  }
+  const handler = createBotDoorHandler({
+    createClient: () => doorDb(tables),
+    env: (name) => ({ SUPABASE_URL: URL_, SUPABASE_SERVICE_ROLE_KEY: 'the-service-key' })[name] || '',
+    fetch,
+  })
+  const ask = async (payload) => {
+    const res = await handler(new Request(`${URL_}/functions/v1/bot-door`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${HAND_KEY}`, 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    }))
+    return { status: res.status, body: await res.json() }
+  }
+  return { tables, calls, ask }
+}
+
+{
+  const why = 'Move Hometown Roofing onto the new instant form.'
+  const dryDoor = door()
+  const dry = await dryDoor.ask({ action: 'swap_ad_lead_form', client_id: GID, ad_id: '120252548107580524', lead_form_id: NEW_FORM, why, dry_run: true })
+  check('THE DOOR DRY RUN WRITES NOTHING', [
+    dry.status,
+    dry.body.dry_run,
+    dry.body.ads[0].lead_form_id_before,
+    dry.body.ads[0].lead_form_id_after,
+    dryDoor.tables.bot_actions.length,
+    dryDoor.calls.filter((c) => c.body?.action === 'swap_ad_lead_form' && c.body.dry_run !== true).length,
+  ], [200, true, OLD_FORM, NEW_FORM, 0, 0])
+
+  const live = door()
+  const swapped = await live.ask({ action: 'swap_ad_lead_form', client_id: GID, ad_ids: ['120252548107580524', '120252377105250524'], lead_form_id: NEW_FORM, why })
+  const row = live.tables.bot_actions[0]
+  check('THE UNDO LOG RECORDS THE OLD CREATIVE ID', [
+    swapped.status,
+    live.tables.bot_actions.length,
+    row.kind,
+    row.before.creative_id,
+    row.after.creative_id,
+    undoOf({ ...row, client_id: GID }),
+  ], [200, 2, 'swap_ad_lead_form', '2239795353273078', '3349795353273078', { fn: 'meta-manage', label: 'Put the previous lead form back', body: { action: 'set_ad_creative', client_id: GID, ad_id: '120252548107580524', creative_id: '2239795353273078' }, done: 'The ad points at the previous creative again.' }])
+
+  const dupDoor = door()
+  const dup = await dupDoor.ask({ action: 'duplicate_ad', client_id: GID, ad_id: '120252377105250524', why, pause_original: true })
+  check('DUPLICATE DEFAULTS TO PAUSED AND LOGS BOTH ROWS', [
+    dup.status,
+    dup.body.new_status,
+    dup.body.new_ad_id,
+    dupDoor.calls.find((c) => c.body?.action === 'copy_published_ad' && c.body.dry_run !== true).body.status,
+    dupDoor.tables.bot_actions.map((item) => [item.kind, item.object_id, item.status]),
+    undoOf({ ...dupDoor.tables.bot_actions[0], client_id: GID }).label,
+  ], [200, 'PAUSED', '120259999999999999', 'PAUSED', [['duplicate_ad', '120259999999999999', 'done'], ['set_meta_status', '120252377105250524', 'done']], 'Pause this ad'])
+
+  const reader = door()
+  reader.tables.clients[0].paused_at = new Date().toISOString()
+  reader.tables.bot_keys[0].can_act = false
+  const media = await reader.ask({ action: 'ad_media', client_id: GID, ad_id: '120252377105250524' })
+  check('AD MEDIA READS FOR ANY OPEN KEY AND WRITES NOTHING', [
+    media.status,
+    media.body.videos[0].video_id,
+    media.body.videos[0].source,
+    reader.tables.bot_actions.length,
+    reader.calls.filter((c) => c.body?.action === 'ad_media').length,
+  ], [200, '1803308117578511', 'https://video.example/play.mp4', 0, 1])
+
+  const stranger = door()
+  const refused = await stranger.ask({ action: 'swap_ad_lead_form', client_id: GID, ad_id: 'notmine', lead_form_id: NEW_FORM, why })
+  check('THE DOOR REFUSES AN AD THAT IS NOT IN THIS CLIENT’S ACCOUNT', [refused.status, /does not belong/.test(refused.body.error), stranger.tables.bot_actions.length], [400, true, 0])
+
+  check('THE DOCS NAME THE THREE CALLS', [
+    /swap_ad_lead_form/.test(read('docs/bot-door.md')),
+    /duplicate_ad/.test(read('docs/bot-door.md')),
+    /ad_media/.test(read('docs/bot-door.md')),
+    /swap_ad_lead_form/.test(read('src/lib/agentGuide.js')),
+  ], [true, true, true, true])
+}
+
+console.log(failures === 0 ? '\nAll ad lead form swap checks pass' : `\n${failures} FAILED`)
+process.exit(failures ? 1 : 0)
