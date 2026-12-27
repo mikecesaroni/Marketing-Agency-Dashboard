@@ -111,6 +111,20 @@
 //                                                 changed, then the same ad points at it.
 //                                                 The ad id, name and status are not sent.
 //                                                 dry_run reads and writes nothing.
+//   swap_ad_lead_form {client_id, ad_id|ad_ids, lead_form_id, dry_run?}
+//                                              -> a new creative with only the lead form
+//                                                 changed, then the same ad points at it.
+//                                                 The form has to exist, belong to the
+//                                                 creative's Page, and be ACTIVE.
+//                                                 dry_run reads and writes nothing.
+//   copy_published_ad {client_id, ad_id, lead_form_id?, status?, name?, pause_original?, dry_run?}
+//                                              -> a new ad in the same ad set, from a
+//                                                 creative rebuilt from the original.
+//                                                 Default status PAUSED. The Bot door's
+//                                                 duplicate_ad. dry_run writes nothing.
+//   ad_media {client_id, ad_id}                -> image hashes and urls, and for video
+//                                                 the id, title, length, source, thumbnail
+//                                                 and captions. Read only.
 //   set_ad_creative {client_id, ad_id, creative_id}
 //                                              -> point an ad at a creative already in
 //                                                 this account. The Team page undo.
@@ -119,16 +133,17 @@
 // What it will NOT do, and why: it does not delete an object that has ads, and
 // it does not delete one that is on. return_funding is the exception, and only
 // for an empty paused campaign or ad set: status DELETED, which Meta does not
-// undo. Pausing is still how something with ads is turned off. Ads with new
-// creative are also not created here -- that needs a composited image, which
-// is the Ad Studio's job.
+// undo. Pausing is still how something with ads is turned off. A brand new
+// composited image still goes through the Ad Studio. copy_published_ad
+// rebuilds a creative from an ad that is already live.
 
-import { adImagesByHash, hashesFromCreative, placementFromCreative } from '../_shared/adPlacement.js'
+import { adImagesByHash, hashesFromCreative, placementFromCreative, publicImageUrl } from '../_shared/adPlacement.js'
 import { advantageAgeClampNote, ageRangeNote, applyCreateAudience, applyUpdate, audienceForCreate, FREQUENTLY_IN_NOTE, judgeUpdate, readTargetingFields } from '../_shared/adSetTargeting.js'
 import { judgeSpecialAdCategories, prepareRestrictedTargeting, restrictedSpecial, specialGeoProblem } from '../_shared/specialAdCategory.js'
 import { audienceOverlap, shapeCustomAudience } from '../_shared/customAudiences.js'
 import { leadFormFromCreative } from '../_shared/adLeadForm.js'
 import { planAdDescription } from '../_shared/adDescription.js'
+import { leadFormIdOf, pageIdOf, planAdLeadForm, planCopiedCreative } from '../_shared/adLeadFormSwap.js'
 import { createCallerGuard } from '../_shared/callerGuard.js'
 
 const META_API_VERSION = 'v21.0'
@@ -353,6 +368,35 @@ async function readOwnedAd(adId: string, fields: string, token: string, account:
     return { error: `That ad does not belong to ${clientName}'s ad account.`, status: 400 }
   }
   return { ad }
+}
+
+async function readLeadForm(formId: string, token: string): Promise<{ error?: string; form?: Record<string, any> }> {
+  try {
+    const form = await graphGet(encodeURIComponent(formId), { fields: 'id,name,status,page_id,page{id}' }, token)
+    if (!form?.id) return { error: 'That lead form was not found. Nothing was changed.' }
+    return { form }
+  } catch (err) {
+    const status = err instanceof GraphError ? Number(err.detail?.status) : 0
+    if (status === 400 || status === 404) return { error: 'That lead form was not found. Nothing was changed.' }
+    throw err
+  }
+}
+
+function formPageId(form: Record<string, any> | undefined): string {
+  return String(form?.page_id || form?.page?.id || '').trim()
+}
+
+function judgeLeadForm(form: Record<string, any> | undefined, pageId: string): string {
+  if (!form?.id) return 'That lead form was not found. Nothing was changed.'
+  const onPage = formPageId(form)
+  if (!pageId) return 'This ad’s creative has no Facebook Page, so the form cannot be checked. Nothing was changed.'
+  if (!onPage || onPage !== pageId) return 'That lead form is not on the same Facebook Page as this ad. Nothing was changed.'
+  if (String(form.status || '').toUpperCase() !== 'ACTIVE') return 'That lead form is not active. Nothing was changed.'
+  return ''
+}
+
+function publicMediaUrl(url: unknown): string | null {
+  return publicImageUrl(url)
 }
 
 async function readOwnedCreative(creativeId: string, token: string, account: string, clientName: string) {
@@ -3085,6 +3129,317 @@ Deno.serve(async (req) => {
         }
       }
       return json({ ok: true, dry_run: false, description, ads })
+    }
+
+    // -----------------------------------------------------------------------
+    // SWAP AD LEAD FORM — Meta will not edit a creative. Read the creative,
+    // post a copy with only the lead form id changed, then point this same
+    // ad at the new creative. Images, videos, texts, headlines and the CTA
+    // type are copied. The ad's name and status are not sent.
+    // dry_run returns the plan and posts nothing.
+    // -----------------------------------------------------------------------
+    if (action === 'swap_ad_lead_form') {
+      const formId = leadFormIdOf(body.lead_form_id)
+      if (!formId) return json({ error: 'lead_form_id has to be the form’s id from lead_forms.' }, 400)
+      const ids = descriptionAdIds(body)
+      if (ids.error || !ids.ids) return json({ error: ids.error || 'ad_id is needed: an ad in this client’s ad account.' }, 400)
+      const dry = body.dry_run === true
+      const fields = `id,name,account_id,status,effective_status,creative{${CREATIVE_REPLAY_FIELDS}}`
+      const loaded: { id: string; ad: Record<string, any> }[] = []
+      for (const adId of ids.ids) {
+        const read = await readOwnedAd(adId, fields, token, account, client.name)
+        if (read.error || !read.ad) return json({ error: read.error || `That ad does not belong to ${client.name}'s ad account.` }, read.status || 400)
+        loaded.push({ id: adId, ad: read.ad })
+      }
+      const formRead = await readLeadForm(formId, token)
+      const planned = loaded.map(({ id, ad }) => {
+        const creative = ad.creative && typeof ad.creative === 'object' ? ad.creative : null
+        if (!creative?.id) {
+          return { ok: false, refused: true, ad_id: id, name: String(ad.name || id), error: 'This ad has no creative to copy. Nothing was changed.' }
+        }
+        const plan = planAdLeadForm(creative, formId)
+        if (plan.error) {
+          return { ok: false, refused: true, ad_id: id, name: String(ad.name || id), creative_id: String(creative.id), error: plan.error }
+        }
+        const pageId = plan.page_id || pageIdOf(creative)
+        const formError = formRead.error || judgeLeadForm(formRead.form, pageId || '')
+        if (formError) {
+          return { ok: false, refused: true, ad_id: id, name: String(ad.name || id), creative_id: String(creative.id), error: formError }
+        }
+        return {
+          ok: true,
+          ad_id: id,
+          name: String(ad.name || id),
+          status: String(ad.status || ''),
+          effective_status: String(ad.effective_status || ''),
+          unchanged: plan.unchanged === true,
+          creative_id: String(creative.id),
+          lead_form_id_before: plan.lead_form_id_before,
+          lead_form_id_after: plan.lead_form_id_after,
+          kept: plan.kept,
+          creative: plan.creative,
+        }
+      })
+      if (dry) {
+        return json({
+          ok: planned.every((row) => row.ok),
+          dry_run: true,
+          lead_form_id: formId,
+          ads: planned.map(({ creative: _creative, ...row }) => row),
+        })
+      }
+      const ads = []
+      for (const row of planned) {
+        if (!row.ok || row.unchanged || !row.creative) {
+          const { creative: _creative, ...rest } = row
+          ads.push(rest)
+          continue
+        }
+        try {
+          const made = await graphPost(`${account}/adcreatives`, row.creative, token, 'create ad creative')
+          const newId = String(made?.id || '')
+          if (!newId) throw new GraphError('create ad creative: Meta did not return a creative id.', { step: 'create ad creative' })
+          try {
+            await graphPost(encodeURIComponent(row.ad_id), { creative: { creative_id: newId } }, token, 'point the ad at the new creative')
+          } catch (err) {
+            const why = err instanceof Error ? err.message : String(err)
+            ads.push({
+              ok: false,
+              ad_id: row.ad_id,
+              name: row.name,
+              status: row.status,
+              creative_id: row.creative_id,
+              unused_creative_id: newId,
+              lead_form_id_before: row.lead_form_id_before,
+              lead_form_id_after: row.lead_form_id_after,
+              kept: row.kept,
+              error: `The new creative was created, and the ad was not pointed at it (${why}). The ad still uses ${row.creative_id}.`,
+            })
+            continue
+          }
+          const { creative: _creative, ...rest } = row
+          ads.push({ ...rest, new_creative_id: newId })
+        } catch (err) {
+          const why = err instanceof Error ? err.message : String(err)
+          ads.push({
+            ok: false,
+            ad_id: row.ad_id,
+            name: row.name,
+            status: row.status,
+            creative_id: row.creative_id,
+            lead_form_id_before: row.lead_form_id_before,
+            lead_form_id_after: row.lead_form_id_after,
+            kept: row.kept,
+            error: why,
+          })
+        }
+      }
+      return json({ ok: ads.every((row) => row.ok), dry_run: false, lead_form_id: formId, ads })
+    }
+
+    // -----------------------------------------------------------------------
+    // COPY PUBLISHED AD — a new ad in the same ad set, from a creative
+    // rebuilt from the original. The Bot door's duplicate_ad. Default
+    // status PAUSED. Optional new lead form. Optional pause of the original.
+    // dry_run returns the plan and posts nothing.
+    // -----------------------------------------------------------------------
+    if (action === 'copy_published_ad') {
+      const adId = safeAdId(body.ad_id)
+      if (!adId) return json({ error: 'ad_id is needed: an ad in this client’s ad account.' }, 400)
+      const status = String(body.status || 'PAUSED').toUpperCase()
+      if (status !== 'ACTIVE' && status !== 'PAUSED') return json({ error: 'status has to be ACTIVE or PAUSED.' }, 400)
+      const formAsked = body.lead_form_id == null || String(body.lead_form_id).trim() === '' ? '' : leadFormIdOf(body.lead_form_id)
+      if (body.lead_form_id != null && String(body.lead_form_id).trim() !== '' && !formAsked) {
+        return json({ error: 'lead_form_id has to be the form’s id from lead_forms.' }, 400)
+      }
+      const pauseOriginal = body.pause_original === true
+      const dry = body.dry_run === true
+      const fields = `id,name,account_id,status,effective_status,adset_id,creative{${CREATIVE_REPLAY_FIELDS}}`
+      const read = await readOwnedAd(adId, fields, token, account, client.name)
+      if (read.error || !read.ad) return json({ error: read.error || `That ad does not belong to ${client.name}'s ad account.` }, read.status || 400)
+      const ad = read.ad
+      const creative = ad.creative && typeof ad.creative === 'object' ? ad.creative : null
+      if (!creative?.id) return json({ error: 'This ad has no creative to copy. Nothing was changed.' }, 400)
+      const adsetId = String(ad.adset_id || '').trim()
+      if (!adsetId) return json({ error: 'This ad has no ad set. Nothing was changed.' }, 400)
+      const plan = planCopiedCreative(creative, formAsked || undefined)
+      if (plan.error) return json({ error: plan.error, ad_id: adId }, 400)
+      if (formAsked) {
+        const formRead = await readLeadForm(formAsked, token)
+        const formError = formRead.error || judgeLeadForm(formRead.form, plan.page_id || pageIdOf(creative) || '')
+        if (formError) return json({ error: formError, ad_id: adId }, 400)
+      }
+      const name = wcName(String(body.name || `${ad.name || adId} (copy)`)).slice(0, 255)
+      const planned = {
+        ok: true,
+        ad_id: adId,
+        name: String(ad.name || adId),
+        status: String(ad.status || ''),
+        adset_id: adsetId,
+        creative_id: String(creative.id),
+        lead_form_id_before: plan.lead_form_id_before || null,
+        lead_form_id_after: plan.lead_form_id_after || null,
+        kept: plan.kept,
+        new_name: name,
+        new_status: status,
+        pause_original: pauseOriginal,
+      }
+      if (dry) {
+        return json({ ok: true, dry_run: true, ...planned, creative: undefined })
+      }
+      try {
+        const made = await graphPost(`${account}/adcreatives`, plan.creative, token, 'create ad creative')
+        const newCreativeId = String(made?.id || '')
+        if (!newCreativeId) throw new GraphError('create ad creative: Meta did not return a creative id.', { step: 'create ad creative' })
+        let newAdId = ''
+        try {
+          const created = await graphPost(
+            `${account}/ads`,
+            { name, adset_id: adsetId, creative: { creative_id: newCreativeId }, status },
+            token,
+            'create ad'
+          )
+          newAdId = String(created?.id || '')
+          if (!newAdId) throw new GraphError('create ad: Meta did not return an ad id.', { step: 'create ad' })
+        } catch (err) {
+          const why = err instanceof Error ? err.message : String(err)
+          return json({
+            ok: false,
+            ...planned,
+            unused_creative_id: newCreativeId,
+            error: `The new creative was created, and the ad was not (${why}).`,
+          }, 502)
+        }
+        let originalPaused = false
+        let pauseError = ''
+        if (pauseOriginal && String(ad.status || '').toUpperCase() !== 'PAUSED') {
+          try {
+            await graphPost(encodeURIComponent(adId), { status: 'PAUSED' }, token, 'pause the original ad')
+            originalPaused = true
+          } catch (err) {
+            pauseError = err instanceof Error ? err.message : String(err)
+          }
+        }
+        return json({
+          ok: !pauseError,
+          dry_run: false,
+          ...planned,
+          new_ad_id: newAdId,
+          new_creative_id: newCreativeId,
+          original_paused: originalPaused,
+          ...(pauseError ? { error: `The new ad was created, and the original was not paused (${pauseError}).` } : {}),
+        })
+      } catch (err) {
+        const why = err instanceof Error ? err.message : String(err)
+        return json({ ok: false, ...planned, error: why }, 502)
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // AD MEDIA — the pictures and video on one published ad. Read only.
+    // Image and video URLs can carry the access token; that is stripped
+    // before anything is returned. Nothing is posted.
+    // -----------------------------------------------------------------------
+    if (action === 'ad_media') {
+      const adId = safeAdId(body.ad_id)
+      if (!adId) return json({ error: 'ad_id is needed: an ad in this client’s ad account.' }, 400)
+      const fields = `id,name,account_id,status,effective_status,adset_id,creative{id,image_hash,image_url,thumbnail_url,video_id,object_story_spec,asset_feed_spec}`
+      const read = await readOwnedAd(adId, fields, token, account, client.name)
+      if (read.error || !read.ad) return json({ error: read.error || `That ad does not belong to ${client.name}'s ad account.` }, read.status || 400)
+      const ad = read.ad
+      const creative = ad.creative && typeof ad.creative === 'object' ? ad.creative : null
+      const story = creative?.object_story_spec || {}
+      const feed = creative?.asset_feed_spec || {}
+      const link = story.link_data || {}
+      const video = story.video_data || {}
+      const images: { hash: string | null; url: string | null }[] = []
+      const seenHash = new Set<string>()
+      const pushImage = (hash: unknown, url: unknown) => {
+        const h = String(hash || '').trim()
+        const u = publicMediaUrl(url)
+        if (h && seenHash.has(h)) return
+        if (h) seenHash.add(h)
+        if (h || u) images.push({ hash: h || null, url: u })
+      }
+      pushImage(link.image_hash, link.picture)
+      pushImage(creative?.image_hash, creative?.image_url)
+      for (const image of feed.images || []) pushImage(image?.hash, image?.url)
+      const hashes = hashesFromCreative(creative).map((row) => row.hash)
+      if (hashes.length) {
+        try {
+          const found = await graphGet(`${account}/adimages`, { hashes: JSON.stringify(hashes), fields: 'hash,url' }, token)
+          const byHash = adImagesByHash(found)
+          for (const hash of hashes) {
+            const hit = byHash[hash]
+            pushImage(hash, hit?.url)
+            const row = images.find((image) => image.hash === hash)
+            if (row && hit?.url) row.url = publicMediaUrl(hit.url)
+          }
+        } catch {
+          // The hashes are still readable without the library urls.
+        }
+      }
+      const videoIds: string[] = []
+      const pushVideo = (id: unknown) => {
+        const value = String(id || '').trim()
+        if (value && !videoIds.includes(value)) videoIds.push(value)
+      }
+      pushVideo(video.video_id)
+      pushVideo(creative?.video_id)
+      for (const row of feed.videos || []) pushVideo(row?.video_id)
+      const videos = []
+      for (const videoId of videoIds) {
+        let info: Record<string, any> = {}
+        try {
+          info = await graphGet(encodeURIComponent(videoId), { fields: 'id,title,length,source,picture,thumbnails' }, token)
+        } catch {
+          info = { id: videoId }
+        }
+        const thumbs = Array.isArray(info?.thumbnails?.data) ? info.thumbnails.data : []
+        const thumbnail = publicMediaUrl(info.picture) || publicMediaUrl(thumbs[0]?.uri) || publicMediaUrl(video.image_url) || publicMediaUrl(creative?.thumbnail_url)
+        const captions = []
+        try {
+          const listed = await graphGet(`${encodeURIComponent(videoId)}/captions`, { fields: 'id,locale,uri' }, token)
+          for (const row of listed?.data || []) {
+            let uri = publicMediaUrl(row?.uri)
+            let text: string | null = null
+            if (!uri && row?.id) {
+              try {
+                const one = await graphGet(encodeURIComponent(String(row.id)), { fields: 'id,locale,uri' }, token)
+                uri = publicMediaUrl(one?.uri)
+              } catch {
+                // The caption id is still returned.
+              }
+            }
+            captions.push({
+              id: row?.id ? String(row.id) : null,
+              locale: row?.locale ? String(row.locale) : null,
+              uri,
+              text,
+            })
+          }
+        } catch {
+          // Captions are optional. The video is still returned.
+        }
+        videos.push({
+          video_id: String(info.id || videoId),
+          title: info.title ? String(info.title) : (video.title ? String(video.title) : null),
+          length: info.length == null ? null : Number(info.length),
+          source: publicMediaUrl(info.source),
+          thumbnail,
+          captions,
+        })
+      }
+      return json({
+        ok: true,
+        ad_id: String(ad.id || adId),
+        name: String(ad.name || ''),
+        status: String(ad.status || ''),
+        adset_id: String(ad.adset_id || ''),
+        creative_id: creative?.id ? String(creative.id) : null,
+        images,
+        videos,
+      })
     }
 
     return json({ error: `Unknown action "${action}".` }, 400)

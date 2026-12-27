@@ -268,6 +268,23 @@ export function undoOf(a) {
       done: 'The ad points at the previous creative again.',
     }
   }
+  // A lead-form swap points the ad at a new creative. The previous
+  // creative is still in the account. Point the ad back at it.
+  if (a.kind === 'swap_ad_lead_form') {
+    const was = String(a.before?.creative_id || '')
+    if (!/^[A-Za-z0-9_]{1,40}$/.test(was)) return null
+    return {
+      fn,
+      label: 'Put the previous lead form back',
+      body: { action: 'set_ad_creative', client_id: a.client_id, ad_id: a.object_id, creative_id: was },
+      done: 'The ad points at the previous creative again.',
+    }
+  }
+  // A duplicated ad. Pause the new one. The original is a separate row
+  // when pause_original paused it.
+  if (a.kind === 'duplicate_ad') {
+    return { fn, label: 'Pause this ad', body: { ...base, level: 'ad', status: 'PAUSED' }, done: 'Paused.' }
+  }
   // Targeting this Bot changed. The log holds the targeting as Meta had it.
   // Put that object back. The budget is not part of the change.
   if (a.kind === 'update_ad_set_targeting') {

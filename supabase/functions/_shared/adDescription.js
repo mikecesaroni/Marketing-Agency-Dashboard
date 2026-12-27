@@ -89,7 +89,7 @@ function enhancementsForReplay(spec) {
   return Object.keys(copy).length ? copy : undefined
 }
 
-function replayCreative(creative) {
+export function replayCreative(creative) {
   const payload = {}
   const name = textOf(creative.name)
   if (name) payload.name = name.slice(0, 255)

@@ -1,0 +1,165 @@
+// Change only the lead form on a Meta ad creative, and leave the rest.
+//
+// Meta does not let you edit a creative after it is created. The caller
+// reads the creative, builds the body this returns, posts it as a new
+// creative, and points the existing ad at that creative (or creates a new
+// ad from it). Images, video, texts, headlines and the CTA type stay.
+//
+// The copy itself is replayCreative from adDescription.js, the same copy
+// update_ad_description uses.
+
+import { keptOf, replayCreative } from './adDescription.js'
+import { leadFormFromCreative } from './adLeadForm.js'
+
+const FORM_ID = /^\d{5,30}$/
+
+const textOf = (value) => String(value ?? '').trim()
+
+function isCarousel(story, feed) {
+  if (Array.isArray(story?.link_data?.child_attachments) && story.link_data.child_attachments.length) return true
+  if (Array.isArray(feed?.carousels) && feed.carousels.length) return true
+  const formats = Array.isArray(feed?.ad_formats) ? feed.ad_formats : []
+  return formats.some((format) => String(format).toUpperCase().includes('CAROUSEL'))
+}
+
+function copyProblem(creative, what) {
+  if (!creative || typeof creative !== 'object') return 'This ad has no creative to copy. Nothing was changed.'
+  if (creative.source_instagram_media_id) {
+    return `This ad uses an Instagram post. Its ${what} cannot be changed from here. Nothing was changed.`
+  }
+  if (creative.product_set_id) {
+    return `This ad is a catalog ad. Its ${what} cannot be changed from here. Nothing was changed.`
+  }
+  const story = creative.object_story_spec
+  const feed = creative.asset_feed_spec
+  if (isCarousel(story, feed)) {
+    return `This ad is a carousel. ${what} is changed on a single image or video ad. Nothing was changed.`
+  }
+  if (!story && !feed) {
+    if (creative.object_story_id) {
+      return `This ad uses an existing post. Its ${what} cannot be changed without replacing that post. Nothing was changed.`
+    }
+    return 'This ad has no creative spec to copy. Nothing was changed.'
+  }
+  return ''
+}
+
+function setCtaForm(cta, formId) {
+  if (!cta || typeof cta !== 'object') return false
+  if (!cta.value || typeof cta.value !== 'object') cta.value = {}
+  cta.value.lead_gen_form_id = formId
+  return true
+}
+
+/** Every lead_gen_form_id on the replayed creative, replaced with formId. */
+function applyLeadForm(payload, formId) {
+  let changed = 0
+  const story = payload.object_story_spec
+  if (story?.link_data?.call_to_action && textOf(story.link_data.call_to_action.value?.lead_gen_form_id)) {
+    if (setCtaForm(story.link_data.call_to_action, formId)) changed += 1
+  }
+  if (story?.video_data?.call_to_action && textOf(story.video_data.call_to_action.value?.lead_gen_form_id)) {
+    if (setCtaForm(story.video_data.call_to_action, formId)) changed += 1
+  }
+  if (story?.template_data?.call_to_action && textOf(story.template_data.call_to_action.value?.lead_gen_form_id)) {
+    if (setCtaForm(story.template_data.call_to_action, formId)) changed += 1
+  }
+  for (const child of story?.link_data?.child_attachments || []) {
+    if (child?.call_to_action && textOf(child.call_to_action.value?.lead_gen_form_id)) {
+      if (setCtaForm(child.call_to_action, formId)) changed += 1
+    }
+  }
+  for (const child of story?.template_data?.child_attachments || []) {
+    if (child?.call_to_action && textOf(child.call_to_action.value?.lead_gen_form_id)) {
+      if (setCtaForm(child.call_to_action, formId)) changed += 1
+    }
+  }
+  for (const row of payload.asset_feed_spec?.call_to_actions || []) {
+    if (row && textOf(row.value?.lead_gen_form_id)) {
+      if (setCtaForm(row, formId)) changed += 1
+    }
+  }
+  if (payload.call_to_action && textOf(payload.call_to_action.value?.lead_gen_form_id)) {
+    if (setCtaForm(payload.call_to_action, formId)) changed += 1
+  }
+  return changed
+}
+
+export function leadFormIdOf(value) {
+  const id = textOf(value)
+  return FORM_ID.test(id) ? id : ''
+}
+
+export function pageIdOf(creative) {
+  return textOf(creative?.object_story_spec?.page_id)
+}
+
+/**
+ * The new creative body with only the lead form id changed, or unchanged
+ * when every current form is already this id. error when this creative
+ * cannot take a form swap. The creative argument is not modified.
+ */
+export function planAdLeadForm(creative, leadFormId) {
+  const formId = leadFormIdOf(leadFormId)
+  if (!formId) return { error: 'lead_form_id has to be the form’s id from lead_forms.' }
+  const problem = copyProblem(creative, 'lead form')
+  if (problem) return { error: problem }
+  const parsed = leadFormFromCreative(creative)
+  if (!parsed.lead_form_id) {
+    return { error: 'This ad’s button is not a lead form. Nothing was changed.' }
+  }
+  const before = keptOf(creative).lead_form_ids
+  const keptBefore = keptOf(creative)
+  if (before.length > 0 && before.every((id) => id === formId)) {
+    return {
+      unchanged: true,
+      lead_form_id_before: parsed.lead_form_id,
+      lead_form_id_after: formId,
+      lead_form_ids_before: before,
+      lead_form_ids_after: before,
+      kept: keptBefore,
+      page_id: pageIdOf(creative) || null,
+    }
+  }
+  const payload = replayCreative(creative)
+  if (!applyLeadForm(payload, formId)) {
+    return { error: 'This ad has no lead form field the CRM can set. Nothing was changed.' }
+  }
+  const after = keptOf(payload)
+  return {
+    unchanged: false,
+    lead_form_id_before: parsed.lead_form_id,
+    lead_form_id_after: formId,
+    lead_form_ids_before: before,
+    lead_form_ids_after: after.lead_form_ids,
+    creative: payload,
+    kept: after,
+    page_id: pageIdOf(creative) || pageIdOf(payload) || null,
+  }
+}
+
+/**
+ * A rebuilt creative for a new ad. When leadFormId is given, only that id
+ * changes. Otherwise the copy is the original, field for field.
+ */
+export function planCopiedCreative(creative, leadFormId) {
+  const problem = copyProblem(creative, 'creative')
+  if (problem) return { error: problem }
+  if (leadFormId != null && String(leadFormId).trim()) {
+    const swapped = planAdLeadForm(creative, leadFormId)
+    if (swapped.error) return swapped
+    if (swapped.creative) return swapped
+    const payload = replayCreative(creative)
+    return { ...swapped, unchanged: false, creative: payload, kept: keptOf(payload) }
+  }
+  const payload = replayCreative(creative)
+  const parsed = leadFormFromCreative(creative)
+  return {
+    unchanged: false,
+    lead_form_id_before: parsed.lead_form_id,
+    lead_form_id_after: parsed.lead_form_id,
+    creative: payload,
+    kept: keptOf(payload),
+    page_id: pageIdOf(creative) || null,
+  }
+}
