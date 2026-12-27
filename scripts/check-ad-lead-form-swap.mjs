@@ -8,6 +8,7 @@
 // account is refused. ad_media reads and does not write.
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { planAdDescription } from '../supabase/functions/_shared/adDescription.js'
 import { planAdLeadForm, planCopiedCreative } from '../supabase/functions/_shared/adLeadFormSwap.js'
 import { createBotDoorHandler } from '../supabase/functions/bot-door/handler.js'
 import { undoOf } from '../src/lib/bots.js'
@@ -172,6 +173,79 @@ const websiteCreative = {
     copied.creative.object_story_spec.video_data.video_id,
     copied.creative.object_story_spec.video_data.call_to_action.value.lead_gen_form_id,
   ], ['1803308117578511', OLD_FORM])
+
+  const videoBoth = JSON.parse(JSON.stringify(videoCreative))
+  videoBoth.object_story_spec.video_data.image_hash = 'thumbhash'
+  videoBoth.object_story_spec.video_data.image_url = 'https://thumb.example/t.jpg'
+  const bothSwap = planAdLeadForm(videoBoth, NEW_FORM)
+  const bothCopy = planCopiedCreative(videoBoth)
+  const bothDesc = planAdDescription(videoBoth, 'New video desc')
+  check('VIDEO DATA WITH BOTH THUMBNAIL FIELDS KEEPS ONLY image_hash', [
+    bothSwap.creative.object_story_spec.video_data.image_hash,
+    bothSwap.creative.object_story_spec.video_data.image_url,
+    bothCopy.creative.object_story_spec.video_data.image_hash,
+    bothCopy.creative.object_story_spec.video_data.image_url,
+    bothDesc.creative.object_story_spec.video_data.image_hash,
+    bothDesc.creative.object_story_spec.video_data.image_url,
+  ], ['thumbhash', undefined, 'thumbhash', undefined, 'thumbhash', undefined])
+
+  const urlOnly = planAdLeadForm(videoCreative, NEW_FORM)
+  check('VIDEO DATA WITH ONLY image_url KEEPS IT', [
+    urlOnly.creative.object_story_spec.video_data.image_url,
+    urlOnly.creative.object_story_spec.video_data.image_hash,
+  ], ['https://thumb.example/t.jpg', undefined])
+
+  const staticAd = {
+    id: 'cr-static',
+    name: 'Hometown static',
+    object_story_spec: {
+      page_id: PAGE,
+      link_data: {
+        link: 'https://fb.me/',
+        message: 'Primary stays',
+        name: 'Headline stays',
+        description: 'Desc stays',
+        image_hash: 'imghash',
+        call_to_action: { type: 'GET_QUOTE', value: { lead_gen_form_id: OLD_FORM, link: 'https://fb.me/' } },
+      },
+    },
+  }
+  const staticSwap = planAdLeadForm(staticAd, NEW_FORM)
+  check('A STATIC AD COMES OUT UNCHANGED EXCEPT THE FORM ID', staticSwap.creative.object_story_spec.link_data, {
+    link: 'https://fb.me/',
+    message: 'Primary stays',
+    name: 'Headline stays',
+    description: 'Desc stays',
+    image_hash: 'imghash',
+    call_to_action: { type: 'GET_QUOTE', value: { lead_gen_form_id: NEW_FORM, link: 'https://fb.me/' } },
+  })
+
+  const linkBoth = JSON.parse(JSON.stringify(imageCreative))
+  const linkPlan = planAdLeadForm(linkBoth, NEW_FORM)
+  check('LINK DATA WITH HASH AND PICTURE KEEPS ONLY image_hash', [
+    linkPlan.creative.object_story_spec.link_data.image_hash,
+    linkPlan.creative.object_story_spec.link_data.picture,
+  ], ['imghash', undefined])
+
+  const feedVideo = {
+    object_story_spec: { page_id: PAGE },
+    asset_feed_spec: {
+      videos: [{
+        video_id: '1803308117578511',
+        thumbnail_hash: 'feedthumb',
+        thumbnail_url: 'https://thumb.example/feed.jpg',
+        adlabels: [{ name: 'vid' }],
+      }],
+      bodies: [{ text: 'Feed primary' }],
+      call_to_actions: [{ type: 'GET_QUOTE', value: { lead_gen_form_id: OLD_FORM } }],
+    },
+  }
+  const feedVideoPlan = planCopiedCreative(feedVideo)
+  check('A FEED VIDEO WITH BOTH THUMBNAIL FIELDS KEEPS ONLY thumbnail_hash', [
+    feedVideoPlan.creative.asset_feed_spec.videos[0].thumbnail_hash,
+    feedVideoPlan.creative.asset_feed_spec.videos[0].thumbnail_url,
+    feedVideoPlan.creative.asset_feed_spec.videos[0].video_id,
+  ], ['feedthumb', undefined, '1803308117578511'])
 }
 
 // ---------------------------------------------------------------- meta-manage
