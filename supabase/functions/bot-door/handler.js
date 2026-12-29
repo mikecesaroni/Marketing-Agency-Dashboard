@@ -162,6 +162,7 @@ import { metaFullActions } from './metaFullActions.js'
 import { roadmapActions, roadmapFlags } from './roadmapActions.js'
 import { roadmapLinkActions } from './roadmapLinkActions.js'
 import { META_CALL_NOTE, leadSplit, nyDate } from '../../../src/lib/callLeads.js'
+import { addGoogleDay, addLsaLead, clientWeekSide, emptyClientWeek, finishClientWeek } from '../../../src/lib/clientWeekSummary.js'
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -408,8 +409,8 @@ const CLIENTS_GUIDE = {
   what: 'Mark one client paused or active in the CRM. This does not pause Meta or Google ads, and it sends nothing.',
   rules: [
     'clients lists every client who is not archived, including paused ones, and each row says paused true or false. Use that to find who to resume.',
-    'last_7_days.spend and the_7_days_before.spend are Meta and Google together. meta_spend and google_spend are that same window, split. The total is unchanged.',
-    'last_7_days and the_7_days_before include meta_contacts (call taps) and calls. leads and cost_per_lead add forms and calls. Call taps are not in that total. Meta call-ad calls are. form_leads is forms only. The contacts action reads the same taps by ad. call_ad_calls is a Meta call ad. A zero is a real zero.',
+    'last_7_days.spend and the_7_days_before.spend are Meta and Google together. meta_spend and google_spend are that same window, split. google_spend includes Local Services spend. lsa_spend is that Local Services part. The total is unchanged.',
+    'last_7_days and the_7_days_before include meta_contacts (call taps) and calls. leads and cost_per_lead add forms, calls and charged Local Services leads. Call taps are not in that total. Meta call-ad calls are. form_leads is forms only. lsa_leads is charged Local Services leads. lsa_leads_all is every Local Services lead, charged or not. The contacts action reads the same taps by ad. call_ad_calls is a Meta call ad. A zero is a real zero.',
     'A paused client stays readable on the reads that already allow it, including ads, intake, ghl_setup and the onboarding board. Writes that already refuse a paused client still do: upload_media, drive_files, drive_file, brand, link_drive_folder and make_lead_form.',
     'set_client_paused writes clients.paused_at, the same column the client page writes. paused true stores the time. paused false clears it. why is required, up to 500 characters.',
     'It needs you_may.pause_clients. Full access turns that on. The key’s hands have to be on.',
@@ -874,20 +875,28 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
             throw err
           }
         }
-        const [{ data: clients, error }, meta, google, setups, linkStamps, callRows] = await Promise.all([
+        const readLsaLeads = async () => {
+          try {
+            return await all(() => supabase.from('lsa_leads').select('id, client_id, created_date, lead_charged').gte('created_date', since).order('id'))
+          } catch (err) {
+            if (/lsa_leads|schema cache|does not exist/i.test(String(err?.message || err))) return []
+            throw err
+          }
+        }
+        const [{ data: clients, error }, meta, google, setups, linkStamps, callRows, lsaLeadRows] = await Promise.all([
           supabase.from('clients').select('id, name, tier, foundation, monthly_fee, paused_at, is_internal, meta_ad_account_id, google_ads_customer_id, google_ads_extra_customer_ids, lsa_customer_id, bot_full_meta').eq('archived', false).order('name'),
           all(() => supabase.from('ad_daily').select('client_id, date, spend, leads, contacts, call_ad_calls').gte('date', since).order('id')),
-          all(() => supabase.from('google_campaign_daily').select('client_id, date, cost, conversions').gte('date', since).order('id')),
+          all(() => supabase.from('google_campaign_daily').select('client_id, date, cost, conversions, campaign_type, campaign_name').gte('date', since).order('id')),
           all(() => supabase.from('ghl_setup').select('client_id, completed_at').order('id')),
           all(() => supabase.from('onboarding_links').select('client_id, ghl_submitted_at').order('id')),
           readCalls(),
+          readLsaLeads(),
         ])
         if (error) throw new Error(error.message)
         const sums = new Map()
-        const emptyWindow = () => ({ spend: 0, leads: 0, meta_spend: 0, google_spend: 0, contacts: 0, calls: { google: 0, highlevel: 0, meta: 0, meta_taps: 0, meta_call_ads: 0 } })
+        const lsaFromRows = new Set()
         const add = (id, date, spend, leads, channel, contacts) => {
-          const s = sums.get(id) || { now: emptyWindow(), before: emptyWindow() }
-          const side = String(date).slice(0, 10) >= week ? s.now : s.before
+          const side = clientWeekSide(sums, id, date, week)
           const amount = Number(spend) || 0
           side.spend += amount
           side.leads += Number(leads) || 0
@@ -895,24 +904,26 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
             side.meta_spend += amount
             side.contacts += Number(contacts) || 0
           } else side.google_spend += amount
-          sums.set(id, s)
         }
         // A zero is a real zero (no taps, or no call-ad calls). It adds nothing.
         const addCall = (id, date, bucket, n) => {
           const count = Number(n) || 0
           if (!count) return
-          const s = sums.get(id) || { now: emptyWindow(), before: emptyWindow() }
-          const side = String(date).slice(0, 10) >= week ? s.now : s.before
+          const side = clientWeekSide(sums, id, date, week)
           side.calls[bucket] += count
           if (bucket === 'meta_call_ads') side.calls.meta += count
-          sums.set(id, s)
         }
         for (const r of meta) {
           add(r.client_id, r.date, r.spend, r.leads, 'meta', r.contacts)
           addCall(r.client_id, r.date, 'meta_taps', r.contacts)
           addCall(r.client_id, r.date, 'meta_call_ads', r.call_ad_calls)
         }
-        for (const r of google) add(r.client_id, r.date, r.cost, r.conversions, 'google')
+        for (const r of google) addGoogleDay(clientWeekSide(sums, r.client_id, r.date, week), r)
+        for (const r of lsaLeadRows) {
+          if (!r?.client_id || !r.created_date) continue
+          lsaFromRows.add(r.client_id)
+          addLsaLead(clientWeekSide(sums, r.client_id, r.created_date, week), r)
+        }
         for (const r of callRows) {
           const day = nyDate(r.occurred_at)
           if (r.source === 'google_ads') addCall(r.client_id, day, 'google', r.tally || 1)
@@ -929,32 +940,15 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
           linksBy.set(link.client_id, list)
         }
         const PLANS = { 1: '$1,500 plan (Meta)', 2: '$2,500 plan (Meta and Google)', 3: '$3,500 plan (Meta, Google and AI)' }
-        const side = (s) => {
-          const calls = s.calls || { google: 0, highlevel: 0, meta: 0, meta_taps: 0, meta_call_ads: 0 }
-          const callLeads = calls.google + calls.highlevel + calls.meta
-          const forms = s.leads
-          const total = forms + callLeads
-          return {
-            spend: round(s.spend),
-            leads: round(total, 1),
-            form_leads: round(forms, 1),
-            call_leads: round(callLeads, 1),
-            calls: { google: round(calls.google, 1), highlevel: round(calls.highlevel, 1), meta: round(calls.meta, 1), meta_taps: round(calls.meta_taps, 1), meta_call_ads: round(calls.meta_call_ads, 1) },
-            cost_per_lead: total > 0 ? round(s.spend / total) : null,
-            form_cost_per_lead: forms > 0 ? round(s.spend / forms) : null,
-            meta_spend: round(s.meta_spend),
-            google_spend: round(s.google_spend),
-            meta_contacts: Math.round(s.contacts || 0),
-            ...(calls.meta_taps > 0 || calls.meta_call_ads > 0 ? { meta_note: 'Call taps are not leads. Meta call-ad calls are counted as leads.' } : {}),
-          }
-        }
+        const side = (s, clientId) => finishClientWeek(s, { fromLeadRows: lsaFromRows.has(clientId), round })
         return json({
           bot,
           standard: `${LEADS_A_WEEK} leads a week or more`,
           window: { last_7_days_from: week, the_7_days_before_from: since },
           clients: (clients || []).map((c) => {
-            const s = sums.get(c.id) || { now: emptyWindow(), before: emptyWindow() }
+            const s = sums.get(c.id) || { now: emptyClientWeek(), before: emptyClientWeek() }
             const hasAds = Boolean(c.meta_ad_account_id || c.google_ads_customer_id)
+            const last7 = side(s.now, c.id)
             return {
               id: c.id,
               name: c.name,
@@ -964,9 +958,9 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
               our_own_business: Boolean(c.is_internal),
               channels: { meta: Boolean(c.meta_ad_account_id), google: Boolean(c.google_ads_customer_id) },
               ...googleIdsOf(c),
-              last_7_days: side(s.now),
-              the_7_days_before: side(s.before),
-              under_the_lead_standard: hasAds && !c.paused_at && !c.foundation && s.now.spend > 0 && s.now.leads + (s.now.calls?.google || 0) + (s.now.calls?.highlevel || 0) + (s.now.calls?.meta || 0) < LEADS_A_WEEK,
+              last_7_days: last7,
+              the_7_days_before: side(s.before, c.id),
+              under_the_lead_standard: hasAds && !c.paused_at && !c.foundation && s.now.spend > 0 && last7.leads < LEADS_A_WEEK,
               roadmap: roadmaps.get(c.id) || { ready: false },
               landing_pages: landingPagesForBot(pagesBy.get(c.id) || []),
               ghl_setup_form: ghlSetupFlag(setupBy.get(c.id), linksBy.get(c.id)),
