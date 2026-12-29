@@ -99,9 +99,10 @@ check('those screens do not add call taps into the lead total or the cost per le
   [true, true, true])
 
 const door = read('supabase/functions/bot-door/handler.js')
+const week = read('src/lib/clientWeekSummary.js')
 const guide = read('docs/bot-door.md')
 check('the door reads contacts, puts meta_contacts on both client windows, and the guide says so',
-  [door.includes("action === 'contacts'"), door.includes('meta_contacts: Math.round(s.contacts || 0)'), door.includes('cost_per_lead: total > 0 ? round(s.spend / total) : null'), door.includes('The contacts action reads the same taps by ad'), guide.includes('meta_contacts'), guide.includes('`contacts`')],
+  [door.includes("action === 'contacts'"), week.includes('meta_contacts: Math.round(side.contacts || 0)'), week.includes('cost_per_lead: total > 0 ? round(side.spend / total) : null'), door.includes('The contacts action reads the same taps by ad'), guide.includes('meta_contacts'), guide.includes('`contacts`')],
   [true, true, true, true, true, true])
 
 if (failures) {
