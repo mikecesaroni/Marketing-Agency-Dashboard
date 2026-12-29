@@ -10,6 +10,7 @@
 
 import { keptOf, replayCreative } from './adDescription.js'
 import { leadFormFromCreative } from './adLeadForm.js'
+import { creativeDestination, creativeSummary, planCreativeToLeadForm, planCreativeToWebsite } from './adCopyDestination.js'
 
 const FORM_ID = /^\d{5,30}$/
 
@@ -141,16 +142,36 @@ export function planAdLeadForm(creative, leadFormId) {
 /**
  * A rebuilt creative for a new ad. When leadFormId is given, only that id
  * changes. Otherwise the copy is the original, field for field.
+ *
+ * options.link switches a lead-form ad to a website. options.lead_form_id
+ * on a website ad rebuilds it as a lead ad. Same destination stays as the
+ * copy above.
  */
-export function planCopiedCreative(creative, leadFormId) {
+export function planCopiedCreative(creative, leadFormId, options = {}) {
   const problem = copyProblem(creative, 'creative')
   if (problem) return { error: problem }
-  if (leadFormId != null && String(leadFormId).trim()) {
-    const swapped = planAdLeadForm(creative, leadFormId)
+  const formAsked = leadFormId != null && String(leadFormId).trim() ? String(leadFormId).trim() : ''
+  const linkAsked = textOf(options.link)
+  const destination = creativeDestination(creative)
+  if (formAsked && linkAsked) {
+    return { error: 'Pass lead_form_id or link, not both. Nothing was changed.' }
+  }
+  if (linkAsked && destination === 'instant_form') {
+    const switched = planCreativeToWebsite(creative, linkAsked, options.cta_type)
+    if (switched.error) return switched
+    return { unchanged: false, ...switched }
+  }
+  if (formAsked && destination !== 'instant_form') {
+    const switched = planCreativeToLeadForm(creative, formAsked, options.placeholder_link)
+    if (switched.error) return switched
+    return { unchanged: false, ...switched }
+  }
+  if (formAsked) {
+    const swapped = planAdLeadForm(creative, formAsked)
     if (swapped.error) return swapped
-    if (swapped.creative) return swapped
+    if (swapped.creative) return { ...swapped, destination: 'instant_form', summary: creativeSummary(swapped.creative) }
     const payload = replayCreative(creative)
-    return { ...swapped, unchanged: false, creative: payload, kept: keptOf(payload) }
+    return { ...swapped, unchanged: false, creative: payload, kept: keptOf(payload), destination: 'instant_form', summary: creativeSummary(payload) }
   }
   const payload = replayCreative(creative)
   const parsed = leadFormFromCreative(creative)
@@ -161,5 +182,7 @@ export function planCopiedCreative(creative, leadFormId) {
     creative: payload,
     kept: keptOf(payload),
     page_id: pageIdOf(creative) || null,
+    destination: parsed.destination,
+    summary: creativeSummary(payload),
   }
 }

@@ -92,6 +92,9 @@
 //                                                 Read only. The client must own the account.
 //   create_adset_scratch {client_id, campaign_id, name, targeting, optimization, ...}
 //                                              -> one paused ad set built from scratch.
+//                                                 A website pixel has to be on the same
+//                                                 adspixels list meta_ad_account reports,
+//                                                 including a pixel shared onto the account.
 //                                                 dry_run returns the payload and posts nothing.
 //   ad_pixels       {client_id}                -> pixels on this client's ad account.
 //                                                 Read only. id, name, last_fired_time,
@@ -123,10 +126,10 @@
 //                                                 The form has to exist, belong to the
 //                                                 creative's Page, and be ACTIVE.
 //                                                 dry_run reads and writes nothing.
-//   copy_published_ad {client_id, ad_id, lead_form_id?, status?, name?, pause_original?, dry_run?}
-//                                              -> a new ad in the same ad set, from a
-//                                                 creative rebuilt from the original.
-//                                                 Default status PAUSED. The Bot door's
+//   copy_published_ad {client_id, ad_id, target_ad_set_id?, lead_form_id?, link?, cta_type?, pixel_id?, status?, name?, pause_original?, dry_run?}
+//                                              -> a new ad from a creative rebuilt from
+//                                                 the original. Default the source ad set
+//                                                 and status PAUSED. The Bot door's
 //                                                 duplicate_ad. dry_run writes nothing.
 //   ad_media {client_id, ad_id}                -> image hashes and urls, and for video
 //                                                 the id, title, length, source, thumbnail
@@ -146,6 +149,8 @@
 import { adImagesByHash, hashesFromCreative, placementFromCreative, publicImageUrl } from '../_shared/adPlacement.js'
 import { advantageAgeClampNote, ageRangeNote, applyCreateAudience, applyUpdate, audienceForCreate, clampAdvantageAgeMin, FREQUENTLY_IN_NOTE, judgeUpdate, readTargetingFields } from '../_shared/adSetTargeting.js'
 import { judgeSpecialAdCategories, prepareRestrictedTargeting, restrictedSpecial, specialGeoProblem } from '../_shared/specialAdCategory.js'
+import { pixelOnList } from '../_shared/accountPixels.js'
+import { creativeSummary, judgeAdSetForDestination, targetAdSetSummary } from '../_shared/adCopyDestination.js'
 import { shapeAccountStatus } from '../_shared/adAccountStatus.js'
 import { audienceOverlap, shapeCustomAudience } from '../_shared/customAudiences.js'
 import { leadFormFromCreative } from '../_shared/adLeadForm.js'
@@ -3272,10 +3277,10 @@ Deno.serve(async (req) => {
     }
 
     // -----------------------------------------------------------------------
-    // COPY PUBLISHED AD — a new ad in the same ad set, from a creative
-    // rebuilt from the original. The Bot door's duplicate_ad. Default
-    // status PAUSED. Optional new lead form. Optional pause of the original.
-    // dry_run returns the plan and posts nothing.
+    // COPY PUBLISHED AD — a new ad from a creative rebuilt from the original.
+    // The Bot door's duplicate_ad. Default status PAUSED. Optional new lead
+    // form, website link, or target ad set in this same account. Optional
+    // pause of the original. dry_run returns the plan and posts nothing.
     // -----------------------------------------------------------------------
     if (action === 'copy_published_ad') {
       const adId = safeAdId(body.ad_id)
@@ -3286,6 +3291,16 @@ Deno.serve(async (req) => {
       if (body.lead_form_id != null && String(body.lead_form_id).trim() !== '' && !formAsked) {
         return json({ error: 'lead_form_id has to be the form’s id from lead_forms.' }, 400)
       }
+      const linkAsked = String(body.link || '').trim()
+      if (linkAsked && !/^https:\/\//i.test(linkAsked)) {
+        return json({ error: 'link has to be an https address, like https://example.com/your-page.' }, 400)
+      }
+      if (formAsked && linkAsked) return json({ error: 'Pass lead_form_id or link, not both. Nothing was changed.' }, 400)
+      const ctaAsked = String(body.cta_type || '').trim()
+      const pixelAsked = String(body.pixel_id ?? '').trim()
+      if (pixelAsked && !/^\d{5,20}$/.test(pixelAsked)) {
+        return json({ error: 'pixel_id has to be the pixel’s id, digits only.' }, 400)
+      }
       const pauseOriginal = body.pause_original === true
       const dry = body.dry_run === true
       const fields = `id,name,account_id,status,effective_status,adset_id,creative{${CREATIVE_REPLAY_FIELDS}}`
@@ -3294,26 +3309,68 @@ Deno.serve(async (req) => {
       const ad = read.ad
       const creative = ad.creative && typeof ad.creative === 'object' ? ad.creative : null
       if (!creative?.id) return json({ error: 'This ad has no creative to copy. Nothing was changed.' }, 400)
-      const adsetId = String(ad.adset_id || '').trim()
-      if (!adsetId) return json({ error: 'This ad has no ad set. Nothing was changed.' }, 400)
-      const plan = planCopiedCreative(creative, formAsked || undefined)
+      const sourceAdsetId = String(ad.adset_id || '').trim()
+      if (!sourceAdsetId) return json({ error: 'This ad has no ad set. Nothing was changed.' }, 400)
+      const targetAsked = String(body.target_ad_set_id || body.adset_id || '').trim()
+      const adsetId = targetAsked || sourceAdsetId
+      const plan = planCopiedCreative(creative, formAsked || undefined, { link: linkAsked || undefined, cta_type: ctaAsked || undefined })
       if (plan.error) return json({ error: plan.error, ad_id: adId }, 400)
       if (formAsked) {
         const formRead = await readLeadForm(formAsked, token)
         const formError = formRead.error || judgeLeadForm(formRead.form, plan.page_id || pageIdOf(creative) || '')
         if (formError) return json({ error: formError, ad_id: adId }, 400)
       }
+      const destination = plan.destination || leadFormFromCreative(plan.creative || creative).destination
+      const switching = Boolean((formAsked && destination === 'instant_form' && leadFormFromCreative(creative).destination !== 'instant_form') || (linkAsked && destination === 'website' && leadFormFromCreative(creative).destination === 'instant_form'))
+      let targetSet: Record<string, any> | null = null
+      if (targetAsked || switching || pixelAsked) {
+        try {
+          targetSet = await graphGet(
+            encodeURIComponent(adsetId),
+            { fields: 'id,name,account_id,status,effective_status,optimization_goal,destination_type,promoted_object,campaign_id' },
+            token
+          )
+        } catch (err) {
+          const statusCode = err instanceof GraphError ? Number(err.detail?.status) : 0
+          if (statusCode === 400 || statusCode === 404) {
+            return json({ error: `That ad set does not belong to ${client.name}'s ad account. Nothing was created.` }, 400)
+          }
+          throw err
+        }
+        if (actId(String(targetSet?.account_id || '')) !== account) {
+          return json({ error: `That ad set does not belong to ${client.name}'s ad account. Nothing was created.` }, 400)
+        }
+        const judged = judgeAdSetForDestination(targetSet, destination === 'instant_form' ? 'instant_form' : destination === 'website' ? 'website' : destination, client.name)
+        if (judged.error) return json({ error: judged.error, ad_id: adId }, 400)
+      }
+      if (pixelAsked) {
+        const pixelAct = pixelAccount(client.meta_ad_account_id) || account
+        try {
+          const listed = await readAdPixels(pixelAct, token)
+          if (!pixelOnList(listed.pixels, pixelAsked)) {
+            return json({ error: `Unknown pixel ${pixelAsked}. It is not on ${client.name}'s ad account. Nothing was created.` }, 400)
+          }
+        } catch {
+          return json({ error: `Unknown pixel ${pixelAsked}. It is not on ${client.name}'s ad account. Nothing was created.` }, 400)
+        }
+      }
       const name = wcName(String(body.name || `${ad.name || adId} (copy)`)).slice(0, 255)
+      const summary = plan.summary || creativeSummary(plan.creative || creative)
       const planned = {
         ok: true,
         ad_id: adId,
         name: String(ad.name || adId),
         status: String(ad.status || ''),
         adset_id: adsetId,
+        source_adset_id: sourceAdsetId,
         creative_id: String(creative.id),
         lead_form_id_before: plan.lead_form_id_before || null,
         lead_form_id_after: plan.lead_form_id_after || null,
         kept: plan.kept,
+        destination,
+        creative_summary: summary,
+        target_ad_set: targetAdSetSummary(targetSet) || { id: adsetId },
+        pixel_id: pixelAsked || targetAdSetSummary(targetSet)?.pixel_id || null,
         new_name: name,
         new_status: status,
         pause_original: pauseOriginal,
@@ -3527,11 +3584,11 @@ Deno.serve(async (req) => {
         if (!pageId) return json({ error: `${client.name} has no Facebook Page set in the CRM.` }, 400)
       } else {
         if (!/^\d{5,20}$/.test(pixel)) return json({ error: 'pixel_id has to be the pixel’s id, digits only.' }, 400)
+        const pixelAct = pixelAccount(client.meta_ad_account_id) || account
         try {
-          const owned = await graphGet(encodeURIComponent(pixel), { fields: 'id,account_id' }, token)
-          const pixelAct = pixelAccount(String(owned?.account_id || ''))
-          if (!pixelAct || pixelAct !== account) {
-            return json({ error: `That pixel is not on ${client.name}'s ad account. Nothing was created.` }, 400)
+          const listed = await readAdPixels(pixelAct, token)
+          if (!pixelOnList(listed.pixels, pixel)) {
+            return json({ error: `Unknown pixel ${pixel}. It is not on ${client.name}'s ad account. Nothing was created.` }, 400)
           }
         } catch {
           return json({ error: `Unknown pixel ${pixel}. It is not on ${client.name}'s ad account. Nothing was created.` }, 400)

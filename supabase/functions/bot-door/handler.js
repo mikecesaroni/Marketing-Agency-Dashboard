@@ -114,7 +114,7 @@
 //   ad_copy { client_id, ad_id? }   primary texts, headlines and descriptions on one ad, or the account. Read only. Any open key. Does not count toward the day. Topic "meta_full_reins".
 //   update_ad_description { client_id, ad_id | ad_ids, description, why, dry_run? }   only the description, same ad id. Needs full Meta reins and you_may.run_meta_ads. dry_run writes nothing. Topic "meta_full_reins".
 //   swap_ad_lead_form { client_id, ad_id | ad_ids, lead_form_id, why, dry_run? }   only the lead form, same ad id. Needs full Meta reins and you_may.run_meta_ads. dry_run writes nothing. Topic "meta_full_reins".
-//   duplicate_ad { client_id, ad_id, lead_form_id?, status?, name?, pause_original?, why, dry_run? }   a new ad in the same ad set from a rebuilt creative. Default PAUSED. Same gates. Topic "meta_full_reins".
+//   duplicate_ad { client_id, ad_id, target_ad_set_id?, lead_form_id?, link?, cta_type?, pixel_id?, status?, name?, pause_original?, why, dry_run? }   a new ad from a rebuilt creative. Default the source ad set, PAUSED. Same gates. Topic "meta_full_reins".
 //   ad_media { client_id, ad_id }   images and video on one published ad. Read only. Any open key. Does not count toward the day. Topic "meta_full_reins".
 //   meta_ad_account { client_id }   the Meta ad account id stored on the client (clients.meta_ad_account_id wins), the pixels, and the account status: can_run, funding summary, spend. Read only. Any open key. Does not count toward the day. Topic "meta_full_reins".
 //   meta_page { client_id, page_id? }   the Facebook Page, promote_pages, leadgen_tos_accepted and the Lead Ads terms url. Read only. Any open key. Does not count toward the day. Works when no Page is saved. Topic "meta_full_reins".
@@ -545,7 +545,7 @@ const META_FULL_GUIDE = {
     'ad_placement_assets reads which image serves each placement. per_placement is false when one image serves every placement.',
     'The lead form has to be on this client’s Page. It is attached when you publish.',
     'set_meta_status sets an ad or an ad set to ACTIVE or PAUSED. Campaigns are refused.',
-    'update_ad_description and swap_ad_lead_form change one field. duplicate_ad copies a published ad, paused by default. ad_copy and ad_media read.',
+    'update_ad_description and swap_ad_lead_form change one field. duplicate_ad copies a published ad, paused by default. Optional target_ad_set_id, lead_form_id or link. ad_copy and ad_media read.',
     'A cbo campaign is created at LOWEST_COST_WITHOUT_CAP.',
     'set_bid_strategy sets only LOWEST_COST_WITHOUT_CAP. level is campaign or ad_set.',
     'return_funding puts a logged lowering back and deletes that empty paused object. If create_ad_set fails after create_campaign, return_funding is how that budget goes back.',
@@ -649,7 +649,7 @@ const META_FULL_GUIDE = {
   ad_copy: { client_id: 'uuid', ad_id: 'optional' },
   update_ad_description: { client_id: 'uuid', ad_id: 'or ad_ids', description: 'replaces every option', why: 'required', dry_run: 'true writes nothing' },
   swap_ad_lead_form: { client_id: 'uuid', lead_form_id: 'ACTIVE, same Page', why: 'required' },
-  duplicate_ad: { client_id: 'uuid', ad_id: 'from account', status: 'PAUSED default' },
+  duplicate_ad: { client_id: 'uuid', ad_id: 'from account', target_ad_set_id: 'optional', lead_form_id: 'optional', link: 'https, optional', status: 'PAUSED default' },
   ad_media: { client_id: 'uuid', ad_id: 'from account' },
   meta_ad_account: { client_id: 'uuid' },
   meta_page: { client_id: 'uuid', page_id: 'optional' },

@@ -5,10 +5,13 @@
 // another Page, or one that is not ACTIVE, is refused. A button that is not
 // a lead form is refused. dry_run writes nothing. duplicate_ad defaults to
 // PAUSED. The undo log records the old creative. An ad outside the client's
-// account is refused. ad_media reads and does not write.
+// account is refused. ad_media reads and does not write. A copy can change
+// ad set and destination. A target ad set in another account, or with the
+// wrong optimisation, is refused.
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { planAdDescription } from '../supabase/functions/_shared/adDescription.js'
+import { planCreativeToLeadForm, planCreativeToWebsite } from '../supabase/functions/_shared/adCopyDestination.js'
 import { planAdLeadForm, planCopiedCreative } from '../supabase/functions/_shared/adLeadFormSwap.js'
 import { createBotDoorHandler } from '../supabase/functions/bot-door/handler.js'
 import { undoOf } from '../src/lib/bots.js'
@@ -89,6 +92,22 @@ const websiteCreative = {
       link: 'https://hometown.example/quote',
       message: 'Visit us',
       image_hash: 'webhash',
+      call_to_action: { type: 'LEARN_MORE', value: { link: 'https://hometown.example/quote' } },
+    },
+  },
+}
+
+const websiteVideoCreative = {
+  id: 'cr-web-video',
+  object_story_spec: {
+    page_id: PAGE,
+    video_data: {
+      video_id: '1803308117578511',
+      message: 'Video primary',
+      title: 'Video headline',
+      link_description: 'Video desc',
+      image_hash: 'thumbhash',
+      image_url: 'https://thumb.example/t.jpg',
       call_to_action: { type: 'LEARN_MORE', value: { link: 'https://hometown.example/quote' } },
     },
   },
@@ -246,6 +265,41 @@ const websiteCreative = {
     feedVideoPlan.creative.asset_feed_spec.videos[0].thumbnail_url,
     feedVideoPlan.creative.asset_feed_spec.videos[0].video_id,
   ], ['feedthumb', undefined, '1803308117578511'])
+
+  const toLead = planCreativeToLeadForm(websiteVideoCreative, NEW_FORM)
+  check('WEBSITE TO LEAD KEEPS THE VIDEO AND THE COPY', [
+    toLead.creative.object_story_spec.video_data.video_id,
+    toLead.creative.object_story_spec.video_data.message,
+    toLead.creative.object_story_spec.video_data.title,
+    toLead.creative.object_story_spec.video_data.link_description,
+    toLead.creative.object_story_spec.video_data.image_hash,
+    toLead.creative.object_story_spec.video_data.image_url,
+    toLead.creative.object_story_spec.video_data.call_to_action.type,
+    toLead.creative.object_story_spec.video_data.call_to_action.value.lead_gen_form_id,
+    toLead.creative.object_story_spec.video_data.call_to_action.value.link,
+    toLead.summary.videos,
+    toLead.summary.primary_texts,
+    toLead.summary.headlines,
+  ], ['1803308117578511', 'Video primary', 'Video headline', 'Video desc', 'thumbhash', undefined, 'LEARN_MORE', NEW_FORM, undefined, ['1803308117578511'], ['Video primary'], ['Video headline']])
+
+  const toWeb = planCreativeToWebsite(videoCreative, 'https://hometown.example/quote')
+  check('LEAD TO WEBSITE KEEPS THE VIDEO AND THE COPY', [
+    toWeb.creative.object_story_spec.video_data.video_id,
+    toWeb.creative.object_story_spec.video_data.message,
+    toWeb.creative.object_story_spec.video_data.title,
+    toWeb.creative.object_story_spec.video_data.call_to_action.type,
+    toWeb.creative.object_story_spec.video_data.call_to_action.value.link,
+    toWeb.creative.object_story_spec.video_data.call_to_action.value.lead_gen_form_id,
+    toWeb.summary.videos,
+    toWeb.summary.lead_form_id,
+  ], ['1803308117578511', 'Video primary', 'Video headline', 'LEARN_MORE', 'https://hometown.example/quote', undefined, ['1803308117578511'], null])
+
+  const same = planCopiedCreative(videoCreative)
+  check('THE SAME DESTINATION COPY IS UNCHANGED FROM BEFORE', [
+    same.creative.object_story_spec.video_data.video_id,
+    same.creative.object_story_spec.video_data.call_to_action.value.lead_gen_form_id,
+    same.destination,
+  ], ['1803308117578511', OLD_FORM, 'instant_form'])
 }
 
 // ---------------------------------------------------------------- meta-manage
@@ -279,8 +333,17 @@ const ADS = {
     account_id: '111',
     status: 'ACTIVE',
     effective_status: 'ACTIVE',
-    adset_id: 'adset1',
+    adset_id: 'adset-web',
     creative: websiteCreative,
+  },
+  webvideo: {
+    id: 'webvideo',
+    name: 'Website video',
+    account_id: '111',
+    status: 'ACTIVE',
+    effective_status: 'ACTIVE',
+    adset_id: 'adset-web',
+    creative: websiteVideoCreative,
   },
   notmine: {
     id: 'notmine',
@@ -331,6 +394,11 @@ globalThis.fetch = async (url, init = {}) => {
     }
     if (FORMS[path]) return answer(FORMS[path])
     if (ADS[path]) return answer(ADS[path])
+    if (path === 'adset1') return answer({ id: 'adset1', name: 'Lead set', account_id: '111', status: 'ACTIVE', effective_status: 'ACTIVE', optimization_goal: 'LEAD_GENERATION', destination_type: 'ON_AD', promoted_object: { page_id: PAGE } })
+    if (path === 'adset-web') return answer({ id: 'adset-web', name: 'Website set', account_id: '111', status: 'ACTIVE', effective_status: 'ACTIVE', optimization_goal: 'OFFSITE_CONVERSIONS', destination_type: 'WEBSITE', promoted_object: { pixel_id: '111222333' } })
+    if (path === 'adset-foreign') return answer({ id: 'adset-foreign', name: 'Other account', account_id: '999', status: 'ACTIVE', effective_status: 'ACTIVE', optimization_goal: 'LEAD_GENERATION', destination_type: 'ON_AD' })
+    if (path === 'adset-dead') return answer({ id: 'adset-dead', name: 'Archived', account_id: '111', status: 'ARCHIVED', effective_status: 'ARCHIVED', optimization_goal: 'LEAD_GENERATION', destination_type: 'ON_AD' })
+    if (path === 'act_111/adspixels') return answer({ data: [{ id: '111222333', name: 'Owned' }, { id: 444555666, name: 'Shared' }] })
     return answer({ error: { message: 'Unsupported get request.', code: 100 } }, 400)
   }
   const body = Object.fromEntries(new URLSearchParams(String(init.body || '')))
@@ -416,6 +484,50 @@ const manage = async (body) => {
     pausePost && pausePost.body.status,
     dup.body.original_paused,
   ], [200, 'new-ad-1', 'PAUSED', 'PAUSED', 'adset1', 'PAUSED', true])
+
+  const toLeadDry = await manage({ action: 'copy_published_ad', ad_id: 'webvideo', lead_form_id: NEW_FORM, target_ad_set_id: 'adset1', dry_run: true })
+  check('WEBSITE TO LEAD DRY RUN KEEPS MEDIA AND COPY, DEFAULTS TO PAUSED, AND WRITES NOTHING', [
+    toLeadDry.status,
+    toLeadDry.body.dry_run,
+    toLeadDry.body.new_status,
+    toLeadDry.body.adset_id,
+    toLeadDry.body.destination,
+    toLeadDry.body.creative_summary.videos,
+    toLeadDry.body.creative_summary.primary_texts,
+    toLeadDry.body.creative_summary.headlines,
+    toLeadDry.body.creative_summary.lead_form_id,
+    toLeadDry.body.creative_summary.cta_type,
+    toLeadDry.posts.length,
+  ], [200, true, 'PAUSED', 'adset1', 'instant_form', ['1803308117578511'], ['Video primary'], ['Video headline'], NEW_FORM, 'LEARN_MORE', 0])
+
+  const toWebDry = await manage({ action: 'copy_published_ad', ad_id: '120252377105250524', link: 'https://hometown.example/quote', target_ad_set_id: 'adset-web', dry_run: true })
+  check('LEAD TO WEBSITE DRY RUN KEEPS MEDIA AND COPY AND WRITES NOTHING', [
+    toWebDry.status,
+    toWebDry.body.destination,
+    toWebDry.body.adset_id,
+    toWebDry.body.creative_summary.videos,
+    toWebDry.body.creative_summary.primary_texts,
+    toWebDry.body.creative_summary.link,
+    toWebDry.body.creative_summary.lead_form_id,
+    toWebDry.body.creative_summary.cta_type,
+    toWebDry.body.new_status,
+    toWebDry.posts.length,
+  ], [200, 'website', 'adset-web', ['1803308117578511'], ['Video primary'], 'https://hometown.example/quote', null, 'LEARN_MORE', 'PAUSED', 0])
+
+  const foreignSet = await manage({ action: 'copy_published_ad', ad_id: '120252377105250524', target_ad_set_id: 'adset-foreign', dry_run: true })
+  check('A TARGET AD SET IN ANOTHER ACCOUNT IS REFUSED', [foreignSet.status, /does not belong/.test(foreignSet.body.error), foreignSet.posts.length], [400, true, 0])
+
+  const wrongOpt = await manage({ action: 'copy_published_ad', ad_id: '120252377105250524', link: 'https://hometown.example/quote', target_ad_set_id: 'adset1', dry_run: true })
+  check('AN INCOMPATIBLE TARGET OPTIMIZATION IS REFUSED', [wrongOpt.status, /website/.test(wrongOpt.body.error), wrongOpt.posts.length], [400, true, 0])
+
+  const deadSet = await manage({ action: 'copy_published_ad', ad_id: '120252377105250524', target_ad_set_id: 'adset-dead', dry_run: true })
+  check('AN ARCHIVED TARGET AD SET IS REFUSED', [deadSet.status, /archived or deleted/.test(deadSet.body.error), deadSet.posts.length], [400, true, 0])
+
+  const sharedPix = await manage({ action: 'copy_published_ad', ad_id: '120252377105250524', link: 'https://hometown.example/quote', target_ad_set_id: 'adset-web', pixel_id: '444555666', dry_run: true })
+  const foreignPix = await manage({ action: 'copy_published_ad', ad_id: '120252377105250524', link: 'https://hometown.example/quote', target_ad_set_id: 'adset-web', pixel_id: '999888777', dry_run: true })
+  check('A SHARED PIXEL THE ACCOUNT LISTS IS ACCEPTED, AND ONE IT DOES NOT LIST IS REFUSED', [
+    sharedPix.status, sharedPix.body.pixel_id, sharedPix.posts.length, foreignPix.status, /not on/.test(foreignPix.body.error), foreignPix.posts.length,
+  ], [200, '444555666', 0, 400, true, 0])
 
   const media = await manage({ action: 'ad_media', ad_id: '120252377105250524' })
   check('AD MEDIA READS THE VIDEO WITHOUT WRITING, AND STRIPS THE TOKEN', [
@@ -507,17 +619,23 @@ function door() {
     if (fn === 'meta-manage' && body.action === 'copy_published_ad') {
       if (body.ad_id === 'notmine') return answer({ error: "That ad does not belong to Hometown Roofing's ad account." }, 400)
       const status = body.status || 'PAUSED'
+      if (body.target_ad_set_id === 'adset-foreign') return answer({ error: "That ad set does not belong to Hometown Roofing's ad account. Nothing was created." }, 400)
+      if (body.link && body.target_ad_set_id === 'adset1') return answer({ error: 'A website ad needs an ad set that sends people to a website (destination WEBSITE, or optimisation such as OFFSITE_CONVERSIONS or LINK_CLICKS). That ad set does not. Nothing was created.' }, 400)
       return answer({
         ok: true,
         dry_run: body.dry_run === true,
         ad_id: body.ad_id,
         name: 'Hometown video',
         status: 'ACTIVE',
-        adset_id: 'adset1',
+        adset_id: body.target_ad_set_id || 'adset1',
+        source_adset_id: 'adset1',
         creative_id: 'cr-video',
         lead_form_id_before: OLD_FORM,
-        lead_form_id_after: body.lead_form_id || OLD_FORM,
+        lead_form_id_after: body.link ? null : (body.lead_form_id || OLD_FORM),
         kept: { videos: ['1803308117578511'] },
+        destination: body.link ? 'website' : 'instant_form',
+        creative_summary: { destination: body.link ? 'website' : 'instant_form', videos: ['1803308117578511'], primary_texts: ['Video primary'], headlines: ['Video headline'], link: body.link || 'https://fb.me/', lead_form_id: body.link ? null : (body.lead_form_id || OLD_FORM), cta_type: body.link ? 'LEARN_MORE' : 'GET_QUOTE' },
+        target_ad_set: { id: body.target_ad_set_id || 'adset1' },
         new_name: 'WC_Hometown video (copy)',
         new_status: status,
         pause_original: body.pause_original === true,
@@ -606,6 +724,22 @@ function door() {
   const stranger = door()
   const refused = await stranger.ask({ action: 'swap_ad_lead_form', client_id: GID, ad_id: 'notmine', lead_form_id: NEW_FORM, why })
   check('THE DOOR REFUSES AN AD THAT IS NOT IN THIS CLIENT’S ACCOUNT', [refused.status, /does not belong/.test(refused.body.error), stranger.tables.bot_actions.length], [400, true, 0])
+
+  const dryDup = door()
+  const dryCopy = await dryDup.ask({ action: 'duplicate_ad', client_id: GID, ad_id: '120252377105250524', why, dry_run: true })
+  check('THE DOOR DRY RUN DEFAULTS TO PAUSED AND WRITES NOTHING', [
+    dryCopy.status, dryCopy.body.dry_run, dryCopy.body.new_status, dryCopy.body.adset_id, dryDup.tables.bot_actions.length, dryDup.calls.filter((c) => c.body?.action === 'copy_published_ad' && c.body.dry_run !== true).length,
+  ], [200, true, 'PAUSED', 'adset1', 0, 0])
+
+  const moveDoor = door()
+  const moved = await moveDoor.ask({ action: 'duplicate_ad', client_id: GID, ad_id: '120252377105250524', target_ad_set_id: 'adset-web', link: 'https://hometown.example/quote', why, dry_run: true })
+  check('THE DOOR DRY RUN CAN SWITCH DESTINATION AND TARGET AD SET, AND WRITES NOTHING', [
+    moved.status, moved.body.destination, moved.body.adset_id, moved.body.creative_summary.videos, moveDoor.tables.bot_actions.length,
+  ], [200, 'website', 'adset-web', ['1803308117578511'], 0])
+
+  const foreignDoor = door()
+  const foreignMove = await foreignDoor.ask({ action: 'duplicate_ad', client_id: GID, ad_id: '120252377105250524', target_ad_set_id: 'adset-foreign', why })
+  check('THE DOOR REFUSES A TARGET AD SET IN ANOTHER ACCOUNT', [foreignMove.status, /does not belong/.test(foreignMove.body.error), foreignDoor.tables.bot_actions.length], [400, true, 0])
 
   check('THE DOCS NAME THE THREE CALLS', [
     /swap_ad_lead_form/.test(read('docs/bot-door.md')),

@@ -9,6 +9,7 @@
 // The new ad set is always PAUSED. dry_run returns the payload, writes
 // nothing, and asks Meta only for reads.
 
+import { pixelOnList } from '../_shared/accountPixels.js'
 import { audienceForCreate, clampAdvantageAgeMin, judgeLocationTypes, LIVE_IN_ONLY } from '../_shared/adSetTargeting.js'
 import { restrictedSpecial, specialGeoProblem } from '../_shared/specialAdCategory.js'
 import { checkPublishLink } from '../../../src/lib/landingPages.js'
@@ -238,13 +239,13 @@ function optimizationOf(body, campaign) {
 }
 
 async function pixelOnAccount({ ask, client, pixelId }) {
-  const id = String(pixelId || '').trim()
+  const id = String(pixelId ?? '').trim()
   if (!id) return { error: 'pixel_id is needed for a website ad set. Nothing was created.' }
   if (!/^\d{5,20}$/.test(id)) return { error: 'pixel_id has to be the pixel’s id, digits only. Nothing was created.' }
   const listed = await ask('meta-manage', { action: 'ad_pixels', client_id: client.id })
   if (!listed.ok) return { status: 502, error: `The CRM could not read this account’s pixels: ${clip(listed.error, 300)}` }
   const pixels = Array.isArray(listed.data?.pixels) ? listed.data.pixels : []
-  const hit = pixels.find((row) => String(row?.id || '') === id)
+  const hit = pixelOnList(pixels, id)
   if (!hit) {
     const known = pixels.some((row) => String(row?.id || ''))
     return { error: known ? `pixel_id ${id} is not a pixel on ${client.name}'s ad account. Nothing was created.` : `Unknown pixel ${id}. It is not on ${client.name}'s ad account. Nothing was created.` }
