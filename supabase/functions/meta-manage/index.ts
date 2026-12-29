@@ -89,8 +89,12 @@
 //                                              -> a copy of an ad set in its own campaign,
 //                                                 with some existing ads, at its own budget
 //   ad_account_status {client_id}              -> account_status, disable_reason, masked
-//                                                 funding, spend, and whether it can run.
+//                                                 funding, spend, whether it can run, and
+//                                                 the business portfolio that owns it.
 //                                                 Read only. The client must own the account.
+//                                                 A failed ownership read does not fail the
+//                                                 status: business, owner and owned_by_agency
+//                                                 are null, with a short note.
 //   create_adset_scratch {client_id, campaign_id, name, targeting, optimization, ...}
 //                                              -> one paused ad set built from scratch.
 //                                                 A website pixel has to be on the same
@@ -159,7 +163,7 @@ import { advantageAgeClampNote, ageRangeNote, applyCreateAudience, applyUpdate, 
 import { judgeSpecialAdCategories, prepareRestrictedTargeting, restrictedSpecial, specialGeoProblem } from '../_shared/specialAdCategory.js'
 import { pixelOnList } from '../_shared/accountPixels.js'
 import { creativeSummary, judgeAdSetForDestination, targetAdSetSummary } from '../_shared/adCopyDestination.js'
-import { shapeAccountStatus } from '../_shared/adAccountStatus.js'
+import { shapeAccountBusiness, shapeAccountStatus, unreadAccountBusiness } from '../_shared/adAccountStatus.js'
 import { audienceOverlap, shapeCustomAudience } from '../_shared/customAudiences.js'
 import { leadFormFromCreative } from '../_shared/adLeadForm.js'
 import { planAdDescription } from '../_shared/adDescription.js'
@@ -1138,9 +1142,11 @@ Deno.serve(async (req) => {
     }
 
     // -----------------------------------------------------------------------
-    // AD ACCOUNT STATUS — whether this client's account can run ads.
-    // Read only. The account comes from the client row. Funding is Meta's
-    // masked type and display_string only.
+    // AD ACCOUNT STATUS — whether this client's account can run ads, and
+    // which business portfolio owns it. Read only. The account comes from
+    // the client row. Funding is Meta's masked type and display_string only.
+    // Ownership is a second GET so a refused optional field cannot fail the
+    // status read.
     // -----------------------------------------------------------------------
     if (action === 'ad_account_status') {
       const pixelAct = pixelAccount(client.meta_ad_account_id)
@@ -1153,10 +1159,19 @@ Deno.serve(async (req) => {
           { fields: 'account_status,disable_reason,funding_source_details,amount_spent,spend_cap,balance,currency' },
           token
         )
+        let ownership
+        try {
+          const owned = await graphGet(pixelAct, { fields: 'business{id,name},owner' }, token)
+          ownership = shapeAccountBusiness(owned)
+        } catch (ownErr) {
+          const ownMessage = hideToken(ownErr instanceof Error ? ownErr.message : String(ownErr))
+          ownership = unreadAccountBusiness(ownMessage || 'Meta could not read which business owns this ad account.')
+        }
         return json({
           client: client.name,
           ad_account_id: pixelAct,
           ...shapeAccountStatus(raw),
+          ...ownership,
         })
       } catch (err) {
         const message = hideToken(err instanceof Error ? err.message : String(err))
