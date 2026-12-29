@@ -79,8 +79,11 @@
 // creative, the same ad id. The form has to be on the creative's Page and
 // ACTIVE. dry_run writes nothing.
 //
-// duplicate_ad makes one new ad in the same ad set from a creative rebuilt
-// from a published ad. Default PAUSED. One ad a call, inside the four-ads
+// duplicate_ad makes one new ad from a creative rebuilt from a published
+// ad. Default PAUSED. The copy stays in the source ad set unless
+// target_ad_set_id names another ad set in this client's account.
+// lead_form_id on a website ad rebuilds it as a lead ad. link on a lead
+// ad rebuilds it as a website ad. One ad a call, inside the four-ads
 // publish limit. pause_original pauses the source ad. Both are logged.
 //
 // ad_media only reads the pictures and video on one published ad. Any open
@@ -1996,7 +1999,7 @@ async function updateAdDescription({ supabase, client, body, bot, key, ask, post
 }
 
 const LEAD_FORM_NOTE = 'The ad id stays the same. Meta cannot edit a creative, so a new creative is made with this lead form and the ad points at it. Images, video, primary text, headlines, the button, the Page, Instagram and the ad status are copied and not changed. Meta may review the ad again. Likes and comments stay on the old post.'
-const DUPLICATE_NOTE = 'A new ad is made in the same ad set from a creative rebuilt from the original. Meta may review the new ad. Likes and comments stay on the original post. One call makes one ad, inside the four-ads publish limit. The new ad is paused unless status is ACTIVE.'
+const DUPLICATE_NOTE = 'A new ad is made from a creative rebuilt from the original. The copy stays in the source ad set unless target_ad_set_id names another ad set in this account. Meta may review the new ad. Likes and comments stay on the original post. One call makes one ad, inside the four-ads publish limit. The new ad is paused unless status is ACTIVE.'
 
 function publicLeadFormAd(row) {
   return {
@@ -2196,18 +2199,32 @@ async function duplicateAd({ supabase, client, body, bot, key, ask, post, now })
   if (statusAsked !== 'ACTIVE' && statusAsked !== 'PAUSED') return { status: 400, body: { error: 'status has to be ACTIVE or PAUSED.' } }
   const formAsked = body?.lead_form_id == null || String(body.lead_form_id).trim() === '' ? '' : String(body.lead_form_id).trim()
   if (formAsked && !/^\d{5,30}$/.test(formAsked)) return { status: 400, body: { error: 'lead_form_id has to be the form’s id from lead_forms.' } }
+  const linkAsked = body?.link == null || String(body.link).trim() === '' ? '' : String(body.link).trim()
+  if (linkAsked) {
+    const checked = checkPublishLink(linkAsked)
+    if (!checked.url) return { status: 400, body: { error: checked.error || 'link has to be an https address, like https://example.com/your-page.' } }
+  }
+  if (formAsked && linkAsked) return { status: 400, body: { error: 'Pass lead_form_id or link, not both.' } }
+  const targetAsked = body?.target_ad_set_id == null || String(body.target_ad_set_id).trim() === '' ? '' : String(body.target_ad_set_id).trim()
+  const ctaAsked = body?.cta_type == null || String(body.cta_type).trim() === '' ? '' : String(body.cta_type).trim().toUpperCase()
+  const pixelAsked = body?.pixel_id == null || String(body.pixel_id).trim() === '' ? '' : String(body.pixel_id).trim()
+  if (pixelAsked && !/^\d{5,20}$/.test(pixelAsked)) return { status: 400, body: { error: 'pixel_id has to be the pixel’s id, digits only.' } }
   const pauseOriginal = body?.pause_original === true
   const dry = body?.dry_run === true
-  const preview = await ask('meta-manage', {
+  const copyBody = {
     action: 'copy_published_ad',
     client_id: client.id,
     ad_id: adId,
     status: statusAsked,
     pause_original: pauseOriginal,
     ...(formAsked ? { lead_form_id: formAsked } : {}),
+    ...(linkAsked ? { link: checkPublishLink(linkAsked).url } : {}),
+    ...(targetAsked ? { target_ad_set_id: targetAsked } : {}),
+    ...(ctaAsked ? { cta_type: ctaAsked } : {}),
+    ...(pixelAsked ? { pixel_id: pixelAsked } : {}),
     ...(body?.name ? { name: String(body.name) } : {}),
-    dry_run: true,
-  })
+  }
+  const preview = await ask('meta-manage', { ...copyBody, dry_run: true })
   if (!preview.ok) return manageRefusal(preview)
   const plan = preview.data || {}
   if (dry) {
@@ -2219,10 +2236,15 @@ async function duplicateAd({ supabase, client, body, bot, key, ask, post, now })
         ad_id: plan.ad_id || adId,
         name: plan.name || adId,
         adset_id: plan.adset_id || null,
+        source_adset_id: plan.source_adset_id || plan.adset_id || null,
         creative_id: plan.creative_id || null,
         lead_form_id_before: plan.lead_form_id_before || null,
         lead_form_id_after: plan.lead_form_id_after || null,
         kept: plan.kept || null,
+        destination: plan.destination || null,
+        creative_summary: plan.creative_summary || null,
+        target_ad_set: plan.target_ad_set || null,
+        pixel_id: plan.pixel_id || null,
         new_name: plan.new_name || null,
         new_status: plan.new_status || statusAsked,
         pause_original: pauseOriginal,
@@ -2238,15 +2260,7 @@ async function duplicateAd({ supabase, client, body, bot, key, ask, post, now })
     const left = limits.max_per_day - used
     return { status: 400, body: { error: `This takes ${plural(takes, 'change')} and you have ${left} left today. Propose it instead.`, changes_left_today: left } }
   }
-  const sent = await ask('meta-manage', {
-    action: 'copy_published_ad',
-    client_id: client.id,
-    ad_id: adId,
-    status: statusAsked,
-    pause_original: pauseOriginal,
-    ...(formAsked ? { lead_form_id: formAsked } : {}),
-    ...(body?.name ? { name: String(body.name) } : {}),
-  })
+  const sent = await ask('meta-manage', copyBody)
   if (!sent.ok || !sent.data?.new_ad_id) {
     await logDescription(supabase, {
       client_id: client.id,
@@ -2274,7 +2288,7 @@ async function duplicateAd({ supabase, client, body, bot, key, ask, post, now })
     object_name: clip(made.new_name || made.new_ad_id, 200),
     before: { from_ad_id: adId, creative_id: plan.creative_id || null, status: plan.status || null },
     after: { ad_id: made.new_ad_id, creative_id: made.new_creative_id || null, status: made.new_status || statusAsked, lead_form_id: made.lead_form_id_after || null },
-    summary: `Duplicated the ad "${clip(plan.name || adId, 120)}" into the same ad set, ${statusAsked === 'ACTIVE' ? 'on' : 'paused'}.`,
+    summary: `Duplicated the ad "${clip(plan.name || adId, 120)}" into ad set ${clip(made.adset_id || plan.adset_id || 'the source ad set', 40)}, ${statusAsked === 'ACTIVE' ? 'on' : 'paused'}.`,
     why: why.why,
     status: 'done',
     result: null,
@@ -2311,7 +2325,11 @@ async function duplicateAd({ supabase, client, body, bot, key, ask, post, now })
       ad_id: adId,
       name: plan.name || adId,
       adset_id: made.adset_id || plan.adset_id || null,
+      source_adset_id: made.source_adset_id || plan.source_adset_id || null,
       creative_id: plan.creative_id || null,
+      destination: made.destination || plan.destination || null,
+      creative_summary: made.creative_summary || plan.creative_summary || null,
+      target_ad_set: made.target_ad_set || plan.target_ad_set || null,
       new_ad_id: made.new_ad_id,
       new_creative_id: made.new_creative_id || null,
       new_name: made.new_name || plan.new_name || null,

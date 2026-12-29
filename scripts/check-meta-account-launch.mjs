@@ -6,6 +6,7 @@
 // website. Always paused. A pixel from another account is refused. dry_run
 // writes nothing. Copy mode and the create_ad_set gates stay as they were.
 import { readFileSync } from 'node:fs'
+import { pixelOnList } from '../supabase/functions/_shared/accountPixels.js'
 import { shapeAccountStatus } from '../supabase/functions/_shared/adAccountStatus.js'
 import { metaAccountActions } from '../supabase/functions/bot-door/metaAccountActions.js'
 import { createAdSetFromScratch } from '../supabase/functions/bot-door/adsetScratchActions.js'
@@ -87,7 +88,7 @@ const ask = async (fn, body) => {
     if (body.location_type === 'city' && /austin/i.test(body.q)) return { ok: true, data: { locations: [{ key: '2524318', name: 'Austin', type: 'city', region: 'Texas', country_code: 'US' }] } }
     return { ok: true, data: { locations: [] } }
   }
-  if (body.action === 'ad_pixels') return { ok: true, data: { pixels: [{ id: '111222333', name: 'Northside pixel' }] } }
+  if (body.action === 'ad_pixels') return { ok: true, data: { pixels: [{ id: '111222333', name: 'Northside pixel' }, { id: 444555666, name: 'Shared Business pixel' }] } }
   if (body.action === 'custom_audiences') return { ok: true, data: { audiences: [] } }
   if (body.action === 'create_adset_scratch') {
     if (body.dry_run) return { ok: true, data: { dry_run: true, payload: { ...body, status: 'PAUSED' }, targeting: body.targeting, status: 'PAUSED' } }
@@ -141,6 +142,16 @@ const foreign = await createAdSetFromScratch({
   body: { campaign_id: 'c-abo', name: 'Wrong pixel', geo: { type: 'zips', zips: ['78701'] }, optimization: 'website', pixel_id: '999888777', link: 'https://northside.example/quote', daily_budget: 20 },
 })
 check('A PIXEL THAT IS NOT ON THIS ACCOUNT IS REFUSED', [foreign.status, /not a pixel|Unknown pixel/.test(foreign.body.error), tables.bot_actions.filter((r) => r.object_name === 'WC_Wrong pixel').length], [400, true, 0])
+
+manageCalls.length = 0
+const shared = await createAdSetFromScratch({
+  ...base,
+  body: { campaign_id: 'c-abo', name: 'Shared pixel', geo: { type: 'zips', zips: ['78701'] }, optimization: 'website', pixel_id: 444555666, link: 'https://northside.example/quote', daily_budget: 20 },
+})
+const sharedCall = manageCalls.find((c) => c.action === 'create_adset_scratch')
+check('A PIXEL THE ACCOUNT READ LISTS, INCLUDING A SHARED ONE, IS ACCEPTED AS TEXT', [
+  shared.status, sharedCall.pixel_id, pixelOnList([{ id: 444555666 }], '444555666'), pixelOnList([{ id: '111222333' }], '999888777'),
+], [200, '444555666', true, false])
 
 const missingCamp = await createAdSetFromScratch({
   ...base,
@@ -232,7 +243,11 @@ globalThis.fetch = async (url, init = {}) => {
     }
     if (path === 'c-abo') return answer({ id: 'c-abo', account_id: '11111', objective: 'OUTCOME_LEADS', bid_strategy: 'LOWEST_COST_WITHOUT_CAP' })
     if (path === 'c-other') return answer({ id: 'c-other', account_id: '999', objective: 'OUTCOME_LEADS' })
+    if (path === 'act_11111/adspixels') {
+      return answer({ data: [{ id: '111222333', name: 'Owned pixel' }, { id: 444555666, name: 'Shared Business pixel' }] })
+    }
     if (path === '111222333') return answer({ id: '111222333', account_id: '11111' })
+    if (path === '444555666') return answer({ error: { message: 'Unsupported get request. Shared pixel node.', code: 100 } }, 400)
     if (path === '999888777') return answer({ id: '999888777', account_id: '999' })
     return answer({ error: { message: 'Unsupported get request.', code: 100 } }, 400)
   }
@@ -283,6 +298,11 @@ const otherCamp = await call({ ...scratch, campaign_id: 'c-other' })
 check('META-MANAGE REFUSES A PIXEL OR A CAMPAIGN FROM ANOTHER ACCOUNT, AND CREATES NOTHING', [
   otherPixel.status, /not on/.test(otherPixel.body.error), otherPixel.posts.length, otherCamp.status, /does not belong/.test(otherCamp.body.error), otherCamp.posts.length,
 ], [400, true, 0, 400, true, 0])
+
+const sharedPixel = await call({ ...scratch, optimization: 'website', pixel_id: '444555666', page_id: undefined, link: 'https://northside.example/quote', dry_run: true })
+check('META-MANAGE ACCEPTS A SHARED PIXEL THE adspixels READ LISTS, EVEN WHEN THE PIXEL NODE CANNOT BE READ', [
+  sharedPixel.status, sharedPixel.body.dry_run, sharedPixel.body.payload.promoted_object.pixel_id, sharedPixel.posts.length, sharedPixel.gets.some((g) => g.get === 'act_11111/adspixels'), sharedPixel.gets.some((g) => g.get === '444555666'),
+], [200, true, '444555666', 0, true, false])
 
 const door = read('supabase/functions/bot-door/metaAccountActions.js').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*(\/\/|--).*$/gm, '')
 check('THE DOOR STATUS READ WRITES NOTHING AND NEVER HOLDS THE META TOKEN', [/graph\.facebook|META_ACCESS_TOKEN|graphPost/.test(door), /\.(insert|update|upsert|delete)\(/.test(door)], [false, false])
