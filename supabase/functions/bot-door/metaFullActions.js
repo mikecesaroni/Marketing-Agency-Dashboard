@@ -113,6 +113,7 @@
 import { adCreativeSlack, adsForStatus, storedCreatives } from '../../../src/lib/adSlack.js'
 import { checkPublishLink } from '../../../src/lib/landingPages.js'
 import { audienceForCreate, judgeUpdate } from '../_shared/adSetTargeting.js'
+import { createAdSetFromScratch } from './adsetScratchActions.js'
 import { categoryAsk, categoryLog, copiedPlacesProblem, judgeSpecialAdCategories, restrictedSpecial, specialLocationProblem } from '../_shared/specialAdCategory.js'
 import { MIN_BUDGET, handsLimits, handsPowers, pauseMarks, spendsAChange } from './handsActions.js'
 
@@ -303,7 +304,7 @@ function namedLike(list, raw) {
 }
 
 /** Dollars of new budget this client already added today, Eastern time. Cents. */
-async function newBudgetSpent(supabase, clientId, now) {
+export async function newBudgetSpent(supabase, clientId, now) {
   const start = etDayStart(now).toISOString()
   const day = etDateKey(now)
   const { data, error } = await supabase.from('bot_actions').select('after, status, kind, created_at').eq('client_id', clientId).in('kind', ['create_campaign', 'create_ad_set']).eq('status', 'done').gte('created_at', start)
@@ -319,7 +320,7 @@ async function newBudgetSpent(supabase, clientId, now) {
 }
 
 /** A campaign or ad set name already in the account, or already created through this door. */
-async function takenName(supabase, clientId, kind, list, raw) {
+export async function takenName(supabase, clientId, kind, list, raw) {
   const live = namedLike(list, raw)
   if (live) return String(live.name || agencyName(raw))
   const { data, error } = await supabase.from('bot_actions').select('object_name, status, kind').eq('client_id', clientId).eq('kind', kind).eq('status', 'done')
@@ -633,7 +634,7 @@ function audienceFields(body, location) {
 }
 
 /** Every supplied audience id has to be on this client's ad account. Empty lists are a clear, not a lookup. */
-async function audiencesAllowed(ask, client, fields) {
+export async function audiencesAllowed(ask, client, fields) {
   const wanted = []
   for (const key of ['custom_audiences', 'excluded_custom_audiences']) {
     if (!Array.isArray(fields?.[key])) continue
@@ -857,7 +858,7 @@ function moneyRow(cents) {
   return dollars(cents)
 }
 
-async function logAction(supabase, row) {
+export async function logAction(supabase, row) {
   const { error } = await supabase.from('bot_actions').insert(row)
   if (error) throw new Error(error.message)
 }
@@ -2436,6 +2437,16 @@ export async function metaFullActions({ supabase, supabaseUrl = '', action, body
   }
   if (body.status != null && String(body.status).trim() && String(body.status).trim().toUpperCase() !== 'PAUSED') {
     return { status: 400, body: { error: 'A new ad set is created paused. Turn it on with set_meta_status.' } }
+  }
+  const namedScratchId = String(body.copy_targeting_from_ad_set_id || '').trim()
+  const aliasScratch = String(body.copy_targeting || '').trim()
+  // From scratch when asked, or when there is no ad set to copy. Copy mode
+  // below is unchanged when a source is named and from_scratch is not true.
+  if (body.from_scratch === true || (!namedScratchId && !aliasScratch)) {
+    return createAdSetFromScratch({
+      supabase, client, body, bot, ask, post, why: why.why, limits, used, now,
+      judgeNewBudget, newBudgetSpent, takenName, audiencesAllowed, logAction,
+    })
   }
   // Shape and radius only. A miss here never calls Meta. The places themselves
   // are resolved later, after the budget and the form check out.

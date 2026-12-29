@@ -87,6 +87,12 @@
 //                                                 active child.
 //                                              -> a copy of an ad set in its own campaign,
 //                                                 with some existing ads, at its own budget
+//   ad_account_status {client_id}              -> account_status, disable_reason, masked
+//                                                 funding, spend, and whether it can run.
+//                                                 Read only. The client must own the account.
+//   create_adset_scratch {client_id, campaign_id, name, targeting, optimization, ...}
+//                                              -> one paused ad set built from scratch.
+//                                                 dry_run returns the payload and posts nothing.
 //   ad_pixels       {client_id}                -> pixels on this client's ad account.
 //                                                 Read only. id, name, last_fired_time,
 //                                                 creation_time, is_unavailable.
@@ -138,8 +144,9 @@
 // rebuilds a creative from an ad that is already live.
 
 import { adImagesByHash, hashesFromCreative, placementFromCreative, publicImageUrl } from '../_shared/adPlacement.js'
-import { advantageAgeClampNote, ageRangeNote, applyCreateAudience, applyUpdate, audienceForCreate, FREQUENTLY_IN_NOTE, judgeUpdate, readTargetingFields } from '../_shared/adSetTargeting.js'
+import { advantageAgeClampNote, ageRangeNote, applyCreateAudience, applyUpdate, audienceForCreate, clampAdvantageAgeMin, FREQUENTLY_IN_NOTE, judgeUpdate, readTargetingFields } from '../_shared/adSetTargeting.js'
 import { judgeSpecialAdCategories, prepareRestrictedTargeting, restrictedSpecial, specialGeoProblem } from '../_shared/specialAdCategory.js'
+import { shapeAccountStatus } from '../_shared/adAccountStatus.js'
 import { audienceOverlap, shapeCustomAudience } from '../_shared/customAudiences.js'
 import { leadFormFromCreative } from '../_shared/adLeadForm.js'
 import { planAdDescription } from '../_shared/adDescription.js'
@@ -1105,6 +1112,33 @@ Deno.serve(async (req) => {
       } catch (err) {
         const message = hideToken(err instanceof Error ? err.message : String(err))
         return json({ error: message || 'Meta could not list the pixels.', ad_account_id: pixelAct }, 502)
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // AD ACCOUNT STATUS — whether this client's account can run ads.
+    // Read only. The account comes from the client row. Funding is Meta's
+    // masked type and display_string only.
+    // -----------------------------------------------------------------------
+    if (action === 'ad_account_status') {
+      const pixelAct = pixelAccount(client.meta_ad_account_id)
+      if (!pixelAct) {
+        return json({ error: `${client.name} has no Meta ad account id on file.` }, 400)
+      }
+      try {
+        const raw = await graphGet(
+          pixelAct,
+          { fields: 'account_status,disable_reason,funding_source_details,amount_spent,spend_cap,balance,currency' },
+          token
+        )
+        return json({
+          client: client.name,
+          ad_account_id: pixelAct,
+          ...shapeAccountStatus(raw),
+        })
+      } catch (err) {
+        const message = hideToken(err instanceof Error ? err.message : String(err))
+        return json({ error: message || 'Meta could not read the ad account status.', ad_account_id: pixelAct }, 502)
       }
     }
 
@@ -3439,6 +3473,114 @@ Deno.serve(async (req) => {
         creative_id: creative?.id ? String(creative.id) : null,
         images,
         videos,
+      })
+    }
+
+    // -----------------------------------------------------------------------
+    // CREATE AD SET FROM SCRATCH — a new paused ad set with targeting built
+    // here, not copied. The campaign has to be in this client's account.
+    // A website pixel has to be on that same account. dry_run reads and
+    // returns the payload. Nothing is posted.
+    // -----------------------------------------------------------------------
+    if (action === 'create_adset_scratch') {
+      const campaignId = String(body.campaign_id || '').trim()
+      const rawName = String(body.name || '').trim()
+      if (!campaignId) return json({ error: 'campaign_id is required.' }, 400)
+      if (!rawName) return json({ error: 'name is required.' }, 400)
+      if (String(body.status || 'PAUSED').toUpperCase() !== 'PAUSED') {
+        return json({ error: 'A new ad set is created paused. Turn it on afterwards.' }, 400)
+      }
+      const targetingIn = body.targeting && typeof body.targeting === 'object' && !Array.isArray(body.targeting) ? body.targeting : null
+      if (!targetingIn?.geo_locations || typeof targetingIn.geo_locations !== 'object') {
+        return json({ error: 'targeting.geo_locations is required. Nothing was created.' }, 400)
+      }
+      const parent = await graphGet(
+        encodeURIComponent(campaignId),
+        { fields: 'id,account_id,objective,daily_budget,lifetime_budget,bid_strategy,special_ad_categories,special_ad_category_country' },
+        token
+      )
+      if (actId(String(parent?.account_id || '')) !== account) {
+        return json({ error: `That campaign does not belong to ${client.name}'s ad account.` }, 400)
+      }
+      const campaignDaily = Number(parent?.daily_budget) || 0
+      const campaignLife = Number(parent?.lifetime_budget) || 0
+      const cbo = campaignDaily > 0 || campaignLife > 0
+      const bids = adSetBidFields(cbo, parent?.bid_strategy)
+      if (bids.error) return json({ error: bids.error }, 400)
+      const asked = body.daily_budget_cents
+      const askedSet = asked !== undefined && asked !== null && asked !== ''
+      let dailyBudget: number | null = null
+      if (cbo) {
+        if (askedSet) return json({ error: 'This campaign holds the budget. Leave daily_budget_cents off. The campaign’s budget is not changed.' }, 400)
+      } else {
+        const want = Math.round(Number(asked))
+        if (!Number.isFinite(want) || want < 100 || want > 5000) {
+          return json({ error: 'daily_budget_cents has to be from 100 ($1) to 5000 ($50). Nothing was created.' }, 400)
+        }
+        dailyBudget = want
+      }
+
+      const lead = String(body.optimization || 'lead_form') !== 'website'
+      const pageId = String(body.page_id || client.meta_page_id || '')
+      const pixel = String(body.pixel_id || '').trim()
+      if (lead) {
+        if (!pageId) return json({ error: `${client.name} has no Facebook Page set in the CRM.` }, 400)
+      } else {
+        if (!/^\d{5,20}$/.test(pixel)) return json({ error: 'pixel_id has to be the pixel’s id, digits only.' }, 400)
+        try {
+          const owned = await graphGet(encodeURIComponent(pixel), { fields: 'id,account_id' }, token)
+          const pixelAct = pixelAccount(String(owned?.account_id || ''))
+          if (!pixelAct || pixelAct !== account) {
+            return json({ error: `That pixel is not on ${client.name}'s ad account. Nothing was created.` }, 400)
+          }
+        } catch {
+          return json({ error: `Unknown pixel ${pixel}. It is not on ${client.name}'s ad account. Nothing was created.` }, 400)
+        }
+      }
+
+      const targeting = dropBidFields(JSON.parse(JSON.stringify(targetingIn)))
+      const ageClamp = clampAdvantageAgeMin(targeting)
+      if (restrictedSpecial(parent?.special_ad_categories)) {
+        const problem = specialGeoProblem(targeting.geo_locations, targeting.excluded_geo_locations, 'created')
+        if (problem) return json({ error: problem }, 400)
+        prepareRestrictedTargeting(targeting, { auditPlaces: false, stopped: 'created' })
+      }
+      const name = wcName(rawName).slice(0, 200)
+      const payload = {
+        name,
+        campaign_id: campaignId,
+        billing_event: 'IMPRESSIONS',
+        optimization_goal: lead ? 'LEAD_GENERATION' : 'OFFSITE_CONVERSIONS',
+        ...bids.fields,
+        destination_type: lead ? 'ON_AD' : 'WEBSITE',
+        promoted_object: lead ? { page_id: pageId } : { pixel_id: pixel, custom_event_type: 'LEAD' },
+        targeting,
+        status: 'PAUSED',
+        ...(dailyBudget == null ? {} : { daily_budget: dailyBudget }),
+        ...(body.start_time ? { start_time: String(body.start_time) } : {}),
+      }
+      if (body.dry_run === true) {
+        return json({
+          ok: true,
+          dry_run: true,
+          payload,
+          targeting,
+          campaign_id: campaignId,
+          status: 'PAUSED',
+          ...(ageClamp ? { age_min_clamped: ageClamp } : {}),
+        })
+      }
+      const made = await graphPost(`${account}/adsets`, payload, token, 'create ad set')
+      return json({
+        ok: true,
+        adset_id: String(made?.id || ''),
+        name,
+        status: 'PAUSED',
+        campaign_id: campaignId,
+        from_scratch: true,
+        daily_budget_cents: dailyBudget,
+        payload,
+        ...(ageClamp ? { age_min_clamped: ageClamp } : {}),
       })
     }
 

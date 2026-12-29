@@ -98,6 +98,7 @@
 //                                Needs full Meta reins and you_may.run_meta_ads. Topic "meta_full_reins".
 //   create_ad_set { client_id, campaign_id, name, lead_form_id, copy_targeting_from_ad_set_id, fund_from_ad_set_id?, daily_budget?, new_daily_budget?, location?, location_types?, targeting_automation?, why }
 //                                one paused lead ad set. copy_targeting_from_ad_set_id is any ad set in this account. form_id is the same as lead_form_id.
+//                                No source, or from_scratch true: build targeting here. geo, optimization lead_form or website, daily_budget on abo. dry_run writes nothing.
 //                                new_daily_budget on an abo lead ad set is new spend, $1 to $50, same Eastern-day cap. Needs full Meta reins and you_may.run_meta_ads.
 //                                destination "website" makes a landing-page ad set instead: link (https), no lead form, fund_from keeps $5.
 //                                location is optional: { include: [{ city: 'Meridian, MS', radius_miles: 20 } | { zip: '39301' }], exclude: [...] }.
@@ -115,7 +116,7 @@
 //   swap_ad_lead_form { client_id, ad_id | ad_ids, lead_form_id, why, dry_run? }   only the lead form, same ad id. Needs full Meta reins and you_may.run_meta_ads. dry_run writes nothing. Topic "meta_full_reins".
 //   duplicate_ad { client_id, ad_id, lead_form_id?, status?, name?, pause_original?, why, dry_run? }   a new ad in the same ad set from a rebuilt creative. Default PAUSED. Same gates. Topic "meta_full_reins".
 //   ad_media { client_id, ad_id }   images and video on one published ad. Read only. Any open key. Does not count toward the day. Topic "meta_full_reins".
-//   meta_ad_account { client_id }   the Meta ad account id stored on the client (clients.meta_ad_account_id wins) and the pixels on that account, read live. Read only. Any open key. Does not count toward the day. Topic "meta_full_reins".
+//   meta_ad_account { client_id }   the Meta ad account id stored on the client (clients.meta_ad_account_id wins), the pixels, and the account status: can_run, funding summary, spend. Read only. Any open key. Does not count toward the day. Topic "meta_full_reins".
 //   meta_page { client_id, page_id? }   the Facebook Page, promote_pages, leadgen_tos_accepted and the Lead Ads terms url. Read only. Any open key. Does not count toward the day. Works when no Page is saved. Topic "meta_full_reins".
 //   set_meta_page { client_id, page_id?, dry_run?, why? }   save a Facebook Page id on the client. Does not need full Meta reins. A real run needs you_may.set_meta_page. dry_run writes nothing. Topic "meta_full_reins".
 //   create_pixel { client_id, name?, pixel_id?, dry_run?, why? }   save a Meta pixel id on the client. Does not need full Meta reins. A real run needs you_may.make_pixels. dry_run writes nothing. Topic "meta_full_reins".
@@ -530,7 +531,7 @@ const META_FULL_GUIDE = {
   what: 'Meta end to end. Needs you_may.run_meta_ads. Full access does not turn that on. full_meta_reins is the client flag.',
   rules: [
     'publish with approve: true approves a static this key dropped, then publishes it.',
-    'create_ad_set makes one paused ad set. form_id is lead_form_id. location_types is "home", "recent", or both. With location and none sent, it is ["home"]. advantage_audience is true or false (0 or 1 still works). false turns Advantage+ audience off and keeps age_min above 25. Left off, age_min is lowered to 25. frequently_in is refused.',
+    'create_ad_set makes one paused ad set. form_id is lead_form_id. location_types is "home", "recent", or both. With location and none sent, it is ["home"]. advantage_audience is true or false (0 or 1 still works). false turns Advantage+ audience off and keeps age_min above 25. Left off, age_min is lowered to 25. frequently_in is refused. No copy source builds from scratch.',
     'location is include and exclude. A city radius is 10 to 50 miles, or 0 or left off for the city itself. A ZIP has no radius. An ambiguous place is refused. Special-category cities: 15+ miles.',
     'When the ad set holds the budget, fund_from_ad_set_id is required. The source keeps at least $1. When the campaign holds the budget, leave it off. No call raises a budget.',
     'create_campaign makes one paused website campaign, leads or sales. cbo takes daily_budget from fund_from and that source keeps at least $5. abo sets no campaign budget.',

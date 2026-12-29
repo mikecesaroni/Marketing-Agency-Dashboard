@@ -39,10 +39,14 @@ check('an empty column and a free-text value are not ids', [actAccount(''), actA
 const asked = []
 const ask = async (fn, body) => {
   asked.push({ fn, body })
+  if (body.action === 'ad_account_status') {
+    return { ok: true, data: { account_status: 1, account_status_label: 'ACTIVE', disable_reason: 0, disable_reason_label: 'NONE', funding_source_details: { type: 1, display_string: 'Visa *1234' }, amount_spent: '0', spend_cap: '10000', balance: '0', currency: 'USD', can_run: true, cannot_run_reasons: [] } }
+  }
   return { ok: true, data: { pixels: [PIXEL, { id: 'nope' }, { name: 'missing id' }] } }
 }
 const found = await metaAccountActions({ client: { ...CLIENT, meta_ad_account_id: '1234567890' }, ask })
-check('A CLIENT WITH AN ACCOUNT GETS THE ID, WHERE IT CAME FROM, AND THE PIXELS', [found.status, found.body.ad_account_id, found.body.stored, found.body.source.table, found.body.source.column, /This column wins/.test(found.body.source.wins), found.body.pixels, asked], [200, 'act_1234567890', '1234567890', 'clients', 'meta_ad_account_id', true, [PIXEL], [{ fn: 'meta-manage', body: { action: 'ad_pixels', client_id: CLIENT.id } }]])
+check('A CLIENT WITH AN ACCOUNT GETS THE ID, WHERE IT CAME FROM, AND THE PIXELS', [found.status, found.body.ad_account_id, found.body.stored, found.body.source.table, found.body.source.column, /This column wins/.test(found.body.source.wins), found.body.pixels, asked.map((row) => row.body.action).sort()], [200, 'act_1234567890', '1234567890', 'clients', 'meta_ad_account_id', true, [PIXEL], ['ad_account_status', 'ad_pixels']])
+check('THE SAME READ RETURNS STATUS, MASKED FUNDING, AND WHETHER THE ACCOUNT CAN RUN', [found.body.account_status, found.body.account_status_label, found.body.can_run, found.body.funding_source_details, found.body.currency, found.body.spend_cap], [1, 'ACTIVE', true, { type: 1, display_string: 'Visa *1234' }, 'USD', '10000'])
 
 asked.length = 0
 const none = await metaAccountActions({ client: { ...CLIENT, meta_ad_account_id: null }, ask })

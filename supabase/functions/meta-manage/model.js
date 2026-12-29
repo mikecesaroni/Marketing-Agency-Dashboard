@@ -887,6 +887,83 @@ function prepareRestrictedTargeting(targeting, { auditPlaces = false, stopped = 
 	return { note: SPECIAL_NOTE };
 }
 //#endregion
+//#region supabase/functions/_shared/adAccountStatus.js
+const ACCOUNT_STATUS_LABELS = {
+	1: "ACTIVE",
+	2: "DISABLED",
+	3: "UNSETTLED",
+	7: "PENDING_RISK_REVIEW",
+	8: "PENDING_SETTLEMENT",
+	9: "IN_GRACE_PERIOD",
+	100: "PENDING_CLOSURE",
+	101: "CLOSED"
+};
+const DISABLE_REASON_LABELS = {
+	0: "NONE",
+	1: "ADS_INTEGRITY_POLICY",
+	2: "ADS_IP_REVIEW",
+	3: "RISK_PAYMENT",
+	4: "GRAY_ACCOUNT_SHUT_DOWN",
+	5: "ADS_AFC_REVIEW",
+	6: "BUSINESS_INTEGRITY_RAR",
+	7: "PERMANENT_CLOSE",
+	8: "UNUSED_RESELLER_ACCOUNT",
+	9: "UNUSED_ACCOUNT",
+	10: "UMBRELLA_AD_ACCOUNT",
+	11: "BUSINESS_MANAGER_INTEGRITY_POLICY",
+	12: "MISREPRESENTED_AD_ACCOUNT",
+	13: "AOAB_DESHARE_LEGAL_ENTITY",
+	14: "CTX_THREAD_REVIEW",
+	15: "COMPROMISED_AD_ACCOUNT"
+};
+const CAN_RUN = /* @__PURE__ */ new Set([1, 9]);
+function asNumber(value) {
+	if (value === void 0 || value === null || value === "") return null;
+	const n = Number(value);
+	return Number.isFinite(n) ? n : null;
+}
+function asText(value, n = 80) {
+	return String(value ?? "").replace(/\s+/g, " ").trim().slice(0, n) || null;
+}
+/** Funding Meta already masked. Anything else on the object is dropped. */
+function fundingSummary(raw) {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+	const type = asNumber(raw.type);
+	const display = asText(raw.display_string, 120);
+	if (type == null && !display) return null;
+	return {
+		type,
+		display_string: display
+	};
+}
+/**
+* One account read, shaped for the Bot door.
+* raw is Meta's GET of the ad account. Missing fields stay null.
+*/
+function shapeAccountStatus(raw) {
+	const status = asNumber(raw?.account_status);
+	const disable = asNumber(raw?.disable_reason);
+	const statusLabel = status == null ? null : ACCOUNT_STATUS_LABELS[status] || `STATUS_${status}`;
+	const disableLabel = disable == null ? null : DISABLE_REASON_LABELS[disable] || `REASON_${disable}`;
+	const reasons = [];
+	if (status == null) reasons.push("Meta did not return an account status.");
+	else if (!CAN_RUN.has(status)) reasons.push(`The ad account is ${statusLabel}.`);
+	if (disable != null && disable !== 0) reasons.push(`Meta disabled the account: ${disableLabel}.`);
+	return {
+		account_status: status,
+		account_status_label: statusLabel,
+		disable_reason: disable,
+		disable_reason_label: disableLabel,
+		funding_source_details: fundingSummary(raw?.funding_source_details),
+		amount_spent: asText(raw?.amount_spent, 40),
+		spend_cap: asText(raw?.spend_cap, 40),
+		balance: asText(raw?.balance, 40),
+		currency: asText(raw?.currency, 8),
+		can_run: reasons.length === 0,
+		cannot_run_reasons: reasons
+	};
+}
+//#endregion
 //#region supabase/functions/_shared/adLeadForm.js
 const text = (v) => String(v ?? "").replace(/\s+/g, " ").trim();
 function pushCta(out, cta) {
@@ -2298,6 +2375,23 @@ Deno.serve(async (req) => {
 			} catch (err) {
 				return json({
 					error: hideToken(err instanceof Error ? err.message : String(err)) || "Meta could not list the pixels.",
+					ad_account_id: pixelAct
+				}, 502);
+			}
+		}
+		if (action === "ad_account_status") {
+			const pixelAct = pixelAccount(client.meta_ad_account_id);
+			if (!pixelAct) return json({ error: `${client.name} has no Meta ad account id on file.` }, 400);
+			try {
+				const raw = await graphGet(pixelAct, { fields: "account_status,disable_reason,funding_source_details,amount_spent,spend_cap,balance,currency" }, token);
+				return json({
+					client: client.name,
+					ad_account_id: pixelAct,
+					...shapeAccountStatus(raw)
+				});
+			} catch (err) {
+				return json({
+					error: hideToken(err instanceof Error ? err.message : String(err)) || "Meta could not read the ad account status.",
 					ad_account_id: pixelAct
 				}, 502);
 			}
@@ -4040,6 +4134,95 @@ Deno.serve(async (req) => {
 				creative_id: creative?.id ? String(creative.id) : null,
 				images,
 				videos
+			});
+		}
+		if (action === "create_adset_scratch") {
+			const campaignId = String(body.campaign_id || "").trim();
+			const rawName = String(body.name || "").trim();
+			if (!campaignId) return json({ error: "campaign_id is required." }, 400);
+			if (!rawName) return json({ error: "name is required." }, 400);
+			if (String(body.status || "PAUSED").toUpperCase() !== "PAUSED") return json({ error: "A new ad set is created paused. Turn it on afterwards." }, 400);
+			const targetingIn = body.targeting && typeof body.targeting === "object" && !Array.isArray(body.targeting) ? body.targeting : null;
+			if (!targetingIn?.geo_locations || typeof targetingIn.geo_locations !== "object") return json({ error: "targeting.geo_locations is required. Nothing was created." }, 400);
+			const parent = await graphGet(encodeURIComponent(campaignId), { fields: "id,account_id,objective,daily_budget,lifetime_budget,bid_strategy,special_ad_categories,special_ad_category_country" }, token);
+			if (actId(String(parent?.account_id || "")) !== account) return json({ error: `That campaign does not belong to ${client.name}'s ad account.` }, 400);
+			const campaignDaily = Number(parent?.daily_budget) || 0;
+			const campaignLife = Number(parent?.lifetime_budget) || 0;
+			const cbo = campaignDaily > 0 || campaignLife > 0;
+			const bids = adSetBidFields(cbo, parent?.bid_strategy);
+			if (bids.error) return json({ error: bids.error }, 400);
+			const asked = body.daily_budget_cents;
+			const askedSet = asked !== void 0 && asked !== null && asked !== "";
+			let dailyBudget = null;
+			if (cbo) {
+				if (askedSet) return json({ error: "This campaign holds the budget. Leave daily_budget_cents off. The campaign’s budget is not changed." }, 400);
+			} else {
+				const want = Math.round(Number(asked));
+				if (!Number.isFinite(want) || want < 100 || want > 5e3) return json({ error: "daily_budget_cents has to be from 100 ($1) to 5000 ($50). Nothing was created." }, 400);
+				dailyBudget = want;
+			}
+			const lead = String(body.optimization || "lead_form") !== "website";
+			const pageId = String(body.page_id || client.meta_page_id || "");
+			const pixel = String(body.pixel_id || "").trim();
+			if (lead) {
+				if (!pageId) return json({ error: `${client.name} has no Facebook Page set in the CRM.` }, 400);
+			} else {
+				if (!/^\d{5,20}$/.test(pixel)) return json({ error: "pixel_id has to be the pixel’s id, digits only." }, 400);
+				try {
+					const owned = await graphGet(encodeURIComponent(pixel), { fields: "id,account_id" }, token);
+					const pixelAct = pixelAccount(String(owned?.account_id || ""));
+					if (!pixelAct || pixelAct !== account) return json({ error: `That pixel is not on ${client.name}'s ad account. Nothing was created.` }, 400);
+				} catch {
+					return json({ error: `Unknown pixel ${pixel}. It is not on ${client.name}'s ad account. Nothing was created.` }, 400);
+				}
+			}
+			const targeting = dropBidFields(JSON.parse(JSON.stringify(targetingIn)));
+			const ageClamp = clampAdvantageAgeMin(targeting);
+			if (restrictedSpecial(parent?.special_ad_categories)) {
+				const problem = specialGeoProblem(targeting.geo_locations, targeting.excluded_geo_locations, "created");
+				if (problem) return json({ error: problem }, 400);
+				prepareRestrictedTargeting(targeting, {
+					auditPlaces: false,
+					stopped: "created"
+				});
+			}
+			const name = wcName(rawName).slice(0, 200);
+			const payload = {
+				name,
+				campaign_id: campaignId,
+				billing_event: "IMPRESSIONS",
+				optimization_goal: lead ? "LEAD_GENERATION" : "OFFSITE_CONVERSIONS",
+				...bids.fields,
+				destination_type: lead ? "ON_AD" : "WEBSITE",
+				promoted_object: lead ? { page_id: pageId } : {
+					pixel_id: pixel,
+					custom_event_type: "LEAD"
+				},
+				targeting,
+				status: "PAUSED",
+				...dailyBudget == null ? {} : { daily_budget: dailyBudget },
+				...body.start_time ? { start_time: String(body.start_time) } : {}
+			};
+			if (body.dry_run === true) return json({
+				ok: true,
+				dry_run: true,
+				payload,
+				targeting,
+				campaign_id: campaignId,
+				status: "PAUSED",
+				...ageClamp ? { age_min_clamped: ageClamp } : {}
+			});
+			const made = await graphPost(`${account}/adsets`, payload, token, "create ad set");
+			return json({
+				ok: true,
+				adset_id: String(made?.id || ""),
+				name,
+				status: "PAUSED",
+				campaign_id: campaignId,
+				from_scratch: true,
+				daily_budget_cents: dailyBudget,
+				payload,
+				...ageClamp ? { age_min_clamped: ageClamp } : {}
 			});
 		}
 		return json({ error: `Unknown action "${action}".` }, 400);
