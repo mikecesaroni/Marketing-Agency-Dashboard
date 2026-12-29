@@ -23,6 +23,7 @@
 import { spendsAChange, handsLimits, handsPowers, mayAct } from './handsActions.js'
 import { actAccount, hideSecrets } from './metaAccountActions.js'
 import { availablePixels } from './pixelActions.js'
+import { isDryRun } from '../_shared/dryRun.js'
 import {
   AUDIENCE_TYPES,
   audienceName,
@@ -204,7 +205,7 @@ async function createCustomAudience({ supabase, body, bot, key, client, ask, pos
     if (forms.error) return { status: 400, body: { error: forms.error } }
   }
 
-  const dryRun = body.dry_run === true
+  const dryRun = isDryRun(body.dry_run)
   let why = ''
   let used = 0
   let limits = handsLimits(key)

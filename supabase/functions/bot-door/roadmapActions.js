@@ -28,6 +28,7 @@
 // and run in Node by scripts/check-bot-door.mjs on a stand-in database.
 
 import { buildRoadmap } from '../../../src/lib/roadmap.js'
+import { isDryRun } from '../_shared/dryRun.js'
 
 /** How many steps one call can hand out. A roadmap holds eighteen. */
 export const MAX_ASSIGNMENTS = 30
@@ -184,6 +185,9 @@ export async function roadmapActions({ supabase, action, body = {}, bot = 'A Bot
   if (!roadmap.ready) return { status: 200, body: { client: who, saved: 0, refused: [], note: roadmapForBot(roadmap, handed).why } }
   const asked = Array.isArray(body.assignments) ? body.assignments.slice(0, MAX_ASSIGNMENTS) : []
   if (!asked.length) return { status: 400, body: { error: 'assignments is needed: a list of { step, to, due, note }. step is a step id from the roadmap action; to is a name from its team list.' } }
+  if (isDryRun(body.dry_run)) {
+    return { status: 200, body: { dry_run: true, client: who, assignments: asked.length, note: 'Checked and nothing was written.' } }
+  }
 
   const steps = new Map(roadmap.phases.flatMap((p) => p.steps.map((s) => [s.id, { ...s, phase: p }])))
   const taken = new Map(handed)

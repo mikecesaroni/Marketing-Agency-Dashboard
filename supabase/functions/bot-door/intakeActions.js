@@ -13,6 +13,7 @@ import { accessOverdue } from '../../../src/lib/accessTracker.js'
 import { callSheetForBot, contactsFromRows, containsSecret, einLast4, judgeIntakeAnswer, sheetFromRow, text } from '../../../src/lib/callSheet.js'
 import { handsLimits, handsPowers, spendsAChange } from './handsActions.js'
 import { stageForClient } from './onboardingBoardActions.js'
+import { isDryRun } from '../_shared/dryRun.js'
 import { answersOf } from './leadFormActions.js'
 
 const clip = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n)
@@ -118,6 +119,9 @@ export async function intakeActions({ supabase, action, body, bot, key, client, 
     const used = await changesUsed(supabase, bot, now)
     const limitSentence = `You have made ${plural(limits.max_per_day, 'change')} in the last day, which is your limit.`
     if (used >= limits.max_per_day) return { status: 400, body: { error: limitSentence, you_may: { propose_intake: true }, changes_left_today: 0 } }
+    if (isDryRun(body.dry_run)) {
+      return { status: 200, body: { dry_run: true, answers: answers.length, note: 'Checked and nothing was written.' } }
+    }
 
     const saved = []
     const refused = []

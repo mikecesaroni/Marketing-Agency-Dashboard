@@ -44,6 +44,7 @@
 
 import { parseStaticPath, sizeKeyFor, staticGapLine, staticPath } from '../../../src/lib/staticDrops.js'
 import { handsLimits } from './handsActions.js'
+import { isDryRun } from '../_shared/dryRun.js'
 
 /** How many Bot-made statics may wait for a person, for one client. */
 export const MAX_BOT_WAITING = 6
@@ -259,6 +260,10 @@ export async function dropActions({ supabase, body, bot, key, client, call, now 
   }
   stamp = String(stamp)
 
+  if (isDryRun(body.dry_run)) {
+    return { status: 200, body: { dry_run: true, name, stamp, note: 'Checked and nothing was stored.' } }
+  }
+
   // Bytes first, row second. If any step fails, what this call stored and
   // wrote is taken back out, so half an ad is never left on the board.
   const stored = []
@@ -383,6 +388,10 @@ export async function withdrawStatic({ supabase, body, bot, now = () => new Date
   if ((pubs || []).length) return { status: 400, body: { error: 'That static has been published, so it cannot be withdrawn.' } }
   const waiting = rows.filter((f) => !f.drop_dismissed_at)
   if (!waiting.length) return { status: 400, body: { error: 'That static is already off the board.' } }
+
+  if (isDryRun(body.dry_run)) {
+    return { status: 200, body: { dry_run: true, static_id: `static:${stamp}`, note: 'Checked and nothing was written.' } }
+  }
 
   const when = now().toISOString()
   for (const row of waiting) {

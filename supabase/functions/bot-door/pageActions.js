@@ -16,6 +16,7 @@
 import { pickPage } from '../../../src/lib/pickPage.js'
 import { spendsAChange, handsLimits, handsPowers, mayAct } from './handsActions.js'
 import { hideSecrets } from './metaAccountActions.js'
+import { isDryRun } from '../_shared/dryRun.js'
 
 const clip = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n)
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
@@ -141,7 +142,7 @@ async function setMetaPage({ supabase, body, bot, key, client, ask, post, now = 
     return { status: 200, body: { ok: true, status: 'already_set', page_id: stored, tos_url: tosUrl(stored) } }
   }
 
-  const dryRun = body.dry_run === true
+  const dryRun = isDryRun(body.dry_run)
   let why = ''
   if (!dryRun) {
     why = String(body.why ?? '').trim()

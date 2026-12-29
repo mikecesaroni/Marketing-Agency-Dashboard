@@ -64,8 +64,8 @@ check('the brief names the role and the rules', /help assistant inside The Worki
 check('the brief carries the whole guide', /NAVIGATING THIS CRM/.test(brief) && /THINGS THAT WILL CATCH YOU OUT/.test(brief), true)
 check('the brief says the date', /Today is 2026-10-14/.test(brief), true)
 // A new client page has to be described, and the guide was already at the old
-// ceiling. 121k still fits a cached system prompt with room for the next page.
-check('the brief is cacheable size, under 121k chars', brief.length < 121000, true)
+// ceiling. 122k still fits a cached system prompt with room for the next page.
+check('the brief is cacheable size, under 122k chars', brief.length < 122000, true)
 const ctx = pageContextText({ path: '/publish/c1', title: 'Publish', on_screen: { publish: { ticked: 2 } } })
 check('context names the page and the scope', ctx, 'Where I am: /publish/c1 (Publish).\npublish: {"ticked":2}')
 check('context with nothing registered points at the openers', /open_publish/.test(pageContextText({ path: '/payments' })), true)

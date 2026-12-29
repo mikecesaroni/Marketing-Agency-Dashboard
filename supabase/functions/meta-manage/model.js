@@ -1781,6 +1781,12 @@ function createCallerGuard({ env, fetch: call = fetch, cron = false }) {
 	};
 }
 //#endregion
+//#region supabase/functions/_shared/dryRun.js
+function isDryRun(value) {
+	if (value === true) return true;
+	return typeof value === "string" && value.trim().toLowerCase() === "true";
+}
+//#endregion
 //#region supabase/functions/meta-manage/index.ts
 const GRAPH = `https://graph.facebook.com/v21.0`;
 const CORS = {
@@ -2484,12 +2490,20 @@ Deno.serve(async (req) => {
 		return json({ error: "Expected a JSON body." }, 400);
 	}
 	const action = body.action;
+	if (isDryRun(body.dry_run)) body.dry_run = true;
 	if (action === "create_pixel") {
 		const pixelAct = pixelAccount(String(body.ad_account_id || ""));
 		if (!pixelAct) return json({ error: "ad_account_id has to be a Meta ad account id." }, 400);
 		const name = String(body.name ?? "").trim();
 		if (!name) return json({ error: "name is needed." }, 400);
 		if (name.length > 120) return json({ error: "name has to be 120 characters or less." }, 400);
+		if (isDryRun(body.dry_run)) return json({
+			ok: true,
+			dry_run: true,
+			payload: { name },
+			ad_account_id: pixelAct,
+			note: "Checked and nothing was made."
+		});
 		try {
 			const made = await graphPost(`${pixelAct}/adspixels`, { name }, token, "create pixel");
 			const id = String(made?.id || "").trim();
@@ -2517,6 +2531,17 @@ Deno.serve(async (req) => {
 		if (name.length > 200) return json({ error: "name has to be 200 characters or less." }, 400);
 		const rule = body.rule;
 		if (!rule || typeof rule !== "object" || Array.isArray(rule)) return json({ error: "rule has to be the audience rule object." }, 400);
+		if (isDryRun(body.dry_run)) return json({
+			ok: true,
+			dry_run: true,
+			payload: {
+				name,
+				prefill: true,
+				rule
+			},
+			ad_account_id: audienceAct,
+			note: "Checked and nothing was made."
+		});
 		try {
 			const made = await graphPost(`${audienceAct}/customaudiences`, {
 				name,
@@ -2966,13 +2991,15 @@ Deno.serve(async (req) => {
 		if (action === "search_geolocation") {
 			const q = String(body.q || "").replace(/\s+/g, " ").trim();
 			const kind = String(body.location_type || "").trim();
+			const country = String(body.country_code || "US").trim().toUpperCase() || "US";
 			if (kind !== "city" && kind !== "zip") return json({ error: "location_type has to be city or zip." }, 400);
 			if (q.length < 2) return json({ error: "q is needed: a city or a ZIP." }, 400);
+			if (!/^[A-Z]{2}$/.test(country)) return json({ error: "country_code has to be a 2-letter country code." }, 400);
 			return json({ locations: ((await graphGet("search", {
 				type: "adgeolocation",
 				location_types: JSON.stringify([kind]),
 				q,
-				country_code: "US",
+				country_code: country,
 				limit: "25"
 			}, token)).data || []).map((row) => ({
 				key: String(row.key || ""),
@@ -2981,7 +3008,7 @@ Deno.serve(async (req) => {
 				region: String(row.region || ""),
 				country_code: String(row.country_code || ""),
 				primary_city: String(row.primary_city || "")
-			})).filter((row) => row.key && row.type === kind && row.country_code === "US") });
+			})).filter((row) => row.key && row.type === kind && row.country_code === country) });
 		}
 		if (action === "ad_placement_assets") {
 			const adId = String(body.ad_id || "").trim();
@@ -3125,6 +3152,16 @@ Deno.serve(async (req) => {
 				if (actId(String(current?.account_id || "")) !== account) return json({ error: `That ad does not belong to ${client.name}'s ad account.` }, 400);
 				if (String(current?.status || "").toUpperCase() !== "PAUSED") return json({ error: "It has to be paused in Meta before it can be archived. Pause it first. Nothing was changed." }, 400);
 			}
+			if (isDryRun(body.dry_run)) return json({
+				ok: true,
+				dry_run: true,
+				payload: {
+					level,
+					object_id: objectId,
+					...fields
+				},
+				note: "Checked and nothing was made."
+			});
 			await graphPost(encodeURIComponent(objectId), fields, token, `update ${level}`);
 			if (fields.status && level === "ad") await fetch(`${supabaseUrl}/rest/v1/ad_daily?client_id=eq.${encodeURIComponent(clientId)}&ad_id=eq.${encodeURIComponent(objectId)}`, {
 				method: "PATCH",
@@ -3148,6 +3185,21 @@ Deno.serve(async (req) => {
 			if (!name) return json({ error: "name is required." }, 400);
 			const status = String(body.status || "PAUSED").toUpperCase();
 			if (!STATUSES.has(status)) return json({ error: "status must be ACTIVE or PAUSED." }, 400);
+			const campaignFields = {
+				name,
+				objective: String(body.objective || "OUTCOME_LEADS"),
+				status,
+				special_ad_categories: body.special_ad_categories || [],
+				...body.daily_budget_cents !== void 0 ? { daily_budget: budgetCents(body.daily_budget_cents, "daily_budget_cents") } : { is_adset_budget_sharing_enabled: false }
+			};
+			if (isDryRun(body.dry_run)) return json({
+				ok: true,
+				dry_run: true,
+				payload: campaignFields,
+				name,
+				status,
+				note: "Checked and nothing was made."
+			});
 			return json({
 				ok: true,
 				campaign_id: (await graphPost(`${account}/campaigns`, {
@@ -3177,14 +3229,28 @@ Deno.serve(async (req) => {
 				if (body.fund_from) return json({ error: "new_budget does not take fund_from. Leave it off. Nothing was created." }, 400);
 				const want = Math.round(Number(body.daily_budget_cents));
 				if (!Number.isFinite(want) || want < 100 || want > 5e3) return json({ error: "daily_budget_cents for a new budget has to be from 100 ($1) to 5000 ($50). Nothing was created." }, 400);
-				const made = await graphPost(`${account}/campaigns`, {
+				const freshPayload = {
 					name,
 					objective,
 					status: "PAUSED",
 					...categories.fields,
 					daily_budget: want,
 					bid_strategy: "LOWEST_COST_WITHOUT_CAP"
-				}, token, "create campaign");
+				};
+				if (isDryRun(body.dry_run)) return json({
+					ok: true,
+					dry_run: true,
+					payload: freshPayload,
+					name,
+					status: "PAUSED",
+					objective,
+					destination: "instant_form",
+					budget_mode: mode,
+					new_budget: true,
+					daily_budget_cents: want,
+					note: "Checked and nothing was made."
+				});
+				const made = await graphPost(`${account}/campaigns`, freshPayload, token, "create campaign");
 				return json({
 					ok: true,
 					campaign_id: String(made?.id || ""),
@@ -3223,20 +3289,41 @@ Deno.serve(async (req) => {
 				if (!(fundBefore > 0) || room < 100 || want > room) return json({ error: !(fundBefore > 0) ? "That campaign or ad set has no daily budget to give. Nothing was created." : room < 100 ? "That budget cannot give $1 and still keep $5 a day. Nothing was created." : `That budget is more than this can give. It has $${(fundBefore / 100).toFixed(2)} a day and has to keep $5, so the most is $${(room / 100).toFixed(2)}. Nothing was created.` }, 400);
 				dailyBudget = want;
 				fundAfter = fundBefore - want;
-				await graphPost(encodeURIComponent(fund.id), { daily_budget: fundAfter }, token, "lower the budget the new campaign is funded from");
 			}
+			const fundedPayload = {
+				name,
+				objective,
+				status: "PAUSED",
+				...categories.fields,
+				...dailyBudget == null ? { is_adset_budget_sharing_enabled: false } : {
+					daily_budget: dailyBudget,
+					bid_strategy: "LOWEST_COST_WITHOUT_CAP"
+				}
+			};
+			if (isDryRun(body.dry_run)) return json({
+				ok: true,
+				dry_run: true,
+				payload: fundedPayload,
+				name,
+				status: "PAUSED",
+				objective,
+				destination: "website",
+				budget_mode: mode,
+				pixel_id: pixel,
+				daily_budget_cents: dailyBudget,
+				...fund && dailyBudget != null ? { funded_from: {
+					level: fund.level === "adset" ? "ad_set" : "campaign",
+					id: fund.id,
+					name: String(fundRow?.name || fund.id),
+					before_cents: fundBefore,
+					after_cents: fundAfter
+				} } : {},
+				note: "Checked and nothing was made."
+			});
+			if (fund && dailyBudget != null) await graphPost(encodeURIComponent(fund.id), { daily_budget: fundAfter }, token, "lower the budget the new campaign is funded from");
 			let made;
 			try {
-				made = await graphPost(`${account}/campaigns`, {
-					name,
-					objective,
-					status: "PAUSED",
-					...categories.fields,
-					...dailyBudget == null ? { is_adset_budget_sharing_enabled: false } : {
-						daily_budget: dailyBudget,
-						bid_strategy: "LOWEST_COST_WITHOUT_CAP"
-					}
-				}, token, "create campaign");
+				made = await graphPost(`${account}/campaigns`, fundedPayload, token, "create campaign");
 			} catch (err) {
 				if (fund && dailyBudget != null) try {
 					await graphPost(encodeURIComponent(fund.id), { daily_budget: fundBefore }, token, "put the budget back");
@@ -3302,26 +3389,35 @@ Deno.serve(async (req) => {
 				custom_event_type: "LEAD"
 			} : void 0;
 			const destinationType = needsForm ? "ON_AD" : needsPixel ? "WEBSITE" : void 0;
+			const adsetPayload = {
+				name,
+				campaign_id: campaignId,
+				daily_budget: budgetCents(body.daily_budget_cents, "daily_budget_cents"),
+				billing_event: String(body.billing_event || "IMPRESSIONS"),
+				optimization_goal: goal,
+				bid_strategy: "LOWEST_COST_WITHOUT_CAP",
+				targeting: {
+					geo_locations: geo,
+					age_min: Number(body.age_min) || 25,
+					age_max: Number(body.age_max) || 65,
+					targeting_automation: { advantage_audience: 0 }
+				},
+				...promotedObject ? { promoted_object: promotedObject } : {},
+				...destinationType ? { destination_type: destinationType } : {},
+				...body.start_time ? { start_time: String(body.start_time) } : {},
+				status
+			};
+			if (isDryRun(body.dry_run)) return json({
+				ok: true,
+				dry_run: true,
+				payload: adsetPayload,
+				name,
+				status,
+				note: "Checked and nothing was made."
+			});
 			return json({
 				ok: true,
-				adset_id: (await graphPost(`${account}/adsets`, {
-					name,
-					campaign_id: campaignId,
-					daily_budget: budgetCents(body.daily_budget_cents, "daily_budget_cents"),
-					billing_event: String(body.billing_event || "IMPRESSIONS"),
-					optimization_goal: goal,
-					bid_strategy: "LOWEST_COST_WITHOUT_CAP",
-					targeting: {
-						geo_locations: geo,
-						age_min: Number(body.age_min) || 25,
-						age_max: Number(body.age_max) || 65,
-						targeting_automation: { advantage_audience: 0 }
-					},
-					...promotedObject ? { promoted_object: promotedObject } : {},
-					...destinationType ? { destination_type: destinationType } : {},
-					...body.start_time ? { start_time: String(body.start_time) } : {},
-					status
-				}, token, "create ad set")).id,
+				adset_id: (await graphPost(`${account}/adsets`, adsetPayload, token, "create ad set")).id,
 				name,
 				status,
 				optimization_goal: goal,
@@ -3340,6 +3436,18 @@ Deno.serve(async (req) => {
 			const status = String(body.status || "PAUSED").toUpperCase();
 			if (!STATUSES.has(status)) return json({ error: "status must be ACTIVE or PAUSED." }, 400);
 			const name = wcName(String(body.name || `${source.name} (copy)`));
+			if (isDryRun(body.dry_run)) return json({
+				ok: true,
+				dry_run: true,
+				payload: {
+					name,
+					adset_id: adsetId,
+					creative: { creative_id: creativeId },
+					status
+				},
+				from_ad_id: adId,
+				note: "Checked and nothing was made."
+			});
 			return json({
 				ok: true,
 				ad_id: (await graphPost(`${account}/ads`, {
@@ -3388,9 +3496,10 @@ Deno.serve(async (req) => {
 					name: wcName(String(ad.name || ""))
 				}))
 			};
-			if (body.validate_only === true) return json({
+			if (body.validate_only === true || isDryRun(body.dry_run)) return json({
 				ok: true,
-				validate_only: true,
+				validate_only: body.validate_only === true,
+				dry_run: isDryRun(body.dry_run),
 				...plan,
 				status
 			});
@@ -3486,6 +3595,17 @@ Deno.serve(async (req) => {
 			if (actId(String(madeSet?.account_id || "")) !== account || actId(String(sourceSet?.account_id || "")) !== account) return json({ error: `That ad set does not belong to ${client.name}'s ad account.` }, 400);
 			const now = Math.round(Number(sourceSet?.daily_budget) || 0);
 			if (back > now + Math.round(Number(madeSet?.daily_budget) || 0)) return json({ error: "Putting that budget back would raise the total. Nothing was changed." }, 400);
+			if (isDryRun(body.dry_run)) return json({
+				ok: true,
+				dry_run: true,
+				payload: {
+					ad_set_id: adSetId,
+					status: "PAUSED",
+					source_ad_set_id: sourceId,
+					source_daily_budget_cents: back
+				},
+				note: "Checked and nothing was made."
+			});
 			await graphPost(encodeURIComponent(adSetId), { status: "PAUSED" }, token, "pause the new ad set");
 			if (back !== now) await graphPost(encodeURIComponent(sourceId), { daily_budget: back }, token, "put the ad set’s budget back");
 			return json({
@@ -3509,6 +3629,18 @@ Deno.serve(async (req) => {
 			if (actId(String(madeRow?.account_id || "")) !== account || actId(String(sourceRow?.account_id || "")) !== account) return json({ error: `That does not belong to ${client.name}'s ad account.` }, 400);
 			const now = Math.round(Number(sourceRow?.daily_budget) || 0);
 			if (back > now + Math.round(Number(madeRow?.daily_budget) || 0)) return json({ error: "Putting that budget back would raise the total. Nothing was changed." }, 400);
+			if (isDryRun(body.dry_run)) return json({
+				ok: true,
+				dry_run: true,
+				payload: {
+					made_level: madeLevel,
+					made_id: madeId,
+					source_level: sourceLevel,
+					source_id: sourceId,
+					source_daily_budget_cents: back
+				},
+				note: "Checked and nothing was made."
+			});
 			await graphPost(encodeURIComponent(madeId), { status: "PAUSED" }, token, "pause the new campaign or ad set");
 			if (back !== now) await graphPost(encodeURIComponent(sourceId), { daily_budget: back }, token, "put the budget back");
 			return json({
@@ -3545,6 +3677,14 @@ Deno.serve(async (req) => {
 			const found = await graphGet(encodeURIComponent(adSetId), { fields: "id,name,account_id,targeting,campaign{special_ad_categories,special_ad_category_country}" }, token);
 			if (actId(String(found?.account_id || "")) !== account) return json({ error: `That ad set does not belong to ${client.name}'s ad account.` }, 400);
 			if (restoring) {
+				if (isDryRun(body.dry_run)) return json({
+					ok: true,
+					dry_run: true,
+					payload: { targeting: stored },
+					ad_set_id: adSetId,
+					name: String(found?.name || adSetId),
+					note: "Checked and nothing was made."
+				});
 				await graphPost(encodeURIComponent(adSetId), { targeting: stored }, token, "restore ad set targeting");
 				return json({
 					ok: true,
@@ -3569,6 +3709,15 @@ Deno.serve(async (req) => {
 				const clash = audienceOverlap(next.custom_audiences, next.excluded_custom_audiences);
 				if (clash) return json({ error: `Audience ${clash} is in both custom_audiences and excluded_custom_audiences. Nothing was changed.` }, 400);
 			}
+			if (isDryRun(body.dry_run)) return json({
+				ok: true,
+				dry_run: true,
+				payload: { targeting: next },
+				ad_set_id: adSetId,
+				name: String(found?.name || adSetId),
+				before_targeting: before,
+				note: "Checked and nothing was made."
+			});
 			try {
 				await graphPost(encodeURIComponent(adSetId), { targeting: next }, token, "update ad set targeting");
 			} catch (err) {
@@ -3659,6 +3808,19 @@ Deno.serve(async (req) => {
 			const guarded = guardSpecialCopy(parent, targeting, places);
 			if (guarded.error) return json({ error: guarded.error }, 400);
 			const name = wcName(rawName).slice(0, 200);
+			if (isDryRun(body.dry_run)) return json({
+				ok: true,
+				dry_run: true,
+				payload: {
+					name,
+					campaign_id: campaignId,
+					targeting,
+					status: "PAUSED",
+					daily_budget: dailyBudget
+				},
+				targeting,
+				note: "Checked and nothing was made."
+			});
 			if (fund && dailyBudget != null) await graphPost(encodeURIComponent(fund.id), { daily_budget: fundAfter }, token, "lower the budget the new ad set is funded from");
 			let made;
 			try {
@@ -3796,6 +3958,19 @@ Deno.serve(async (req) => {
 			if (guarded.error) return json({ error: guarded.error }, 400);
 			const name = wcName(rawName).slice(0, 200);
 			const fundAfter = dailyBudget == null ? null : fundBefore - dailyBudget;
+			if (isDryRun(body.dry_run)) return json({
+				ok: true,
+				dry_run: true,
+				payload: {
+					name,
+					campaign_id: campaignId,
+					targeting,
+					status: "PAUSED",
+					daily_budget: dailyBudget
+				},
+				targeting,
+				note: "Checked and nothing was made."
+			});
 			if (fundSet && fundAfter != null) await graphPost(encodeURIComponent(fundId), { daily_budget: fundAfter }, token, "lower the ad set the budget comes from");
 			let made;
 			try {
@@ -3869,6 +4044,16 @@ Deno.serve(async (req) => {
 				if (!Number.isFinite(amount) || amount < 1) return json({ error: `${strategy} needs bid_amount_cents, the amount that was on it. Nothing was changed.` }, 400);
 				patch.bid_amount = amount;
 			}
+			if (isDryRun(body.dry_run)) return json({
+				ok: true,
+				dry_run: true,
+				payload: {
+					level,
+					object_id: objectId,
+					...patch
+				},
+				note: "Checked and nothing was made."
+			});
 			await graphPost(encodeURIComponent(objectId), patch, token, "set bid strategy");
 			const beforeAmount = row?.bid_amount == null || row?.bid_amount === "" ? null : Math.round(Number(row.bid_amount));
 			return json({
@@ -3920,6 +4105,17 @@ Deno.serve(async (req) => {
 			if (actId(String(source?.account_id || "")) !== account) return json({ error: `That funding source does not belong to ${client.name}'s ad account.` }, 400);
 			const now = Math.round(Number(source?.daily_budget) || 0);
 			const target = now < original ? Math.min(now + restore, original) : now;
+			if (isDryRun(body.dry_run)) return json({
+				ok: true,
+				dry_run: true,
+				payload: {
+					made_id: madeId,
+					source_id: sourceId,
+					restore_cents: restore,
+					original_daily_budget_cents: original
+				},
+				note: "Checked and nothing was made."
+			});
 			if (target !== now) await graphPost(encodeURIComponent(sourceId), { daily_budget: target }, token, "put the funding budget back");
 			try {
 				await graphPost(encodeURIComponent(madeId), { status: "DELETED" }, token, "delete the empty paused campaign or ad set");
@@ -3956,6 +4152,15 @@ Deno.serve(async (req) => {
 			if (ad.error) return json({ error: ad.error }, ad.status || 400);
 			const creative = await readOwnedCreative(creativeId, token, account, client.name);
 			if (creative.error) return json({ error: creative.error }, creative.status || 400);
+			if (isDryRun(body.dry_run)) return json({
+				ok: true,
+				dry_run: true,
+				payload: {
+					ad_id: adId,
+					creative_id: creativeId
+				},
+				note: "Checked and nothing was made."
+			});
 			await graphPost(encodeURIComponent(adId), { creative: { creative_id: creativeId } }, token, "point the ad at the previous creative");
 			return json({
 				ok: true,
@@ -3972,7 +4177,7 @@ Deno.serve(async (req) => {
 			if (description.length > 255) return json({ error: "description has to be 255 characters or fewer." }, 400);
 			const ids = descriptionAdIds(body);
 			if (ids.error || !ids.ids) return json({ error: ids.error || "ad_id is needed: an ad in this client’s ad account." }, 400);
-			const dry = body.dry_run === true;
+			const dry = isDryRun(body.dry_run);
 			const fields = `id,name,account_id,status,effective_status,creative{${CREATIVE_REPLAY_FIELDS}}`;
 			const loaded = [];
 			for (const adId of ids.ids) {
@@ -4082,7 +4287,7 @@ Deno.serve(async (req) => {
 			if (!formId) return json({ error: "lead_form_id has to be the form’s id from lead_forms." }, 400);
 			const ids = descriptionAdIds(body);
 			if (ids.error || !ids.ids) return json({ error: ids.error || "ad_id is needed: an ad in this client’s ad account." }, 400);
-			const dry = body.dry_run === true;
+			const dry = isDryRun(body.dry_run);
 			const fields = `id,name,account_id,status,effective_status,creative{${CREATIVE_REPLAY_FIELDS}}`;
 			const loaded = [];
 			for (const adId of ids.ids) {
@@ -4212,7 +4417,7 @@ Deno.serve(async (req) => {
 			const pixelAsked = String(body.pixel_id ?? "").trim();
 			if (pixelAsked && !/^\d{5,20}$/.test(pixelAsked)) return json({ error: "pixel_id has to be the pixel’s id, digits only." }, 400);
 			const pauseOriginal = body.pause_original === true;
-			const dry = body.dry_run === true;
+			const dry = isDryRun(body.dry_run);
 			const read = await readOwnedAd(adId, `id,name,account_id,status,effective_status,adset_id,creative{${CREATIVE_REPLAY_FIELDS}}`, token, account, client.name);
 			if (read.error || !read.ad) return json({ error: read.error || `That ad does not belong to ${client.name}'s ad account.` }, read.status || 400);
 			const ad = read.ad;
@@ -4500,7 +4705,7 @@ Deno.serve(async (req) => {
 				...dailyBudget == null ? {} : { daily_budget: dailyBudget },
 				...body.start_time ? { start_time: String(body.start_time) } : {}
 			};
-			if (body.dry_run === true) return json({
+			if (isDryRun(body.dry_run)) return json({
 				ok: true,
 				dry_run: true,
 				payload,

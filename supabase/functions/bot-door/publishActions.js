@@ -43,6 +43,7 @@ import { NO_LANDING_PAGE, resolveAdLink } from '../../../src/lib/landingPages.js
 import { moreCopyToSave, optionLists, textOptionsForPublish } from '../../../src/lib/textOptions.js'
 import { sniffImage } from './dropActions.js'
 import { handsLimits, mayAct } from './handsActions.js'
+import { isDryRun } from '../_shared/dryRun.js'
 import { readLandingPages } from './landingPages.js'
 
 /** How many ads one publish call may carry. Each takes Meta several seconds. */
@@ -391,6 +392,9 @@ export async function publishActions({ supabase, action, body, bot, key, client,
     if (!out.ok) return { status: 502, body: { error: `The copy system could not write: ${clip(out.error, 300)}` } }
     const words = { primary_texts: three(out.data?.primaryTexts), headlines: three(out.data?.headlines), descriptions: three(out.data?.descriptions) }
     if (!words.primary_texts.length) return { status: 502, body: { error: clip(out.data?.note, 300) || 'The copy system did not return a primary text.' } }
+    if (isDryRun(body.dry_run)) {
+      return { status: 200, body: { dry_run: true, creative: r.creative, ...words, note: 'Checked and nothing was written.' } }
+    }
     const { error } = await supabase.from('bot_actions').insert({ client_id: client.id, bot, kind: 'write_copy', level: r.kind, object_id: r.creative, object_name: clip(r.name, 200), summary: `Asked the copy system for words for the ${r.kind} "${clip(r.name, 120)}"`, why: angle || null, status: 'done' })
     if (error) throw new Error(error.message)
     return { status: 200, body: { creative: r.creative, ...words, note: clip(out.data?.note, 500) || null, asks_left_today: MAX_COPY_A_DAY - used - 1, how: 'Nothing is saved or published. Send the lists with publish as primary_texts, headlines and descriptions. On a static, save_static_copy keeps them when this client has full Meta reins.' } }
@@ -401,7 +405,7 @@ export async function publishActions({ supabase, action, body, bot, key, client,
   const limits = handsLimits(key)
   const adsetId = clean(body.adset_id)
   const list = Array.isArray(body.ads) ? body.ads.slice(0, MAX_PUBLISH) : []
-  const dry = body.dry_run === true
+  const dry = isDryRun(body.dry_run)
   const approving = body.approve === true
   const statusAsked = clean(body.status).toUpperCase()
   if (statusAsked && statusAsked !== 'ACTIVE' && statusAsked !== 'PAUSED') return { status: 400, body: { error: 'status has to be ACTIVE or PAUSED. Leave it off to keep turn_on.' } }
@@ -715,6 +719,9 @@ async function saveStaticCopy({ supabase, body, bot, key, client, now = new Date
   const limits = handsLimits(key)
   const used = (acts || []).filter((a) => a.status !== 'failed' && a.kind !== 'write_copy' && a.kind !== 'read_ein' && a.kind !== 'withdraw_proposal' && a.kind !== 'withdraw_static').length
   if (used >= limits.max_per_day) return { status: 400, body: { error: `You have made ${plural(limits.max_per_day, 'change')} in the last day, which is your limit. Propose the rest.` } }
+  if (isDryRun(body.dry_run)) {
+    return { status: 200, body: { dry_run: true, ...shown, note: 'Checked and nothing was written.' } }
+  }
   const upd = await supabase.from('saved_ads').update(judged.row).eq('client_id', client.id).eq('id', found.id)
   if (upd.error) throw new Error(upd.error.message)
   const summary = `Saved ${copyCount(lists.primary_texts.length, 'primary text', 'primary texts')}, ${copyCount(lists.headlines.length, 'headline', 'headlines')} and ${copyCount(lists.descriptions.length, 'description', 'descriptions')} on the static "${clip(found.hook || found.stamp, 120)}"`

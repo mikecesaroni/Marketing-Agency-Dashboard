@@ -28,6 +28,7 @@
 
 import { cleanCustomerId, extraCustomerIds } from '../../../src/lib/googleAdsId.js'
 import { handsLimits, handsPowers, spendsAChange } from './handsActions.js'
+import { isDryRun } from '../_shared/dryRun.js'
 
 const NOT_ON = 'This key can only propose. An admin turns on "Let it act on its own" for it on the Team page. Until then, use propose.'
 const NOT_TICKED = 'This key may not save a Google customer id. An admin ticks "Save Google customer ids" for it on the Team page. Until then, propose it in a note.'
@@ -157,6 +158,10 @@ export async function googleIdActions({ supabase, body, bot, key, client, now = 
   const used = (mine.data || []).filter(spendsAChange).length
   if (used >= limits.max_per_day) {
     return { status: 400, body: { error: `You have made ${limits.max_per_day} changes in the last day, which is your limit. Propose the rest.`, changes_left_today: 0 } }
+  }
+
+  if (isDryRun(body.dry_run)) {
+    return { status: 200, body: { dry_run: true, client_id: fresh.id, patch, note: 'Checked and nothing was written.' } }
   }
 
   const saved = await supabase.from('clients').update(patch).eq('id', fresh.id)

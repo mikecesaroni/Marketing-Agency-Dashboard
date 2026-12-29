@@ -119,6 +119,7 @@ import { audienceForCreate, judgeUpdate } from '../_shared/adSetTargeting.js'
 import { createAdSetFromScratch } from './adsetScratchActions.js'
 import { categoryAsk, categoryLog, copiedPlacesProblem, judgeSpecialAdCategories, restrictedSpecial, specialLocationProblem } from '../_shared/specialAdCategory.js'
 import { MIN_BUDGET, handsLimits, handsPowers, pauseMarks, spendsAChange } from './handsActions.js'
+import { isDryRun } from '../_shared/dryRun.js'
 
 function categoryPhrase(special) {
   const names = (special?.special_ad_categories || []).filter((name) => name && name !== 'NONE')
@@ -933,10 +934,11 @@ async function createFreshLeadCampaign({ supabase, client, body, bot, ask, post,
   if (taken) return { status: 400, body: { error: `A campaign named "${clip(taken, 80)}" is already in this account. Nothing was created.` } }
   const judged = judgeNewBudget(body.new_daily_budget, { alreadyCents: await newBudgetSpent(supabase, client.id, now), maxBudget: limits.max_budget })
   if (judged.refused) return { status: 400, body: { error: judged.refused } }
-  if (used + 1 > limits.max_per_day) {
+  const dry = isDryRun(body.dry_run)
+  if (!dry && used + 1 > limits.max_per_day) {
     return { status: 400, body: { error: `This takes 1 change and you have ${limits.max_per_day - used} left today. Propose it instead.`, changes_left_today: limits.max_per_day - used } }
   }
-  const sent = await ask('meta-manage', {
+  const payload = {
     action: 'create_funded_campaign',
     client_id: client.id,
     name,
@@ -945,7 +947,13 @@ async function createFreshLeadCampaign({ supabase, client, body, bot, ask, post,
     new_budget: true,
     daily_budget_cents: judged.daily_budget_cents,
     ...categoryAsk(special),
-  })
+    ...(dry ? { dry_run: true } : {}),
+  }
+  const sent = await ask('meta-manage', payload)
+  if (dry) {
+    if (!sent.ok) return { status: 400, body: { dry_run: true, error: clip(sent.error, 300), payload: sent.data?.payload || payload } }
+    return { status: 200, body: { dry_run: true, payload: sent.data?.payload || payload, note: 'Checked and nothing was made. Meta was only read.' } }
+  }
   const madeId = sent.ok ? String(sent.data?.campaign_id || '') : ''
   const madeName = String(sent.data?.name || name)
   const dollarsADay = judged.daily_budget
@@ -1028,7 +1036,7 @@ async function createFreshLeadAdSet({ supabase, client, body, bot, ask, post, wh
     if (resolved.error) return { status: resolved.status || 400, body: { error: resolved.error, ...(resolved.candidates ? { candidates: resolved.candidates } : {}) } }
     located = locatedFrom(resolved.resolved)
   }
-  const sent = await ask('meta-manage', {
+  const copyPayload = {
     action: 'create_adset_copy',
     client_id: client.id,
     campaign_id: campaignId,
@@ -1040,7 +1048,11 @@ async function createFreshLeadAdSet({ supabase, client, body, bot, ask, post, wh
     status: 'PAUSED',
     ...audience,
     ...(located ? { replace_geo: true, geo_locations: located.geo_locations, excluded_geo_locations: located.excluded_geo_locations || {} } : {}),
-  })
+  }
+  if (isDryRun(body.dry_run)) {
+    return { status: 200, body: { dry_run: true, payload: copyPayload, note: 'Checked and nothing was made. Meta was only read.' } }
+  }
+  const sent = await ask('meta-manage', copyPayload)
   const madeId = sent.ok ? String(sent.data?.adset_id || '') : ''
   const madeName = String(sent.data?.name || name)
   const dollarsADay = judged.daily_budget
@@ -1139,10 +1151,11 @@ async function createCampaignAction({ supabase, client, body, bot, ask, post, wh
     if (judged.refused) return { status: 400, body: { error: judged.refused } }
   }
   const slots = cbo ? 2 : 1
-  if (used + slots > limits.max_per_day) {
+  const dry = isDryRun(body.dry_run)
+  if (!dry && used + slots > limits.max_per_day) {
     return { status: 400, body: { error: `This takes ${slots} changes and you have ${limits.max_per_day - used} left today. Propose it instead.`, changes_left_today: limits.max_per_day - used } }
   }
-  const sent = await ask('meta-manage', {
+  const payload = {
     action: 'create_funded_campaign',
     client_id: client.id,
     name,
@@ -1151,7 +1164,13 @@ async function createCampaignAction({ supabase, client, body, bot, ask, post, wh
     pixel_id: pixel.pixel_id,
     ...(cbo ? { daily_budget_cents: judged.daily_budget_cents, fund_from: { level: fund.level, id: fund.id } } : {}),
     ...categoryAsk(special),
-  })
+    ...(dry ? { dry_run: true } : {}),
+  }
+  const sent = await ask('meta-manage', payload)
+  if (dry) {
+    if (!sent.ok) return { status: 400, body: { dry_run: true, error: clip(sent.error, 300), payload: sent.data?.payload || payload } }
+    return { status: 200, body: { dry_run: true, payload: sent.data?.payload || payload, note: 'Checked and nothing was made. Meta was only read.' } }
+  }
   const madeId = sent.ok ? String(sent.data?.campaign_id || '') : ''
   const moved = sent.data?.funded_from
   const lowerStuck = cbo && ((sent.ok && madeId) || Boolean(sent.data?.budget_still_lowered))
@@ -1289,7 +1308,7 @@ async function createWebsiteAdSet({ supabase, client, body, bot, ask, post, why,
     if (resolved.error) return { status: resolved.status || 400, body: { error: resolved.error, ...(resolved.candidates ? { candidates: resolved.candidates } : {}) } }
     located = locatedFrom(resolved.resolved)
   }
-  const sent = await ask('meta-manage', {
+  const websitePayload = {
     action: 'create_adset_copy',
     client_id: client.id,
     campaign_id: campaignId,
@@ -1303,7 +1322,11 @@ async function createWebsiteAdSet({ supabase, client, body, bot, ask, post, why,
     status: 'PAUSED',
     ...audience,
     ...(located ? { replace_geo: true, geo_locations: located.geo_locations, excluded_geo_locations: located.excluded_geo_locations || {} } : {}),
-  })
+  }
+  if (isDryRun(body.dry_run)) {
+    return { status: 200, body: { dry_run: true, payload: websitePayload, note: 'Checked and nothing was made. Meta was only read.' } }
+  }
+  const sent = await ask('meta-manage', websitePayload)
   const madeId = sent.ok ? String(sent.data?.adset_id || '') : ''
   const moved = sent.data?.funded_from
   const lowerStuck = !judged.cbo && ((sent.ok && madeId) || Boolean(sent.data?.budget_still_lowered))
@@ -1469,6 +1492,9 @@ async function updateAdSetTargeting({ supabase, client, body, bot, ask, post, wh
     payload.geo_locations = located.geo_locations
     if (located.excluded_geo_locations) payload.excluded_geo_locations = located.excluded_geo_locations
   }
+  if (isDryRun(body.dry_run)) {
+    return { status: 200, body: { dry_run: true, payload, note: 'Checked and nothing was made. Meta was only read.' } }
+  }
   const sent = await ask('meta-manage', payload)
   const beforeTargeting = sent.data?.before_targeting && typeof sent.data.before_targeting === 'object' && !Array.isArray(sent.data.before_targeting)
     ? sent.data.before_targeting
@@ -1573,6 +1599,9 @@ async function setBidStrategyAction({ supabase, client, body, bot, ask, post, wh
     }
   }
   const metaLevel = level === 'campaign' ? 'campaign' : 'adset'
+  if (isDryRun(body.dry_run)) {
+    return { status: 200, body: { dry_run: true, payload: { action: 'set_bid_strategy', client_id: client.id, level: metaLevel, object_id: id, bid_strategy: 'LOWEST_COST_WITHOUT_CAP' }, note: 'Checked and nothing was made. Meta was only read.' } }
+  }
   const sent = await ask('meta-manage', { action: 'set_bid_strategy', client_id: client.id, level: metaLevel, object_id: id, bid_strategy: 'LOWEST_COST_WITHOUT_CAP' })
   const before = sent.data?.before || {}
   const beforeAmount = before.bid_amount_cents == null ? null : Math.round(Number(before.bid_amount_cents)) / 100
@@ -1657,7 +1686,7 @@ async function returnFundingAction({ supabase, client, body, bot, ask, post, why
     return { status: 400, body: { error: `This takes ${slots} ${slots === 1 ? 'change' : 'changes'} and you have ${limits.max_per_day - used} left today. Propose it instead.`, changes_left_today: limits.max_per_day - used } }
   }
   const sourceLevel = fund.level === 'campaign' ? 'campaign' : 'adset'
-  const sent = await ask('meta-manage', {
+  const fundingPayload = {
     action: 'return_funding',
     client_id: client.id,
     made_level: madeLevel === 'campaign' ? 'campaign' : 'adset',
@@ -1666,7 +1695,11 @@ async function returnFundingAction({ supabase, client, body, bot, ask, post, why
     source_id: fund.id,
     restore_cents: fund.restoreCents,
     original_daily_budget_cents: fund.originalCents,
-  })
+  }
+  if (isDryRun(body.dry_run)) {
+    return { status: 200, body: { dry_run: true, payload: fundingPayload, note: 'Checked and nothing was made. Meta was only read.' } }
+  }
+  const sent = await ask('meta-manage', fundingPayload)
   const moved = Boolean(sent.data?.budget_changed || sent.data?.budget_restored)
   const beforeDollars = moneyRow(sent.data?.source_before_cents ?? currentCents)
   const afterDollars = moneyRow(sent.data?.source_after_cents ?? (willMove ? Math.min(currentCents + fund.restoreCents, fund.originalCents) : currentCents))
@@ -1864,7 +1897,7 @@ async function updateAdDescription({ supabase, client, body, bot, key, ask, post
   if (description.length > 255) return { status: 400, body: { error: 'description has to be 255 characters or fewer.' } }
   const ids = descriptionAdIds(body)
   if (ids.error) return { status: 400, body: { error: ids.error } }
-  const dry = body.dry_run === true
+  const dry = isDryRun(body.dry_run)
   const preview = await ask('meta-manage', {
     action: 'update_ad_description',
     client_id: client.id,
@@ -2051,7 +2084,7 @@ async function swapAdLeadForm({ supabase, client, body, bot, key, ask, post, now
   if (!/^\d{5,30}$/.test(formId)) return { status: 400, body: { error: 'lead_form_id has to be the form’s id from lead_forms.' } }
   const ids = descriptionAdIds(body)
   if (ids.error) return { status: 400, body: { error: ids.error } }
-  const dry = body.dry_run === true
+  const dry = isDryRun(body.dry_run)
   const preview = await ask('meta-manage', {
     action: 'swap_ad_lead_form',
     client_id: client.id,
@@ -2210,7 +2243,7 @@ async function duplicateAd({ supabase, client, body, bot, key, ask, post, now })
   const pixelAsked = body?.pixel_id == null || String(body.pixel_id).trim() === '' ? '' : String(body.pixel_id).trim()
   if (pixelAsked && !/^\d{5,20}$/.test(pixelAsked)) return { status: 400, body: { error: 'pixel_id has to be the pixel’s id, digits only.' } }
   const pauseOriginal = body?.pause_original === true
-  const dry = body?.dry_run === true
+  const dry = isDryRun(body?.dry_run)
   const copyBody = {
     action: 'copy_published_ad',
     client_id: client.id,
@@ -2395,6 +2428,9 @@ export async function metaFullActions({ supabase, supabaseUrl = '', action, body
     const after = status === 'ACTIVE' ? 'on' : 'paused'
     if (before === after) return { status: 400, body: { error: after === 'on' ? 'It is already on.' : 'It is already paused.' } }
     const name = String(found.name || id)
+    if (isDryRun(body.dry_run)) {
+      return { status: 200, body: { dry_run: true, payload: { action: 'update', client_id: client.id, level, object_id: id, status }, object_type: type, object_id: id, name, before: { status: before }, after: { status: after }, note: 'Checked and nothing was made. Meta was only read.' } }
+    }
     const sent = await ask('meta-manage', { action: 'update', client_id: client.id, level, object_id: id, status })
     const summary = sent.ok ? `${after === 'on' ? 'Turned on' : 'Paused'} the ${level === 'ad' ? 'ad' : 'ad set'} "${clip(name, 120)}"` : `Tried to set the ${level === 'ad' ? 'ad' : 'ad set'} "${clip(name, 120)}" to ${after}`
     const { error } = await supabase.from('bot_actions').insert({
@@ -2562,7 +2598,7 @@ export async function metaFullActions({ supabase, supabaseUrl = '', action, body
     located = locatedFrom(resolved.resolved)
   }
 
-  const sent = await ask('meta-manage', {
+  const leadCopyPayload = {
     action: 'create_adset_copy',
     client_id: client.id,
     campaign_id: campaignId,
@@ -2573,7 +2609,11 @@ export async function metaFullActions({ supabase, supabaseUrl = '', action, body
     status: 'PAUSED',
     ...audience.fields,
     ...(located ? { replace_geo: true, geo_locations: located.geo_locations, excluded_geo_locations: located.excluded_geo_locations || {} } : {}),
-  })
+  }
+  if (isDryRun(body.dry_run)) {
+    return { status: 200, body: { dry_run: true, payload: leadCopyPayload, note: 'Checked and nothing was made. Meta was only read.' } }
+  }
+  const sent = await ask('meta-manage', leadCopyPayload)
   const madeId = sent.ok ? String(sent.data?.adset_id || '') : ''
   const moved = sent.data?.funded_from
   const lowerStuck = !judged.cbo && ((sent.ok && madeId) || Boolean(sent.data?.budget_still_lowered))

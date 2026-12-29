@@ -95,10 +95,10 @@
 //                                one paused website campaign. cbo takes daily_budget from fund_from and that source keeps at least $5. abo sets no campaign budget.
 //                                special_ad_categories left off stays []. A real category with no country uses ["US"].
 //                                new_daily_budget (dollars, $1 to $50) instead of fund_from makes one paused lead campaign on its own budget. $50 per client per Eastern day.
-//                                Needs full Meta reins and you_may.run_meta_ads. Topic "meta_full_reins".
+//                                Needs full Meta reins and you_may.run_meta_ads. dry_run writes nothing. Topic "meta_full_reins".
 //   create_ad_set { client_id, campaign_id, name, lead_form_id, copy_targeting_from_ad_set_id, fund_from_ad_set_id?, daily_budget?, new_daily_budget?, location?, location_types?, targeting_automation?, why }
 //                                one paused lead ad set. copy_targeting_from_ad_set_id is any ad set in this account. form_id is the same as lead_form_id.
-//                                No source, or from_scratch true: build targeting here. geo, optimization lead_form or website, daily_budget on abo. dry_run writes nothing.
+//                                No source, or from_scratch true: build targeting here. geo, optimization lead_form or website, daily_budget on abo. dry_run writes nothing. From scratch accepts a Canadian city, an FSA, and excluded_geo.
 //                                new_daily_budget on an abo lead ad set is new spend, $1 to $50, same Eastern-day cap. Needs full Meta reins and you_may.run_meta_ads.
 //                                destination "website" makes a landing-page ad set instead: link (https), no lead form, fund_from keeps $5.
 //                                location is optional: { include: [{ city: 'Meridian, MS', radius_miles: 20 } | { zip: '39301' }], exclude: [...] }.
@@ -160,6 +160,7 @@ import { metaFullActions } from './metaFullActions.js'
 import { roadmapActions, roadmapFlags } from './roadmapActions.js'
 import { roadmapLinkActions } from './roadmapLinkActions.js'
 import { META_CALL_NOTE, leadSplit, nyDate } from '../../../src/lib/callLeads.js'
+import { isDryRun } from '../_shared/dryRun.js'
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -835,6 +836,7 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
       return json({ error: 'Expected a JSON body, like {"action":"guide"}.' }, 400)
     }
     const action = String(body.action || '')
+    if (isDryRun(body.dry_run)) body.dry_run = true
 
     // Every row of a query, a thousand at a time (the API's page size).
     const all = async (make) => {
@@ -1241,6 +1243,9 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
             rows.push({ client_id: client.id, bot, kind, summary, why: clip(p.why, 1500) || null })
           }
         }
+        if (isDryRun(body.dry_run)) {
+          return json({ bot, dry_run: true, would_propose: rows.length, refused, note: 'Checked and nothing was written.' })
+        }
         if (rows.length) {
           const { error } = await supabase.from('bot_proposals').insert(rows)
           if (error) throw new Error(error.message)
@@ -1328,6 +1333,7 @@ export function createBotDoorHandler({ createClient, env, fetch: call = fetch })
           rows = [{ bot, job, summary, numbers }]
           done = { bot, saved: true }
         }
+        if (isDryRun(body.dry_run)) return json({ bot, dry_run: true, would_log: rows.length, note: 'Checked and nothing was written.' })
         const { error } = await supabase.from('bot_runs').insert(rows)
         if (error) throw new Error(error.message)
         return json(done)

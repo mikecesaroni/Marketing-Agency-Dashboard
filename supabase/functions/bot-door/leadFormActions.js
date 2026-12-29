@@ -41,6 +41,7 @@
 
 import { limitOf, timeFilters, formIdOf } from '../lead-forms/formLeadQuery.js'
 import { handsLimits, handsPowers, mayAct, spendsAChange } from './handsActions.js'
+import { isDryRun } from '../_shared/dryRun.js'
 
 /** The address lead-forms posts a new form to. Kept in step with GRAPH there. */
 export const GRAPH = 'https://graph.facebook.com/v21.0'
@@ -415,7 +416,7 @@ export async function leadFormActions({ supabase, action, body, bot, key, client
 
   const powers = handsPowers(key)
   const limits = handsLimits(key)
-  const dryRun = body.dry_run === true
+  const dryRun = isDryRun(body.dry_run)
   let used = null
   if (mayAct(key)) used = await changesUsed(supabase, bot, now)
   const left = used === null ? null : Math.max(0, limits.max_per_day - used)

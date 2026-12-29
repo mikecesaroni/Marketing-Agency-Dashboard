@@ -41,6 +41,7 @@
 
 import { googleBlockList } from './googleActions.js'
 import { MIN_BUDGET, RAISE_EVERY_DAYS, handsLimits, handsPowers, mayAct, spendsAChange } from './handsActions.js'
+import { isDryRun } from '../_shared/dryRun.js'
 
 /** How many changes one call may carry. Negatives come in handfuls. */
 export const MAX_GOOGLE_CHANGES = 20
@@ -185,7 +186,7 @@ export async function googleHands({ supabase, action, body, bot, key, client, as
   if (!powers.google) return { status: 403, body: { error: NO_GOOGLE, you_can_change_google: false } }
   const list = Array.isArray(body.changes) ? body.changes.slice(0, MAX_GOOGLE_CHANGES) : []
   if (!list.length) return { status: 400, body: { error: 'changes is needed: a list of { do, level, id, daily_budget, keyword, why }.' } }
-  const dry = body.dry_run === true
+  const dry = isDryRun(body.dry_run)
 
   const dayAgo = new Date(now.getTime() - 86400000).toISOString()
   const raiseAgo = new Date(now.getTime() - RAISE_EVERY_DAYS * 86400000).toISOString()

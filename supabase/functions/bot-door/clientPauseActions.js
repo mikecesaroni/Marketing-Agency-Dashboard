@@ -17,6 +17,7 @@
 // (`npm run bot-model`) and run in Node by scripts/check-bot-door.mjs.
 
 import { handsLimits, handsPowers, spendsAChange } from './handsActions.js'
+import { isDryRun } from '../_shared/dryRun.js'
 
 const NOT_ON = 'This key can only propose. An admin turns on "Let it act on its own" for it on the Team page. Until then, use propose.'
 const NOT_TICKED = 'This key may not pause a client. An admin ticks "Pause clients" for it on the Team page. Until then, propose it in a note.'
@@ -56,6 +57,10 @@ export async function clientPauseActions({ supabase, body, bot, key, client, now
   const used = (mine.data || []).filter(spendsAChange).length
   if (used >= limits.max_per_day) {
     return { status: 400, body: { error: `You have made ${limits.max_per_day} changes in the last day, which is your limit. Propose the rest.`, changes_left_today: 0 } }
+  }
+
+  if (isDryRun(body.dry_run)) {
+    return { status: 200, body: { dry_run: true, client_id: client.id, paused: Boolean(body.paused), note: 'Checked and nothing was written.' } }
   }
 
   const pausedAt = body.paused ? now.toISOString() : null
