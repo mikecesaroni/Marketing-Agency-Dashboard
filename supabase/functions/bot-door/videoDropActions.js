@@ -33,6 +33,7 @@
 
 import { MAX_VIDEO_BYTES, videoPath } from '../../../src/lib/adVideos.js'
 import { handsLimits, handsPowers, spendsAChange } from './handsActions.js'
+import { isDryRun } from '../_shared/dryRun.js'
 
 export { MAX_VIDEO_BYTES }
 /** Longer than this is not the clip the board is for. About 15 seconds is the usual length. */
@@ -385,6 +386,10 @@ async function prepare({ supabase, body, bot, key, client, env, call, now }) {
     stamp += 1
   }
 
+  if (isDryRun(body.dry_run)) {
+    return { status: 200, body: { dry_run: true, path, note: 'Checked and nothing was stored.' } }
+  }
+
   const id = crypto.randomUUID()
   const expires = new Date(now.getTime() + UPLOAD_MINUTES * 60 * 1000)
   const note = clip(body.note, 300) || null
@@ -435,6 +440,9 @@ async function confirm({ supabase, body, bot, key, client, env, call, now }) {
   if (row.client_id !== client.id) return { status: 400, body: { error: 'client_id does not match the upload. Use the same client as prepare_video_drop.' } }
   if (row.status === 'confirmed') return { status: 400, body: { error: 'That upload was already confirmed. It is already on the board.' } }
   if (row.status !== 'pending') return { status: 400, body: { error: 'That upload is no longer open. Start again with prepare_video_drop.' } }
+  if (isDryRun(body.dry_run)) {
+    return { status: 200, body: { dry_run: true, upload_id: uploadId, note: 'Checked and nothing was written.' } }
+  }
   if (String(row.expires_at) <= now.toISOString()) {
     await removeObject(supabase, row.storage_path)
     await supabase.from('bot_video_uploads').update({ status: 'refused' }).eq('id', row.id).eq('status', 'pending')

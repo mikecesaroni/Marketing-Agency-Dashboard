@@ -8,10 +8,15 @@
 // client is refused, why is required, the day's limit, and the budget caps.
 // The new ad set is always PAUSED. dry_run returns the payload, writes
 // nothing, and asks Meta only for reads.
+//
+// City geo uses Meta targeting search. A US state still names a US city.
+// A Canadian province name or code, or country CA, names a Canadian city.
+// The client's country is used when it is known, otherwise US.
 
 import { pixelOnList } from '../_shared/accountPixels.js'
 import { audienceForCreate, clampAdvantageAgeMin, judgeLocationTypes, LIVE_IN_ONLY } from '../_shared/adSetTargeting.js'
 import { restrictedSpecial, specialGeoProblem } from '../_shared/specialAdCategory.js'
+import { isDryRun } from '../_shared/dryRun.js'
 import { checkPublishLink } from '../../../src/lib/landingPages.js'
 
 const clip = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n)
@@ -21,6 +26,13 @@ const STATE_BY_CODE = {
   AL: 'Alabama', AK: 'Alaska', AZ: 'Arizona', AR: 'Arkansas', CA: 'California', CO: 'Colorado', CT: 'Connecticut', DE: 'Delaware', DC: 'District of Columbia', FL: 'Florida', GA: 'Georgia', HI: 'Hawaii', ID: 'Idaho', IL: 'Illinois', IN: 'Indiana', IA: 'Iowa', KS: 'Kansas', KY: 'Kentucky', LA: 'Louisiana', ME: 'Maine', MD: 'Maryland', MA: 'Massachusetts', MI: 'Michigan', MN: 'Minnesota', MS: 'Mississippi', MO: 'Missouri', MT: 'Montana', NE: 'Nebraska', NV: 'Nevada', NH: 'New Hampshire', NJ: 'New Jersey', NM: 'New Mexico', NY: 'New York', NC: 'North Carolina', ND: 'North Dakota', OH: 'Ohio', OK: 'Oklahoma', OR: 'Oregon', PA: 'Pennsylvania', RI: 'Rhode Island', SC: 'South Carolina', SD: 'South Dakota', TN: 'Tennessee', TX: 'Texas', UT: 'Utah', VT: 'Vermont', VA: 'Virginia', WA: 'Washington', WV: 'West Virginia', WI: 'Wisconsin', WY: 'Wyoming',
 }
 const STATE_BY_NAME = Object.fromEntries(Object.entries(STATE_BY_CODE).map(([code, name]) => [name.toLowerCase(), code]))
+const PROVINCE_BY_CODE = {
+  AB: 'Alberta', BC: 'British Columbia', MB: 'Manitoba', NB: 'New Brunswick', NL: 'Newfoundland and Labrador', NS: 'Nova Scotia', NT: 'Northwest Territories', NU: 'Nunavut', ON: 'Ontario', PE: 'Prince Edward Island', QC: 'Quebec', SK: 'Saskatchewan', YT: 'Yukon',
+}
+const PROVINCE_BY_NAME = Object.fromEntries(Object.entries(PROVINCE_BY_CODE).map(([code, name]) => [name.toLowerCase(), code]))
+PROVINCE_BY_NAME['newfoundland'] = 'NL'
+PROVINCE_BY_NAME['yukon territory'] = 'YT'
+const COUNTRY_BY_NAME = { us: 'US', usa: 'US', 'united states': 'US', 'united states of america': 'US', ca: 'CA', can: 'CA', canada: 'CA' }
 const normPlace = (v) => String(v ?? '').toLowerCase().replace(/\./g, '').replace(/\s+/g, ' ').trim()
 
 function usState(raw) {
@@ -33,17 +45,71 @@ function usState(raw) {
   return code ? { code, name: STATE_BY_CODE[code] } : null
 }
 
-function parseCity(raw) {
+function caProvince(raw) {
+  const text = String(raw ?? '').replace(/\./g, '').replace(/\s+/g, ' ').trim()
+  if (/^[A-Za-z]{2}$/.test(text)) {
+    const code = text.toUpperCase()
+    return PROVINCE_BY_CODE[code] ? { code, name: PROVINCE_BY_CODE[code] } : null
+  }
+  const code = PROVINCE_BY_NAME[text.toLowerCase()]
+  return code ? { code, name: PROVINCE_BY_CODE[code] } : null
+}
+
+function countryCode(raw, { anyTwoLetter = false } = {}) {
+  const text = String(raw ?? '').replace(/\./g, '').replace(/\s+/g, ' ').trim()
+  if (!text) return ''
+  const named = COUNTRY_BY_NAME[text.toLowerCase()]
+  if (named) return named
+  if (anyTwoLetter && /^[A-Za-z]{2}$/.test(text)) return text.toUpperCase()
+  return ''
+}
+
+function regionOf(raw, countryHint) {
+  const us = usState(raw)
+  const ca = caProvince(raw)
+  if (countryHint === 'CA' && ca) return { ...ca, country: 'CA' }
+  if (countryHint === 'US' && us) return { ...us, country: 'US' }
+  if (us && !ca) return { ...us, country: 'US' }
+  if (ca && !us) return { ...ca, country: 'CA' }
+  if (us && ca) return countryHint === 'CA' ? { ...ca, country: 'CA' } : { ...us, country: 'US' }
+  return null
+}
+
+function parseCity(raw, fallbackCountry = 'US') {
   const text = String(raw ?? '').replace(/\s+/g, ' ').trim()
   if (!text) return { error: 'A city is needed, like “Meridian, MS”.' }
-  const comma = text.lastIndexOf(',')
-  if (comma === -1) return { name: text, state: null, label: text }
-  const name = text.slice(0, comma).trim()
-  const stateRaw = text.slice(comma + 1).trim()
+  const parts = text.split(',').map((part) => part.trim()).filter(Boolean)
+  if (!parts.length) return { error: 'A city is needed, like “Meridian, MS”.' }
+  const name = parts[0]
   if (!name) return { error: `“${clip(text, 80)}” needs a city name before the comma.` }
-  const state = usState(stateRaw)
-  if (!state) return { error: `“${clip(stateRaw, 40)}” is not a US state. Name the city like “Meridian, MS”.` }
-  return { name, state, label: `${name}, ${state.code}` }
+  let country = countryCode(fallbackCountry) || 'US'
+  let region = null
+  if (parts.length === 1) {
+    return { name, state: null, country, label: name }
+  }
+  const last = parts[parts.length - 1]
+  const lastCountry = countryCode(last) || (parts.length >= 3 ? countryCode(last, { anyTwoLetter: true }) : '')
+  if (lastCountry && (parts.length >= 3 || /^(canada|united states|usa|us)$/i.test(last) || last.toLowerCase() === 'ca' && parts.length >= 3)) {
+    country = lastCountry
+    const regionRaw = parts.length >= 3 ? parts[1] : ''
+    if (regionRaw) {
+      region = regionOf(regionRaw, country)
+      if (!region) return { error: `“${clip(regionRaw, 40)}” is not a US state or a Canadian province.` }
+    }
+    return { name, state: region, country, label: region ? `${name}, ${region.code}` : `${name}, ${country}` }
+  }
+  if (parts.length === 2 && /^(canada|united states|usa)$/i.test(last)) {
+    return { name, state: null, country: countryCode(last), label: `${name}, ${countryCode(last)}` }
+  }
+  const regionRaw = parts.slice(1).join(', ')
+  region = regionOf(regionRaw, countryCode(fallbackCountry) || '')
+  if (!region) {
+    const asCountry = countryCode(regionRaw)
+    if (asCountry) return { name, state: null, country: asCountry, label: `${name}, ${asCountry}` }
+    return { error: `“${clip(regionRaw, 40)}” is not a US state or a Canadian province. Name the city like “Meridian, MS” or “Burnaby, BC”.` }
+  }
+  country = region.country
+  return { name, state: region, country, label: `${name}, ${region.code}` }
 }
 
 function radiusMiles(value, label, { min = 10 } = {}) {
@@ -54,28 +120,90 @@ function radiusMiles(value, label, { min = 10 } = {}) {
   return { radius_miles: miles }
 }
 
-function pickCity(place, locations) {
-  const rows = (locations || []).filter((r) => String(r.type || 'city') === 'city' && (!r.country_code || r.country_code === 'US'))
-  const exact = rows.filter((r) => normPlace(r.name) === normPlace(place.name))
-  const pool = place.state ? exact.filter((r) => {
-    const region = normPlace(r.region)
-    return region === normPlace(place.state.name) || region === place.state.code.toLowerCase()
-  }) : exact
-  if (pool.length === 1) return { hit: pool[0] }
-  if (!pool.length) return { error: place.state ? `No city “${place.name}” in ${place.state.name}.` : `No city “${place.name}” was found in the US.` }
-  return { error: place.state ? `“${place.label}” matches more than one city.` : `“${place.name}” matches more than one city. Name the state, like “Meridian, MS”.` }
+function candidateOf(row) {
+  return {
+    key: String(row.key || ''),
+    name: String(row.name || ''),
+    type: String(row.type || ''),
+    region: String(row.region || ''),
+    country_code: String(row.country_code || ''),
+  }
 }
 
-function pickZip(zip, locations) {
-  const rows = (locations || []).filter((r) => String(r.type || 'zip') === 'zip' && (!r.country_code || r.country_code === 'US'))
+function regionMatches(row, state) {
+  if (!state) return true
+  const region = normPlace(row.region)
+  return region === normPlace(state.name) || region === String(state.code || '').toLowerCase()
+}
+
+function pickCity(place, locations) {
+  const country = place.country || 'US'
+  const rows = (locations || []).filter((r) => String(r.type || 'city') === 'city' && (!r.country_code || r.country_code === country))
+  const exact = rows.filter((r) => normPlace(r.name) === normPlace(place.name))
+  const pool = place.state ? exact.filter((r) => regionMatches(r, place.state)) : exact
+  const shown = (pool.length ? pool : exact.length ? exact : rows).slice(0, 8).map(candidateOf)
+  if (pool.length === 1) return { hit: pool[0] }
+  if (!pool.length) {
+    const where = place.state ? place.state.name : country === 'US' ? 'the US' : country
+    return { error: place.state ? `No city “${place.name}” in ${place.state.name}.` : `No city “${place.name}” was found in ${where}.`, candidates: shown }
+  }
+  const hint = country === 'CA' ? 'Name the province, like “Burnaby, BC”, or pass key.' : 'Name the state, like “Meridian, MS”, or pass key.'
+  return {
+    error: place.state ? `“${place.label}” matches more than one city. Pass key to pick one.` : `“${place.name}” matches more than one city. ${hint}`,
+    candidates: shown,
+  }
+}
+
+const US_ZIP = /^\d{5}$/
+const CA_FSA = /^[ABCEGHJ-NPRSTVXY]\d[ABCEGHJ-NPRSTV-Z]$/i
+const CA_FULL = /^[ABCEGHJ-NPRSTVXY]\d[ABCEGHJ-NPRSTV-Z][ ]?\d[ABCEGHJ-NPRSTV-Z]\d$/i
+
+function postalKind(raw) {
+  const text = String(raw ?? '').replace(/\s+/g, '').trim().toUpperCase()
+  if (US_ZIP.test(text)) return { kind: 'us', zip: text, key: `US:${text}` }
+  if (CA_FSA.test(text)) return { kind: 'ca_fsa', zip: text, key: `CA:${text}` }
+  if (CA_FULL.test(text)) {
+    const compact = text.replace(/\s+/g, '')
+    return { kind: 'ca_full', zip: `${compact.slice(0, 3)} ${compact.slice(3)}`, fsa: compact.slice(0, 3), key: `CA:${compact.slice(0, 3)}` }
+  }
+  return { error: `“${clip(raw, 20)}” is not a 5-digit US ZIP, a Canadian FSA like V5H, or a Canadian postal code like V5H 1A1.` }
+}
+
+function pickZip(postal, locations) {
+  const want = postalKind(postal.zip || postal)
+  if (want.error) return want
+  const country = want.kind === 'us' ? 'US' : 'CA'
+  const rows = (locations || []).filter((r) => String(r.type || 'zip') === 'zip' && (!r.country_code || r.country_code === country))
+  const names = new Set([want.zip, want.zip.replace(/\s+/g, ''), want.fsa, want.key, want.kind === 'us' ? want.zip : ''].filter(Boolean))
   const exact = rows.filter((r) => {
     const key = String(r.key || '')
-    const name = String(r.name || '')
-    return name === zip || key === zip || key === `US:${zip}`
+    const name = String(r.name || '').replace(/\s+/g, '').toUpperCase()
+    return names.has(String(r.name || '')) || names.has(key) || names.has(name) || key === want.key || (want.fsa && (key === `CA:${want.fsa}` || name === want.fsa))
   })
+  const shown = (exact.length ? exact : rows).slice(0, 8).map(candidateOf)
   if (exact.length === 1) return { hit: exact[0] }
-  if (!exact.length) return { error: `No ZIP ${zip} was found in the US.` }
-  return { error: `ZIP ${zip} matches more than one place.` }
+  if (!exact.length) {
+    if (want.kind === 'ca_full') return { miss: true, fsa: want.fsa, error: `No postal code ${want.zip} was found in Canada.` }
+    return { error: want.kind === 'us' ? `No ZIP ${want.zip} was found in the US.` : `No FSA ${want.zip} was found in Canada.`, candidates: shown }
+  }
+  return { error: `${want.kind === 'us' ? 'ZIP' : 'Postal code'} ${want.zip} matches more than one place. Pass key to pick one.`, candidates: shown }
+}
+
+function postalsFrom(raw) {
+  const list = Array.isArray(raw) ? raw : String(raw ?? '').split(/[,;\n]/)
+  const out = []
+  const seen = new Set()
+  for (const item of list) {
+    const text = String(item ?? '').trim()
+    if (!text) continue
+    const parsed = postalKind(text)
+    if (parsed.error) return parsed
+    const id = parsed.kind === 'us' ? parsed.zip : (parsed.fsa || parsed.zip)
+    if (seen.has(id)) continue
+    seen.add(id)
+    out.push(parsed)
+  }
+  return { postals: out }
 }
 
 function zipsFrom(raw) {
@@ -116,92 +244,185 @@ function asList(geo) {
   return Array.isArray(geo) ? geo : [geo]
 }
 
+async function clientCountryOf({ supabase, client, intake, setup }) {
+  const fromSetup = countryCode(setup?.business_country)
+  if (fromSetup) return fromSetup
+  if (caProvince(setup?.business_state) && !usState(setup?.business_state)) return 'CA'
+  if (usState(setup?.business_state)) return 'US'
+  const fromIntake = countryCode(intake?.country || intake?.business_country)
+  if (fromIntake) return fromIntake
+  if (caProvince(intake?.home_base_state || intake?.business_state) && !usState(intake?.home_base_state || intake?.business_state)) return 'CA'
+  const market = String(client?.market || '')
+  if (/\bcanada\b/i.test(market) || caProvince(market.split(',').pop())) return 'CA'
+  return 'US'
+}
+
+async function searchPlace({ ask, client, location_type, q, country }) {
+  return ask('meta-manage', { action: 'search_geolocation', client_id: client.id, location_type, q, country_code: country || 'US' })
+}
+
+async function resolveCityRow({ ask, client, row, fallbackCountry, minRadius, special, exclusion }) {
+  const named = typeof row === 'string' ? { city: row } : row || {}
+  if (named.key && /^\d{1,20}$/.test(String(named.key))) {
+    const city = { key: String(named.key) }
+    const echo = { key: String(named.key), name: String(named.name || named.city || named.key), country_code: countryCode(named.country) || fallbackCountry }
+    if (named.radius_miles != null && named.radius_miles !== '') {
+      const radius = radiusMiles(named.radius_miles, named.city || named.name || named.key, { min: minRadius })
+      if (radius.error) return radius
+      city.radius = radius.radius_miles
+      city.distance_unit = 'mile'
+      echo.radius_miles = radius.radius_miles
+    } else if (special && !exclusion) {
+      return { error: 'A city in a housing, employment, or financial special ad category needs a radius of 15 to 50 miles. Nothing was created.' }
+    }
+    return { city, echo }
+  }
+  let parsed
+  if (named.name) {
+    const country = countryCode(named.country, { anyTwoLetter: true }) || fallbackCountry || 'US'
+    const region = named.region != null && String(named.region).trim() !== '' ? regionOf(named.region, country) : null
+    if (named.region != null && String(named.region).trim() !== '' && !region) {
+      return { error: `“${clip(named.region, 40)}” is not a US state or a Canadian province.` }
+    }
+    parsed = { name: String(named.name).trim(), state: region, country, label: region ? `${named.name}, ${region.code}` : String(named.name).trim() }
+  } else {
+    parsed = parseCity(named.city, countryCode(named.country) || fallbackCountry)
+    if (parsed.error) return parsed
+    if (named.country) parsed.country = countryCode(named.country, { anyTwoLetter: true }) || parsed.country
+    if (named.region && !parsed.state) {
+      const region = regionOf(named.region, parsed.country)
+      if (!region) return { error: `“${clip(named.region, 40)}” is not a US state or a Canadian province.` }
+      parsed.state = region
+      parsed.country = region.country
+      parsed.label = `${parsed.name}, ${region.code}`
+    }
+  }
+  const found = await searchPlace({ ask, client, location_type: 'city', q: parsed.name, country: parsed.country || fallbackCountry })
+  if (!found.ok) return { status: 502, error: `The CRM could not look up ${parsed.label}: ${clip(found.error, 300)}` }
+  const pick = pickCity(parsed, found.data?.locations)
+  if (pick.error) return pick
+  const city = { key: String(pick.hit.key) }
+  const echo = { key: String(pick.hit.key), name: String(pick.hit.name || parsed.name), region: String(pick.hit.region || parsed.state?.name || ''), country_code: String(pick.hit.country_code || parsed.country || '') }
+  if (named.radius_miles != null && named.radius_miles !== '') {
+    const radius = radiusMiles(named.radius_miles, parsed.label, { min: minRadius })
+    if (radius.error) return radius
+    city.radius = radius.radius_miles
+    city.distance_unit = 'mile'
+    echo.radius_miles = radius.radius_miles
+  } else if (special && !exclusion) {
+    return { error: `A city in a housing, employment, or financial special ad category needs a radius of 15 to 50 miles. ${parsed.label} is the city itself. Nothing was created.` }
+  }
+  return { city, echo }
+}
+
+async function resolvePostal({ ask, client, postal }) {
+  const parsed = typeof postal === 'object' && postal?.kind ? postal : postalKind(postal)
+  if (parsed.error) return parsed
+  const country = parsed.kind === 'us' ? 'US' : 'CA'
+  const q = parsed.kind === 'ca_full' ? parsed.zip : parsed.zip
+  const found = await searchPlace({ ask, client, location_type: 'zip', q, country })
+  if (!found.ok) return { status: 502, error: `The CRM could not look up ${parsed.zip}: ${clip(found.error, 300)}` }
+  let pick = pickZip(parsed, found.data?.locations)
+  if (pick.miss && parsed.kind === 'ca_full') {
+    const again = await searchPlace({ ask, client, location_type: 'zip', q: parsed.fsa, country: 'CA' })
+    if (!again.ok) return { status: 502, error: `The CRM could not look up ${parsed.fsa}: ${clip(again.error, 300)}` }
+    pick = pickZip({ ...parsed, kind: 'ca_fsa', zip: parsed.fsa, key: `CA:${parsed.fsa}` }, again.data?.locations)
+  }
+  if (pick.error) return pick
+  return { zip: { key: String(pick.hit.key) }, echo: { key: String(pick.hit.key), name: String(pick.hit.name || parsed.zip), country_code: country } }
+}
+
+function pinOf(item, minRadius) {
+  const radius = radiusMiles(item.radius_miles, item.city || item.address || 'that pin', { min: minRadius })
+  if (radius.error) return radius
+  const lat = Number(item.lat)
+  const lng = Number(item.lng)
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+    return { error: 'A radius pin needs lat and lng as numbers. Nothing was created.' }
+  }
+  return { pin: { latitude: lat, longitude: lng, radius: radius.radius_miles, distance_unit: 'mile' } }
+}
+
+function containsFully(include, exclude) {
+  const inCities = new Set((include.cities || []).map((c) => String(c.key)))
+  const exCities = new Set((exclude.cities || []).map((c) => String(c.key)))
+  const inZips = new Set((include.zips || []).map((z) => String(z.key)))
+  const exZips = new Set((exclude.zips || []).map((z) => String(z.key)))
+  if (inCities.size && [...inCities].every((key) => exCities.has(key)) && !(include.zips || []).length && !(include.custom_locations || []).length) {
+    return 'An exclusion includes every city this ad set would target. Nothing was created.'
+  }
+  if (inZips.size && [...inZips].every((key) => exZips.has(key)) && !(include.cities || []).length && !(include.custom_locations || []).length) {
+    return 'An exclusion includes every ZIP this ad set would target. Nothing was created.'
+  }
+  for (const key of inCities) {
+    if (exCities.has(key) && inCities.size === 1 && !(include.zips || []).length && !(include.custom_locations || []).length) {
+      return 'An exclusion fully contains the included city. Nothing was created.'
+    }
+  }
+  return null
+}
+
 /**
  * Turn the caller's geo into Meta geo_locations. Reads only.
  * The code does not geocode a street address: a city or a lat/lng pin is used.
  */
-export async function resolveScratchGeo({ ask, client, geo, special }) {
+export async function resolveScratchGeo({ ask, client, geo, special, country = 'US', excluded }) {
   const items = asList(geo)
   if (!items.length) return { error: 'geo is needed: a radius, a ZIP list, a city, or the client’s intake service area. Nothing was created.' }
   const minRadius = special ? 15 : 10
   const cities = []
   const zips = []
   const pins = []
+  const resolvedCities = []
+  const resolvedZips = []
   for (const item of items) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) {
       return { error: 'Each geo entry has to be a radius, a ZIP list, or a city. Nothing was created.' }
     }
-    const kind = String(item.type || (item.zips ? 'zips' : item.city || item.address ? 'radius' : item.lat != null ? 'radius' : '')).trim().toLowerCase()
+    const kind = String(item.type || (item.zips ? 'zips' : item.city || item.address || item.name || item.key ? (item.radius_miles != null && !item.cities && item.type !== 'cities' && (item.city || item.address) && !item.name && !item.key ? 'radius' : item.cities || item.city || item.name || item.key ? 'cities' : '') : item.lat != null ? 'radius' : '')).trim().toLowerCase()
+    const asCityObject = item.name || item.key || (item.city && item.type !== 'radius')
     if (kind === 'zips' || Array.isArray(item.zips)) {
       if (special) return { error: 'A housing, employment, or financial special ad category cannot target a ZIP code. Use a city with a radius of 15 miles or more. Nothing was created.' }
-      const list = zipsFrom(item.zips)
-      if (!list.length) return { error: 'geo.zips needs at least one 5-digit ZIP. Nothing was created.' }
-      for (const zip of list) {
-        const found = await ask('meta-manage', { action: 'search_geolocation', client_id: client.id, location_type: 'zip', q: zip })
-        if (!found.ok) return { status: 502, error: `The CRM could not look up ZIP ${zip}: ${clip(found.error, 300)}` }
-        const pick = pickZip(zip, found.data?.locations)
-        if (pick.error) return { error: pick.error }
-        zips.push({ key: String(pick.hit.key) })
+      const list = postalsFrom(item.zips)
+      if (list.error) return { error: `${list.error} Nothing was created.` }
+      if (!list.postals.length) return { error: 'geo.zips needs at least one 5-digit ZIP, Canadian FSA, or Canadian postal code. Nothing was created.' }
+      for (const postal of list.postals) {
+        const pick = await resolvePostal({ ask, client, postal })
+        if (pick.error) return pick
+        zips.push(pick.zip)
+        resolvedZips.push(pick.echo)
       }
       continue
     }
-    if (kind === 'cities' || Array.isArray(item.cities) || (item.city && kind !== 'radius')) {
+    if (kind === 'cities' || Array.isArray(item.cities) || asCityObject) {
       const list = Array.isArray(item.cities) ? item.cities : [item]
       for (const row of list) {
-        const named = typeof row === 'string' ? { city: row } : row || {}
-        if (named.key && /^\d{1,20}$/.test(String(named.key))) {
-          const city = { key: String(named.key) }
-          if (named.radius_miles != null && named.radius_miles !== '') {
-            const radius = radiusMiles(named.radius_miles, named.city || named.key, { min: minRadius })
-            if (radius.error) return radius
-            city.radius = radius.radius_miles
-            city.distance_unit = 'mile'
-          } else if (special) {
-            return { error: `A city in a housing, employment, or financial special ad category needs a radius of 15 to 50 miles. Nothing was created.` }
-          }
-          cities.push(city)
-          continue
-        }
-        const parsed = parseCity(named.city)
-        if (parsed.error) return parsed
-        const found = await ask('meta-manage', { action: 'search_geolocation', client_id: client.id, location_type: 'city', q: parsed.name })
-        if (!found.ok) return { status: 502, error: `The CRM could not look up ${parsed.label}: ${clip(found.error, 300)}` }
-        const pick = pickCity(parsed, found.data?.locations)
-        if (pick.error) return pick
-        const city = { key: String(pick.hit.key) }
-        if (named.radius_miles != null && named.radius_miles !== '') {
-          const radius = radiusMiles(named.radius_miles, parsed.label, { min: minRadius })
-          if (radius.error) return radius
-          city.radius = radius.radius_miles
-          city.distance_unit = 'mile'
-        } else if (special) {
-          return { error: `A city in a housing, employment, or financial special ad category needs a radius of 15 to 50 miles. ${parsed.label} is the city itself. Nothing was created.` }
-        }
-        cities.push(city)
+        const resolved = await resolveCityRow({ ask, client, row, fallbackCountry: country, minRadius, special, exclusion: false })
+        if (resolved.error) return resolved
+        cities.push(resolved.city)
+        resolvedCities.push(resolved.echo)
       }
       continue
     }
     if (kind === 'radius') {
-      const radius = radiusMiles(item.radius_miles, item.city || item.address || 'that pin', { min: minRadius })
-      if (radius.error) return radius
       if (item.lat != null && item.lng != null) {
-        const lat = Number(item.lat)
-        const lng = Number(item.lng)
-        if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
-          return { error: 'A radius pin needs lat and lng as numbers. Nothing was created.' }
-        }
-        pins.push({ latitude: lat, longitude: lng, radius: radius.radius_miles, distance_unit: 'mile' })
+        const pin = pinOf(item, minRadius)
+        if (pin.error) return pin
+        pins.push(pin.pin)
         continue
       }
+      const radius = radiusMiles(item.radius_miles, item.city || item.address || 'that pin', { min: minRadius })
+      if (radius.error) return radius
       const place = item.city || item.address
       if (!place) return { error: 'A radius needs lat and lng, or a city. This CRM does not geocode a street address. Nothing was created.' }
-      const parsed = parseCity(place)
+      const parsed = parseCity(place, country)
       if (parsed.error) return { error: `${parsed.error} This CRM does not geocode a street address.` }
-      const found = await ask('meta-manage', { action: 'search_geolocation', client_id: client.id, location_type: 'city', q: parsed.name })
+      const found = await searchPlace({ ask, client, location_type: 'city', q: parsed.name, country: parsed.country || country })
       if (!found.ok) return { status: 502, error: `The CRM could not look up ${parsed.label}: ${clip(found.error, 300)}` }
       const pick = pickCity(parsed, found.data?.locations)
       if (pick.error) return pick
       cities.push({ key: String(pick.hit.key), radius: radius.radius_miles, distance_unit: 'mile' })
+      resolvedCities.push({ key: String(pick.hit.key), name: String(pick.hit.name || parsed.name), region: String(pick.hit.region || parsed.state?.name || ''), country_code: String(pick.hit.country_code || parsed.country), radius_miles: radius.radius_miles })
       continue
     }
     return { error: 'geo has to be a radius, a ZIP list, or a city. Nothing was created.' }
@@ -211,11 +432,72 @@ export async function resolveScratchGeo({ ask, client, geo, special }) {
   if (zips.length) geo_locations.zips = zips
   if (pins.length) geo_locations.custom_locations = pins
   if (!Object.keys(geo_locations).length) return { error: 'geo is needed: a radius, a ZIP list, a city, or the client’s intake service area. Nothing was created.' }
+
+  let excluded_geo_locations = null
+  const resolvedExcluded = { cities: [], zips: [], custom_locations: [] }
+  if (excluded != null) {
+    if (special) return { error: 'A housing, employment, or financial special ad category cannot exclude locations. Send a city with a radius of 15 miles or more, and no exclusions. Nothing was created.' }
+    const exItems = asList(excluded)
+    if (!exItems.length) return { error: 'excluded_geo has to list at least one city, pin, ZIP, or FSA. Nothing was created.' }
+    const exCities = []
+    const exZips = []
+    const exPins = []
+    for (const item of exItems) {
+      if (typeof item === 'string') {
+        const postal = postalKind(item)
+        if (!postal.error) {
+          const pick = await resolvePostal({ ask, client, postal })
+          if (pick.error) return pick
+          exZips.push(pick.zip)
+          resolvedExcluded.zips.push(pick.echo)
+          continue
+        }
+        const resolved = await resolveCityRow({ ask, client, row: item, fallbackCountry: country, minRadius: 10, special: false, exclusion: true })
+        if (resolved.error) return resolved
+        exCities.push(resolved.city)
+        resolvedExcluded.cities.push(resolved.echo)
+        continue
+      }
+      if (!item || typeof item !== 'object' || Array.isArray(item)) {
+        return { error: 'Each excluded_geo entry has to be a city, a pin, a ZIP, or an FSA. Nothing was created.' }
+      }
+      if (item.lat != null && item.lng != null) {
+        const pin = pinOf(item, 10)
+        if (pin.error) return pin
+        exPins.push(pin.pin)
+        resolvedExcluded.custom_locations.push(pin.pin)
+        continue
+      }
+      if (item.zip || item.fsa || item.postal) {
+        const pick = await resolvePostal({ ask, client, postal: item.zip || item.fsa || item.postal })
+        if (pick.error) return pick
+        exZips.push(pick.zip)
+        resolvedExcluded.zips.push(pick.echo)
+        continue
+      }
+      const resolved = await resolveCityRow({ ask, client, row: item.city && !item.name && !item.key ? { ...item, city: item.city } : item, fallbackCountry: country, minRadius: 10, special: false, exclusion: true })
+      if (resolved.error) return resolved
+      exCities.push(resolved.city)
+      resolvedExcluded.cities.push(resolved.echo)
+    }
+    excluded_geo_locations = {}
+    if (exCities.length) excluded_geo_locations.cities = exCities
+    if (exZips.length) excluded_geo_locations.zips = exZips
+    if (exPins.length) excluded_geo_locations.custom_locations = exPins
+    if (!Object.keys(excluded_geo_locations).length) return { error: 'excluded_geo has to list at least one city, pin, ZIP, or FSA. Nothing was created.' }
+    const contained = containsFully(geo_locations, excluded_geo_locations)
+    if (contained) return { error: contained }
+  }
+
   if (special) {
-    const problem = specialGeoProblem(geo_locations, null, 'created')
+    const problem = specialGeoProblem(geo_locations, excluded_geo_locations, 'created')
     if (problem) return { error: problem }
   }
-  return { geo_locations }
+  return {
+    geo_locations,
+    excluded_geo_locations,
+    resolved: { cities: resolvedCities, zips: resolvedZips, excluded: resolvedExcluded },
+  }
 }
 
 function agesOf(body, intake) {
@@ -261,7 +543,7 @@ export async function createAdSetFromScratch({
   supabase, client, body, bot, ask, post, why, limits, used, now = new Date(),
   judgeNewBudget, newBudgetSpent, takenName, audiencesAllowed, logAction,
 }) {
-  const dry = body.dry_run === true
+  const dry = isDryRun(body.dry_run)
   const campaignId = String(body.campaign_id || '').trim()
   const name = clip(body.name, 150)
   if (!campaignId) return { status: 400, body: { error: 'campaign_id is needed: a campaign from the account action.' } }
@@ -276,14 +558,17 @@ export async function createAdSetFromScratch({
   const campaign = (overview.campaigns || []).find((c) => String(c.id) === campaignId)
   if (!campaign) return { status: 400, body: { error: 'campaign_id is not a campaign in this client’s ad account.' } }
 
-  const [{ data: intake }, { data: sheet }] = await Promise.all([
+  const [{ data: intake }, { data: sheet }, setupRead] = await Promise.all([
     supabase.from('onboarding_intake').select('*').eq('client_id', client.id).maybeSingle(),
     supabase.from('client_call_sheet').select('answers').eq('client_id', client.id).maybeSingle(),
+    supabase.from('ghl_setup').select('business_country, business_state').eq('client_id', client.id).maybeSingle(),
   ])
+  const setup = setupRead?.data || null
+  const country = await clientCountryOf({ supabase, client, intake, setup })
   const special = restrictedSpecial(campaign.special_ad_categories)
   const geo = body.geo !== undefined && body.geo !== null ? body.geo : intakeGeo(intake, sheet)
-  const located = await resolveScratchGeo({ ask, client, geo, special })
-  if (located.error) return { status: located.status || 400, body: { error: located.error } }
+  const located = await resolveScratchGeo({ ask, client, geo, special, country, excluded: body.excluded_geo })
+  if (located.error) return { status: located.status || 400, body: { error: located.error, ...(located.candidates ? { candidates: located.candidates } : {}) } }
 
   const types = body.location_types != null ? judgeLocationTypes(body.location_types) : { location_types: LIVE_IN_ONLY.slice() }
   if (types.error) return { status: 400, body: { error: types.error } }
@@ -305,6 +590,7 @@ export async function createAdSetFromScratch({
     age_max: ages.age_max,
     targeting_automation: { advantage_audience: audience.advantage_audience === 0 ? 0 : 1 },
   }
+  if (located.excluded_geo_locations) targeting.excluded_geo_locations = located.excluded_geo_locations
   if (audience.custom_audiences_set) targeting.custom_audiences = (audience.custom_audiences || []).map((item) => ({ id: item.id }))
   if (audience.excluded_custom_audiences_set) targeting.excluded_custom_audiences = (audience.excluded_custom_audiences || []).map((item) => ({ id: item.id }))
   const age_min_clamped = clampAdvantageAgeMin(targeting)
@@ -364,6 +650,7 @@ export async function createAdSetFromScratch({
         dry_run: true,
         payload: sent.data?.payload || payload,
         targeting: sent.data?.targeting || targeting,
+        resolved_geo: located.resolved,
         ...(age_min_clamped ? { age_min_clamped } : {}),
         note: 'Checked and nothing was made. Meta was only read.',
       },
@@ -418,6 +705,7 @@ export async function createAdSetFromScratch({
         ...(mode.lead ? { page_id: String(client.meta_page_id) } : { pixel_id: pixel.pixel_id, link }),
       },
       payload,
+      resolved_geo: located.resolved,
       changes_left_today: limits.max_per_day - used - 1,
       ...(age_min_clamped || sent.data?.age_min_clamped ? { age_min_clamped: sent.data?.age_min_clamped || age_min_clamped } : {}),
       note: 'Created paused, from scratch. Targeting was not copied from another ad set. Turn it on with set_meta_status.',

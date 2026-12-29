@@ -52,6 +52,7 @@ check('THE ACCOUNT READ RETURNS can_run FALSE FOR A DISABLED ACCOUNT AND ASKS ON
 const tables = {
   onboarding_intake: [{ client_id: CLIENT.id, service_area: 'Austin, TX', service_radius_miles: 20, customer_age_min: 25, customer_age_max: 65 }],
   client_call_sheet: [],
+  ghl_setup: [],
   bot_actions: [],
 }
 const supabase = {

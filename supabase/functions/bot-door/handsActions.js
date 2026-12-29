@@ -34,6 +34,7 @@
 import { landingPagesForBot } from '../../../src/lib/landingPages.js'
 import { adCreativeSlack, adsForStatus, storedCreatives } from '../../../src/lib/adSlack.js'
 import { readLandingPages } from './landingPages.js'
+import { isDryRun } from '../_shared/dryRun.js'
 
 /** The limits a key gets when an admin turns its hands on without choosing any. */
 export const HANDS_USUAL = { max_budget: 100, max_raise_pct: 20, max_per_day: 40 }
@@ -465,6 +466,11 @@ export async function handsActions({ supabase, supabaseUrl = '', action, body, b
     }
     seen.add(`${tag.level}|${tag.id}`)
 
+    if (isDryRun(body.dry_run)) {
+      done.push({ ...tag, kind: j.kind, before: j.before, after: j.after, summary: j.summary, dry_run: true })
+      continue
+    }
+
     const sent = await ask('meta-manage', { action: 'update', client_id: client.id, level: j.level, object_id: j.id, ...j.patch })
     const record = { client_id: client.id, bot, kind: j.kind, level: j.level, object_id: j.id, object_name: clip(j.name, 200), before: j.before, after: j.after, summary: j.summary, why: j.kind === 'archive' ? j.why : (clip(raw?.why, 500) || null), status: sent.ok ? 'done' : 'failed', result: sent.ok ? (j.kind === 'archive' ? ARCHIVE_CANNOT : null) : clip(sent.error, 500) }
     const { error } = await supabase.from('bot_actions').insert(record)
@@ -473,6 +479,10 @@ export async function handsActions({ supabase, supabaseUrl = '', action, body, b
     used += 1
     if (j.kind === 'set_budget' && j.after.daily_budget > j.before.daily_budget) raised.add(j.id)
     done.push({ ...tag, kind: j.kind, before: j.before, after: j.after, summary: j.summary, ...(j.kind === 'archive' ? { note: ARCHIVE_CANNOT } : {}) })
+  }
+
+  if (isDryRun(body.dry_run)) {
+    return { status: 200, body: { dry_run: true, done: done.length, changes: done, refused, failed, note: 'Checked and nothing was made. Meta was only read.' } }
   }
 
   if (done.length) {

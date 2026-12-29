@@ -738,10 +738,12 @@ const manage = async (body) => {
 
   const copyDry = await manage({ action: 'update_ad_copy', ad_id: 'three', primary_texts: ['New 1', 'New 2', 'New 3'], dry_run: true })
   const copySingleDry = await manage({ action: 'update_ad_copy', ad_id: 'website', headlines: ['New headline'], dry_run: true })
+  const copyStringDry = await manage({ action: 'update_ad_copy', ad_id: 'three', primary_texts: ['New 1', 'New 2', 'New 3'], dry_run: 'true' })
   check('UPDATE_AD_COPY DRY RUN SHOWS BEFORE AND AFTER AND WRITES NOTHING', [
     copyDry.status, copyDry.body.dry_run, copyDry.body.ads[0].primary_texts_before, copyDry.body.ads[0].primary_texts_after, copyDry.body.ads[0].descriptions_before, copyDry.posts.length,
     copySingleDry.body.ads[0].headlines_after, copySingleDry.posts.length,
-  ], [200, true, ['Body 1', 'Body 2', 'Body 3'], ['New 1', 'New 2', 'New 3'], ['Desc 1', 'Desc 2', 'Desc 3'], 0, ['New headline'], 0])
+    copyStringDry.status, copyStringDry.body.dry_run, copyStringDry.posts.length,
+  ], [200, true, ['Body 1', 'Body 2', 'Body 3'], ['New 1', 'New 2', 'New 3'], ['Desc 1', 'Desc 2', 'Desc 3'], 0, ['New headline'], 0, 200, true, 0])
 
   const copyLive = await manage({ action: 'update_ad_copy', ad_id: 'three', descriptions: ['Only kept?'] })
   const copyCreated = copyLive.posts.find((p) => p.path === 'act_111/adcreatives')
@@ -774,11 +776,13 @@ const manage = async (body) => {
   const webCtaBad = await manage({ action: 'update_ad_cta', ad_id: 'website', cta_type: 'APPLY_NOW', dry_run: true })
   const webCtaOk = await manage({ action: 'update_ad_cta', ad_id: 'website', cta_type: 'SHOP_NOW', dry_run: true })
   const leadCtaUpdate = await manage({ action: 'update_ad_cta', ad_id: 'threelead', cta_type: 'LEARN_MORE', dry_run: true })
+  const ctaStringDry = await manage({ action: 'update_ad_cta', ad_id: 'website', cta_type: 'SHOP_NOW', dry_run: 'true' })
   check('CTA VALIDATION PER DESTINATION, AND DRY RUNS WRITE NOTHING', [
     leadCtaBad.status, /lead ad/.test(leadCtaBad.body.error), leadCtaOk.body.creative_summary.cta_type, leadCtaOk.posts.length,
     webCtaBad.body.ads[0].refused, /website ad/.test(webCtaBad.body.ads[0].error), webCtaOk.body.ads[0].cta_type_after, webCtaOk.posts.length,
     leadCtaUpdate.body.ads[0].cta_type_before, leadCtaUpdate.body.ads[0].cta_type_after, leadCtaUpdate.posts.length,
-  ], [400, true, 'SIGN_UP', 0, true, true, 'SHOP_NOW', 0, 'GET_QUOTE', 'LEARN_MORE', 0])
+    ctaStringDry.status, ctaStringDry.body.dry_run, ctaStringDry.posts.length,
+  ], [400, true, 'SIGN_UP', 0, true, true, 'SHOP_NOW', 0, 'GET_QUOTE', 'LEARN_MORE', 0, 200, true, 0])
 
   const copyStranger = await manage({ action: 'update_ad_copy', ad_id: 'notmine', primary_texts: ['Nope'] })
   const ctaStranger = await manage({ action: 'update_ad_cta', ad_id: 'notmine', cta_type: 'LEARN_MORE' })
@@ -1011,22 +1015,30 @@ function door() {
 
   const copyDoor = door()
   const copyDryDoor = await copyDoor.ask({ action: 'update_ad_copy', client_id: GID, ad_id: 'three', primary_texts: ['New 1'], why, dry_run: true })
+  const copyStringDoor = door()
+  const copyStringDry = await copyStringDoor.ask({ action: 'update_ad_copy', client_id: GID, ad_id: 'three', primary_texts: ['New 1'], why, dry_run: 'true' })
   const copyLiveDoor = door()
   const copyLiveAsk = await copyLiveDoor.ask({ action: 'update_ad_copy', client_id: GID, ad_id: 'three', headlines: ['New head'], why })
   check('THE DOOR UPDATE_AD_COPY DRY RUN WRITES NOTHING, AND A REAL RUN LOGS THE OLD CREATIVE', [
     copyDryDoor.status, copyDryDoor.body.dry_run, copyDryDoor.body.ads[0].primary_texts_after, copyDoor.tables.bot_actions.length,
     copyDoor.calls.filter((c) => c.body?.action === 'update_ad_copy' && c.body.dry_run !== true).length,
+    copyStringDry.status, copyStringDry.body.dry_run, copyStringDoor.tables.bot_actions.length,
+    copyStringDoor.calls.filter((c) => c.body?.action === 'update_ad_copy' && c.body.dry_run !== true).length,
     copyLiveAsk.status, copyLiveDoor.tables.bot_actions[0].kind, copyLiveDoor.tables.bot_actions[0].before.creative_id,
     undoOf({ ...copyLiveDoor.tables.bot_actions[0], client_id: GID }).label,
-  ], [200, true, ['New 1'], 0, 0, 200, 'update_ad_copy', 'crthree', 'Put the previous words back'])
+  ], [200, true, ['New 1'], 0, 0, 200, true, 0, 0, 200, 'update_ad_copy', 'crthree', 'Put the previous words back'])
 
   const ctaDoor = door()
   const ctaDry = await ctaDoor.ask({ action: 'update_ad_cta', client_id: GID, ad_id: 'website', cta_type: 'SHOP_NOW', why, dry_run: true })
+  const ctaStringDoor = door()
+  const ctaStringDry = await ctaStringDoor.ask({ action: 'update_ad_cta', client_id: GID, ad_id: 'website', cta_type: 'SHOP_NOW', why, dry_run: 'true' })
   const ctaBad = await door().ask({ action: 'update_ad_cta', client_id: GID, ad_id: 'website', cta_type: 'APPLY_NOW', why, dry_run: true })
   check('THE DOOR UPDATE_AD_CTA DRY RUN WRITES NOTHING AND A BAD BUTTON IS REFUSED', [
     ctaDry.status, ctaDry.body.dry_run, ctaDry.body.ads[0].cta_type_after, ctaDoor.tables.bot_actions.length,
+    ctaStringDry.status, ctaStringDry.body.dry_run, ctaStringDoor.tables.bot_actions.length,
+    ctaStringDoor.calls.filter((c) => c.body?.action === 'update_ad_cta' && c.body.dry_run !== true).length,
     ctaBad.status, /website ad/.test(ctaBad.body.error || ctaBad.body.refused?.[0]?.error || ctaBad.body.ads?.[0]?.error || ''),
-  ], [200, true, 'SHOP_NOW', 0, 200, true])
+  ], [200, true, 'SHOP_NOW', 0, 200, true, 0, 0, 200, true])
 
   const pausedCopy = door()
   pausedCopy.tables.clients[0].paused_at = new Date().toISOString()

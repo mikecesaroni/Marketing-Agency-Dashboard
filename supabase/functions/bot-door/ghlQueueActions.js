@@ -18,6 +18,7 @@
 //             the client or to HighLevel.
 
 import { handsLimits, handsPowers, spendsAChange } from './handsActions.js'
+import { isDryRun } from '../_shared/dryRun.js'
 import { einLast4, ghlSetupFlag, setupForBot } from './ghlSetupActions.js'
 import { loadBoardRecords } from '../../../src/lib/onboardingBoardData.js'
 import { boardRow, snapshotsFromRecords } from '../../../src/lib/onboardingStage.js'
@@ -184,6 +185,9 @@ export async function ghlQueueActions({ supabase, action, body = {}, bot, key, c
   if (judged.error) return { status: 400, body: { error: judged.error, you_may: { update_ghl_job: true } } }
   if (judged.already) {
     return { status: 200, body: { already: true, status: job.status, location_id: job.location_id || null, note: 'Already there. Nothing was written, and it does not count as a change.' } }
+  }
+  if (isDryRun(body.dry_run)) {
+    return { status: 200, body: { dry_run: true, next: judged.next, note: 'Checked and nothing was written.' } }
   }
 
   const limits = handsLimits(key)
@@ -372,7 +376,7 @@ async function writeGhlLocation({ supabase, body, bot, key, client }) {
   if (judged.already) {
     return { status: 200, body: { already: true, location_id: judged.location_id, note: 'Already there. Nothing was written, and it does not count as a change.' } }
   }
-  if (body.dry_run === true) {
+  if (body.dry_run === true || (typeof body.dry_run === 'string' && body.dry_run.trim().toLowerCase() === 'true')) {
     return {
       status: 200,
       body: {

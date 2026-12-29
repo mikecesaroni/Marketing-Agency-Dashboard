@@ -18,6 +18,7 @@
 
 import { handsLimits, handsPowers, spendsAChange } from './handsActions.js'
 import { folderIdFromUrl, folderUrl, planLink } from '../_shared/driveFolders.js'
+import { isDryRun } from '../_shared/dryRun.js'
 
 const NOT_ON = 'This key can only propose. An admin turns on "Let it act on its own" for it on the Team page. Until then, use propose.'
 const NOT_TICKED = 'This key may not link a Drive folder. An admin ticks "Link a Drive folder" for it on the Team page. Until then, propose it in a note.'
@@ -66,6 +67,10 @@ export async function driveLinkActions({ supabase, body, bot, key, client, ask }
   if (!seen.ok || seen.data?.mime_type !== 'application/vnd.google-apps.folder') {
     const why = seen.ok ? 'That link is not a Google Drive folder the service account can open.' : seen.error
     return { status: 400, body: { error: clip(why, 400) } }
+  }
+
+  if (isDryRun(body.dry_run)) {
+    return { status: 200, body: { dry_run: true, folder_id: plan.folderId, note: 'Checked and nothing was written.' } }
   }
 
   const saved = await supabase.from('clients').update({ drive_folder_id: plan.folderId, drive_linked_by: bot }).eq('id', client.id)
