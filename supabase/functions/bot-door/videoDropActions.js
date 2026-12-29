@@ -18,7 +18,7 @@
 //   confirm_video_drop { client_id, upload_id }
 //     The Bot has PUT the bytes to that URL. This checks the object is
 //     there, the size, the type, and the MP4 header (9:16 or 4:5, not
-//     longer than about 60 seconds). Only then does it write the
+//     longer than about 90 seconds). Only then does it write the
 //     client_files row, marked with this key's name the way a static
 //     hand-in is (uploaded_by and made_by_bot). One bot_actions row, and
 //     one of the day's changes.
@@ -36,8 +36,8 @@ import { handsLimits, handsPowers, spendsAChange } from './handsActions.js'
 import { isDryRun } from '../_shared/dryRun.js'
 
 export { MAX_VIDEO_BYTES }
-/** Longer than this is not the clip the board is for. About 15 seconds is the usual length. */
-export const MAX_VIDEO_SECONDS = 60
+/** Longer than this is not the clip the board is for. About 15 seconds is the usual length. Meta Reels allow up to 90 seconds. */
+export const MAX_VIDEO_SECONDS = 90
 /** How long confirm will still accept the upload. */
 export const UPLOAD_MINUTES = 15
 /** Signed upload URLs asked for at once, so a loop cannot fill the bucket. */
@@ -49,7 +49,7 @@ const BUCKET = 'client-files'
 export const VIDEOS_GUIDE = {
   what: 'Drop a finished MP4 onto the Content page, the same way a person does. The file goes in the client-files bucket. One client_files row is the queue. The video sweep sends it to Meta, the words are written from the clip, and publish is the same call as any other clip. These two calls do not publish it and do not talk to Meta.',
   caps: {
-    file: 'MP4 only. video/mp4. 50 MB at most. About 15 seconds is the usual length. Longer than 60 seconds is refused.',
+    file: 'MP4 only. video/mp4. 50 MB at most. About 15 seconds is the usual length. Longer than 90 seconds is refused.',
     shape: '9:16 (1080 × 1920) or 4:5 (1080 × 1350). The ratio is what is checked. A 16:9 clip is refused.',
     per_day: 'confirm_video_drop counts as one of your changes for the day (your_limits.max_per_day). prepare_video_drop does not.',
     waiting: '3 uploads may be waiting at once. Each address lasts 15 minutes.',

@@ -645,7 +645,7 @@ The signed upload is the same idea as onboarding-upload.
    Do not send an Authorization header. The token is in the URL.
 3. `confirm_video_drop` with the same `client_id` and that `upload_id`. The
    door checks the object is there, the size matches, the type is
-   `video/mp4`, and the MP4 header is 9:16 or 4:5 and not longer than 60
+   `video/mp4`, and the MP4 header is 9:16 or 4:5 and not longer than 90
    seconds. Only then does it write the `client_files` row (`description`
    `Ad video`, `file_type` `video/mp4`, `uploaded_by` and `made_by_bot` set
    to this key's name, the same mark a static hand-in uses). One
