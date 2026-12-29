@@ -12,6 +12,7 @@
 
 import { spendsAChange, handsLimits, handsPowers, mayAct } from './handsActions.js'
 import { actAccount, hideSecrets } from './metaAccountActions.js'
+import { isDryRun } from '../_shared/dryRun.js'
 
 const clip = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n)
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
@@ -100,7 +101,7 @@ export async function pixelActions({ supabase, body, bot, key, client, ask, post
     return { status: 200, body: { ok: true, status: 'already_set', pixel_id: stored, ad_account_id: adAccountId } }
   }
 
-  const dryRun = body.dry_run === true
+  const dryRun = isDryRun(body.dry_run)
   let why = ''
   let used = 0
   let limits = handsLimits(key)

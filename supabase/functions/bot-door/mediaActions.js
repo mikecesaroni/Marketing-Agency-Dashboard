@@ -32,6 +32,7 @@
 
 import { handsLimits, handsPowers, mayAct, spendsAChange } from './handsActions.js'
 import { MAX_FILES, prepareFiles } from '../_shared/mediaLibrary.js'
+import { isDryRun } from '../_shared/dryRun.js'
 
 const NOT_TICKED = 'This key may not upload to a Meta media library. An admin ticks "Upload to the Meta library" for it on the Team page, under its limits. A dry_run still works.'
 
@@ -96,7 +97,7 @@ export async function mediaActions({ supabase, action, body, bot, key, client, a
 
   const powers = handsPowers(key)
   const limits = handsLimits(key)
-  const dry = body.dry_run === true
+  const dry = isDryRun(body.dry_run)
   const used = mayAct(key) ? await changesUsed(supabase, bot, now) : null
   const left = (spent) => (used === null ? null : Math.max(0, limits.max_per_day - used - spent))
 

@@ -14,6 +14,7 @@
 // (`npm run bot-model`) and run in Node by scripts/check-bot-door.mjs.
 
 import { handsPowers } from './handsActions.js'
+import { isDryRun } from '../_shared/dryRun.js'
 
 const UUID = /^[0-9a-f-]{36}$/i
 const STATUSES = new Set(['waiting', 'done', 'declined', 'failed'])
@@ -110,6 +111,9 @@ async function withdraw({ supabase, body, bot, key }) {
   }
 
   const withdrawn = take.map((r) => r.id)
+  if (isDryRun(body.dry_run)) {
+    return { status: 200, body: { dry_run: true, withdrawn, skipped, note: 'Checked and nothing was written.' } }
+  }
   if (withdrawn.length) {
     const patch = { status: 'declined', decided_by: `withdrawn by ${bot}`, decided_at: new Date().toISOString(), result: why }
     const { error } = await supabase.from('bot_proposals').update(patch).in('id', withdrawn).eq('bot', bot).eq('status', 'waiting')

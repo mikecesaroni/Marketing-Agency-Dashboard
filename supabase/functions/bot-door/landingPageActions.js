@@ -32,6 +32,7 @@
 import { PURPOSES, landingPagesForBot, pageTitle, pickPublishPage } from '../../../src/lib/landingPages.js'
 import { handsLimits, handsPowers, spendsAChange } from './handsActions.js'
 import { readLandingPages } from './landingPages.js'
+import { isDryRun } from '../_shared/dryRun.js'
 
 const NOT_ON = 'This key can only propose. An admin turns on "Let it act on its own" for it on the Team page. Until then, use propose.'
 const NOT_TICKED = 'This key may not edit landing pages. An admin ticks "Edit landing pages" for it on the Team page. Until then, propose it in a note.'
@@ -228,6 +229,10 @@ export async function landingPageActions({ supabase, action, body, bot, key, cli
       ? `You have made ${limits.max_per_day} changes in the last day, which is your limit. Propose the rest.`
       : `This would be ${needed} changes and you have ${left} left today. Propose the rest.`
     return { status: 400, body: { error, changes_left_today: left } }
+  }
+
+  if (isDryRun(body.dry_run)) {
+    return { status: 200, body: { dry_run: true, adding, name: nextName, url: nextUrl, note: 'Checked and nothing was written.' } }
   }
 
   const stamp = now.toISOString()

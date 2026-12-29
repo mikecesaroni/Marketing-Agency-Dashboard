@@ -38,6 +38,7 @@
 // (`npm run bot-model`) and run in Node by scripts/check-bot-door.mjs.
 
 import { accountForBot, handsLimits, handsPowers, mayAct, MIN_BUDGET, spendsAChange } from './handsActions.js'
+import { isDryRun } from '../_shared/dryRun.js'
 
 /** How many ads one new ad set may start with. */
 export const MAX_TRIAL_ADS = 6
@@ -135,7 +136,7 @@ export async function adsetActions({ supabase, body, bot, key, client, ask, post
   if (j.refused) return { status: 400, body: { error: j.refused, ...left } }
 
   const turnOn = body.turn_on === true
-  const dryRun = body.dry_run === true
+  const dryRun = isDryRun(body.dry_run)
   const sent = await ask('meta-manage', {
     action: 'duplicate_adset',
     client_id: client.id,
