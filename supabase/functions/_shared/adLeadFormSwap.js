@@ -8,9 +8,9 @@
 // The copy itself is replayCreative from adDescription.js, the same copy
 // update_ad_description uses.
 
-import { keptOf, replayCreative } from './adDescription.js'
+import { keptOf, keepTextOptions, replayCreative } from './adDescription.js'
 import { leadFormFromCreative } from './adLeadForm.js'
-import { creativeDestination, creativeSummary, planCreativeToLeadForm, planCreativeToWebsite } from './adCopyDestination.js'
+import { creativeDestination, creativeSummary, planCreativeToLeadForm, planCreativeToWebsite, settleCopiedCta } from './adCopyDestination.js'
 
 const FORM_ID = /^\d{5,30}$/
 
@@ -23,7 +23,7 @@ function isCarousel(story, feed) {
   return formats.some((format) => String(format).toUpperCase().includes('CAROUSEL'))
 }
 
-function copyProblem(creative, what) {
+export function copyProblem(creative, what) {
   if (!creative || typeof creative !== 'object') return 'This ad has no creative to copy. Nothing was changed.'
   if (creative.source_instagram_media_id) {
     return `This ad uses an Instagram post. Its ${what} cannot be changed from here. Nothing was changed.`
@@ -123,9 +123,11 @@ export function planAdLeadForm(creative, leadFormId) {
     }
   }
   const payload = replayCreative(creative)
+  keepTextOptions(creative, payload)
   if (!applyLeadForm(payload, formId)) {
     return { error: 'This ad has no lead form field the CRM can set. Nothing was changed.' }
   }
+  keepTextOptions(creative, payload)
   const after = keptOf(payload)
   return {
     unchanged: false,
@@ -162,27 +164,35 @@ export function planCopiedCreative(creative, leadFormId, options = {}) {
     return { unchanged: false, ...switched }
   }
   if (formAsked && destination !== 'instant_form') {
-    const switched = planCreativeToLeadForm(creative, formAsked, options.placeholder_link)
+    const switched = planCreativeToLeadForm(creative, formAsked, options.placeholder_link, options.cta_type)
     if (switched.error) return switched
     return { unchanged: false, ...switched }
   }
   if (formAsked) {
     const swapped = planAdLeadForm(creative, formAsked)
     if (swapped.error) return swapped
-    if (swapped.creative) return { ...swapped, destination: 'instant_form', summary: creativeSummary(swapped.creative) }
-    const payload = replayCreative(creative)
+    const payload = swapped.creative || replayCreative(creative)
+    keepTextOptions(creative, payload)
+    const settled = settleCopiedCta(payload, 'instant_form', options.cta_type)
+    if (settled.error) return settled
     return { ...swapped, unchanged: false, creative: payload, kept: keptOf(payload), destination: 'instant_form', summary: creativeSummary(payload) }
   }
   const payload = replayCreative(creative)
+  keepTextOptions(creative, payload)
   const parsed = leadFormFromCreative(creative)
+  const dest = parsed.destination === 'instant_form' ? 'instant_form' : 'website'
+  const settled = settleCopiedCta(payload, dest, options.cta_type)
+  if (settled.error) return settled
+  keepTextOptions(creative, payload)
+  const after = leadFormFromCreative(payload)
   return {
     unchanged: false,
     lead_form_id_before: parsed.lead_form_id,
-    lead_form_id_after: parsed.lead_form_id,
+    lead_form_id_after: after.lead_form_id,
     creative: payload,
     kept: keptOf(payload),
     page_id: pageIdOf(creative) || null,
-    destination: parsed.destination,
+    destination: after.destination,
     summary: creativeSummary(payload),
   }
 }
