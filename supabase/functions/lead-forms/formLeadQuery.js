@@ -63,6 +63,22 @@ export function formIdOf(raw) {
   return { id }
 }
 
+export function channelOf(raw) {
+  if (raw == null || raw === '') return { channel: null }
+  const channel = String(raw).trim()
+  if (channel === 'meta_form' || channel === 'website') return { channel }
+  return { error: 'channel is meta_form or website. Leave it off to include both.' }
+}
+
+export function includeWebsiteOf(raw, channel) {
+  if (channel === 'website') return { include: true, websiteOnly: true }
+  if (channel === 'meta_form') return { include: false, websiteOnly: false }
+  if (raw == null || raw === '') return { include: true, websiteOnly: false }
+  if (raw === true || raw === 'true') return { include: true, websiteOnly: false }
+  if (raw === false || raw === 'false') return { include: false, websiteOnly: false }
+  return { error: 'include_website is true or false. Leave it off to include website leads.' }
+}
+
 /** Meta's field_data list into { name: [values] }. Values stay lists, as Meta sends them. */
 export function fieldDataOf(raw) {
   const out = {}

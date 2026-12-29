@@ -8,8 +8,13 @@
 // Lead answers are personal. This file does not write them, and it does not
 // log them. A refusal is Meta's message, plus a hint when the token lacks
 // leads_retrieval or Lead Access.
+//
+// After Meta answers, HighLevel form submissions are merged in when the
+// caller hands a location token. That merge lives in ghlFormLeads.js. A
+// HighLevel miss never fails this read, and the token is never returned.
 
-import { LEAD_FIELDS, accessDenied, cleanMeta, formIdOf, judgeOwnership, leadForBot, limitOf, refusalText, timeFilters } from './formLeadQuery.js'
+import { LEAD_FIELDS, accessDenied, channelOf, cleanMeta, formIdOf, includeWebsiteOf, judgeOwnership, leadForBot, limitOf, refusalText, timeFilters } from './formLeadQuery.js'
+import { mergeGhlIntoFormLeads } from './ghlFormLeads.js'
 
 const GRAPH = 'https://graph.facebook.com/v21.0'
 const PAGE_SIZE = 100
@@ -156,13 +161,17 @@ async function readLeadAccess({ pageId, userToken, pageToken, fetchImpl }) {
  * The leads on one form, or a refusal. status and body are what lead-forms returns.
  * fetchImpl is for the check. The token is never put in the body.
  */
-export async function readFormLeads({ client, formId, since, until, limit, userToken, pageToken, fetchImpl = fetch }) {
+export async function readFormLeads({ client, formId, since, until, limit, channel, includeWebsite, userToken, pageToken, ghlAccess, fetchImpl = fetch }) {
   const id = formIdOf(formId)
   if (id.error) return { status: 400, body: { error: id.error } }
   const capped = limitOf(limit)
   if (capped.error) return { status: 400, body: { error: capped.error } }
   const range = timeFilters(since, until)
   if (range.error) return { status: 400, body: { error: range.error } }
+  const channelPick = channelOf(channel)
+  if (channelPick.error) return { status: 400, body: { error: channelPick.error } }
+  const websitePick = includeWebsiteOf(includeWebsite, channelPick.channel)
+  if (websitePick.error) return { status: 400, body: { error: websitePick.error } }
 
   const pageId = String(client?.meta_page_id || '').trim()
   const accountId = String(client?.meta_ad_account_id || '').replace(/\D/g, '')
@@ -233,8 +242,7 @@ export async function readFormLeads({ client, formId, since, until, limit, userT
 
   try {
     const page = await readLeads({ formId: id.id, leadToken, userToken, filtering: range.filtering, limit: capped.n, fetchImpl })
-    return {
-      status: 200,
+    const merged = await mergeGhlIntoFormLeads({
       body: {
         form_id: id.id,
         leads: page.leads,
@@ -243,7 +251,17 @@ export async function readFormLeads({ client, formId, since, until, limit, userT
         lead_access: leadAccess,
         note: 'Read only. These are the people who submitted this form. Nothing was stored.',
       },
-    }
+      formId: id.id,
+      since,
+      until,
+      limit: capped.n,
+      channel: channelPick.channel,
+      includeWebsite,
+      access: ghlAccess,
+      fetchImpl,
+    })
+    if (merged.error) return { status: 400, body: { error: merged.error } }
+    return { status: 200, body: merged }
   } catch (err) {
     return { status: accessStatus(err), body: { error: refusalText(err), lead_access: leadAccess } }
   }

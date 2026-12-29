@@ -69,7 +69,7 @@
 //   withdraw_static { static_id, why? }   take a static this key dropped off the board, only while it is not published and not approved. Does not count as a change.
 //   prepare_video_drop and confirm_video_drop   a finished MP4, the same queue row as the Content page. Topic "videos". Needs you_may.drop_videos.
 //   lead_forms { client_id }      the instant forms on their Facebook Page. Read only.
-//   form_leads { client_id, form_id, since?, until?, limit? }   who submitted one form. Read only. Any open key. The form has to be on that client's Page or ad account. Answers are not logged.
+//   form_leads { client_id, form_id, since?, until?, limit?, channel?, include_website? }   who submitted one form. Read only. Any open key. The form has to be on that client's Page or ad account. Answers are not logged. HighLevel submissions are merged when a location token is saved.
 //   intake     { client_id }      onboarding answers, plus the call sheet, contacts and offers. Read only.
 //   launch_gate { client_id }     ready for ads, the CRM's missing list, and the access tracker. Read only.
 //   propose_intake { client_id, answers }   drafts for a person to accept. Needs you_may.propose_intake.
@@ -208,13 +208,15 @@ const LEAD_FORM_GUIDE = {
     edits: 'with copy_from only: the same fields; only the ones you set change. The copied form is not touched, and its cover photo does not come with it',
   },
   form_leads: {
-    what: 'Who submitted one instant form. Read only. Any open key, the same as lead_forms. The form has to belong to this client’s Page or ad account, or the call is refused and no one is returned.',
+    what: 'Who submitted one instant form. Read only. Any open key, the same as lead_forms. The form has to belong to this client’s Page or ad account, or the call is refused and no one is returned. When that client has a saved HighLevel location token, HighLevel form submissions in the same date range are merged in. A Facebook submission Meta already returned keeps Meta’s row and sets also_in_ghl. A Facebook submission Meta left out is added with source ghl. Website forms such as Contact Us are included by default as channel website.',
     client_id: 'uuid from clients',
-    form_id: 'a form id from lead_forms',
-    since: 'optional. A date like 2026-12-01, or a time. Inclusive. Filtered on Meta as time_created.',
+    form_id: 'a form id from lead_forms. Filters Meta forms only. Website leads are not filtered by form_id.',
+    since: 'optional. A date like 2026-12-01, or a time. Inclusive. Filtered on Meta as time_created, and on HighLevel as the same range.',
     until: 'optional. A date covers that whole day. A time is inclusive of that second.',
     limit: 'optional. Default 100. 500 at most.',
-    returns: 'Each lead has created_time, field_data (the question name to its values), ad_id, ad_name, adset_id, adset_name, campaign_id and is_organic. lead_access says whether the token has leads_retrieval and what Lead Access Manager returned. If that cannot be read, it is { checked: false, note }. Nothing is stored. The answers are never written to the log.',
+    channel: 'optional. meta_form or website. Leave it off to include both.',
+    include_website: 'optional. true or false. Default true. Website leads need this left on, or channel website.',
+    returns: 'Each lead has created_time, field_data (the question name to its values), ad_id, ad_name, adset_id, adset_name, campaign_id and is_organic. Meta rows have source meta and channel meta_form. HighLevel rows have source ghl. counts has meta_form_meta, meta_form_ghl_only and website. ghl_merge is { enabled: true } when HighLevel was read, { enabled: false, reason: "no_location_token" } when the client has no token, or { enabled: true, error } when HighLevel failed and the Meta rows were still returned. lead_access says whether the token has leads_retrieval and what Lead Access Manager returned. If that cannot be read, it is { checked: false, note }. Nothing is stored. The answers are never written to the log. The HighLevel token is never returned.',
     if_meta_refuses: 'The error is Meta’s own message, plus a hint to grant leads_retrieval and Lead Access on the Page.',
   },
 }
