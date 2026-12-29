@@ -903,13 +903,48 @@ function pixelOnList(pixels, pixelId) {
 //#endregion
 //#region supabase/functions/_shared/adDescription.js
 const DESC_MAX = 255;
-const textOf$2 = (value) => String(value ?? "").trim();
+const textOf$3 = (value) => String(value ?? "").trim();
 function texts(arr) {
 	if (!Array.isArray(arr)) return [];
-	return arr.map((row) => textOf$2(row?.text)).filter(Boolean);
+	return arr.map((row) => textOf$3(typeof row === "string" ? row : row?.text)).filter(Boolean);
 }
-function first(...vals) {
-	const found = vals.map(textOf$2).find(Boolean);
+function feedRows(arr) {
+	if (!Array.isArray(arr)) return [];
+	return arr.map((row) => typeof row === "string" ? { text: row } : row).filter((row) => textOf$3(row?.text));
+}
+/**
+* Put back bodies, titles, descriptions and links the rebuild dropped.
+* keepDescriptions false leaves a description change alone, and still
+* restores the other lists.
+*/
+function keepTextOptions(source, payload, { keepDescriptions = true } = {}) {
+	const srcFeed = source?.asset_feed_spec;
+	if (!srcFeed || typeof srcFeed !== "object" || !payload || typeof payload !== "object") return payload;
+	if (!payload.asset_feed_spec || typeof payload.asset_feed_spec !== "object") {
+		payload.asset_feed_spec = replayValue(srcFeed);
+		stripRedundantThumbs(payload.asset_feed_spec);
+		return payload;
+	}
+	const dst = payload.asset_feed_spec;
+	const keys = keepDescriptions ? [
+		"bodies",
+		"titles",
+		"descriptions",
+		"link_urls"
+	] : [
+		"bodies",
+		"titles",
+		"link_urls"
+	];
+	for (const key of keys) {
+		const from = key === "link_urls" ? Array.isArray(srcFeed.link_urls) ? srcFeed.link_urls : [] : feedRows(srcFeed[key]);
+		const to = key === "link_urls" ? Array.isArray(dst.link_urls) ? dst.link_urls : [] : feedRows(dst[key]);
+		if (from.length && to.length < from.length) dst[key] = replayValue(srcFeed[key]);
+	}
+	return payload;
+}
+function first$1(...vals) {
+	const found = vals.map(textOf$3).find(Boolean);
 	return found ? [found] : [];
 }
 /** The description lines ad_copy would show for this creative. */
@@ -920,12 +955,12 @@ function shownDescriptions(creative) {
 	const video = story.video_data || {};
 	const fromFeed = texts(feed.descriptions);
 	if (fromFeed.length) return fromFeed;
-	return first(link.description, video.link_description, story.template_data?.description);
+	return first$1(link.description, video.link_description, story.template_data?.description);
 }
 function labelName(label) {
-	return label && typeof label === "object" ? textOf$2(label.name) : "";
+	return label && typeof label === "object" ? textOf$3(label.name) : "";
 }
-function feedCarriesCopy(feed) {
+function feedCarriesCopy$1(feed) {
 	if (!feed || typeof feed !== "object") return false;
 	if (feed.optimization_type === "PLACEMENT" || feed.optimization_type === "DEGREES_OF_FREEDOM") return true;
 	if (Array.isArray(feed.asset_customization_rules) && feed.asset_customization_rules.length) return true;
@@ -956,7 +991,7 @@ function replayValue(value) {
 /** Meta returns both halves of these pairs on read and refuses both on create. */
 function keepOneThumb(obj, hashKey, urlKey) {
 	if (!obj || typeof obj !== "object") return;
-	if (textOf$2(obj[hashKey])) delete obj[urlKey];
+	if (textOf$3(obj[hashKey])) delete obj[urlKey];
 }
 function stripRedundantThumbs(value) {
 	if (Array.isArray(value)) {
@@ -983,7 +1018,7 @@ function enhancementsForReplay(spec) {
 }
 function replayCreative(creative) {
 	const payload = {};
-	const name = textOf$2(creative.name);
+	const name = textOf$3(creative.name);
 	if (name) payload.name = name.slice(0, 255);
 	if (creative.object_story_spec && typeof creative.object_story_spec === "object") {
 		const actor = creative.object_story_spec.instagram_actor_id;
@@ -1045,9 +1080,9 @@ function setStoryDescription(story, text) {
 }
 function syncExistingStoryDescription(story, text) {
 	if (!story) return;
-	if (story.link_data && textOf$2(story.link_data.description)) story.link_data.description = text;
-	if (story.video_data && textOf$2(story.video_data.link_description)) story.video_data.link_description = text;
-	if (story.template_data && textOf$2(story.template_data.description)) story.template_data.description = text;
+	if (story.link_data && textOf$3(story.link_data.description)) story.link_data.description = text;
+	if (story.video_data && textOf$3(story.video_data.link_description)) story.video_data.link_description = text;
+	if (story.template_data && textOf$3(story.template_data.description)) story.template_data.description = text;
 }
 /** What must stay put, so a caller can see the copy did not touch it. */
 function keptOf(creative) {
@@ -1066,7 +1101,7 @@ function keptOf(creative) {
 	const takeCta = (cta) => {
 		if (!cta || typeof cta !== "object") return;
 		if (cta.type && !ctas.includes(String(cta.type))) ctas.push(String(cta.type));
-		const form = textOf$2(cta.value?.lead_gen_form_id);
+		const form = textOf$3(cta.value?.lead_gen_form_id);
 		if (form && !leadForms.includes(form)) leadForms.push(form);
 	};
 	takeCta(link.call_to_action);
@@ -1075,15 +1110,15 @@ function keptOf(creative) {
 	for (const type of feed.call_to_action_types || []) if (type && !ctas.includes(String(type))) ctas.push(String(type));
 	const rules = Array.isArray(feed.asset_customization_rules) ? feed.asset_customization_rules : [];
 	return {
-		page_id: textOf$2(story.page_id) || null,
-		instagram_user_id: textOf$2(story.instagram_user_id) || null,
+		page_id: textOf$3(story.page_id) || null,
+		instagram_user_id: textOf$3(story.instagram_user_id) || null,
 		images,
 		videos,
-		primary_texts: texts(feed.bodies).length ? texts(feed.bodies) : first(link.message, video.message),
-		headlines: texts(feed.titles).length ? texts(feed.titles) : first(link.name, video.title),
+		primary_texts: texts(feed.bodies).length ? texts(feed.bodies) : first$1(link.message, video.message),
+		headlines: texts(feed.titles).length ? texts(feed.titles) : first$1(link.name, video.title),
 		lead_form_ids: leadForms,
 		call_to_action_types: ctas,
-		link: textOf$2(link.link) || textOf$2((feed.link_urls || [])[0]?.website_url) || null,
+		link: textOf$3(link.link) || textOf$3((feed.link_urls || [])[0]?.website_url) || null,
 		rules: rules.length,
 		description_labels: rules.map((rule) => labelName(rule.description_label)).filter(Boolean),
 		image_labels: rules.map((rule) => labelName(rule.image_label)).filter(Boolean)
@@ -1095,7 +1130,7 @@ function keptOf(creative) {
 * The creative argument is not modified.
 */
 function planAdDescription(creative, description) {
-	const text = textOf$2(description);
+	const text = textOf$3(description);
 	if (!text) return { error: "description is needed." };
 	if (text.length > DESC_MAX) return { error: `description has to be ${DESC_MAX} characters or fewer.` };
 	if (!creative || typeof creative !== "object") return { error: "This ad has no creative to copy. Nothing was changed." };
@@ -1117,10 +1152,11 @@ function planAdDescription(creative, description) {
 		kept: keptBefore
 	};
 	const payload = replayCreative(creative);
-	if (feedCarriesCopy(payload.asset_feed_spec)) {
+	if (feedCarriesCopy$1(payload.asset_feed_spec)) {
 		applyFeedDescriptions(payload.asset_feed_spec, text);
 		syncExistingStoryDescription(payload.object_story_spec, text);
 	} else if (!setStoryDescription(payload.object_story_spec, text)) return { error: "This ad has no description field the CRM can set. Nothing was changed." };
+	keepTextOptions(creative, payload, { keepDescriptions: false });
 	return {
 		unchanged: false,
 		descriptions_before: before,
@@ -1201,9 +1237,25 @@ function leadFormFromCreative(creative) {
 }
 //#endregion
 //#region supabase/functions/_shared/adCopyDestination.js
-const textOf$1 = (value) => String(value ?? "").trim();
+const textOf$2 = (value) => String(value ?? "").trim();
+const WEBSITE_CTAS = /* @__PURE__ */ new Set([
+	"BOOK_TRAVEL",
+	"BOOK_NOW",
+	"CALL_NOW",
+	"CONTACT_US",
+	"DOWNLOAD",
+	"GET_OFFER",
+	"GET_QUOTE",
+	"LEARN_MORE",
+	"MESSAGE_PAGE",
+	"NO_BUTTON",
+	"SHOP_NOW",
+	"SIGN_UP",
+	"SUBSCRIBE"
+]);
 const LEAD_FORM_CTAS = /* @__PURE__ */ new Set([
 	"APPLY_NOW",
+	"BOOK_NOW",
 	"BOOK_TRAVEL",
 	"CONTACT_US",
 	"DOWNLOAD",
@@ -1222,15 +1274,65 @@ const WEBSITE_GOALS = /* @__PURE__ */ new Set([
 	"CONVERSATIONS"
 ]);
 function leadCtaType(current) {
-	const type = textOf$1(current).toUpperCase();
+	const type = textOf$2(current).toUpperCase();
 	if (LEAD_FORM_CTAS.has(type)) return type;
-	if (type === "GET_QUOTE") return "GET_QUOTE";
-	return "SIGN_UP";
+	return "GET_QUOTE";
 }
 function websiteCtaType(asked, current) {
-	const named = textOf$1(asked).toUpperCase();
+	const named = textOf$2(asked).toUpperCase();
 	if (named) return named;
-	return textOf$1(current).toUpperCase() || "LEARN_MORE";
+	const type = textOf$2(current).toUpperCase();
+	if (WEBSITE_CTAS.has(type)) return type;
+	return "LEARN_MORE";
+}
+function judgeCtaType(destination, asked) {
+	const type = textOf$2(asked).toUpperCase();
+	if (!type) return { error: "cta_type is needed." };
+	const lead = destination === "instant_form";
+	if (!(lead ? LEAD_FORM_CTAS : WEBSITE_CTAS).has(type)) return { error: lead ? `${type} is not a button a lead ad can use. Nothing was changed.` : `${type} is not a button a website ad can use. Nothing was changed.` };
+	return { type };
+}
+function linkUrlsFor(feed, url) {
+	const existing = Array.isArray(feed.link_urls) ? feed.link_urls : [];
+	if (existing.length > 1) return existing.map((row, i) => {
+		const next = row && typeof row === "object" ? { ...row } : {};
+		if (i === 0) next.website_url = url;
+		return next;
+	});
+	return [{ website_url: url }];
+}
+/** Write one CTA type onto every button the creative carries. */
+function applyCtaType(payload, type, destination, parsed = {}) {
+	const formId = textOf$2(parsed.lead_form_id);
+	const link = textOf$2(parsed.link);
+	const value = destination === "instant_form" ? {
+		lead_gen_form_id: formId,
+		...link ? { link } : {}
+	} : { link };
+	if (payload.asset_feed_spec && typeof payload.asset_feed_spec === "object") payload.asset_feed_spec.call_to_action_types = [type];
+	eachCta(payload, (cta) => setCta(cta && typeof cta === "object" ? cta : {}, type, destination === "instant_form" ? {
+		...cta?.value && typeof cta.value === "object" ? cta.value : {},
+		...value
+	} : { link: textOf$2(cta?.value?.link) || link }));
+	if (payload.asset_feed_spec?.call_to_actions) payload.asset_feed_spec.call_to_actions = payload.asset_feed_spec.call_to_actions.map((row) => ({
+		...row && typeof row === "object" ? row : {},
+		type,
+		value: destination === "instant_form" ? { lead_gen_form_id: formId || textOf$2(row?.value?.lead_gen_form_id) } : { link: textOf$2(row?.value?.link) || link }
+	}));
+}
+/** Keep the source button when the destination allows it. Never invent BOOK_TRAVEL. */
+function settleCopiedCta(payload, destination, asked) {
+	const parsed = leadFormFromCreative(payload);
+	const dest = destination === "instant_form" ? "instant_form" : "website";
+	let type;
+	if (textOf$2(asked)) {
+		const judged = judgeCtaType(dest, asked);
+		if (judged.error) return judged;
+		type = judged.type;
+	} else if (dest === "instant_form") type = leadCtaType(parsed.cta_type);
+	else type = websiteCtaType("", parsed.cta_type);
+	applyCtaType(payload, type, dest, parsed);
+	return { type };
 }
 function facebookLink(url) {
 	try {
@@ -1242,9 +1344,9 @@ function facebookLink(url) {
 }
 /** External https link Meta still wants on a lead creative. Publish uses the landing page. */
 function leadPlaceholderLink(creative, fallback) {
-	const current = textOf$1(leadFormFromCreative(creative).link);
+	const current = textOf$2(leadFormFromCreative(creative).link);
 	if (current && /^https:\/\//i.test(current) && !facebookLink(current)) return current;
-	const extra = textOf$1(fallback);
+	const extra = textOf$2(fallback);
 	if (extra && /^https:\/\//i.test(extra) && !facebookLink(extra)) return extra;
 	if (current && /^https:\/\//i.test(current)) return current;
 	return extra || current || "";
@@ -1293,21 +1395,28 @@ function summaryOf(payload, destination) {
 * Media and copy stay. The website destination is dropped; an external
 * https link stays on the creative when Meta requires one.
 */
-function planCreativeToLeadForm(creative, leadFormId, placeholderLink) {
-	const formId = textOf$1(leadFormId);
+function planCreativeToLeadForm(creative, leadFormId, placeholderLink, ctaType) {
+	const formId = textOf$2(leadFormId);
 	if (!/^\d{5,30}$/.test(formId)) return { error: "lead_form_id has to be the form’s id from lead_forms." };
 	const payload = replayCreative(creative);
+	keepTextOptions(creative, payload);
 	const parsed = leadFormFromCreative(creative);
-	const type = leadCtaType(parsed.cta_type);
+	const asked = textOf$2(ctaType);
+	if (asked) {
+		const judged = judgeCtaType("instant_form", asked);
+		if (judged.error) return judged;
+	}
+	const type = asked ? asked.toUpperCase() : leadCtaType(parsed.cta_type);
 	const link = leadPlaceholderLink(creative, placeholderLink);
 	if (payload.object_story_spec?.link_data) {
 		if (link) payload.object_story_spec.link_data.link = link;
 	}
 	if (payload.asset_feed_spec && typeof payload.asset_feed_spec === "object") {
-		if (link) payload.asset_feed_spec.link_urls = [{ website_url: link }];
+		if (link) payload.asset_feed_spec.link_urls = linkUrlsFor(payload.asset_feed_spec, link);
 		payload.asset_feed_spec.call_to_action_types = [type];
 	}
 	eachCta(payload, (cta) => setCta(cta && typeof cta === "object" ? cta : {}, type, { lead_gen_form_id: formId }));
+	keepTextOptions(creative, payload);
 	return {
 		creative: payload,
 		kept: keptOf(payload),
@@ -1315,7 +1424,7 @@ function planCreativeToLeadForm(creative, leadFormId, placeholderLink) {
 		lead_form_id_after: formId,
 		destination: "instant_form",
 		summary: summaryOf(payload, "instant_form"),
-		page_id: textOf$1(payload.object_story_spec?.page_id) || textOf$1(creative?.object_story_spec?.page_id) || null
+		page_id: textOf$2(payload.object_story_spec?.page_id) || textOf$2(creative?.object_story_spec?.page_id) || null
 	};
 }
 /**
@@ -1324,15 +1433,21 @@ function planCreativeToLeadForm(creative, leadFormId, placeholderLink) {
 * on the creative and on the button.
 */
 function planCreativeToWebsite(creative, link, ctaType) {
-	const url = textOf$1(link);
+	const url = textOf$2(link);
 	if (!/^https:\/\//i.test(url)) return { error: "link has to be an https address, like https://example.com/your-page." };
 	const payload = replayCreative(creative);
+	keepTextOptions(creative, payload);
 	const parsed = leadFormFromCreative(creative);
-	const type = websiteCtaType(ctaType, parsed.cta_type === "GET_QUOTE" || parsed.cta_type === "SIGN_UP" ? "LEARN_MORE" : parsed.cta_type);
+	const asked = textOf$2(ctaType);
+	if (asked) {
+		const judged = judgeCtaType("website", asked);
+		if (judged.error) return judged;
+	}
+	const type = websiteCtaType(ctaType, parsed.cta_type);
 	if (payload.object_story_spec?.link_data) payload.object_story_spec.link_data.link = url;
 	if (payload.object_story_spec?.video_data && !payload.object_story_spec.link_data) {}
 	if (payload.asset_feed_spec && typeof payload.asset_feed_spec === "object") {
-		payload.asset_feed_spec.link_urls = [{ website_url: url }];
+		payload.asset_feed_spec.link_urls = linkUrlsFor(payload.asset_feed_spec, url);
 		payload.asset_feed_spec.call_to_action_types = [type];
 		payload.asset_feed_spec.call_to_actions = [{
 			type,
@@ -1344,6 +1459,7 @@ function planCreativeToWebsite(creative, link, ctaType) {
 		type,
 		value: { link: url }
 	}];
+	keepTextOptions(creative, payload);
 	return {
 		creative: payload,
 		kept: keptOf(payload),
@@ -1351,7 +1467,7 @@ function planCreativeToWebsite(creative, link, ctaType) {
 		lead_form_id_after: null,
 		destination: "website",
 		summary: summaryOf(payload, "website"),
-		page_id: textOf$1(payload.object_story_spec?.page_id) || textOf$1(creative?.object_story_spec?.page_id) || null
+		page_id: textOf$2(payload.object_story_spec?.page_id) || textOf$2(creative?.object_story_spec?.page_id) || null
 	};
 }
 function creativeDestination(creative) {
@@ -1362,7 +1478,7 @@ function creativeSummary(creative) {
 	return summaryOf(payload, leadFormFromCreative(payload).destination);
 }
 function adSetStatus(adset) {
-	return textOf$1(adset?.effective_status || adset?.status).toUpperCase();
+	return textOf$2(adset?.effective_status || adset?.status).toUpperCase();
 }
 /**
 * Whether this ad set can take a lead-form ad or a website ad.
@@ -1371,10 +1487,10 @@ function adSetStatus(adset) {
 function judgeAdSetForDestination(adset, destination, clientName) {
 	if (!adset?.id) return { error: `That ad set is not in ${clientName}'s ad account. Nothing was created.` };
 	const status = adSetStatus(adset);
-	const configured = textOf$1(adset.status).toUpperCase();
+	const configured = textOf$2(adset.status).toUpperCase();
 	if (status === "ARCHIVED" || status === "DELETED" || configured === "ARCHIVED" || configured === "DELETED") return { error: "That ad set is archived or deleted. Nothing was created." };
-	const goal = textOf$1(adset.optimization_goal).toUpperCase();
-	const dest = textOf$1(adset.destination_type).toUpperCase();
+	const goal = textOf$2(adset.optimization_goal).toUpperCase();
+	const dest = textOf$2(adset.destination_type).toUpperCase();
 	const leadSet = goal === "LEAD_GENERATION" || dest === "ON_AD";
 	const websiteSet = dest === "WEBSITE" || WEBSITE_GOALS.has(goal) || !leadSet && (dest === "UNDEFINED" || dest === "");
 	if (destination === "instant_form") {
@@ -1400,12 +1516,12 @@ function targetAdSetSummary(adset) {
 	if (!adset?.id) return null;
 	return {
 		id: String(adset.id),
-		name: textOf$1(adset.name) || null,
-		status: textOf$1(adset.status) || null,
-		effective_status: textOf$1(adset.effective_status) || null,
-		optimization_goal: textOf$1(adset.optimization_goal) || null,
-		destination_type: textOf$1(adset.destination_type) || null,
-		pixel_id: textOf$1(adset.promoted_object?.pixel_id) || null
+		name: textOf$2(adset.name) || null,
+		status: textOf$2(adset.status) || null,
+		effective_status: textOf$2(adset.effective_status) || null,
+		optimization_goal: textOf$2(adset.optimization_goal) || null,
+		destination_type: textOf$2(adset.destination_type) || null,
+		pixel_id: textOf$2(adset.promoted_object?.pixel_id) || null
 	};
 }
 //#endregion
@@ -1488,7 +1604,7 @@ function shapeAccountStatus(raw) {
 //#endregion
 //#region supabase/functions/_shared/adLeadFormSwap.js
 const FORM_ID = /^\d{5,30}$/;
-const textOf = (value) => String(value ?? "").trim();
+const textOf$1 = (value) => String(value ?? "").trim();
 function isCarousel(story, feed) {
 	if (Array.isArray(story?.link_data?.child_attachments) && story.link_data.child_attachments.length) return true;
 	if (Array.isArray(feed?.carousels) && feed.carousels.length) return true;
@@ -1517,35 +1633,35 @@ function setCtaForm(cta, formId) {
 function applyLeadForm(payload, formId) {
 	let changed = 0;
 	const story = payload.object_story_spec;
-	if (story?.link_data?.call_to_action && textOf(story.link_data.call_to_action.value?.lead_gen_form_id)) {
+	if (story?.link_data?.call_to_action && textOf$1(story.link_data.call_to_action.value?.lead_gen_form_id)) {
 		if (setCtaForm(story.link_data.call_to_action, formId)) changed += 1;
 	}
-	if (story?.video_data?.call_to_action && textOf(story.video_data.call_to_action.value?.lead_gen_form_id)) {
+	if (story?.video_data?.call_to_action && textOf$1(story.video_data.call_to_action.value?.lead_gen_form_id)) {
 		if (setCtaForm(story.video_data.call_to_action, formId)) changed += 1;
 	}
-	if (story?.template_data?.call_to_action && textOf(story.template_data.call_to_action.value?.lead_gen_form_id)) {
+	if (story?.template_data?.call_to_action && textOf$1(story.template_data.call_to_action.value?.lead_gen_form_id)) {
 		if (setCtaForm(story.template_data.call_to_action, formId)) changed += 1;
 	}
-	for (const child of story?.link_data?.child_attachments || []) if (child?.call_to_action && textOf(child.call_to_action.value?.lead_gen_form_id)) {
+	for (const child of story?.link_data?.child_attachments || []) if (child?.call_to_action && textOf$1(child.call_to_action.value?.lead_gen_form_id)) {
 		if (setCtaForm(child.call_to_action, formId)) changed += 1;
 	}
-	for (const child of story?.template_data?.child_attachments || []) if (child?.call_to_action && textOf(child.call_to_action.value?.lead_gen_form_id)) {
+	for (const child of story?.template_data?.child_attachments || []) if (child?.call_to_action && textOf$1(child.call_to_action.value?.lead_gen_form_id)) {
 		if (setCtaForm(child.call_to_action, formId)) changed += 1;
 	}
-	for (const row of payload.asset_feed_spec?.call_to_actions || []) if (row && textOf(row.value?.lead_gen_form_id)) {
+	for (const row of payload.asset_feed_spec?.call_to_actions || []) if (row && textOf$1(row.value?.lead_gen_form_id)) {
 		if (setCtaForm(row, formId)) changed += 1;
 	}
-	if (payload.call_to_action && textOf(payload.call_to_action.value?.lead_gen_form_id)) {
+	if (payload.call_to_action && textOf$1(payload.call_to_action.value?.lead_gen_form_id)) {
 		if (setCtaForm(payload.call_to_action, formId)) changed += 1;
 	}
 	return changed;
 }
 function leadFormIdOf(value) {
-	const id = textOf(value);
+	const id = textOf$1(value);
 	return FORM_ID.test(id) ? id : "";
 }
 function pageIdOf(creative) {
-	return textOf(creative?.object_story_spec?.page_id);
+	return textOf$1(creative?.object_story_spec?.page_id);
 }
 /**
 * The new creative body with only the lead form id changed, or unchanged
@@ -1571,7 +1687,9 @@ function planAdLeadForm(creative, leadFormId) {
 		page_id: pageIdOf(creative) || null
 	};
 	const payload = replayCreative(creative);
+	keepTextOptions(creative, payload);
 	if (!applyLeadForm(payload, formId)) return { error: "This ad has no lead form field the CRM can set. Nothing was changed." };
+	keepTextOptions(creative, payload);
 	const after = keptOf(payload);
 	return {
 		unchanged: false,
@@ -1596,7 +1714,7 @@ function planCopiedCreative(creative, leadFormId, options = {}) {
 	const problem = copyProblem(creative, "creative");
 	if (problem) return { error: problem };
 	const formAsked = leadFormId != null && String(leadFormId).trim() ? String(leadFormId).trim() : "";
-	const linkAsked = textOf(options.link);
+	const linkAsked = textOf$1(options.link);
 	const destination = creativeDestination(creative);
 	if (formAsked && linkAsked) return { error: "Pass lead_form_id or link, not both. Nothing was changed." };
 	if (linkAsked && destination === "instant_form") {
@@ -1608,7 +1726,7 @@ function planCopiedCreative(creative, leadFormId, options = {}) {
 		};
 	}
 	if (formAsked && destination !== "instant_form") {
-		const switched = planCreativeToLeadForm(creative, formAsked, options.placeholder_link);
+		const switched = planCreativeToLeadForm(creative, formAsked, options.placeholder_link, options.cta_type);
 		if (switched.error) return switched;
 		return {
 			unchanged: false,
@@ -1618,12 +1736,10 @@ function planCopiedCreative(creative, leadFormId, options = {}) {
 	if (formAsked) {
 		const swapped = planAdLeadForm(creative, formAsked);
 		if (swapped.error) return swapped;
-		if (swapped.creative) return {
-			...swapped,
-			destination: "instant_form",
-			summary: creativeSummary(swapped.creative)
-		};
-		const payload = replayCreative(creative);
+		const payload = swapped.creative || replayCreative(creative);
+		keepTextOptions(creative, payload);
+		const settled = settleCopiedCta(payload, "instant_form", options.cta_type);
+		if (settled.error) return settled;
 		return {
 			...swapped,
 			unchanged: false,
@@ -1634,16 +1750,237 @@ function planCopiedCreative(creative, leadFormId, options = {}) {
 		};
 	}
 	const payload = replayCreative(creative);
+	keepTextOptions(creative, payload);
 	const parsed = leadFormFromCreative(creative);
+	const settled = settleCopiedCta(payload, parsed.destination === "instant_form" ? "instant_form" : "website", options.cta_type);
+	if (settled.error) return settled;
+	keepTextOptions(creative, payload);
+	const after = leadFormFromCreative(payload);
 	return {
 		unchanged: false,
 		lead_form_id_before: parsed.lead_form_id,
-		lead_form_id_after: parsed.lead_form_id,
+		lead_form_id_after: after.lead_form_id,
 		creative: payload,
 		kept: keptOf(payload),
 		page_id: pageIdOf(creative) || null,
-		destination: parsed.destination,
+		destination: after.destination,
 		summary: creativeSummary(payload)
+	};
+}
+//#endregion
+//#region supabase/functions/_shared/adCopyEdit.js
+const textOf = (value) => String(value ?? "").trim();
+const COPY_LIMITS = {
+	primary_texts: {
+		label: "primary text",
+		maxItems: 3,
+		maxLen: 1024
+	},
+	headlines: {
+		label: "headline",
+		maxItems: 3,
+		maxLen: 255
+	},
+	descriptions: {
+		label: "description",
+		maxItems: 3,
+		maxLen: 255
+	}
+};
+function textsOf(arr) {
+	if (!Array.isArray(arr)) return [];
+	return arr.map((row) => textOf(typeof row === "string" ? row : row?.text)).filter(Boolean);
+}
+function first(...vals) {
+	const found = vals.map(textOf).find(Boolean);
+	return found ? [found] : [];
+}
+function feedCarriesCopy(feed) {
+	if (!feed || typeof feed !== "object") return false;
+	if (feed.optimization_type === "PLACEMENT" || feed.optimization_type === "DEGREES_OF_FREEDOM") return true;
+	if (Array.isArray(feed.asset_customization_rules) && feed.asset_customization_rules.length) return true;
+	if (Array.isArray(feed.bodies) && feed.bodies.length) return true;
+	if (Array.isArray(feed.titles) && feed.titles.length) return true;
+	if (Array.isArray(feed.descriptions) && feed.descriptions.length) return true;
+	return false;
+}
+/** The words ad_copy would show for this creative. */
+function shownCopy(creative) {
+	const feed = creative?.asset_feed_spec || {};
+	const story = creative?.object_story_spec || {};
+	const link = story.link_data || {};
+	const video = story.video_data || {};
+	const bodies = textsOf(feed.bodies);
+	const titles = textsOf(feed.titles);
+	return {
+		primary_texts: bodies.length ? bodies : first(link.message, video.message),
+		headlines: titles.length ? titles : first(link.name, video.title),
+		descriptions: shownDescriptions(creative)
+	};
+}
+function readList(raw, key) {
+	if (raw == null) return {
+		omitted: true,
+		list: null
+	};
+	if (!Array.isArray(raw)) return { error: `${key} has to be a list of text.` };
+	const part = COPY_LIMITS[key];
+	const out = [];
+	for (const item of raw) {
+		if (item != null && typeof item !== "string" && typeof item !== "number") return { error: `${key} has to be a list of text.` };
+		const text = textOf(item);
+		if (!text) continue;
+		if (text.length > part.maxLen) return { error: `A ${part.label} is ${text.length} characters. ${part.maxLen} is the most.` };
+		if (!out.includes(text)) out.push(text);
+	}
+	if (out.length < 1 || out.length > part.maxItems) return { error: `${key} takes 1 to ${part.maxItems}. You sent ${out.length}.` };
+	return {
+		omitted: false,
+		list: out
+	};
+}
+function readCopyAsk(body) {
+	const primary = readList(body?.primary_texts, "primary_texts");
+	if (primary.error) return primary;
+	const headlines = readList(body?.headlines, "headlines");
+	if (headlines.error) return headlines;
+	const descriptions = readList(body?.descriptions, "descriptions");
+	if (descriptions.error) return descriptions;
+	if (primary.omitted && headlines.omitted && descriptions.omitted) return { error: "Send primary_texts, headlines or descriptions. At least one list is needed." };
+	return {
+		primary_texts: primary.omitted ? null : primary.list,
+		headlines: headlines.omitted ? null : headlines.list,
+		descriptions: descriptions.omitted ? null : descriptions.list
+	};
+}
+function sameList(a, b) {
+	return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, i) => item === b[i]);
+}
+function replaceFeedList(feed, key, list) {
+	const prev = Array.isArray(feed[key]) ? feed[key] : [];
+	feed[key] = list.map((text, i) => {
+		const old = prev[i] && typeof prev[i] === "object" ? prev[i] : prev[0];
+		const row = { text };
+		if (old && typeof old === "object" && Array.isArray(old.adlabels) && old.adlabels.length) row.adlabels = old.adlabels.map((label) => label && typeof label === "object" ? { name: textOf(label.name) } : label).filter((label) => textOf(label?.name || label));
+		return row;
+	});
+}
+function setStoryCopy(story, lists) {
+	if (!story || typeof story !== "object") return false;
+	const link = story.link_data;
+	const video = story.video_data;
+	const template = story.template_data;
+	if (link) {
+		if (lists.primary_texts) link.message = lists.primary_texts[0];
+		if (lists.headlines) link.name = lists.headlines[0];
+		if (lists.descriptions) link.description = lists.descriptions[0];
+		return true;
+	}
+	if (video) {
+		if (lists.primary_texts) video.message = lists.primary_texts[0];
+		if (lists.headlines) video.title = lists.headlines[0];
+		if (lists.descriptions) video.link_description = lists.descriptions[0];
+		return true;
+	}
+	if (template) {
+		if (lists.primary_texts) template.message = lists.primary_texts[0];
+		if (lists.headlines) template.name = lists.headlines[0];
+		if (lists.descriptions) template.description = lists.descriptions[0];
+		return true;
+	}
+	return false;
+}
+function askedMany(lists) {
+	return lists.primary_texts && lists.primary_texts.length > 1 || lists.headlines && lists.headlines.length > 1 || lists.descriptions && lists.descriptions.length > 1;
+}
+/**
+* The new creative body with the requested words replaced, or unchanged
+* when every requested list already matches. error when this creative
+* cannot take the change. The creative argument is not modified.
+*/
+function planAdCopy(creative, ask) {
+	const lists = ask && (ask.primary_texts !== void 0 || ask.headlines !== void 0 || ask.descriptions !== void 0) ? ask : readCopyAsk(ask || {});
+	if (lists.error) return { error: lists.error };
+	const problem = copyProblem(creative, "words");
+	if (problem) return { error: problem };
+	const before = shownCopy(creative);
+	const keptBefore = keptOf(creative);
+	const feedCopy = feedCarriesCopy(creative.asset_feed_spec);
+	if (!feedCopy && askedMany(lists)) return { error: "This ad has one primary text, one headline and one description. Send one of each, or leave a list off. Nothing was changed." };
+	const afterWanted = {
+		primary_texts: lists.primary_texts || before.primary_texts,
+		headlines: lists.headlines || before.headlines,
+		descriptions: lists.descriptions || before.descriptions
+	};
+	if ((!lists.primary_texts || sameList(before.primary_texts, lists.primary_texts)) && (!lists.headlines || sameList(before.headlines, lists.headlines)) && (!lists.descriptions || sameList(before.descriptions, lists.descriptions))) return {
+		unchanged: true,
+		primary_texts_before: before.primary_texts,
+		headlines_before: before.headlines,
+		descriptions_before: before.descriptions,
+		primary_texts_after: before.primary_texts,
+		headlines_after: before.headlines,
+		descriptions_after: before.descriptions,
+		kept: keptBefore
+	};
+	const payload = replayCreative(creative);
+	keepTextOptions(creative, payload);
+	if (feedCopy) {
+		if (!payload.asset_feed_spec || typeof payload.asset_feed_spec !== "object") payload.asset_feed_spec = {};
+		if (lists.primary_texts) replaceFeedList(payload.asset_feed_spec, "bodies", lists.primary_texts);
+		if (lists.headlines) replaceFeedList(payload.asset_feed_spec, "titles", lists.headlines);
+		if (lists.descriptions) replaceFeedList(payload.asset_feed_spec, "descriptions", lists.descriptions);
+		if (payload.object_story_spec) {
+			const sync = {};
+			if (lists.primary_texts?.length === 1) sync.primary_texts = lists.primary_texts;
+			if (lists.headlines?.length === 1) sync.headlines = lists.headlines;
+			if (lists.descriptions?.length === 1) sync.descriptions = lists.descriptions;
+			if (Object.keys(sync).length) setStoryCopy(payload.object_story_spec, sync);
+		}
+	} else if (!setStoryCopy(payload.object_story_spec, lists)) return { error: "This ad has no text field the CRM can set. Nothing was changed." };
+	const after = shownCopy(payload);
+	return {
+		unchanged: false,
+		primary_texts_before: before.primary_texts,
+		headlines_before: before.headlines,
+		descriptions_before: before.descriptions,
+		primary_texts_after: after.primary_texts.length ? after.primary_texts : afterWanted.primary_texts,
+		headlines_after: after.headlines.length ? after.headlines : afterWanted.headlines,
+		descriptions_after: after.descriptions.length ? after.descriptions : afterWanted.descriptions,
+		creative: payload,
+		kept: keptOf(payload)
+	};
+}
+/**
+* The new creative body with only the button changed. Validated against
+* the ad's destination: lead-form types on a lead ad, website types on a
+* website ad.
+*/
+function planAdCta(creative, ctaType) {
+	const problem = copyProblem(creative, "button");
+	if (problem) return { error: problem };
+	const parsed = leadFormFromCreative(creative);
+	const destination = parsed.destination === "instant_form" ? "instant_form" : "website";
+	const judged = judgeCtaType(destination, ctaType);
+	if (judged.error) return judged;
+	const before = textOf(parsed.cta_type).toUpperCase() || null;
+	const keptBefore = keptOf(creative);
+	if (before === judged.type) return {
+		unchanged: true,
+		cta_type_before: before,
+		cta_type_after: judged.type,
+		destination,
+		kept: keptBefore
+	};
+	const payload = replayCreative(creative);
+	keepTextOptions(creative, payload);
+	applyCtaType(payload, judged.type, destination, parsed);
+	return {
+		unchanged: false,
+		cta_type_before: before,
+		cta_type_after: judged.type,
+		destination,
+		creative: payload,
+		kept: keptOf(payload)
 	};
 }
 //#endregion
@@ -4195,6 +4532,237 @@ Deno.serve(async (req) => {
 				ok: ads.every((row) => row.ok),
 				dry_run: false,
 				lead_form_id: formId,
+				ads
+			});
+		}
+		if (action === "update_ad_copy") {
+			const lists = readCopyAsk(body);
+			if (lists.error) return json({ error: lists.error }, 400);
+			const ids = descriptionAdIds(body);
+			if (ids.error || !ids.ids) return json({ error: ids.error || "ad_id is needed: an ad in this client’s ad account." }, 400);
+			const dry = body.dry_run === true;
+			const fields = `id,name,account_id,status,effective_status,creative{${CREATIVE_REPLAY_FIELDS}}`;
+			const loaded = [];
+			for (const adId of ids.ids) {
+				const read = await readOwnedAd(adId, fields, token, account, client.name);
+				if (read.error || !read.ad) return json({ error: read.error || `That ad does not belong to ${client.name}'s ad account.` }, read.status || 400);
+				loaded.push({
+					id: adId,
+					ad: read.ad
+				});
+			}
+			const planned = loaded.map(({ id, ad }) => {
+				const creative = ad.creative && typeof ad.creative === "object" ? ad.creative : null;
+				if (!creative?.id) return {
+					ok: false,
+					refused: true,
+					ad_id: id,
+					name: String(ad.name || id),
+					error: "This ad has no creative to copy. Nothing was changed."
+				};
+				const plan = planAdCopy(creative, lists);
+				if (plan.error) return {
+					ok: false,
+					refused: true,
+					ad_id: id,
+					name: String(ad.name || id),
+					creative_id: String(creative.id),
+					error: plan.error
+				};
+				return {
+					ok: true,
+					ad_id: id,
+					name: String(ad.name || id),
+					status: String(ad.status || ""),
+					effective_status: String(ad.effective_status || ""),
+					unchanged: plan.unchanged === true,
+					creative_id: String(creative.id),
+					primary_texts_before: plan.primary_texts_before,
+					headlines_before: plan.headlines_before,
+					descriptions_before: plan.descriptions_before,
+					primary_texts_after: plan.primary_texts_after,
+					headlines_after: plan.headlines_after,
+					descriptions_after: plan.descriptions_after,
+					kept: plan.kept,
+					creative: plan.creative
+				};
+			});
+			if (dry) return json({
+				ok: planned.every((row) => row.ok),
+				dry_run: true,
+				ads: planned.map(({ creative: _creative, ...row }) => row)
+			});
+			const ads = [];
+			for (const row of planned) {
+				if (!row.ok || row.unchanged || !row.creative) {
+					const { creative: _creative, ...rest } = row;
+					ads.push(rest);
+					continue;
+				}
+				try {
+					const made = await graphPost(`${account}/adcreatives`, row.creative, token, "create ad creative");
+					const newId = String(made?.id || "");
+					if (!newId) throw new GraphError("create ad creative: Meta did not return a creative id.", { step: "create ad creative" });
+					try {
+						await graphPost(encodeURIComponent(row.ad_id), { creative: { creative_id: newId } }, token, "point the ad at the new creative");
+					} catch (err) {
+						const why = err instanceof Error ? err.message : String(err);
+						ads.push({
+							ok: false,
+							ad_id: row.ad_id,
+							name: row.name,
+							status: row.status,
+							creative_id: row.creative_id,
+							unused_creative_id: newId,
+							primary_texts_before: row.primary_texts_before,
+							headlines_before: row.headlines_before,
+							descriptions_before: row.descriptions_before,
+							primary_texts_after: row.primary_texts_after,
+							headlines_after: row.headlines_after,
+							descriptions_after: row.descriptions_after,
+							kept: row.kept,
+							error: `The new creative was created, and the ad was not pointed at it (${why}). The ad still uses ${row.creative_id}.`
+						});
+						continue;
+					}
+					const { creative: _creative, ...rest } = row;
+					ads.push({
+						...rest,
+						new_creative_id: newId
+					});
+				} catch (err) {
+					const why = err instanceof Error ? err.message : String(err);
+					ads.push({
+						ok: false,
+						ad_id: row.ad_id,
+						name: row.name,
+						status: row.status,
+						creative_id: row.creative_id,
+						primary_texts_before: row.primary_texts_before,
+						headlines_before: row.headlines_before,
+						descriptions_before: row.descriptions_before,
+						primary_texts_after: row.primary_texts_after,
+						headlines_after: row.headlines_after,
+						descriptions_after: row.descriptions_after,
+						kept: row.kept,
+						error: why
+					});
+				}
+			}
+			return json({
+				ok: ads.every((row) => row.ok),
+				dry_run: false,
+				ads
+			});
+		}
+		if (action === "update_ad_cta") {
+			const ctaType = String(body.cta_type || "").trim();
+			if (!ctaType) return json({ error: "cta_type is needed." }, 400);
+			const ids = descriptionAdIds(body);
+			if (ids.error || !ids.ids) return json({ error: ids.error || "ad_id is needed: an ad in this client’s ad account." }, 400);
+			const dry = body.dry_run === true;
+			const fields = `id,name,account_id,status,effective_status,creative{${CREATIVE_REPLAY_FIELDS}}`;
+			const loaded = [];
+			for (const adId of ids.ids) {
+				const read = await readOwnedAd(adId, fields, token, account, client.name);
+				if (read.error || !read.ad) return json({ error: read.error || `That ad does not belong to ${client.name}'s ad account.` }, read.status || 400);
+				loaded.push({
+					id: adId,
+					ad: read.ad
+				});
+			}
+			const planned = loaded.map(({ id, ad }) => {
+				const creative = ad.creative && typeof ad.creative === "object" ? ad.creative : null;
+				if (!creative?.id) return {
+					ok: false,
+					refused: true,
+					ad_id: id,
+					name: String(ad.name || id),
+					error: "This ad has no creative to copy. Nothing was changed."
+				};
+				const plan = planAdCta(creative, ctaType);
+				if (plan.error) return {
+					ok: false,
+					refused: true,
+					ad_id: id,
+					name: String(ad.name || id),
+					creative_id: String(creative.id),
+					error: plan.error
+				};
+				return {
+					ok: true,
+					ad_id: id,
+					name: String(ad.name || id),
+					status: String(ad.status || ""),
+					effective_status: String(ad.effective_status || ""),
+					unchanged: plan.unchanged === true,
+					creative_id: String(creative.id),
+					cta_type_before: plan.cta_type_before,
+					cta_type_after: plan.cta_type_after,
+					destination: plan.destination,
+					kept: plan.kept,
+					creative: plan.creative
+				};
+			});
+			if (dry) return json({
+				ok: planned.every((row) => row.ok),
+				dry_run: true,
+				cta_type: ctaType.toUpperCase(),
+				ads: planned.map(({ creative: _creative, ...row }) => row)
+			});
+			const ads = [];
+			for (const row of planned) {
+				if (!row.ok || row.unchanged || !row.creative) {
+					const { creative: _creative, ...rest } = row;
+					ads.push(rest);
+					continue;
+				}
+				try {
+					const made = await graphPost(`${account}/adcreatives`, row.creative, token, "create ad creative");
+					const newId = String(made?.id || "");
+					if (!newId) throw new GraphError("create ad creative: Meta did not return a creative id.", { step: "create ad creative" });
+					try {
+						await graphPost(encodeURIComponent(row.ad_id), { creative: { creative_id: newId } }, token, "point the ad at the new creative");
+					} catch (err) {
+						const why = err instanceof Error ? err.message : String(err);
+						ads.push({
+							ok: false,
+							ad_id: row.ad_id,
+							name: row.name,
+							status: row.status,
+							creative_id: row.creative_id,
+							unused_creative_id: newId,
+							cta_type_before: row.cta_type_before,
+							cta_type_after: row.cta_type_after,
+							kept: row.kept,
+							error: `The new creative was created, and the ad was not pointed at it (${why}). The ad still uses ${row.creative_id}.`
+						});
+						continue;
+					}
+					const { creative: _creative, ...rest } = row;
+					ads.push({
+						...rest,
+						new_creative_id: newId
+					});
+				} catch (err) {
+					const why = err instanceof Error ? err.message : String(err);
+					ads.push({
+						ok: false,
+						ad_id: row.ad_id,
+						name: row.name,
+						status: row.status,
+						creative_id: row.creative_id,
+						cta_type_before: row.cta_type_before,
+						cta_type_after: row.cta_type_after,
+						kept: row.kept,
+						error: why
+					});
+				}
+			}
+			return json({
+				ok: ads.every((row) => row.ok),
+				dry_run: false,
+				cta_type: ctaType.toUpperCase(),
 				ads
 			});
 		}
