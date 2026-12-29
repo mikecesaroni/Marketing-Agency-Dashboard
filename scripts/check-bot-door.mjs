@@ -707,6 +707,7 @@ function crm({ refuse = new Set(), meta = META, pictures = {}, formsByClient = {
         ],
         jackson: [{ key: '2421836', name: 'Jackson', type: 'city', region: 'Mississippi', country_code: 'US' }],
         austin: [{ key: '2524318', name: 'Austin', type: 'city', region: 'Texas', country_code: 'US' }],
+        'round rock': [{ key: '2523920', name: 'Round Rock', type: 'city', region: 'Texas', country_code: 'US' }],
         bertram: [{ key: '2403962', name: 'Bertram', type: 'city', region: 'Texas', country_code: 'US' }],
         'new britain': [{ key: '2423488', name: 'New Britain', type: 'city', region: 'Connecticut', country_code: 'US' }],
         clinton: [
@@ -732,6 +733,13 @@ function crm({ refuse = new Set(), meta = META, pictures = {}, formsByClient = {
       if (Array.isArray(body.ad_ids)) ads = ads.filter((ad) => body.ad_ids.includes(ad.ad_id))
       if (body.ad_set_id) ads = ads.filter((ad) => ad.ad_set_id === body.ad_set_id)
       return answer({ ok: true, ads, limit: body.ad_ids ? body.ad_ids.length : 100, ...(body.ad_set_id === 's4' ? { truncated: true } : {}) })
+    }
+    if (fn === 'meta-manage' && body.action === 'ad_account_status') {
+      return answer({ ad_account_id: 'act_123456', account_status: 1, account_status_label: 'ACTIVE', disable_reason: 0, disable_reason_label: 'NONE', funding_source_details: { type: 1, display_string: 'Visa *1234' }, amount_spent: '0', spend_cap: '0', balance: '0', currency: 'USD', can_run: true, cannot_run_reasons: [] })
+    }
+    if (fn === 'meta-manage' && body.action === 'create_adset_scratch') {
+      if (body.dry_run) return answer({ ok: true, dry_run: true, payload: { ...body, status: 'PAUSED' }, targeting: body.targeting, status: 'PAUSED' })
+      return answer({ ok: true, adset_id: 'new-scratch', name: `WC_${body.name}`, status: 'PAUSED', campaign_id: body.campaign_id, from_scratch: true, daily_budget_cents: body.daily_budget_cents ?? null, payload: body })
     }
     if (fn === 'meta-manage' && body.action === 'ad_pixels') {
       if (pixelsError) return answer({ error: pixelsError }, 502)
@@ -2980,9 +2988,7 @@ check('reading the full EIN does not spend one of the day’s changes', [spendsA
   const tooSmall = await miles.ask({ ...wantSet, location: { include: [{ city: 'Meridian, MS', radius_miles: 5 }] } })
   const tooBig = await miles.ask({ ...wantSet, location: { include: [{ city: 'Meridian, MS', radius_miles: 51 }] } })
   const zipRadius = await miles.ask({ ...wantSet, location: { include: [{ zip: '39301', radius_miles: 10 }] } })
-  const { copy_targeting_from_ad_set_id: _source, ...noSource } = wantSet
-  const noCopy = await miles.ask({ ...noSource, location: { include: [{ city: 'Meridian, MS', radius_miles: 20 }] } })
-  check('A RADIUS OUT OF RANGE, A RADIUS ON A ZIP, OR NO COPY SOURCE IS REFUSED BEFORE ANY SEARCH OR CREATE', [tooSmall.status, /10 to 50 miles/.test(tooSmall.body.error) && /5 miles is outside/.test(tooSmall.body.error), tooBig.status, /51 miles is outside/.test(tooBig.body.error), zipRadius.status, /A ZIP has no radius/.test(zipRadius.body.error), noCopy.status, /copy_targeting_from_ad_set_id is needed/.test(noCopy.body.error), searches(miles).length, creates(miles).length, miles.tables.bot_actions.length], [400, true, 400, true, 400, true, 400, true, 0, 0, 0])
+  check('A RADIUS OUT OF RANGE, OR A RADIUS ON A ZIP, IS REFUSED BEFORE ANY SEARCH OR CREATE', [tooSmall.status, /10 to 50 miles/.test(tooSmall.body.error) && /5 miles is outside/.test(tooSmall.body.error), tooBig.status, /51 miles is outside/.test(tooBig.body.error), zipRadius.status, /A ZIP has no radius/.test(zipRadius.body.error), searches(miles).length, creates(miles).length, miles.tables.bot_actions.length], [400, true, 400, true, 400, true, 0, 0, 0])
 
   const finMeta = {
     campaigns: [...reinsMeta.campaigns, { id: 'cfin', name: 'WC_Finance', status: 'PAUSED', effective_status: 'PAUSED', objective: 'OUTCOME_LEADS', daily_budget: '4000', special_ad_categories: ['FINANCIAL_PRODUCTS_SERVICES'], special_ad_category_country: ['US'] }],

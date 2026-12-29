@@ -99,12 +99,32 @@ export async function metaAccountActions({ client, ask }) {
     }
   }
 
-  const read = await ask('meta-manage', { action: 'ad_pixels', client_id: client.id })
+  const [read, statusRead] = await Promise.all([
+    ask('meta-manage', { action: 'ad_pixels', client_id: client.id }),
+    ask('meta-manage', { action: 'ad_account_status', client_id: client.id }),
+  ])
+  const statusBody = statusRead.ok ? statusRead.data || {} : {}
+  const statusFields = {
+    account_status: statusBody.account_status ?? null,
+    account_status_label: statusBody.account_status_label ?? null,
+    disable_reason: statusBody.disable_reason ?? null,
+    disable_reason_label: statusBody.disable_reason_label ?? null,
+    funding_source_details: statusBody.funding_source_details ?? null,
+    amount_spent: statusBody.amount_spent ?? null,
+    spend_cap: statusBody.spend_cap ?? null,
+    balance: statusBody.balance ?? null,
+    currency: statusBody.currency ?? null,
+    can_run: statusRead.ok ? statusBody.can_run === true : false,
+    cannot_run_reasons: statusRead.ok
+      ? (Array.isArray(statusBody.cannot_run_reasons) ? statusBody.cannot_run_reasons : [])
+      : [clip(hideSecrets(statusRead.error || 'Meta could not read the ad account status.'), 300)],
+  }
   if (!read.ok) {
     return {
       status: 200,
       body: {
         ...base,
+        ...statusFields,
         error: clip(hideSecrets(read.error || 'Meta could not list the pixels.'), 500),
       },
     }
@@ -112,6 +132,7 @@ export async function metaAccountActions({ client, ask }) {
   const pixels = (Array.isArray(read.data?.pixels) ? read.data.pixels : []).map(pixelForBot).filter(Boolean)
   const body = {
     ...base,
+    ...statusFields,
     pixels,
     note: 'Read only. Nothing was written, and this does not count toward the day’s limit.',
   }
