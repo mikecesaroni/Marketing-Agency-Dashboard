@@ -19,7 +19,10 @@
 // points list and create at this function. Its source in the repo carries the
 // same fix, so whenever it is next deployed for its own reasons the two agree.
 //
-// Secrets: META_ACCESS_TOKEN.
+// Secrets: META_ACCESS_TOKEN. form_leads also reads a client's HighLevel
+// location token with the service role when one is saved, and may use
+// GHL_AGENCY_TOKEN the same way the nightly call sync does. The token is
+// never returned or logged.
 //
 // v2: CUSTOM questions with two or more options are sent as multiple choice.
 // v3: Higher Intent (review screen) on by default via is_optimized_for_quality.
@@ -37,6 +40,7 @@
 
 import { createCallerGuard } from '../_shared/callerGuard.js'
 import { readFormLeads } from './formLeads.js'
+import { loadGhlAccess } from './ghlFormLeads.js'
 
 const GRAPH = 'https://graph.facebook.com/v21.0'
 
@@ -320,14 +324,29 @@ Deno.serve(async (req) => {
     // this client's Page or ad account. Answers are not stored and not logged.
     if (action === 'leads') {
       const pageTok = client.meta_page_id ? await pageToken(client.meta_page_id, token) : { token, page: false }
+      let ghlAccess = { enabled: false, reason: 'no_location_token' }
+      try {
+        ghlAccess = await loadGhlAccess({
+          supabaseUrl,
+          serviceHeaders: db,
+          clientId: client.id,
+          agencyToken: Deno.env.get('GHL_AGENCY_TOKEN') || '',
+        })
+      } catch {
+        // A HighLevel lookup miss must not fail the Meta read. The token is never logged.
+        ghlAccess = { enabled: false, reason: 'no_location_token' }
+      }
       const out = await readFormLeads({
         client,
         formId: body.form_id,
         since: body.since,
         until: body.until,
         limit: body.limit,
+        channel: body.channel,
+        includeWebsite: body.include_website,
         userToken: token,
         pageToken: pageTok.page ? pageTok.token : token,
+        ghlAccess,
       })
       if (out.status !== 200) console.error('lead-forms leads refused', client.name, String(body.form_id || '').replace(/\D/g, ''), out.status)
       return json(out.body, out.status)
