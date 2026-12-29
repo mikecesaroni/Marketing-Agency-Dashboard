@@ -7,7 +7,7 @@
 // writes nothing. Copy mode and the create_ad_set gates stay as they were.
 import { readFileSync } from 'node:fs'
 import { pixelOnList } from '../supabase/functions/_shared/accountPixels.js'
-import { shapeAccountStatus } from '../supabase/functions/_shared/adAccountStatus.js'
+import { AGENCY_BUSINESS_ID, shapeAccountBusiness, shapeAccountStatus } from '../supabase/functions/_shared/adAccountStatus.js'
 import { metaAccountActions } from '../supabase/functions/bot-door/metaAccountActions.js'
 import { createAdSetFromScratch } from '../supabase/functions/bot-door/adsetScratchActions.js'
 import { judgeNewBudget, metaFullActions, metaReinsBlock } from '../supabase/functions/bot-door/metaFullActions.js'
@@ -38,16 +38,23 @@ check('CAN_RUN IS FALSE FOR A DISABLED OR UNSETTLED ACCOUNT, AND CARD DATA IS DR
   active.can_run, active.funding_source_details, 'credit_card' in (active.funding_source_details || {}), JSON.stringify(active).includes('4111111111111111'),
 ], [false, true, false, true, true, { type: 1, display_string: 'Visa *4242' }, false, false])
 
+const agencyOwned = shapeAccountBusiness({ business: { id: AGENCY_BUSINESS_ID, name: 'The Working Class' }, owner: AGENCY_BUSINESS_ID })
+const clientOwned = shapeAccountBusiness({ business: { id: '555000111', name: 'Client portfolio' }, owner: '555000111' })
+const noBusiness = shapeAccountBusiness({ owner: '123' })
+check('OWNED_BY_AGENCY IS TRUE ONLY FOR THE AGENCY PORTFOLIO ID', [
+  AGENCY_BUSINESS_ID, agencyOwned.business, agencyOwned.owned_by_agency, clientOwned.owned_by_agency, noBusiness.business, noBusiness.owned_by_agency, noBusiness.owner,
+], ['1191797372977574', { id: '1191797372977574', name: 'The Working Class' }, true, false, null, false, '123'])
+
 const CLIENT = { id: '11111111-2222-4333-8444-555555555555', name: 'Northside Heating & Air', meta_ad_account_id: '1234567890', meta_page_id: '998877', meta_pixel_id: '111222333', bot_full_meta: true }
 const asked = []
 const statusAsk = async (fn, body) => {
   asked.push(body.action)
   if (body.action === 'ad_pixels') return { ok: true, data: { pixels: [{ id: '111222333', name: 'Northside pixel', last_fired_time: null, creation_time: null, is_unavailable: false }] } }
-  if (body.action === 'ad_account_status') return { ok: true, data: shapeAccountStatus({ account_status: 2, disable_reason: 3, amount_spent: '10', currency: 'USD' }) }
+  if (body.action === 'ad_account_status') return { ok: true, data: { ...shapeAccountStatus({ account_status: 2, disable_reason: 3, amount_spent: '10', currency: 'USD' }), ...shapeAccountBusiness({ business: { id: AGENCY_BUSINESS_ID, name: 'The Working Class' }, owner: AGENCY_BUSINESS_ID }) } }
   return { ok: false, error: 'unexpected' }
 }
 const looked = await metaAccountActions({ client: CLIENT, ask: statusAsk })
-check('THE ACCOUNT READ RETURNS can_run FALSE FOR A DISABLED ACCOUNT AND ASKS ONLY READS', [looked.status, looked.body.can_run, looked.body.account_status_label, asked.sort(), looked.body.pixels[0].id], [200, false, 'DISABLED', ['ad_account_status', 'ad_pixels'], '111222333'])
+check('THE ACCOUNT READ RETURNS can_run FALSE FOR A DISABLED ACCOUNT AND ASKS ONLY READS', [looked.status, looked.body.can_run, looked.body.account_status_label, asked.sort(), looked.body.pixels[0].id, looked.body.business, looked.body.owned_by_agency], [200, false, 'DISABLED', ['ad_account_status', 'ad_pixels'], '111222333', { id: AGENCY_BUSINESS_ID, name: 'The Working Class' }, true])
 
 const tables = {
   onboarding_intake: [{ client_id: CLIENT.id, service_area: 'Austin, TX', service_radius_miles: 20, customer_age_min: 25, customer_age_max: 65 }],
@@ -221,6 +228,7 @@ const answer = (data, status = 200) => new Response(JSON.stringify(data), { stat
 const sent = []
 let handler
 let accountStatus = 1
+let ownershipFails = false
 globalThis.Deno = { env: { get: (name) => env[name] }, serve: (h) => (handler = h) }
 globalThis.fetch = async (url, init = {}) => {
   const u = new URL(String(url))
@@ -232,6 +240,11 @@ globalThis.fetch = async (url, init = {}) => {
   if ((init.method || 'GET') === 'GET') {
     sent.push({ get: path, fields: u.searchParams.get('fields') })
     if (path === 'act_11111') {
+      const fields = u.searchParams.get('fields') || ''
+      if (fields.includes('business') || fields.includes('owner')) {
+        if (ownershipFails) return answer({ error: { message: 'Unsupported get request. business.', code: 100 } }, 400)
+        return answer({ business: { id: '1191797372977574', name: 'The Working Class' }, owner: '1191797372977574' })
+      }
       return answer({
         account_status: accountStatus,
         disable_reason: accountStatus === 2 ? 1 : 0,
@@ -275,6 +288,17 @@ check('META-MANAGE STATUS IS GET ONLY, LABELS THE ACCOUNT, AND DROPS THE FUNDING
   live.status, live.body.account_status_label, live.body.can_run, live.body.funding_source_details, 'id' in (live.body.funding_source_details || {}), live.posts.length,
   dead.body.can_run, dead.body.account_status_label, unpaid.body.can_run, unpaid.body.account_status_label,
 ], [200, 'ACTIVE', true, { type: 1, display_string: 'Visa *4242' }, false, 0, false, 'DISABLED', false, 'UNSETTLED'])
+check('META-MANAGE STATUS ALSO RETURNS THE BUSINESS PORTFOLIO AND owned_by_agency', [
+  live.body.business, live.body.owner, live.body.owned_by_agency, live.gets.some((g) => String(g.fields || '').includes('business{id,name}')), live.posts.length,
+], [{ id: '1191797372977574', name: 'The Working Class' }, '1191797372977574', true, true, 0])
+
+ownershipFails = true
+accountStatus = 1
+const unreadOwner = await call({ action: 'ad_account_status' })
+ownershipFails = false
+check('A FAILED OWNERSHIP READ STILL RETURNS STATUS, WITH NULL AND A NOTE', [
+  unreadOwner.status, unreadOwner.body.account_status_label, unreadOwner.body.can_run, unreadOwner.body.business, unreadOwner.body.owner, unreadOwner.body.owned_by_agency, /business|could not read/.test(unreadOwner.body.business_note || ''), unreadOwner.posts.length,
+], [200, 'ACTIVE', true, null, null, null, true, 0])
 
 const scratch = {
   action: 'create_adset_scratch',

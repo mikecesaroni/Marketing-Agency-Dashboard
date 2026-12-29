@@ -104,6 +104,12 @@ export async function metaAccountActions({ client, ask }) {
     ask('meta-manage', { action: 'ad_account_status', client_id: client.id }),
   ])
   const statusBody = statusRead.ok ? statusRead.data || {} : {}
+  const business = statusBody.business && typeof statusBody.business === 'object' && !Array.isArray(statusBody.business)
+    ? {
+        id: statusBody.business.id == null ? null : clip(hideSecrets(statusBody.business.id), 40) || null,
+        name: statusBody.business.name == null ? null : clip(hideSecrets(statusBody.business.name), 200) || null,
+      }
+    : null
   const statusFields = {
     account_status: statusBody.account_status ?? null,
     account_status_label: statusBody.account_status_label ?? null,
@@ -118,6 +124,16 @@ export async function metaAccountActions({ client, ask }) {
     cannot_run_reasons: statusRead.ok
       ? (Array.isArray(statusBody.cannot_run_reasons) ? statusBody.cannot_run_reasons : [])
       : [clip(hideSecrets(statusRead.error || 'Meta could not read the ad account status.'), 300)],
+    business: statusRead.ok ? (business && business.id ? business : null) : null,
+    owner: statusRead.ok ? (statusBody.owner == null ? null : clip(hideSecrets(statusBody.owner), 40) || null) : null,
+    owned_by_agency: statusRead.ok
+      ? (statusBody.owned_by_agency === true ? true : statusBody.owned_by_agency === false ? false : null)
+      : null,
+  }
+  if (statusRead.ok && statusBody.business_note) {
+    statusFields.business_note = clip(hideSecrets(statusBody.business_note), 300)
+  } else if (!statusRead.ok) {
+    statusFields.business_note = clip(hideSecrets(statusRead.error || 'Meta could not read which business owns this ad account.'), 300)
   }
   if (!read.ok) {
     return {

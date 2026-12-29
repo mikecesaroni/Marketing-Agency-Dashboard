@@ -1555,6 +1555,7 @@ const DISABLE_REASON_LABELS = {
 	15: "COMPROMISED_AD_ACCOUNT"
 };
 const CAN_RUN = /* @__PURE__ */ new Set([1, 9]);
+const AGENCY_BUSINESS_ID = "1191797372977574";
 function asNumber(value) {
 	if (value === void 0 || value === null || value === "") return null;
 	const n = Number(value);
@@ -1599,6 +1600,37 @@ function shapeAccountStatus(raw) {
 		currency: asText(raw?.currency, 8),
 		can_run: reasons.length === 0,
 		cannot_run_reasons: reasons
+	};
+}
+/**
+* The business portfolio that owns the ad account, plus Meta's owner id.
+* owned_by_agency is true only when that business id is the agency portfolio.
+* Missing fields stay null. A successful read with no business is false.
+*/
+function shapeAccountBusiness(raw) {
+	const src = raw?.business;
+	let business = null;
+	if (src && typeof src === "object" && !Array.isArray(src)) {
+		const id = asText(src.id, 40);
+		const name = asText(src.name, 200);
+		if (id) business = {
+			id,
+			name
+		};
+	}
+	return {
+		business,
+		owner: asText(raw?.owner, 40),
+		owned_by_agency: business ? business.id === AGENCY_BUSINESS_ID : false
+	};
+}
+/** Optional ownership fields when Meta would not say. */
+function unreadAccountBusiness(note) {
+	return {
+		business: null,
+		owner: null,
+		owned_by_agency: null,
+		business_note: asText(note, 300) || "Meta could not read which business owns this ad account."
 	};
 }
 //#endregion
@@ -3001,10 +3033,17 @@ Deno.serve(async (req) => {
 			if (!pixelAct) return json({ error: `${client.name} has no Meta ad account id on file.` }, 400);
 			try {
 				const raw = await graphGet(pixelAct, { fields: "account_status,disable_reason,funding_source_details,amount_spent,spend_cap,balance,currency" }, token);
+				let ownership;
+				try {
+					ownership = shapeAccountBusiness(await graphGet(pixelAct, { fields: "business{id,name},owner" }, token));
+				} catch (ownErr) {
+					ownership = unreadAccountBusiness(hideToken(ownErr instanceof Error ? ownErr.message : String(ownErr)) || "Meta could not read which business owns this ad account.");
+				}
 				return json({
 					client: client.name,
 					ad_account_id: pixelAct,
-					...shapeAccountStatus(raw)
+					...shapeAccountStatus(raw),
+					...ownership
 				});
 			} catch (err) {
 				return json({
