@@ -79,6 +79,10 @@
 // creative, the same ad id. The form has to be on the creative's Page and
 // ACTIVE. dry_run writes nothing.
 //
+// update_ad_copy replaces the named word lists. A list left off stays.
+// update_ad_cta changes only the button. Both rebuild the creative the
+// same way update_ad_description does. dry_run writes nothing.
+//
 // duplicate_ad makes one new ad from a creative rebuilt from a published
 // ad. Default PAUSED. The copy stays in the source ad set unless
 // target_ad_set_id names another ad set in this client's account.
@@ -2218,6 +2222,253 @@ async function swapAdLeadForm({ supabase, client, body, bot, key, ask, post, now
   }
 }
 
+const COPY_NOTE = 'The ad id stays the same. Meta cannot edit a creative, so a new creative is made with these words and the ad points at it. Images, the button, the lead form, the link, the Page, Instagram and the ad status are copied. A list left off stays as it is. Meta may review the ad again. Likes and comments stay on the old post.'
+const CTA_NOTE = 'The ad id stays the same. Meta cannot edit a creative, so a new creative is made with this button and the ad points at it. Images, words, the lead form or link, the Page, Instagram and the ad status are copied. Meta may review the ad again. Likes and comments stay on the old post.'
+
+function publicCopyAd(row) {
+  return {
+    ad_id: row.ad_id,
+    name: row.name || row.ad_id,
+    ...(row.status ? { status: row.status } : {}),
+    unchanged: row.unchanged === true,
+    ...(row.refused ? { refused: true } : {}),
+    creative_id: row.creative_id || null,
+    ...(row.new_creative_id ? { new_creative_id: row.new_creative_id } : {}),
+    primary_texts_before: row.primary_texts_before || [],
+    headlines_before: row.headlines_before || [],
+    descriptions_before: row.descriptions_before || [],
+    primary_texts_after: row.primary_texts_after || row.primary_texts_before || [],
+    headlines_after: row.headlines_after || row.headlines_before || [],
+    descriptions_after: row.descriptions_after || row.descriptions_before || [],
+    ...(row.kept ? { kept: row.kept } : {}),
+    ...(row.error ? { error: clip(row.error, 400) } : {}),
+  }
+}
+
+function publicCtaAd(row) {
+  return {
+    ad_id: row.ad_id,
+    name: row.name || row.ad_id,
+    ...(row.status ? { status: row.status } : {}),
+    unchanged: row.unchanged === true,
+    ...(row.refused ? { refused: true } : {}),
+    creative_id: row.creative_id || null,
+    ...(row.new_creative_id ? { new_creative_id: row.new_creative_id } : {}),
+    cta_type_before: row.cta_type_before || null,
+    cta_type_after: row.cta_type_after || row.cta_type_before || null,
+    ...(row.destination ? { destination: row.destination } : {}),
+    ...(row.kept ? { kept: row.kept } : {}),
+    ...(row.error ? { error: clip(row.error, 400) } : {}),
+  }
+}
+
+async function updateAdCopy({ supabase, client, body, bot, key, ask, post, now }) {
+  const gate = metaReinsBlock(key, client)
+  if (gate) return gate
+  const why = whyOf(body?.why)
+  if (why.error) return { status: 400, body: { error: why.error } }
+  if (!client.meta_ad_account_id) return { status: 400, body: { error: `${client.name} has no Meta ad account connected.` } }
+  const lists = {}
+  if (body?.primary_texts != null) lists.primary_texts = body.primary_texts
+  if (body?.headlines != null) lists.headlines = body.headlines
+  if (body?.descriptions != null) lists.descriptions = body.descriptions
+  if (!('primary_texts' in lists) && !('headlines' in lists) && !('descriptions' in lists)) {
+    return { status: 400, body: { error: 'Send primary_texts, headlines or descriptions. At least one list is needed.' } }
+  }
+  const ids = descriptionAdIds(body)
+  if (ids.error) return { status: 400, body: { error: ids.error } }
+  const dry = isDryRun(body.dry_run)
+  const preview = await ask('meta-manage', {
+    action: 'update_ad_copy',
+    client_id: client.id,
+    ad_ids: ids.ids,
+    ...lists,
+    dry_run: true,
+  })
+  if (!preview.ok) return manageRefusal(preview)
+  const previewAds = Array.isArray(preview.data?.ads) ? preview.data.ads : []
+  const willChange = previewAds.filter((row) => row && row.ok && !row.unchanged)
+  const refusedOf = (rows) => refusedAds(rows).map((row) => ({ ad_id: String(row.ad_id), error: clip(row.error || 'Refused.', 400) }))
+  if (dry) {
+    const refused = refusedOf(previewAds)
+    return {
+      status: 200,
+      body: {
+        ok: previewAds.every((row) => row.ok),
+        dry_run: true,
+        ads: previewAds.map(publicCopyAd),
+        ...(refused.length ? { refused } : {}),
+        note: [`Nothing was written.`, refusalNote(previewAds, false), COPY_NOTE].filter(Boolean).join(' '),
+      },
+    }
+  }
+  if (!willChange.length) {
+    const refused = previewAds.filter((row) => row && !row.ok)
+    if (refused.length) {
+      return { status: 400, body: { error: clip(refused[0].error || 'Nothing was changed.', 400), refused: refusedOf(previewAds), ads: previewAds.map(publicCopyAd) } }
+    }
+    return { status: 200, body: { ok: true, unchanged: true, ads: previewAds.map(publicCopyAd), note: 'The words already match. Nothing was changed.' } }
+  }
+  const limits = handsLimits(key)
+  const used = await usedToday(supabase, bot, now)
+  if (used + willChange.length > limits.max_per_day) {
+    const left = limits.max_per_day - used
+    return { status: 400, body: { error: `This takes ${plural(willChange.length, 'change')} and you have ${left} left today. Propose it instead.`, changes_left_today: left } }
+  }
+  const sent = await ask('meta-manage', { action: 'update_ad_copy', client_id: client.id, ad_ids: ids.ids, ...lists })
+  if (!sent.ok) {
+    for (const row of willChange) {
+      await logDescription(supabase, {
+        client_id: client.id, bot, kind: 'update_ad_copy', level: 'ad', object_id: String(row.ad_id), object_name: clip(row.name || row.ad_id, 200),
+        before: { creative_id: row.creative_id || null, primary_texts: row.primary_texts_before || [], headlines: row.headlines_before || [], descriptions: row.descriptions_before || [], status: row.status || null },
+        after: { creative_id: row.creative_id || null, primary_texts: row.primary_texts_before || [], headlines: row.headlines_before || [], descriptions: row.descriptions_before || [], status: row.status || null },
+        summary: `Tried to change the words on the ad "${clip(row.name || row.ad_id, 120)}"`, why: why.why, status: 'failed', result: clip(sent.error, 500),
+      })
+    }
+    return manageRefusal(sent)
+  }
+  const ads = Array.isArray(sent.data?.ads) ? sent.data.ads : []
+  const done = []
+  for (const row of ads) {
+    if (!row || row.refused || row.unchanged) continue
+    const landed = row.ok && row.new_creative_id
+    await logDescription(supabase, {
+      client_id: client.id, bot, kind: 'update_ad_copy', level: 'ad', object_id: String(row.ad_id), object_name: clip(row.name || row.ad_id, 200),
+      before: { creative_id: row.creative_id || null, primary_texts: row.primary_texts_before || [], headlines: row.headlines_before || [], descriptions: row.descriptions_before || [], status: row.status || null },
+      after: {
+        creative_id: landed ? row.new_creative_id : row.creative_id || null,
+        primary_texts: landed ? row.primary_texts_after || [] : row.primary_texts_before || [],
+        headlines: landed ? row.headlines_after || [] : row.headlines_before || [],
+        descriptions: landed ? row.descriptions_after || [] : row.descriptions_before || [],
+        status: row.status || null,
+      },
+      summary: landed ? `Changed the words on the ad "${clip(row.name || row.ad_id, 120)}". The ad id stayed the same.` : `Tried to change the words on the ad "${clip(row.name || row.ad_id, 120)}"`,
+      why: why.why, status: landed ? 'done' : 'failed', result: landed ? null : clip(row.error || 'The ad was not changed.', 500),
+    })
+    if (landed) done.push(row)
+  }
+  if (done.length) {
+    try {
+      const safe = (value) => String(value || '').replace(/[<>&]/g, '')
+      const line = done.length === 1
+        ? `:robot_face: *${safe(bot)}* changed the words on the ad *${safe(done[0].name)}* for *${safe(client.name)}*. The ad id stayed the same.`
+        : `:robot_face: *${safe(bot)}* changed the words on ${done.length} ads for *${safe(client.name)}*. The ad ids stayed the same.`
+      await post(line)
+    } catch {
+      // written down either way
+    }
+  }
+  const failed = ads.filter((row) => row && !row.ok && !row.refused && !row.unchanged)
+  const refused = refusedOf(ads)
+  return {
+    status: failed.length ? 502 : 200,
+    body: {
+      ok: failed.length === 0 && refused.length === 0,
+      ads: ads.map(publicCopyAd),
+      ...(refused.length ? { refused } : {}),
+      changes_left_today: limits.max_per_day - used - done.length,
+      ...(failed.length ? { error: clip(failed[0].error || 'Meta said no.', 300) } : {}),
+      note: [refusalNote(ads, done.length > 0), COPY_NOTE].filter(Boolean).join(' '),
+    },
+  }
+}
+
+async function updateAdCta({ supabase, client, body, bot, key, ask, post, now }) {
+  const gate = metaReinsBlock(key, client)
+  if (gate) return gate
+  const why = whyOf(body?.why)
+  if (why.error) return { status: 400, body: { error: why.error } }
+  if (!client.meta_ad_account_id) return { status: 400, body: { error: `${client.name} has no Meta ad account connected.` } }
+  const ctaType = String(body?.cta_type ?? '').trim().toUpperCase()
+  if (!ctaType) return { status: 400, body: { error: 'cta_type is needed.' } }
+  const ids = descriptionAdIds(body)
+  if (ids.error) return { status: 400, body: { error: ids.error } }
+  const dry = isDryRun(body.dry_run)
+  const preview = await ask('meta-manage', { action: 'update_ad_cta', client_id: client.id, ad_ids: ids.ids, cta_type: ctaType, dry_run: true })
+  if (!preview.ok) return manageRefusal(preview)
+  const previewAds = Array.isArray(preview.data?.ads) ? preview.data.ads : []
+  const willChange = previewAds.filter((row) => row && row.ok && !row.unchanged)
+  const refusedOf = (rows) => refusedAds(rows).map((row) => ({ ad_id: String(row.ad_id), error: clip(row.error || 'Refused.', 400) }))
+  if (dry) {
+    const refused = refusedOf(previewAds)
+    return {
+      status: 200,
+      body: {
+        ok: previewAds.every((row) => row.ok),
+        dry_run: true,
+        cta_type: ctaType,
+        ads: previewAds.map(publicCtaAd),
+        ...(refused.length ? { refused } : {}),
+        note: [`Nothing was written.`, refusalNote(previewAds, false), CTA_NOTE].filter(Boolean).join(' '),
+      },
+    }
+  }
+  if (!willChange.length) {
+    const refused = previewAds.filter((row) => row && !row.ok)
+    if (refused.length) {
+      return { status: 400, body: { error: clip(refused[0].error || 'Nothing was changed.', 400), refused: refusedOf(previewAds), ads: previewAds.map(publicCtaAd) } }
+    }
+    return { status: 200, body: { ok: true, unchanged: true, cta_type: ctaType, ads: previewAds.map(publicCtaAd), note: 'The button already matches. Nothing was changed.' } }
+  }
+  const limits = handsLimits(key)
+  const used = await usedToday(supabase, bot, now)
+  if (used + willChange.length > limits.max_per_day) {
+    const left = limits.max_per_day - used
+    return { status: 400, body: { error: `This takes ${plural(willChange.length, 'change')} and you have ${left} left today. Propose it instead.`, changes_left_today: left } }
+  }
+  const sent = await ask('meta-manage', { action: 'update_ad_cta', client_id: client.id, ad_ids: ids.ids, cta_type: ctaType })
+  if (!sent.ok) {
+    for (const row of willChange) {
+      await logDescription(supabase, {
+        client_id: client.id, bot, kind: 'update_ad_cta', level: 'ad', object_id: String(row.ad_id), object_name: clip(row.name || row.ad_id, 200),
+        before: { creative_id: row.creative_id || null, cta_type: row.cta_type_before || null, status: row.status || null },
+        after: { creative_id: row.creative_id || null, cta_type: row.cta_type_before || null, status: row.status || null },
+        summary: `Tried to change the button on the ad "${clip(row.name || row.ad_id, 120)}"`, why: why.why, status: 'failed', result: clip(sent.error, 500),
+      })
+    }
+    return manageRefusal(sent)
+  }
+  const ads = Array.isArray(sent.data?.ads) ? sent.data.ads : []
+  const done = []
+  for (const row of ads) {
+    if (!row || row.refused || row.unchanged) continue
+    const landed = row.ok && row.new_creative_id
+    await logDescription(supabase, {
+      client_id: client.id, bot, kind: 'update_ad_cta', level: 'ad', object_id: String(row.ad_id), object_name: clip(row.name || row.ad_id, 200),
+      before: { creative_id: row.creative_id || null, cta_type: row.cta_type_before || null, status: row.status || null },
+      after: { creative_id: landed ? row.new_creative_id : row.creative_id || null, cta_type: landed ? row.cta_type_after || ctaType : row.cta_type_before || null, status: row.status || null },
+      summary: landed ? `Changed the button on the ad "${clip(row.name || row.ad_id, 120)}". The ad id stayed the same.` : `Tried to change the button on the ad "${clip(row.name || row.ad_id, 120)}"`,
+      why: why.why, status: landed ? 'done' : 'failed', result: landed ? null : clip(row.error || 'The ad was not changed.', 500),
+    })
+    if (landed) done.push(row)
+  }
+  if (done.length) {
+    try {
+      const safe = (value) => String(value || '').replace(/[<>&]/g, '')
+      const line = done.length === 1
+        ? `:robot_face: *${safe(bot)}* changed the button on the ad *${safe(done[0].name)}* for *${safe(client.name)}*. The ad id stayed the same.`
+        : `:robot_face: *${safe(bot)}* changed the button on ${done.length} ads for *${safe(client.name)}*. The ad ids stayed the same.`
+      await post(line)
+    } catch {
+      // written down either way
+    }
+  }
+  const failed = ads.filter((row) => row && !row.ok && !row.refused && !row.unchanged)
+  const refused = refusedOf(ads)
+  return {
+    status: failed.length ? 502 : 200,
+    body: {
+      ok: failed.length === 0 && refused.length === 0,
+      cta_type: ctaType,
+      ads: ads.map(publicCtaAd),
+      ...(refused.length ? { refused } : {}),
+      changes_left_today: limits.max_per_day - used - done.length,
+      ...(failed.length ? { error: clip(failed[0].error || 'Meta said no.', 300) } : {}),
+      note: [refusalNote(ads, done.length > 0), CTA_NOTE].filter(Boolean).join(' '),
+    },
+  }
+}
+
 async function duplicateAd({ supabase, client, body, bot, key, ask, post, now }) {
   const gate = metaReinsBlock(key, client)
   if (gate) return gate
@@ -2394,6 +2645,8 @@ export async function metaFullActions({ supabase, supabaseUrl = '', action, body
   if (action === 'ad_copy') return readAdCopy({ client, body, ask })
   if (action === 'ad_media') return readAdMedia({ client, body, ask })
   if (action === 'update_ad_description') return updateAdDescription({ supabase, client, body, bot, key, ask, post, now })
+  if (action === 'update_ad_copy') return updateAdCopy({ supabase, client, body, bot, key, ask, post, now })
+  if (action === 'update_ad_cta') return updateAdCta({ supabase, client, body, bot, key, ask, post, now })
   if (action === 'swap_ad_lead_form') return swapAdLeadForm({ supabase, client, body, bot, key, ask, post, now })
   if (action === 'duplicate_ad') return duplicateAd({ supabase, client, body, bot, key, ask, post, now })
   const blocked = metaReinsBlock(key, client)

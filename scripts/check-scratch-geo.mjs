@@ -304,5 +304,15 @@ check('META-MANAGE CREATE_CAMPAIGN AND CREATE_FUNDED_CAMPAIGN HONOR dry_run BEFO
   manage.includes("if (isDryRun(body.dry_run)) body.dry_run = true"),
 ], [true, true, true])
 
+const doorFull = read('supabase/functions/bot-door/metaFullActions.js')
+check('UPDATE_AD_COPY AND UPDATE_AD_CTA HONOR dry_run, INCLUDING THE STRING true', [
+  /if \(action === 'update_ad_copy'\)[\s\S]*isDryRun\(body\.dry_run\)[\s\S]*graphPost/.test(manage),
+  /if \(action === 'update_ad_cta'\)[\s\S]*isDryRun\(body\.dry_run\)[\s\S]*graphPost/.test(manage),
+  /async function updateAdCopy[\s\S]*?const dry = isDryRun\(body\.dry_run\)/.test(doorFull),
+  /async function updateAdCta[\s\S]*?const dry = isDryRun\(body\.dry_run\)/.test(doorFull),
+  /dry_run === true/.test(manage.slice(manage.indexOf("if (action === 'update_ad_copy')"), manage.indexOf("if (action === 'copy_published_ad')"))),
+  /dry_run === true/.test(doorFull.slice(doorFull.indexOf('async function updateAdCopy'), doorFull.indexOf('async function duplicateAd'))),
+], [true, true, true, true, false, false])
+
 console.log(failures === 0 ? '\nAll scratch geo checks pass' : `\n${failures} FAILED`)
 process.exit(failures === 0 ? 0 : 1)

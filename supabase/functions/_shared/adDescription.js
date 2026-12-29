@@ -24,7 +24,35 @@ const textOf = (value) => String(value ?? '').trim()
 
 function texts(arr) {
   if (!Array.isArray(arr)) return []
-  return arr.map((row) => textOf(row?.text)).filter(Boolean)
+  return arr.map((row) => textOf(typeof row === 'string' ? row : row?.text)).filter(Boolean)
+}
+
+function feedRows(arr) {
+  if (!Array.isArray(arr)) return []
+  return arr.map((row) => (typeof row === 'string' ? { text: row } : row)).filter((row) => textOf(row?.text))
+}
+
+/**
+ * Put back bodies, titles, descriptions and links the rebuild dropped.
+ * keepDescriptions false leaves a description change alone, and still
+ * restores the other lists.
+ */
+export function keepTextOptions(source, payload, { keepDescriptions = true } = {}) {
+  const srcFeed = source?.asset_feed_spec
+  if (!srcFeed || typeof srcFeed !== 'object' || !payload || typeof payload !== 'object') return payload
+  if (!payload.asset_feed_spec || typeof payload.asset_feed_spec !== 'object') {
+    payload.asset_feed_spec = replayValue(srcFeed)
+    stripRedundantThumbs(payload.asset_feed_spec)
+    return payload
+  }
+  const dst = payload.asset_feed_spec
+  const keys = keepDescriptions ? ['bodies', 'titles', 'descriptions', 'link_urls'] : ['bodies', 'titles', 'link_urls']
+  for (const key of keys) {
+    const from = key === 'link_urls' ? (Array.isArray(srcFeed.link_urls) ? srcFeed.link_urls : []) : feedRows(srcFeed[key])
+    const to = key === 'link_urls' ? (Array.isArray(dst.link_urls) ? dst.link_urls : []) : feedRows(dst[key])
+    if (from.length && to.length < from.length) dst[key] = replayValue(srcFeed[key])
+  }
+  return payload
 }
 
 function first(...vals) {
@@ -262,6 +290,7 @@ export function planAdDescription(creative, description) {
   } else if (!setStoryDescription(payload.object_story_spec, text)) {
     return { error: 'This ad has no description field the CRM can set. Nothing was changed.' }
   }
+  keepTextOptions(creative, payload, { keepDescriptions: false })
 
   return {
     unchanged: false,

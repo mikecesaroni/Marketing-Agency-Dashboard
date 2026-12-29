@@ -5,17 +5,34 @@
 // replayCreative (thumbnail pairs stripped). This file changes the button,
 // the form id and the link. Media and copy stay.
 
-import { keptOf, replayCreative, shownDescriptions } from './adDescription.js'
+import { keptOf, keepTextOptions, replayCreative, shownDescriptions } from './adDescription.js'
 import { leadFormFromCreative } from './adLeadForm.js'
 
 const textOf = (value) => String(value ?? '').trim()
 
-// Buttons Meta accepts on a lead-form creative. A website button outside
-// this set is replaced. Publish uses SIGN_UP or GET_QUOTE for lead ads
-// when the caller does not name one; GET_QUOTE is kept when that was the
-// source button, otherwise SIGN_UP.
-const LEAD_FORM_CTAS = new Set([
+// Buttons publish already accepts. BOOK_TRAVEL is Meta's enum for the
+// travel-era "Book Now" button; it is never a fallback.
+export const WEBSITE_CTAS = new Set([
+  'BOOK_TRAVEL',
+  'BOOK_NOW',
+  'CALL_NOW',
+  'CONTACT_US',
+  'DOWNLOAD',
+  'GET_OFFER',
+  'GET_QUOTE',
+  'LEARN_MORE',
+  'MESSAGE_PAGE',
+  'NO_BUTTON',
+  'SHOP_NOW',
+  'SIGN_UP',
+  'SUBSCRIBE',
+])
+
+// Buttons Meta accepts on a lead-form creative. BOOK_NOW is the current
+// name; BOOK_TRAVEL stays only when that was the source button.
+export const LEAD_FORM_CTAS = new Set([
   'APPLY_NOW',
+  'BOOK_NOW',
   'BOOK_TRAVEL',
   'CONTACT_US',
   'DOWNLOAD',
@@ -38,15 +55,84 @@ const WEBSITE_GOALS = new Set([
 export function leadCtaType(current) {
   const type = textOf(current).toUpperCase()
   if (LEAD_FORM_CTAS.has(type)) return type
-  if (type === 'GET_QUOTE') return 'GET_QUOTE'
-  return 'SIGN_UP'
+  return 'GET_QUOTE'
 }
 
 export function websiteCtaType(asked, current) {
   const named = textOf(asked).toUpperCase()
   if (named) return named
   const type = textOf(current).toUpperCase()
-  return type || 'LEARN_MORE'
+  if (WEBSITE_CTAS.has(type)) return type
+  return 'LEARN_MORE'
+}
+
+export function judgeCtaType(destination, asked) {
+  const type = textOf(asked).toUpperCase()
+  if (!type) return { error: 'cta_type is needed.' }
+  const lead = destination === 'instant_form'
+  const allowed = lead ? LEAD_FORM_CTAS : WEBSITE_CTAS
+  if (!allowed.has(type)) {
+    return {
+      error: lead
+        ? `${type} is not a button a lead ad can use. Nothing was changed.`
+        : `${type} is not a button a website ad can use. Nothing was changed.`,
+    }
+  }
+  return { type }
+}
+
+function linkUrlsFor(feed, url) {
+  const existing = Array.isArray(feed.link_urls) ? feed.link_urls : []
+  if (existing.length > 1) {
+    return existing.map((row, i) => {
+      const next = row && typeof row === 'object' ? { ...row } : {}
+      if (i === 0) next.website_url = url
+      return next
+    })
+  }
+  return [{ website_url: url }]
+}
+
+/** Write one CTA type onto every button the creative carries. */
+export function applyCtaType(payload, type, destination, parsed = {}) {
+  const formId = textOf(parsed.lead_form_id)
+  const link = textOf(parsed.link)
+  const value = destination === 'instant_form'
+    ? { lead_gen_form_id: formId, ...(link ? { link } : {}) }
+    : { link }
+  if (payload.asset_feed_spec && typeof payload.asset_feed_spec === 'object') {
+    payload.asset_feed_spec.call_to_action_types = [type]
+  }
+  eachCta(payload, (cta) => setCta(cta && typeof cta === 'object' ? cta : {}, type, destination === 'instant_form'
+    ? { ...(cta?.value && typeof cta.value === 'object' ? cta.value : {}), ...value }
+    : { link: textOf(cta?.value?.link) || link }))
+  if (payload.asset_feed_spec?.call_to_actions) {
+    payload.asset_feed_spec.call_to_actions = payload.asset_feed_spec.call_to_actions.map((row) => ({
+      ...(row && typeof row === 'object' ? row : {}),
+      type,
+      value: destination === 'instant_form'
+        ? { lead_gen_form_id: formId || textOf(row?.value?.lead_gen_form_id) }
+        : { link: textOf(row?.value?.link) || link },
+    }))
+  }
+}
+
+/** Keep the source button when the destination allows it. Never invent BOOK_TRAVEL. */
+export function settleCopiedCta(payload, destination, asked) {
+  const parsed = leadFormFromCreative(payload)
+  const dest = destination === 'instant_form' ? 'instant_form' : 'website'
+  let type
+  if (textOf(asked)) {
+    const judged = judgeCtaType(dest, asked)
+    if (judged.error) return judged
+    type = judged.type
+  } else if (dest === 'instant_form') {
+    type = leadCtaType(parsed.cta_type)
+  } else {
+    type = websiteCtaType('', parsed.cta_type)
+  }
+  applyCtaType(payload, type, dest, parsed)
+  return { type }
 }
 
 function facebookLink(url) {
@@ -122,21 +208,28 @@ function summaryOf(payload, destination) {
  * Media and copy stay. The website destination is dropped; an external
  * https link stays on the creative when Meta requires one.
  */
-export function planCreativeToLeadForm(creative, leadFormId, placeholderLink) {
+export function planCreativeToLeadForm(creative, leadFormId, placeholderLink, ctaType) {
   const formId = textOf(leadFormId)
   if (!/^\d{5,30}$/.test(formId)) return { error: 'lead_form_id has to be the form’s id from lead_forms.' }
   const payload = replayCreative(creative)
+  keepTextOptions(creative, payload)
   const parsed = leadFormFromCreative(creative)
-  const type = leadCtaType(parsed.cta_type)
+  const asked = textOf(ctaType)
+  if (asked) {
+    const judged = judgeCtaType('instant_form', asked)
+    if (judged.error) return judged
+  }
+  const type = asked ? asked.toUpperCase() : leadCtaType(parsed.cta_type)
   const link = leadPlaceholderLink(creative, placeholderLink)
   if (payload.object_story_spec?.link_data) {
     if (link) payload.object_story_spec.link_data.link = link
   }
   if (payload.asset_feed_spec && typeof payload.asset_feed_spec === 'object') {
-    if (link) payload.asset_feed_spec.link_urls = [{ website_url: link }]
+    if (link) payload.asset_feed_spec.link_urls = linkUrlsFor(payload.asset_feed_spec, link)
     payload.asset_feed_spec.call_to_action_types = [type]
   }
   eachCta(payload, (cta) => setCta(cta && typeof cta === 'object' ? cta : {}, type, { lead_gen_form_id: formId }))
+  keepTextOptions(creative, payload)
   return {
     creative: payload,
     kept: keptOf(payload),
@@ -157,14 +250,20 @@ export function planCreativeToWebsite(creative, link, ctaType) {
   const url = textOf(link)
   if (!/^https:\/\//i.test(url)) return { error: 'link has to be an https address, like https://example.com/your-page.' }
   const payload = replayCreative(creative)
+  keepTextOptions(creative, payload)
   const parsed = leadFormFromCreative(creative)
-  const type = websiteCtaType(ctaType, parsed.cta_type === 'GET_QUOTE' || parsed.cta_type === 'SIGN_UP' ? 'LEARN_MORE' : parsed.cta_type)
+  const asked = textOf(ctaType)
+  if (asked) {
+    const judged = judgeCtaType('website', asked)
+    if (judged.error) return judged
+  }
+  const type = websiteCtaType(ctaType, parsed.cta_type)
   if (payload.object_story_spec?.link_data) payload.object_story_spec.link_data.link = url
   if (payload.object_story_spec?.video_data && !payload.object_story_spec.link_data) {
     // Video ads carry the link on the button. Nothing else to set.
   }
   if (payload.asset_feed_spec && typeof payload.asset_feed_spec === 'object') {
-    payload.asset_feed_spec.link_urls = [{ website_url: url }]
+    payload.asset_feed_spec.link_urls = linkUrlsFor(payload.asset_feed_spec, url)
     payload.asset_feed_spec.call_to_action_types = [type]
     payload.asset_feed_spec.call_to_actions = [{ type, value: { link: url } }]
   }
@@ -172,6 +271,7 @@ export function planCreativeToWebsite(creative, link, ctaType) {
   if (payload.asset_feed_spec?.call_to_actions) {
     payload.asset_feed_spec.call_to_actions = [{ type, value: { link: url } }]
   }
+  keepTextOptions(creative, payload)
   return {
     creative: payload,
     kept: keptOf(payload),

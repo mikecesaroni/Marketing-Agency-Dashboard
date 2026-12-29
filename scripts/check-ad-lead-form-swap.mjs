@@ -1,4 +1,5 @@
-// Self-check for swap_ad_lead_form, duplicate_ad and ad_media.
+// Self-check for swap_ad_lead_form, duplicate_ad, ad_media, update_ad_copy
+// and update_ad_cta.
 // Run: node scripts/check-ad-lead-form-swap.mjs
 //
 // The swap keeps every creative field except the lead form id. A form on
@@ -12,6 +13,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { planAdDescription } from '../supabase/functions/_shared/adDescription.js'
 import { planCreativeToLeadForm, planCreativeToWebsite } from '../supabase/functions/_shared/adCopyDestination.js'
+import { planAdCopy, planAdCta, readCopyAsk } from '../supabase/functions/_shared/adCopyEdit.js'
 import { planAdLeadForm, planCopiedCreative } from '../supabase/functions/_shared/adLeadFormSwap.js'
 import { createBotDoorHandler } from '../supabase/functions/bot-door/handler.js'
 import { undoOf } from '../src/lib/bots.js'
@@ -93,6 +95,58 @@ const websiteCreative = {
       message: 'Visit us',
       image_hash: 'webhash',
       call_to_action: { type: 'LEARN_MORE', value: { link: 'https://hometown.example/quote' } },
+    },
+  },
+}
+
+const threeTextFeed = {
+  id: 'cr-three',
+  object_story_spec: {
+    page_id: PAGE,
+    link_data: {
+      link: 'https://hometown.example/quote',
+      image_hash: 'threehash',
+      call_to_action: { type: 'LEARN_MORE', value: { link: 'https://hometown.example/quote' } },
+    },
+  },
+  asset_feed_spec: {
+    optimization_type: 'DEGREES_OF_FREEDOM',
+    bodies: [{ text: 'Body 1' }, { text: 'Body 2' }, { text: 'Body 3' }],
+    titles: [{ text: 'Title 1' }, { text: 'Title 2' }, { text: 'Title 3' }],
+    descriptions: [{ text: 'Desc 1' }, { text: 'Desc 2' }, { text: 'Desc 3' }],
+    link_urls: [{ website_url: 'https://hometown.example/quote' }, { website_url: 'https://hometown.example/b' }],
+    call_to_action_types: ['LEARN_MORE'],
+  },
+}
+
+const threeTextLead = {
+  id: 'cr-three-lead',
+  object_story_spec: {
+    page_id: PAGE,
+    video_data: {
+      video_id: '1803308117578511',
+      call_to_action: { type: 'GET_QUOTE', value: { lead_gen_form_id: OLD_FORM } },
+    },
+  },
+  asset_feed_spec: {
+    optimization_type: 'DEGREES_OF_FREEDOM',
+    bodies: [{ text: 'Body 1' }, { text: 'Body 2' }, { text: 'Body 3' }],
+    titles: [{ text: 'Title 1' }, { text: 'Title 2' }, { text: 'Title 3' }],
+    descriptions: [{ text: 'Desc 1' }, { text: 'Desc 2' }, { text: 'Desc 3' }],
+    call_to_action_types: ['GET_QUOTE'],
+    call_to_actions: [{ type: 'GET_QUOTE', value: { lead_gen_form_id: OLD_FORM } }],
+    link_urls: [{ website_url: 'https://fb.me/' }],
+  },
+}
+
+const missingCtaWebsite = {
+  id: 'cr-missing-cta',
+  object_story_spec: {
+    page_id: PAGE,
+    link_data: {
+      link: 'https://hometown.example/quote',
+      message: 'Visit us',
+      image_hash: 'webhash',
     },
   },
 }
@@ -292,7 +346,7 @@ const websiteVideoCreative = {
     toWeb.creative.object_story_spec.video_data.call_to_action.value.lead_gen_form_id,
     toWeb.summary.videos,
     toWeb.summary.lead_form_id,
-  ], ['1803308117578511', 'Video primary', 'Video headline', 'LEARN_MORE', 'https://hometown.example/quote', undefined, ['1803308117578511'], null])
+  ], ['1803308117578511', 'Video primary', 'Video headline', 'GET_QUOTE', 'https://hometown.example/quote', undefined, ['1803308117578511'], null])
 
   const same = planCopiedCreative(videoCreative)
   check('THE SAME DESTINATION COPY IS UNCHANGED FROM BEFORE', [
@@ -300,6 +354,110 @@ const websiteVideoCreative = {
     same.creative.object_story_spec.video_data.call_to_action.value.lead_gen_form_id,
     same.destination,
   ], ['1803308117578511', OLD_FORM, 'instant_form'])
+
+  const keptWeb = planCopiedCreative(threeTextFeed)
+  const keptLead = planCopiedCreative(threeTextLead)
+  const toLeadThree = planCreativeToLeadForm(threeTextFeed, NEW_FORM)
+  const toWebThree = planCreativeToWebsite(threeTextLead, 'https://hometown.example/quote')
+  const swapThree = planAdLeadForm(threeTextLead, NEW_FORM)
+  const descThree = planAdDescription(threeTextFeed, 'Only one desc')
+  check('A COPY KEEPS ALL THREE DESCRIPTIONS, BODIES, TITLES AND EXTRA LINKS', [
+    keptWeb.creative.asset_feed_spec.descriptions.map((row) => row.text),
+    keptWeb.creative.asset_feed_spec.bodies.map((row) => row.text),
+    keptWeb.creative.asset_feed_spec.titles.map((row) => row.text),
+    keptWeb.creative.asset_feed_spec.link_urls.map((row) => row.website_url),
+    keptLead.creative.asset_feed_spec.descriptions.map((row) => row.text),
+    toLeadThree.creative.asset_feed_spec.descriptions.map((row) => row.text),
+    toLeadThree.creative.asset_feed_spec.link_urls.map((row) => row.website_url),
+    toWebThree.creative.asset_feed_spec.descriptions.map((row) => row.text),
+    swapThree.creative.asset_feed_spec.descriptions.map((row) => row.text),
+    descThree.creative.asset_feed_spec.bodies.map((row) => row.text),
+    descThree.creative.asset_feed_spec.titles.map((row) => row.text),
+  ], [
+    ['Desc 1', 'Desc 2', 'Desc 3'],
+    ['Body 1', 'Body 2', 'Body 3'],
+    ['Title 1', 'Title 2', 'Title 3'],
+    ['https://hometown.example/quote', 'https://hometown.example/b'],
+    ['Desc 1', 'Desc 2', 'Desc 3'],
+    ['Desc 1', 'Desc 2', 'Desc 3'],
+    ['https://hometown.example/quote', 'https://hometown.example/b'],
+    ['Desc 1', 'Desc 2', 'Desc 3'],
+    ['Desc 1', 'Desc 2', 'Desc 3'],
+    ['Body 1', 'Body 2', 'Body 3'],
+    ['Title 1', 'Title 2', 'Title 3'],
+  ])
+
+  const missingCopy = planCopiedCreative(missingCtaWebsite)
+  const otherLead = planCreativeToLeadForm({
+    ...websiteCreative,
+    object_story_spec: {
+      ...websiteCreative.object_story_spec,
+      link_data: { ...websiteCreative.object_story_spec.link_data, call_to_action: { type: 'OTHER', value: { link: 'https://hometown.example/quote' } } },
+    },
+  }, NEW_FORM)
+  check('A MISSING OR OTHER BUTTON FALLS BACK AND NEVER BECOMES BOOK_TRAVEL', [
+    missingCopy.summary.cta_type,
+    missingCopy.creative.object_story_spec.link_data.call_to_action.type,
+    otherLead.summary.cta_type,
+    otherLead.creative.object_story_spec.link_data.call_to_action.type,
+    planCopiedCreative(websiteCreative).summary.cta_type,
+  ], ['LEARN_MORE', 'LEARN_MORE', 'GET_QUOTE', 'GET_QUOTE', 'LEARN_MORE'])
+
+  const feedCopy = planAdCopy(threeTextFeed, readCopyAsk({ primary_texts: ['New 1', 'New 2'], headlines: ['Head A'] }))
+  const singleCopy = planAdCopy(websiteCreative, readCopyAsk({ primary_texts: ['New primary'], descriptions: ['New desc'] }))
+  check('UPDATE_AD_COPY WORKS FOR BOTH CREATIVE SHAPES AND LEAVES AN OMITTED LIST', [
+    feedCopy.primary_texts_after,
+    feedCopy.headlines_after,
+    feedCopy.descriptions_after,
+    feedCopy.creative.asset_feed_spec.bodies.map((row) => row.text),
+    feedCopy.creative.object_story_spec.link_data.image_hash,
+    singleCopy.creative.object_story_spec.link_data.message,
+    singleCopy.creative.object_story_spec.link_data.name,
+    singleCopy.creative.object_story_spec.link_data.description,
+    singleCopy.kept.images,
+  ], [
+    ['New 1', 'New 2'],
+    ['Head A'],
+    ['Desc 1', 'Desc 2', 'Desc 3'],
+    ['New 1', 'New 2'],
+    'threehash',
+    'New primary',
+    undefined,
+    'New desc',
+    ['webhash'],
+  ])
+  check('UPDATE_AD_COPY REFUSES OVER-LENGTH TEXT AND SEVERAL OPTIONS ON A SINGLE-TEXT CREATIVE', [
+    readCopyAsk({ descriptions: ['x'.repeat(256)] }).error,
+    readCopyAsk({ headlines: ['x'.repeat(256)] }).error,
+    readCopyAsk({ primary_texts: ['x'.repeat(1025)] }).error,
+    planAdCopy(websiteCreative, readCopyAsk({ primary_texts: ['One', 'Two'] })).error,
+    readCopyAsk({}).error,
+  ], [
+    'A description is 256 characters. 255 is the most.',
+    'A headline is 256 characters. 255 is the most.',
+    'A primary text is 1025 characters. 1024 is the most.',
+    'This ad has one primary text, one headline and one description. Send one of each, or leave a list off. Nothing was changed.',
+    'Send primary_texts, headlines or descriptions. At least one list is needed.',
+  ])
+  check('CTA VALIDATION FOLLOWS THE DESTINATION', [
+    planAdCta(videoCreative, 'SIGN_UP').cta_type_after,
+    planAdCta(videoCreative, 'SHOP_NOW').error,
+    planAdCta(websiteCreative, 'SHOP_NOW').cta_type_after,
+    planAdCta(websiteCreative, 'APPLY_NOW').error,
+    planCopiedCreative(threeTextFeed, NEW_FORM, { cta_type: 'SIGN_UP' }).summary.cta_type,
+    planCopiedCreative(threeTextFeed, NEW_FORM, { cta_type: 'SHOP_NOW' }).error,
+    planCopiedCreative(videoCreative, undefined, { link: 'https://hometown.example/quote', cta_type: 'SHOP_NOW' }).summary.cta_type,
+    planCopiedCreative(videoCreative, undefined, { link: 'https://hometown.example/quote', cta_type: 'APPLY_NOW' }).error,
+  ], [
+    'SIGN_UP',
+    'SHOP_NOW is not a button a lead ad can use. Nothing was changed.',
+    'SHOP_NOW',
+    'APPLY_NOW is not a button a website ad can use. Nothing was changed.',
+    'SIGN_UP',
+    'SHOP_NOW is not a button a lead ad can use. Nothing was changed.',
+    'SHOP_NOW',
+    'APPLY_NOW is not a button a website ad can use. Nothing was changed.',
+  ])
 }
 
 // ---------------------------------------------------------------- meta-manage
@@ -354,6 +512,33 @@ const ADS = {
     adset_id: 'x',
     creative: imageCreative,
   },
+  three: {
+    id: 'three',
+    name: 'Three texts',
+    account_id: '111',
+    status: 'ACTIVE',
+    effective_status: 'ACTIVE',
+    adset_id: 'adset-web',
+    creative: threeTextFeed,
+  },
+  threelead: {
+    id: 'threelead',
+    name: 'Three lead texts',
+    account_id: '111',
+    status: 'PAUSED',
+    effective_status: 'PAUSED',
+    adset_id: 'adset1',
+    creative: threeTextLead,
+  },
+  missingcta: {
+    id: 'missingcta',
+    name: 'Missing button',
+    account_id: '111',
+    status: 'ACTIVE',
+    effective_status: 'ACTIVE',
+    adset_id: 'adset-web',
+    creative: missingCtaWebsite,
+  },
 }
 
 const FORMS = {
@@ -405,7 +590,7 @@ globalThis.fetch = async (url, init = {}) => {
   posts.push({ path, body })
   if (path === 'act_111/adcreatives') return answer({ id: `new-cr-${posts.length}` })
   if (path === 'act_111/ads') return answer({ id: 'new-ad-1' })
-  if (ADS[path] || path === '120252548107580524' || path === '120252377105250524') return answer({ success: true })
+  if (ADS[path] || path === '120252548107580524' || path === '120252377105250524' || path === 'three' || path === 'threelead' || path === 'website' || path === 'missingcta') return answer({ success: true })
   return answer({ error: { message: 'Unsupported post.', code: 100 } }, 400)
 }
 await import('../supabase/functions/meta-manage/model.js')
@@ -512,7 +697,7 @@ const manage = async (body) => {
     toWebDry.body.creative_summary.cta_type,
     toWebDry.body.new_status,
     toWebDry.posts.length,
-  ], [200, 'website', 'adset-web', ['1803308117578511'], ['Video primary'], 'https://hometown.example/quote', null, 'LEARN_MORE', 'PAUSED', 0])
+  ], [200, 'website', 'adset-web', ['1803308117578511'], ['Video primary'], 'https://hometown.example/quote', null, 'GET_QUOTE', 'PAUSED', 0])
 
   const foreignSet = await manage({ action: 'copy_published_ad', ad_id: '120252377105250524', target_ad_set_id: 'adset-foreign', dry_run: true })
   check('A TARGET AD SET IN ANOTHER ACCOUNT IS REFUSED', [foreignSet.status, /does not belong/.test(foreignSet.body.error), foreignSet.posts.length], [400, true, 0])
@@ -550,6 +735,61 @@ const manage = async (body) => {
 
   const mediaStranger = await manage({ action: 'ad_media', ad_id: 'notmine' })
   check('AD MEDIA REFUSES AN AD OUTSIDE THE ACCOUNT', [mediaStranger.status, /does not belong/.test(mediaStranger.body.error), mediaStranger.posts.length], [400, true, 0])
+
+  const copyDry = await manage({ action: 'update_ad_copy', ad_id: 'three', primary_texts: ['New 1', 'New 2', 'New 3'], dry_run: true })
+  const copySingleDry = await manage({ action: 'update_ad_copy', ad_id: 'website', headlines: ['New headline'], dry_run: true })
+  const copyStringDry = await manage({ action: 'update_ad_copy', ad_id: 'three', primary_texts: ['New 1', 'New 2', 'New 3'], dry_run: 'true' })
+  check('UPDATE_AD_COPY DRY RUN SHOWS BEFORE AND AFTER AND WRITES NOTHING', [
+    copyDry.status, copyDry.body.dry_run, copyDry.body.ads[0].primary_texts_before, copyDry.body.ads[0].primary_texts_after, copyDry.body.ads[0].descriptions_before, copyDry.posts.length,
+    copySingleDry.body.ads[0].headlines_after, copySingleDry.posts.length,
+    copyStringDry.status, copyStringDry.body.dry_run, copyStringDry.posts.length,
+  ], [200, true, ['Body 1', 'Body 2', 'Body 3'], ['New 1', 'New 2', 'New 3'], ['Desc 1', 'Desc 2', 'Desc 3'], 0, ['New headline'], 0, 200, true, 0])
+
+  const copyLive = await manage({ action: 'update_ad_copy', ad_id: 'three', descriptions: ['Only kept?'] })
+  const copyCreated = copyLive.posts.find((p) => p.path === 'act_111/adcreatives')
+  const copyFeed = copyCreated ? JSON.parse(copyCreated.body.asset_feed_spec) : {}
+  check('A REAL COPY CHANGE POSTS A NEW CREATIVE AND KEEPS THE OTHER LISTS', [
+    copyLive.status, copyFeed.descriptions.map((row) => row.text), copyFeed.bodies.map((row) => row.text), copyLive.posts.some((p) => p.path === 'three'),
+  ], [200, ['Only kept?'], ['Body 1', 'Body 2', 'Body 3'], true])
+
+  const copyLong = await manage({ action: 'update_ad_copy', ad_id: 'three', descriptions: ['x'.repeat(256)], dry_run: true })
+  const copyMany = await manage({ action: 'update_ad_copy', ad_id: 'website', primary_texts: ['One', 'Two'], dry_run: true })
+  check('UPDATE_AD_COPY REFUSES OVER-LENGTH TEXT AND SEVERAL OPTIONS ON A SINGLE-TEXT CREATIVE', [
+    copyLong.status, /255/.test(copyLong.body.error), copyLong.posts.length,
+    copyMany.body.ads[0].refused, /one primary text/.test(copyMany.body.ads[0].error), copyMany.posts.length,
+  ], [400, true, 0, true, true, 0])
+
+  const threeDup = await manage({ action: 'copy_published_ad', ad_id: 'three', dry_run: true })
+  const threeToLead = await manage({ action: 'copy_published_ad', ad_id: 'three', lead_form_id: NEW_FORM, target_ad_set_id: 'adset1', dry_run: true })
+  const threeLeadWeb = await manage({ action: 'copy_published_ad', ad_id: 'threelead', link: 'https://hometown.example/quote', target_ad_set_id: 'adset-web', dry_run: true })
+  check('WEBSITE AND LEAD COPIES KEEP ALL THREE DESCRIPTIONS', [
+    threeDup.body.creative_summary.descriptions, threeToLead.body.creative_summary.descriptions, threeLeadWeb.body.creative_summary.descriptions, threeDup.posts.length,
+  ], [['Desc 1', 'Desc 2', 'Desc 3'], ['Desc 1', 'Desc 2', 'Desc 3'], ['Desc 1', 'Desc 2', 'Desc 3'], 0])
+
+  const missingDup = await manage({ action: 'copy_published_ad', ad_id: 'missingcta', dry_run: true })
+  check('A COPY WHOSE SOURCE BUTTON IS MISSING GETS LEARN_MORE, NOT BOOK_TRAVEL', [
+    missingDup.body.creative_summary.cta_type, missingDup.body.creative_summary.cta_type === 'BOOK_TRAVEL', missingDup.posts.length,
+  ], ['LEARN_MORE', false, 0])
+
+  const leadCtaBad = await manage({ action: 'copy_published_ad', ad_id: 'threelead', cta_type: 'SHOP_NOW', dry_run: true })
+  const leadCtaOk = await manage({ action: 'copy_published_ad', ad_id: 'three', lead_form_id: NEW_FORM, target_ad_set_id: 'adset1', cta_type: 'SIGN_UP', dry_run: true })
+  const webCtaBad = await manage({ action: 'update_ad_cta', ad_id: 'website', cta_type: 'APPLY_NOW', dry_run: true })
+  const webCtaOk = await manage({ action: 'update_ad_cta', ad_id: 'website', cta_type: 'SHOP_NOW', dry_run: true })
+  const leadCtaUpdate = await manage({ action: 'update_ad_cta', ad_id: 'threelead', cta_type: 'LEARN_MORE', dry_run: true })
+  const ctaStringDry = await manage({ action: 'update_ad_cta', ad_id: 'website', cta_type: 'SHOP_NOW', dry_run: 'true' })
+  check('CTA VALIDATION PER DESTINATION, AND DRY RUNS WRITE NOTHING', [
+    leadCtaBad.status, /lead ad/.test(leadCtaBad.body.error), leadCtaOk.body.creative_summary.cta_type, leadCtaOk.posts.length,
+    webCtaBad.body.ads[0].refused, /website ad/.test(webCtaBad.body.ads[0].error), webCtaOk.body.ads[0].cta_type_after, webCtaOk.posts.length,
+    leadCtaUpdate.body.ads[0].cta_type_before, leadCtaUpdate.body.ads[0].cta_type_after, leadCtaUpdate.posts.length,
+    ctaStringDry.status, ctaStringDry.body.dry_run, ctaStringDry.posts.length,
+  ], [400, true, 'SIGN_UP', 0, true, true, 'SHOP_NOW', 0, 'GET_QUOTE', 'LEARN_MORE', 0, 200, true, 0])
+
+  const copyStranger = await manage({ action: 'update_ad_copy', ad_id: 'notmine', primary_texts: ['Nope'] })
+  const ctaStranger = await manage({ action: 'update_ad_cta', ad_id: 'notmine', cta_type: 'LEARN_MORE' })
+  check('UPDATE_AD_COPY AND UPDATE_AD_CTA REFUSE AN AD OUTSIDE THE ACCOUNT', [
+    copyStranger.status, /does not belong/.test(copyStranger.body.error), copyStranger.posts.length,
+    ctaStranger.status, /does not belong/.test(ctaStranger.body.error), ctaStranger.posts.length,
+  ], [400, true, 0, 400, true, 0])
 }
 
 // ---------------------------------------------------------------- Bot door
@@ -634,13 +874,45 @@ function door() {
         lead_form_id_after: body.link ? null : (body.lead_form_id || OLD_FORM),
         kept: { videos: ['1803308117578511'] },
         destination: body.link ? 'website' : 'instant_form',
-        creative_summary: { destination: body.link ? 'website' : 'instant_form', videos: ['1803308117578511'], primary_texts: ['Video primary'], headlines: ['Video headline'], link: body.link || 'https://fb.me/', lead_form_id: body.link ? null : (body.lead_form_id || OLD_FORM), cta_type: body.link ? 'LEARN_MORE' : 'GET_QUOTE' },
+        creative_summary: { destination: body.link ? 'website' : 'instant_form', videos: ['1803308117578511'], primary_texts: ['Video primary'], headlines: ['Video headline'], descriptions: ['Desc 1', 'Desc 2', 'Desc 3'], link: body.link || 'https://fb.me/', lead_form_id: body.link ? null : (body.lead_form_id || OLD_FORM), cta_type: body.cta_type || (body.link ? 'GET_QUOTE' : 'GET_QUOTE') },
         target_ad_set: { id: body.target_ad_set_id || 'adset1' },
         new_name: 'WC_Hometown video (copy)',
         new_status: status,
         pause_original: body.pause_original === true,
         ...(body.dry_run ? {} : { new_ad_id: '120259999999999999', new_creative_id: '3349795353273078', original_paused: body.pause_original === true }),
       })
+    }
+    if (fn === 'meta-manage' && body.action === 'update_ad_copy') {
+      if ((body.ad_ids || []).includes('notmine') || body.ad_id === 'notmine') {
+        return answer({ error: "That ad does not belong to Hometown Roofing's ad account." }, 400)
+      }
+      if (Array.isArray(body.primary_texts) && body.primary_texts.length > 1 && (body.ad_ids || []).includes('website')) {
+        return answer({ ok: false, dry_run: body.dry_run === true, ads: [{ ok: false, refused: true, ad_id: 'website', error: 'This ad has one primary text, one headline and one description. Send one of each, or leave a list off. Nothing was changed.' }] })
+      }
+      const ids = body.ad_ids || [body.ad_id]
+      const ads = ids.map((id) => ({
+        ok: true, ad_id: id, name: 'Three texts', status: 'ACTIVE', unchanged: false, creative_id: 'crthree',
+        ...(body.dry_run ? {} : { new_creative_id: 'newcopy1' }),
+        primary_texts_before: ['Body 1', 'Body 2', 'Body 3'], headlines_before: ['Title 1'], descriptions_before: ['Desc 1', 'Desc 2', 'Desc 3'],
+        primary_texts_after: body.primary_texts || ['Body 1', 'Body 2', 'Body 3'], headlines_after: body.headlines || ['Title 1'], descriptions_after: body.descriptions || ['Desc 1', 'Desc 2', 'Desc 3'],
+        kept: { images: ['threehash'] },
+      }))
+      return answer({ ok: true, dry_run: body.dry_run === true, ads })
+    }
+    if (fn === 'meta-manage' && body.action === 'update_ad_cta') {
+      if ((body.ad_ids || []).includes('notmine') || body.ad_id === 'notmine') {
+        return answer({ error: "That ad does not belong to Hometown Roofing's ad account." }, 400)
+      }
+      if (body.cta_type === 'APPLY_NOW') {
+        return answer({ ok: false, dry_run: body.dry_run === true, ads: [{ ok: false, refused: true, ad_id: (body.ad_ids || [])[0], error: 'APPLY_NOW is not a button a website ad can use. Nothing was changed.' }] })
+      }
+      const ids = body.ad_ids || [body.ad_id]
+      const ads = ids.map((id) => ({
+        ok: true, ad_id: id, name: 'Website ad', status: 'ACTIVE', unchanged: false, creative_id: 'crweb1',
+        ...(body.dry_run ? {} : { new_creative_id: 'newcta1' }),
+        cta_type_before: 'LEARN_MORE', cta_type_after: body.cta_type, destination: 'website', kept: { images: ['webhash'] },
+      }))
+      return answer({ ok: true, dry_run: body.dry_run === true, cta_type: body.cta_type, ads })
     }
     if (fn === 'meta-manage' && body.action === 'ad_media') {
       if (body.ad_id === 'notmine') return answer({ error: "That ad does not belong to Hometown Roofing's ad account." }, 400)
@@ -741,12 +1013,59 @@ function door() {
   const foreignMove = await foreignDoor.ask({ action: 'duplicate_ad', client_id: GID, ad_id: '120252377105250524', target_ad_set_id: 'adset-foreign', why })
   check('THE DOOR REFUSES A TARGET AD SET IN ANOTHER ACCOUNT', [foreignMove.status, /does not belong/.test(foreignMove.body.error), foreignDoor.tables.bot_actions.length], [400, true, 0])
 
+  const copyDoor = door()
+  const copyDryDoor = await copyDoor.ask({ action: 'update_ad_copy', client_id: GID, ad_id: 'three', primary_texts: ['New 1'], why, dry_run: true })
+  const copyStringDoor = door()
+  const copyStringDry = await copyStringDoor.ask({ action: 'update_ad_copy', client_id: GID, ad_id: 'three', primary_texts: ['New 1'], why, dry_run: 'true' })
+  const copyLiveDoor = door()
+  const copyLiveAsk = await copyLiveDoor.ask({ action: 'update_ad_copy', client_id: GID, ad_id: 'three', headlines: ['New head'], why })
+  check('THE DOOR UPDATE_AD_COPY DRY RUN WRITES NOTHING, AND A REAL RUN LOGS THE OLD CREATIVE', [
+    copyDryDoor.status, copyDryDoor.body.dry_run, copyDryDoor.body.ads[0].primary_texts_after, copyDoor.tables.bot_actions.length,
+    copyDoor.calls.filter((c) => c.body?.action === 'update_ad_copy' && c.body.dry_run !== true).length,
+    copyStringDry.status, copyStringDry.body.dry_run, copyStringDoor.tables.bot_actions.length,
+    copyStringDoor.calls.filter((c) => c.body?.action === 'update_ad_copy' && c.body.dry_run !== true).length,
+    copyLiveAsk.status, copyLiveDoor.tables.bot_actions[0].kind, copyLiveDoor.tables.bot_actions[0].before.creative_id,
+    undoOf({ ...copyLiveDoor.tables.bot_actions[0], client_id: GID }).label,
+  ], [200, true, ['New 1'], 0, 0, 200, true, 0, 0, 200, 'update_ad_copy', 'crthree', 'Put the previous words back'])
+
+  const ctaDoor = door()
+  const ctaDry = await ctaDoor.ask({ action: 'update_ad_cta', client_id: GID, ad_id: 'website', cta_type: 'SHOP_NOW', why, dry_run: true })
+  const ctaStringDoor = door()
+  const ctaStringDry = await ctaStringDoor.ask({ action: 'update_ad_cta', client_id: GID, ad_id: 'website', cta_type: 'SHOP_NOW', why, dry_run: 'true' })
+  const ctaBad = await door().ask({ action: 'update_ad_cta', client_id: GID, ad_id: 'website', cta_type: 'APPLY_NOW', why, dry_run: true })
+  check('THE DOOR UPDATE_AD_CTA DRY RUN WRITES NOTHING AND A BAD BUTTON IS REFUSED', [
+    ctaDry.status, ctaDry.body.dry_run, ctaDry.body.ads[0].cta_type_after, ctaDoor.tables.bot_actions.length,
+    ctaStringDry.status, ctaStringDry.body.dry_run, ctaStringDoor.tables.bot_actions.length,
+    ctaStringDoor.calls.filter((c) => c.body?.action === 'update_ad_cta' && c.body.dry_run !== true).length,
+    ctaBad.status, /website ad/.test(ctaBad.body.error || ctaBad.body.refused?.[0]?.error || ctaBad.body.ads?.[0]?.error || ''),
+  ], [200, true, 'SHOP_NOW', 0, 200, true, 0, 0, 200, true])
+
+  const pausedCopy = door()
+  pausedCopy.tables.clients[0].paused_at = new Date().toISOString()
+  const heldCopy = await pausedCopy.ask({ action: 'update_ad_copy', client_id: GID, ad_id: 'three', primary_texts: ['New 1'], why })
+  const noReins = door()
+  noReins.tables.clients[0].bot_full_meta = false
+  const shutCopy = await noReins.ask({ action: 'update_ad_copy', client_id: GID, ad_id: 'three', primary_texts: ['New 1'], why })
+  const noTick = door()
+  noTick.tables.bot_keys[0].act_limits = { run_meta_ads: false, max_per_day: 40 }
+  const unticked = await noTick.ask({ action: 'update_ad_cta', client_id: GID, ad_id: 'website', cta_type: 'SHOP_NOW', why })
+  const noWhy = await door().ask({ action: 'update_ad_copy', client_id: GID, ad_id: 'three', primary_texts: ['New 1'] })
+  check('GATING IS UNCHANGED FOR THE NEW WRITES', [
+    heldCopy.status, /paused/.test(heldCopy.body.error), pausedCopy.calls.filter((c) => c.body?.action === 'update_ad_copy').length,
+    shutCopy.status, noReins.calls.filter((c) => c.body?.action === 'update_ad_copy').length,
+    unticked.status, noWhy.status, /why/.test(noWhy.body.error),
+  ], [400, true, 0, 403, 0, 403, 400, true])
+
   check('THE DOCS NAME THE THREE CALLS', [
     /swap_ad_lead_form/.test(read('docs/bot-door.md')),
     /duplicate_ad/.test(read('docs/bot-door.md')),
     /ad_media/.test(read('docs/bot-door.md')),
     /swap_ad_lead_form/.test(read('src/lib/agentGuide.js')),
-  ], [true, true, true, true])
+    /update_ad_copy/.test(read('docs/bot-door.md')),
+    /update_ad_cta/.test(read('docs/bot-door.md')),
+    /cta_type. defaults to .LEARN_MORE/.test(read('docs/bot-door.md')),
+    /source button stays when it is a website button/.test(read('docs/bot-door.md')),
+  ], [true, true, true, true, true, true, false, true])
 }
 
 console.log(failures === 0 ? '\nAll ad lead form swap checks pass' : `\n${failures} FAILED`)
