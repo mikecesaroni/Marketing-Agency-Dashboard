@@ -3,6 +3,7 @@ import { fetchAllRows } from './pagedQuery'
 import { GHL_REQUIRED_KEYS, ghlStage } from './ghlSetupFields'
 import { INTAKE_KEYS, intakeFilled } from './nextSteps'
 import { formStatus } from './formStatus'
+import { weeklyKpiTotals } from './lsaWeeks'
 
 // Re-exported so the many callers that reach for these through queries.js keep
 // working; they live in billing.js because they are pure and need testing.
@@ -146,15 +147,15 @@ export async function fetchClientsWithKPIs() {
 
   return (clientsRes.data || []).map((client) => {
     const kpis = kpisByClient[client.id] || []
-    const sum = (channel, field) =>
-      kpis.filter((k) => k.channel === channel).reduce((t, k) => t + (k[field] || 0), 0)
-
-    const metaSpend = sum('Meta', 'ad_spend')
-    const metaLeads = sum('Meta', 'leads')
-    const lsaSpend = sum('LSA', 'ad_spend')
-    const lsaLeads = sum('LSA', 'leads')
-    const totalSpend = metaSpend + lsaSpend
-    const totalLeads = metaLeads + lsaLeads
+    // Meta plus one Local Services row. A synced LSA week wins over a
+    // hand-logged one for the same client-week (src/lib/lsaWeeks.js).
+    const totals = weeklyKpiTotals(kpis)
+    const metaSpend = totals.metaSpend
+    const metaLeads = totals.metaLeads
+    const lsaSpend = totals.lsaSpend
+    const lsaLeads = totals.lsaLeads
+    const totalSpend = totals.spend
+    const totalLeads = totals.leads
 
     const intake = intakeByClient[client.id]
 
