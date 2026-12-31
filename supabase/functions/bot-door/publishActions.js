@@ -209,6 +209,29 @@ const wordsFor = (copy) => {
   return { primary_text: clean(c.primary_text), headline: clean(c.headline), description: clean(c.description), options: more ? { primary_texts: more.primary_texts.length, headlines: more.headlines.length, descriptions: more.descriptions.length } : null }
 }
 
+const COPY_BLOCKED_HINT = "Copy can't be written automatically; pass primary_texts, headlines and descriptions on publish."
+
+/** Same billing/credit/quota test copy-ahead uses, so ready can flag a blocked write. */
+export function copyErrorBlocksRetry(error) {
+  const s = String(error ?? '').trim()
+  if (!s) return false
+  const lower = s.toLowerCase()
+  if (lower.startsWith('non-retryable:')) return true
+  if (/credit balance|billing|insufficient|quota/.test(lower)) return true
+  if (/\b402\b/.test(lower) && /(billing|credit|quota|insufficient|payment)/.test(lower)) return true
+  if (/\b429\b/.test(lower) && /(billing|credit|quota|insufficient|payment)/.test(lower)) return true
+  return false
+}
+
+const copyFieldsForBot = (error) => {
+  const blocked = copyErrorBlocksRetry(error)
+  return {
+    copy_error: clip(error, 200) || null,
+    copy_blocked: blocked,
+    ...(blocked ? { hint: COPY_BLOCKED_HINT } : {}),
+  }
+}
+
 /**
  * What is waiting on the drop boards for one client: the clips and statics
  * dropped into the CRM in the last 30 days, not published, not cleared.
@@ -221,8 +244,8 @@ export async function readyCreatives({ supabase, client, supabaseUrl, now = new 
   const since = new Date(now.getTime() - READY_DAYS * 86400000).toISOString()
   const account = actId(client.meta_ad_account_id)
   const [videos, statics, files, published] = await Promise.all([
-    supabase.from('ad_videos').select('id, client_id, storage_path, file_name, meta_account_id, meta_video_id, status, thumb_url, about, transcript, copy, created_at').eq('client_id', client.id).gte('created_at', since).order('created_at', { ascending: false }),
-    supabase.from('saved_ads').select('id, client_id, stamp, hook, badge, offer_amount, offer_detail, subhead, proof, primary_text, headline, description, more_copy, about, season, created_at, dropped_by').eq('client_id', client.id).gte('created_at', since).order('created_at', { ascending: false }),
+    supabase.from('ad_videos').select('id, client_id, storage_path, file_name, meta_account_id, meta_video_id, status, thumb_url, about, transcript, copy, copy_error, created_at').eq('client_id', client.id).gte('created_at', since).order('created_at', { ascending: false }),
+    supabase.from('saved_ads').select('id, client_id, stamp, hook, badge, offer_amount, offer_detail, subhead, proof, primary_text, headline, description, more_copy, about, season, created_at, dropped_by, copy_error').eq('client_id', client.id).gte('created_at', since).order('created_at', { ascending: false }),
     supabase.from('client_files').select('client_id, storage_path, file_name, file_type, date_uploaded, drop_dismissed_at, drop_note, made_by_bot, bot_approved_at').eq('client_id', client.id).gte('date_uploaded', since),
     supabase.from('published_ads').select('client_id, stamp, video_id').eq('client_id', client.id),
   ])
@@ -260,7 +283,7 @@ export async function readyCreatives({ supabase, client, supabaseUrl, now = new 
     if (v.meta_account_id !== account || !dropped.has(v.storage_path) || cleared.has(`v:${v.storage_path}`)) continue
     if (v.status !== 'ready' || !v.meta_video_id || !v.thumb_url || doneVideos.has(clean(v.meta_video_id))) continue
     const copy = v.copy || {}
-    out.push({ creative: `video:${v.id}`, kind: 'video', name: clean(v.file_name) || 'video', about: clean(v.about), dropped: String(v.created_at).slice(0, 10), copy, transcript: clean(v.transcript), ad: { video_id: v.meta_video_id, video_thumb_url: v.thumb_url }, file_url: v.storage_path && !String(v.storage_path).startsWith('drive:') ? bucketUrl(supabaseUrl, v.storage_path) : '', ad_name: adKindName(clean(copy.ad_name) || metaAdName({ hook: clean(copy.headline) || clean(v.file_name).replace(/\.[a-z0-9]+$/i, ''), date: now, kind: AD_KINDS.video }), AD_KINDS.video) })
+    out.push({ creative: `video:${v.id}`, kind: 'video', name: clean(v.file_name) || 'video', about: clean(v.about), dropped: String(v.created_at).slice(0, 10), copy, copy_error: v.copy_error, transcript: clean(v.transcript), ad: { video_id: v.meta_video_id, video_thumb_url: v.thumb_url }, file_url: v.storage_path && !String(v.storage_path).startsWith('drive:') ? bucketUrl(supabaseUrl, v.storage_path) : '', ad_name: adKindName(clean(copy.ad_name) || metaAdName({ hook: clean(copy.headline) || clean(v.file_name).replace(/\.[a-z0-9]+$/i, ''), date: now, kind: AD_KINDS.video }), AD_KINDS.video) })
   }
   for (const s of statics.data || []) {
     const stamp = clean(s.stamp)
@@ -276,6 +299,7 @@ export async function readyCreatives({ supabase, client, supabaseUrl, now = new 
       about: clean(s.about) || notes.get(stamp) || '',
       dropped: String(s.created_at).slice(0, 10),
       copy,
+      copy_error: s.copy_error,
       painted: { badge: clean(s.badge), hook: clean(s.hook), offerAmount: clean(s.offer_amount), offerDetail: clean(s.offer_detail), subhead: clean(s.subhead), proof: clean(s.proof) },
       picture: images.feed || images.square || images.story,
       ad: { stamp, images },
@@ -287,7 +311,7 @@ export async function readyCreatives({ supabase, client, supabaseUrl, now = new 
 }
 
 /** A waiting creative as a Bot is shown it. */
-const readyForBot = (r) => ({ creative: r.creative, kind: r.kind, name: r.name, about: r.about || null, dropped: r.dropped, words: wordsFor(r.copy), needs_words: !wordsFor(r.copy), ...(r.kind === 'static' ? { sizes: Object.keys(r.ad.images), image_urls: imageUrlsFor(r.ad.images) } : {}) })
+const readyForBot = (r) => ({ creative: r.creative, kind: r.kind, name: r.name, about: r.about || null, dropped: r.dropped, words: wordsFor(r.copy), needs_words: !wordsFor(r.copy), ...copyFieldsForBot(r.copy_error), ...(r.kind === 'static' ? { sizes: Object.keys(r.ad.images), image_urls: imageUrlsFor(r.ad.images) } : {}) })
 
 /** The ad sets a new ad can go into, off meta-publish's own list, as a Bot is shown them. */
 export const adSetsForBot = (list) =>
@@ -360,7 +384,7 @@ export async function publishActions({ supabase, action, body, bot, key, client,
         ad_sets: adSetsForBot(sets.data?.adsets),
         you_can_act: mayAct(key),
         how: mayAct(key)
-          ? 'Publish a waiting creative into a running ad set with publish. It sends the saved words, including every text option, unless you send primary_texts, headlines and descriptions. One primary_text still sends a single primary text. It is created paused; send turn_on: true to switch it on. Publishing never adds a budget.'
+          ? 'Publish a waiting creative into a running ad set with publish. It sends the saved words, including every text option, unless you send primary_texts, headlines and descriptions. One primary_text still sends a single primary text. Each waiting item has copy_error and copy_blocked. When copy_blocked is true, copy cannot be written automatically: pass primary_texts, headlines and descriptions on publish. It is created paused; send turn_on: true to switch it on. Publishing never adds a budget.'
           : 'This key can only propose. Propose a note naming the creative and the ad set it should go into.',
       },
     }

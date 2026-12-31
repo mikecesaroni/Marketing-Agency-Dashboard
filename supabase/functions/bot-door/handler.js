@@ -229,6 +229,7 @@ const PUBLISH_GUIDE = {
   rules: [
     'Each ad goes to the client’s landing page. primary on landing_pages is the one publish uses: a page marked primary when a row has that flag, else the newest Meta ads page, else the newest website page, else other, else Google, else booking.',
     'Leave the copy fields off and publish sends every text option saved on the creative: the first of each plus more_copy on a static, the same lists the publish page sends Meta. Pass primary_texts (1 to 3), headlines (1 to 3) and descriptions (0 to 3, or []) to replace a part. A list you leave off keeps what is saved. primary_text, headline and description, with no lists, is the old shape and sends one of each.',
+    'ready lists each waiting clip and static with copy_error (short) and copy_blocked. copy_blocked is true when the last copy write failed for billing, credit or quota. Then copy cannot be written automatically: pass primary_texts, headlines and descriptions on publish.',
     'Pass link on an ad to send that one somewhere else. It has to be https. A bare host is taken as https. http is refused.',
     'No landing page and no link: publish is refused. Add one under Content > Landing pages, or pass a link.',
     'dry_run shows the link each ad would use and saves nothing. The result of a real publish names the page.',

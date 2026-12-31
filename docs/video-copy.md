@@ -162,7 +162,10 @@ has all of it a minute or two after it lands.
 A row is claimed (`copy_requested_at`, `transcribe_requested_at`) before
 anything is asked for, so the schedule and a nudge running at once never
 pay for the same words twice; a claim with nothing written after twenty
-minutes is tried again, a failure (`copy_error`) after six hours. Three
+minutes is tried again, a failure (`copy_error`) after six hours. A
+billing, credit or quota failure is saved with a `non-retryable:` prefix
+and is not retried until that error is cleared or new copy is saved.
+Transcription still uses the twenty-minute claim rule. Three
 writes and two transcriptions per run, in parallel. `{ action: 'preview' }`
 lists what a run would do. Pinned by `scripts/check-copy-ahead.mjs`.
 

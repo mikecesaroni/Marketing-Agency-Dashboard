@@ -36,10 +36,12 @@
 // transcribe_requested_at), so two runs at once (the two-minute schedule
 // and the nudge a drop box sends the moment a drop lands) cannot pay for
 // the same words twice. A claim with nothing written after twenty minutes
-// is tried again; one that failed (copy_error) waits six hours. A few per
-// run, in parallel, well inside the function's time: the next run is two
-// minutes away, so a backlog, the one already in the CRM included, clears
-// on its own.
+// is tried again; one that failed (copy_error) waits six hours. A billing,
+// credit or quota failure is marked non-retryable in copy_error and is
+// skipped until that error is cleared or new copy is saved. Transcription
+// is unchanged. A few per run, in parallel, well inside the function's
+// time: the next run is two minutes away, so a backlog, the one already in
+// the CRM included, clears on its own.
 //
 // Body: { action: 'sweep' | 'preview', client_id? }. preview lists what a
 // sweep would do and touches nothing; client_id narrows a run to one
@@ -87,6 +89,38 @@ function bucketUrl(supabaseUrl: string, storagePath: string): string {
 
 const clean = (v: unknown) => String(v ?? '').trim()
 const three = (list: unknown) => (Array.isArray(list) ? list.map(clean).filter(Boolean).slice(0, 3) : [])
+
+// Prefix stored on copy_error so a billing failure is skipped until someone
+// clears it or new copy is saved. Existing columns only.
+const COPY_BLOCKED_PREFIX = 'non-retryable:'
+
+/** Billing, credit or quota: retrying every six hours will not help. */
+function copyErrorBlocksRetry(error) {
+  const s = String(error ?? '').trim()
+  if (!s) return false
+  const lower = s.toLowerCase()
+  if (lower.startsWith(COPY_BLOCKED_PREFIX)) return true
+  const billingWords = /credit balance|billing|insufficient|quota/
+  if (billingWords.test(lower)) return true
+  // HTTP 402 or 429 only when the message is also about billing.
+  if (/\b402\b/.test(lower) && /(billing|credit|quota|insufficient|payment)/.test(lower)) return true
+  if (/\b429\b/.test(lower) && /(billing|credit|quota|insufficient|payment)/.test(lower)) return true
+  return false
+}
+
+function copyErrorToSave(message) {
+  const text = String(message ?? '').trim()
+  if (copyErrorBlocksRetry(text) && !text.toLowerCase().startsWith(COPY_BLOCKED_PREFIX)) {
+    return `${COPY_BLOCKED_PREFIX} ${text}`.slice(0, 500)
+  }
+  return text.slice(0, 500)
+}
+
+/** Free to claim for copy: never a billing/credit block. Other failures wait six hours. */
+function copyClaimFree(requestedAt, error, errorBefore, inFlightBefore) {
+  if (copyErrorBlocksRetry(error)) return false
+  return !requestedAt || (error ? requestedAt < errorBefore : requestedAt < inFlightBefore)
+}
 
 type ClientRow = { id: string; name: string; industry: string | null; market: string | null; meta_ad_account_id: string | null; archived: boolean | null }
 type Intake = Record<string, unknown>
@@ -186,8 +220,10 @@ Deno.serve(async (req) => {
     const inFlightBefore = new Date(now.getTime() - IN_FLIGHT_MINUTES * 60000).toISOString()
     const errorBefore = new Date(now.getTime() - ERROR_RETRY_HOURS * 3600000).toISOString()
     // Free to claim: never claimed, or claimed and gone quiet, or failed a while ago.
+    // A billing, credit or quota copy_error is never free. Transcription still
+    // uses the quiet-claim rule only (error is passed as null).
     const free = (requestedAt: string | null, error: string | null) =>
-      !requestedAt || (error ? requestedAt < errorBefore : requestedAt < inFlightBefore)
+      copyClaimFree(requestedAt, error, errorBefore, inFlightBefore)
 
     // --- who ---------------------------------------------------------------------
     let clientQuery = supabase.from('clients').select('id, name, industry, market, meta_ad_account_id, archived')
@@ -269,7 +305,7 @@ Deno.serve(async (req) => {
         if (free(v.transcribe_requested_at, null)) transcribeTodo.push(v)
         continue
       }
-      if (free(v.copy_requested_at, v.copy_error)) videosTodo.push(v)
+      if (copyClaimFree(v.copy_requested_at, v.copy_error, errorBefore, inFlightBefore)) videosTodo.push(v)
     }
 
     const name = (id: string) => clients.get(id)?.name || id
@@ -356,7 +392,7 @@ Deno.serve(async (req) => {
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
         failed.push({ kind: 'static', client: client.name, name: label, error: message })
-        await supabase.from('saved_ads').update({ copy_error: message.slice(0, 500) }).eq('id', s.id)
+        await supabase.from('saved_ads').update({ copy_error: copyErrorToSave(message) }).eq('id', s.id)
       }
     }
 
@@ -404,7 +440,7 @@ Deno.serve(async (req) => {
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
         failed.push({ kind: 'video', client: client.name, name: label, error: message })
-        await supabase.from('ad_videos').update({ copy_error: message.slice(0, 500) }).eq('id', v.id)
+        await supabase.from('ad_videos').update({ copy_error: copyErrorToSave(message) }).eq('id', v.id)
       }
     }
 
@@ -428,7 +464,7 @@ Deno.serve(async (req) => {
       // The words in the SAME run, straight after the transcript, so a drop
       // has its fields and its versions a minute or two after it lands
       // rather than on the run after next.
-      if (!videoHasOptions(v) && !v.copy_written_at && (await claim('ad_videos', v.id, 'copy_requested_at'))) await writeVideo(v)
+      if (!videoHasOptions(v) && !v.copy_written_at && !copyErrorBlocksRetry(v.copy_error) && (await claim('ad_videos', v.id, 'copy_requested_at'))) await writeVideo(v)
     }
 
     // Newest first across both kinds, and each one CLAIMED in turn until the
