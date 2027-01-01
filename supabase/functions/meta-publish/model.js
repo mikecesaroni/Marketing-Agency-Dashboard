@@ -903,6 +903,98 @@ async function prepareFiles(list, call) {
 	return { files };
 }
 //#endregion
+//#region supabase/functions/_shared/callNowPhone.js
+const textOf = (value) => String(value ?? "").trim();
+const CALL_NOW_PHONE_NEEDED = "CALL_NOW needs a phone number. Pass phone on the ad, like +15555550123 or (555) 555-0123. If none is passed, the CRM uses the phone for ads on the intake form, then the contact phone, then the main phone on the GoHighLevel setup form.";
+const CALL_NOW_PHONE_INVALID = "phone is not a valid number. Use 10 digits, like 555-555-0123 or (555) 555-0123, or E.164 like +15555550123.";
+/** Digits only, with a leading + kept as the country-code mark. */
+function digitsOf(raw) {
+	return textOf(raw).replace(/^tel:/i, "").replace(/\D/g, "");
+}
+/**
+* A US/Canada number as E.164. 10 digits get +1. 11 digits starting with 1
+* become +1…. A leading + is kept when the rest is 10 to 15 digits.
+* { e164, tel } or { error }.
+*/
+function normalizeCallPhone(raw) {
+	const text = textOf(raw).replace(/^tel:/i, "").trim();
+	if (!text) return { error: CALL_NOW_PHONE_NEEDED };
+	const digits = digitsOf(text);
+	if (!digits) return { error: CALL_NOW_PHONE_INVALID };
+	let e164 = "";
+	if (digits.length === 10) e164 = `+1${digits}`;
+	else if (digits.length === 11 && digits.startsWith("1")) e164 = `+${digits}`;
+	else if (text.startsWith("+") && digits.length >= 10 && digits.length <= 15) e164 = `+${digits}`;
+	else return { error: CALL_NOW_PHONE_INVALID };
+	if (e164.startsWith("+1") && e164.length === 12) {
+		const area = e164[2];
+		const exchange = e164[5];
+		if (area === "0" || area === "1" || exchange === "0" || exchange === "1") return { error: CALL_NOW_PHONE_INVALID };
+	}
+	return {
+		e164,
+		tel: `tel:${e164}`
+	};
+}
+/** Last four digits kept, the rest starred. Fine to show on a dry run. */
+function maskCallPhone(e164) {
+	const digits = digitsOf(e164);
+	if (digits.length < 4) return "****";
+	return `${textOf(e164).startsWith("+") ? "+" : ""}${"*".repeat(Math.max(0, digits.length - 4))}${digits.slice(-4)}`;
+}
+/**
+* The client's stored phone, in order: intake phone_for_ads (the number
+* customers call, shown on ads), intake contact_phone, ghl_setup main_phone.
+* Invalid stored values are skipped. '' when none is usable.
+*/
+function storedClientPhone(intake, ghl) {
+	const candidates = [
+		intake?.phone_for_ads,
+		intake?.contact_phone,
+		ghl?.main_phone
+	];
+	for (const raw of candidates) {
+		if (!textOf(raw)) continue;
+		const got = normalizeCallPhone(raw);
+		if (got.e164) return got.e164;
+	}
+	return "";
+}
+/**
+* Resolve the phone a CALL_NOW ad will dial. asked wins when it is present.
+* Otherwise the stored client phone. { e164, tel, masked, source } or { error }.
+*/
+function resolveCallPhone(asked, stored) {
+	const askedText = textOf(asked);
+	if (askedText) {
+		const got = normalizeCallPhone(askedText);
+		if (got.error) return { error: got.error };
+		return {
+			e164: got.e164,
+			tel: got.tel,
+			masked: maskCallPhone(got.e164),
+			source: "asked"
+		};
+	}
+	const storedText = textOf(stored);
+	if (storedText) {
+		const got = normalizeCallPhone(storedText);
+		if (got.e164) return {
+			e164: got.e164,
+			tel: got.tel,
+			masked: maskCallPhone(got.e164),
+			source: "stored"
+		};
+	}
+	return { error: CALL_NOW_PHONE_NEEDED };
+}
+function callNowCta(tel) {
+	return {
+		type: "CALL_NOW",
+		value: { link: tel }
+	};
+}
+//#endregion
 //#region supabase/functions/meta-publish/index.ts
 const GRAPH = `https://graph.facebook.com/v21.0`;
 const MIN_DAILY_BUDGET_CENTS = 100;
@@ -1457,7 +1549,7 @@ function textOptionsParams(input, texts, hashes) {
 	};
 	const callToAction = {
 		type: ctaType,
-		value: spec.needs_form ? { lead_gen_form_id: leadFormId } : { link: linkUrl }
+		value: spec.needs_form ? { lead_gen_form_id: leadFormId } : { link: buttonLink(input) }
 	};
 	const story = {
 		page_id: input.pageId,
@@ -1536,7 +1628,7 @@ function singleImageCreative(input, sizeKey) {
 				image_hash: hashes[sizeKey],
 				call_to_action: {
 					type: ctaType,
-					value: spec.needs_form ? { lead_gen_form_id: leadFormId } : { link: linkUrl }
+					value: spec.needs_form ? { lead_gen_form_id: leadFormId } : { link: buttonLink(input) }
 				}
 			}
 		},
@@ -1559,6 +1651,35 @@ function facebookOnlyParams(input) {
 		...input,
 		instagramUserId: void 0
 	}, "feed");
+}
+/** The link on a website button. CALL_NOW dials tel:+E164; every other button keeps the https page. */
+function buttonLink(input) {
+	if (input.ctaType === "CALL_NOW" && input.callLink) return input.callLink;
+	return input.linkUrl;
+}
+/** Intake phone_for_ads, then contact_phone, then ghl_setup main_phone. Empty when none is usable. */
+async function readStoredCallPhone(supabaseUrl, dbHeaders, clientId) {
+	let intake = null;
+	let ghl = null;
+	try {
+		const res = await fetch(`${supabaseUrl}/rest/v1/onboarding_intake?select=phone_for_ads,contact_phone&client_id=eq.${encodeURIComponent(clientId)}&limit=1`, { headers: dbHeaders });
+		if (res.ok) {
+			const rows = await res.json().catch(() => null);
+			intake = Array.isArray(rows) ? rows[0] || null : null;
+		}
+	} catch {
+		intake = null;
+	}
+	try {
+		const res = await fetch(`${supabaseUrl}/rest/v1/ghl_setup?select=main_phone&client_id=eq.${encodeURIComponent(clientId)}&limit=1`, { headers: dbHeaders });
+		if (res.ok) {
+			const rows = await res.json().catch(() => null);
+			ghl = Array.isArray(rows) ? rows[0] || null : null;
+		}
+	} catch {
+		ghl = null;
+	}
+	return storedClientPhone(intake, ghl);
 }
 /** What a dry run and a publish report when the 9:16 was left off. */
 function facebookOnlyPlan() {
@@ -1589,7 +1710,7 @@ function creativeParams(input) {
 				image_url: input.video.thumbUrl || void 0,
 				call_to_action: {
 					type: ctaType,
-					value: spec.needs_form ? { lead_gen_form_id: leadFormId } : { link: linkUrl }
+					value: spec.needs_form ? { lead_gen_form_id: leadFormId } : { link: buttonLink(input) }
 				}
 			}
 		},
@@ -1607,7 +1728,7 @@ function creativeParams(input) {
 				image_hash: hashes[sizeKeys[0]],
 				call_to_action: {
 					type: ctaType,
-					value: spec.needs_form ? { lead_gen_form_id: leadFormId } : { link: linkUrl }
+					value: spec.needs_form ? { lead_gen_form_id: leadFormId } : { link: buttonLink(input) }
 				}
 			}
 		},
@@ -1656,7 +1777,7 @@ function creativeParams(input) {
 			call_to_actions: spec.needs_form ? [{
 				type: ctaType,
 				value: { lead_gen_form_id: leadFormId }
-			}] : void 0,
+			}] : ctaType === "CALL_NOW" ? [callNowCta(buttonLink(input))] : void 0,
 			asset_customization_rules: rules
 		},
 		degrees_of_freedom_spec: NO_ENHANCEMENTS
@@ -1706,6 +1827,7 @@ async function buildAd(input) {
 		headlines: input.headlines,
 		descriptions: input.descriptions,
 		ctaType: input.ctaType,
+		callLink: input.callLink,
 		spec: input.spec,
 		leadFormId: input.leadFormId,
 		instagramUserId: input.instagramUserId,
@@ -1787,6 +1909,7 @@ async function buildAd(input) {
 			headline: input.headline,
 			description: input.description,
 			ctaType: input.ctaType,
+			callLink: input.callLink,
 			spec: input.spec,
 			leadFormId: input.leadFormId,
 			instagramUserId: input.instagramUserId,
@@ -2342,6 +2465,9 @@ Deno.serve(async (req) => {
 			headlines: listOf(a.headlines),
 			descriptions: listOf(a.descriptions),
 			cta: String(a.cta || cta).toUpperCase(),
+			phone: a.phone ?? body.phone ?? "",
+			call_link: "",
+			phone_e164: "",
 			ad_name: a.ad_name ?? adName,
 			lead_form_id: a.lead_form_id ?? leadFormId,
 			lead_form_name: a.lead_form_name ?? leadFormName,
@@ -2367,6 +2493,14 @@ Deno.serve(async (req) => {
 				landing_page: resolved.landing_page,
 				source: resolved.source
 			});
+			if (!spec.needs_form && a.cta === "CALL_NOW") {
+				let stored = "";
+				if (!String(a.phone || "").trim()) stored = await readStoredCallPhone(supabaseUrl, dbHeaders, clientId);
+				const resolved = resolveCallPhone(a.phone, stored);
+				if (resolved.error) return json({ error: `${which}: ${resolved.error}` }, 400);
+				a.call_link = resolved.tel;
+				a.phone_e164 = resolved.e164;
+			}
 			if (spec.needs_form && !a.lead_form_id) return json({ error: `${which} needs an instant form — pick or create one before publishing.` }, 400);
 		}
 		if (!existingAdset && !body.dry_run) {
@@ -2393,6 +2527,7 @@ Deno.serve(async (req) => {
 					linkUrl: a.link_url,
 					leadFormId: a.lead_form_id,
 					ctaType: a.cta,
+					callLink: a.call_link || void 0,
 					adsetId: "",
 					images: a.images,
 					video: a.video_id ? {
@@ -2416,6 +2551,13 @@ Deno.serve(async (req) => {
 					landing_page: adLinks[i]?.landing_page || null,
 					sizes: built.sizes,
 					sent: built.validated,
+					...a.cta === "CALL_NOW" && a.phone_e164 ? {
+						phone: maskCallPhone(a.phone_e164),
+						call_to_action: callNowCta(a.call_link)
+					} : { call_to_action: built.validated?.object_story_spec?.link_data?.call_to_action || built.validated?.object_story_spec?.video_data?.call_to_action || (built.validated?.asset_feed_spec?.call_to_actions || [])[0] || {
+						type: a.cta,
+						value: spec.needs_form ? { lead_gen_form_id: a.lead_form_id } : { link: a.link_url }
+					} },
 					...built.note ? { note: built.note } : {},
 					...built.fallback ? { fallback: built.fallback } : {},
 					...built.placement_note ? { placement_note: built.placement_note } : {},
@@ -2521,6 +2663,7 @@ Deno.serve(async (req) => {
 					linkUrl: a.link_url,
 					leadFormId: a.lead_form_id,
 					ctaType: a.cta,
+					callLink: a.call_link || void 0,
 					adsetId,
 					images: a.images,
 					video: a.video_id ? {

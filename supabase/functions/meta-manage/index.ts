@@ -169,6 +169,7 @@ import { leadFormFromCreative } from '../_shared/adLeadForm.js'
 import { planAdDescription } from '../_shared/adDescription.js'
 import { planAdCopy, planAdCta, readCopyAsk } from '../_shared/adCopyEdit.js'
 import { leadFormIdOf, pageIdOf, planAdLeadForm, planCopiedCreative } from '../_shared/adLeadFormSwap.js'
+import { callNowCta, maskCallPhone, resolveCallPhone, storedClientPhone } from '../_shared/callNowPhone.js'
 import { createCallerGuard } from '../_shared/callerGuard.js'
 import { isDryRun } from '../_shared/dryRun.js'
 
@@ -227,6 +228,38 @@ function json(body: unknown, status = 200) {
     status,
     headers: { 'Content-Type': 'application/json', ...CORS },
   })
+}
+
+/** Intake phone_for_ads, then contact_phone, then ghl_setup main_phone. Empty when none is usable. */
+async function readStoredCallPhone(supabaseUrl: string, serviceKey: string, clientId: string): Promise<string> {
+  const headers = { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` }
+  let intake: Record<string, unknown> | null = null
+  let ghl: Record<string, unknown> | null = null
+  try {
+    const res = await fetch(
+      `${supabaseUrl}/rest/v1/onboarding_intake?select=phone_for_ads,contact_phone&client_id=eq.${encodeURIComponent(clientId)}&limit=1`,
+      { headers }
+    )
+    if (res.ok) {
+      const rows = await res.json().catch(() => null)
+      intake = Array.isArray(rows) ? rows[0] || null : null
+    }
+  } catch {
+    intake = null
+  }
+  try {
+    const res = await fetch(
+      `${supabaseUrl}/rest/v1/ghl_setup?select=main_phone&client_id=eq.${encodeURIComponent(clientId)}&limit=1`,
+      { headers }
+    )
+    if (res.ok) {
+      const rows = await res.json().catch(() => null)
+      ghl = Array.isArray(rows) ? rows[0] || null : null
+    }
+  } catch {
+    ghl = null
+  }
+  return storedClientPhone(intake, ghl)
 }
 
 class GraphError extends Error {
@@ -3647,8 +3680,31 @@ Deno.serve(async (req) => {
       if (!sourceAdsetId) return json({ error: 'This ad has no ad set. Nothing was changed.' }, 400)
       const targetAsked = String(body.target_ad_set_id || body.adset_id || '').trim()
       const adsetId = targetAsked || sourceAdsetId
-      const plan = planCopiedCreative(creative, formAsked || undefined, { link: linkAsked || undefined, cta_type: ctaAsked || undefined })
+      const plannedCta = (ctaAsked || leadFormFromCreative(creative).cta_type || '').toUpperCase()
+      let callTel = ''
+      let phoneMasked = ''
+      if (plannedCta === 'CALL_NOW' && !formAsked) {
+        let stored = ''
+        if (!String(body.phone || '').trim()) stored = await readStoredCallPhone(supabaseUrl, serviceKey, String(client.id))
+        const resolvedPhone = resolveCallPhone(body.phone, stored)
+        if (resolvedPhone.error) return json({ error: resolvedPhone.error, ad_id: adId }, 400)
+        callTel = resolvedPhone.tel || ''
+        phoneMasked = maskCallPhone(resolvedPhone.e164 || '')
+      }
+      const plan = planCopiedCreative(creative, formAsked || undefined, { link: linkAsked || undefined, cta_type: ctaAsked || undefined, call_tel: callTel || undefined })
       if (plan.error) return json({ error: plan.error, ad_id: adId }, 400)
+      const afterCta = String(plan.summary?.cta_type || leadFormFromCreative(plan.creative || creative).cta_type || '').toUpperCase()
+      if (afterCta === 'CALL_NOW' && plan.destination !== 'instant_form' && !callTel) {
+        let stored = ''
+        if (!String(body.phone || '').trim()) stored = await readStoredCallPhone(supabaseUrl, serviceKey, String(client.id))
+        const resolvedPhone = resolveCallPhone(body.phone, stored)
+        if (resolvedPhone.error) return json({ error: resolvedPhone.error, ad_id: adId }, 400)
+        callTel = resolvedPhone.tel || ''
+        phoneMasked = maskCallPhone(resolvedPhone.e164 || '')
+        const again = planCopiedCreative(creative, formAsked || undefined, { link: linkAsked || undefined, cta_type: ctaAsked || undefined, call_tel: callTel })
+        if (again.error) return json({ error: again.error, ad_id: adId }, 400)
+        Object.assign(plan, again)
+      }
       if (formAsked) {
         const formRead = await readLeadForm(formAsked, token)
         const formError = formRead.error || judgeLeadForm(formRead.form, plan.page_id || pageIdOf(creative) || '')
@@ -3708,6 +3764,8 @@ Deno.serve(async (req) => {
         new_name: name,
         new_status: status,
         pause_original: pauseOriginal,
+        ...(phoneMasked ? { phone: phoneMasked } : {}),
+        ...(callTel ? { call_to_action: callNowCta(callTel) } : {}),
       }
       if (dry) {
         return json({ ok: true, dry_run: true, ...planned, creative: undefined })

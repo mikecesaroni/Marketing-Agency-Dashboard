@@ -116,7 +116,7 @@
 //   update_ad_copy { client_id, ad_id | ad_ids, primary_texts?, headlines?, descriptions?, why, dry_run? }   replace the named word lists, same ad id. Needs full Meta reins and you_may.run_meta_ads. dry_run writes nothing. Topic "meta_full_reins".
 //   update_ad_cta { client_id, ad_id | ad_ids, cta_type, why, dry_run? }   only the button, same ad id. Needs full Meta reins and you_may.run_meta_ads. dry_run writes nothing. Topic "meta_full_reins".
 //   swap_ad_lead_form { client_id, ad_id | ad_ids, lead_form_id, why, dry_run? }   only the lead form, same ad id. Needs full Meta reins and you_may.run_meta_ads. dry_run writes nothing. Topic "meta_full_reins".
-//   duplicate_ad { client_id, ad_id, target_ad_set_id?, lead_form_id?, link?, cta_type?, pixel_id?, status?, name?, pause_original?, why, dry_run? }   a new ad from a rebuilt creative. Default the source ad set, PAUSED. Same gates. Topic "meta_full_reins".
+//   duplicate_ad { client_id, ad_id, target_ad_set_id?, lead_form_id?, link?, cta_type?, phone?, pixel_id?, status?, name?, pause_original?, why, dry_run? }   a new ad from a rebuilt creative. Default the source ad set, PAUSED. CALL_NOW needs a phone. Same gates. Topic "meta_full_reins".
 //   ad_media { client_id, ad_id }   images and video on one published ad. Read only. Any open key. Does not count toward the day. Topic "meta_full_reins".
 //   meta_ad_account { client_id }   the Meta ad account id stored on the client (clients.meta_ad_account_id wins), the pixels, the account status: can_run, funding summary, spend, and the business portfolio that owns it. Read only. Any open key. Does not count toward the day. Topic "meta_full_reins".
 //   meta_page { client_id, page_id? }   the Facebook Page, promote_pages, leadgen_tos_accepted and the Lead Ads terms url. Read only. Any open key. Does not count toward the day. Works when no Page is saved. Topic "meta_full_reins".
@@ -232,7 +232,8 @@ const PUBLISH_GUIDE = {
     'ready lists each waiting clip and static with copy_error (short) and copy_blocked. copy_blocked is true when the last copy write failed for billing, credit or quota. Then copy cannot be written automatically: pass primary_texts, headlines and descriptions on publish.',
     'Pass link on an ad to send that one somewhere else. It has to be https. A bare host is taken as https. http is refused.',
     'No landing page and no link: publish is refused. Add one under Content > Landing pages, or pass a link.',
-    'dry_run shows the link each ad would use and saves nothing. The result of a real publish names the page.',
+    'cta CALL_NOW on a website ad needs a phone. Pass phone on the ad (10 digits, like 555-555-0123, or +15555550123). If you leave it off, the CRM uses the intake phone for ads, then the contact phone, then the GoHighLevel main phone. The button is sent as tel:+E164. The https landing page stays on the creative. A missing or invalid phone fails the dry run. Other buttons are unchanged.',
+    'dry_run shows the link each ad would use and saves nothing. The result of a real publish names the page. For CALL_NOW it also shows the masked phone and the call_to_action it would send.',
     'If no Instagram account is linked, a static that has a 9:16 is published as a plain single image of the 4:5, on Facebook placements, with no placement customization rules. The 9:16 is left off. The answer’s note says it ran Facebook-only, and a dry run reports that single-4:5 plan instead of passing a one-rule creative. A Page-backed Instagram account is used when the Page has one, and then the 9:16 goes out as usual. Nothing is published quietly without that note.',
     'static_preview reads one static. static_id is the saved ad id, the stamp, or static:<stamp>. Each image comes back with its shape (4:5, 9:16 or 1:1), width and height when the file can be read, and a URL. A private bucket gets a signed URL for about an hour. Otherwise the URL is the public one. The saved words and waiting, approved or published are included. Read only. It does not count as a change. A paused client is refused.',
     'landing_pages is on each client from clients and from account. {"action":"landing_pages","client_id":"..."} reads one client.',
@@ -240,9 +241,9 @@ const PUBLISH_GUIDE = {
   publish: {
     client_id: 'uuid',
     adset_id: 'an ad set from ready',
-    ads: [{ creative: 'a creative from ready', link: 'optional https address. Off for the landing page', primary_texts: 'optional, 1 to 3. Off keeps the saved list', headlines: 'optional, 1 to 3', descriptions: 'optional, 0 to 3 or []', primary_text: 'old shape: one primary text. The saved extras are dropped', headline: 'old shape, with primary_text', description: 'old shape, with primary_text', cta: 'optional, LEARN_MORE unless you say' }],
+    ads: [{ creative: 'a creative from ready', link: 'optional https address. Off for the landing page', phone: 'optional. Required for website CALL_NOW when the client has no stored phone', primary_texts: 'optional, 1 to 3. Off keeps the saved list', headlines: 'optional, 1 to 3', descriptions: 'optional, 0 to 3 or []', primary_text: 'old shape: one primary text. The saved extras are dropped', headline: 'old shape, with primary_text', description: 'old shape, with primary_text', cta: 'optional, LEARN_MORE unless you say' }],
     turn_on: 'true to switch the new ads on. Without it they are created paused',
-    dry_run: 'true has Meta check it and saves nothing. The answer names the link',
+    dry_run: 'true has Meta check it and saves nothing. The answer names the link, and for CALL_NOW the masked phone and call_to_action',
     why: 'up to 500 characters',
   },
 }
@@ -656,7 +657,7 @@ const META_FULL_GUIDE = {
   ad_copy: { client_id: 'uuid', ad_id: 'optional' },
   update_ad_description: { client_id: 'uuid', ad_id: 'or ad_ids', description: 'replaces every option', why: 'required', dry_run: 'true writes nothing' },
   swap_ad_lead_form: { client_id: 'uuid', lead_form_id: 'ACTIVE, same Page', why: 'required' },
-  duplicate_ad: { client_id: 'uuid', ad_id: 'from account', target_ad_set_id: 'optional', lead_form_id: 'optional', link: 'https, optional', status: 'PAUSED default' },
+  duplicate_ad: { client_id: 'uuid', ad_id: 'from account', target_ad_set_id: 'optional', lead_form_id: 'optional', link: 'https, optional', phone: 'CALL_NOW', status: 'PAUSED default' },
   ad_media: { client_id: 'uuid', ad_id: 'from account' },
   meta_ad_account: { client_id: 'uuid' },
   meta_page: { client_id: 'uuid', page_id: 'optional' },
