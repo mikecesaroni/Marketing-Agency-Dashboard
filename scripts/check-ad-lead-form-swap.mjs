@@ -558,6 +558,9 @@ globalThis.fetch = async (url, init = {}) => {
   if (u.origin === URL_ && u.pathname.startsWith('/rest/v1/clients')) {
     return answer([{ id: 'c1', name: 'Hometown Roofing', meta_ad_account_id: '111', meta_page_id: PAGE, meta_pixel_id: null }])
   }
+  if (u.origin === URL_ && (u.pathname.startsWith('/rest/v1/onboarding_intake') || u.pathname.startsWith('/rest/v1/ghl_setup'))) {
+    return answer([])
+  }
   if (u.origin !== 'https://graph.facebook.com') return answer({}, 404)
   const path = u.pathname.replace(/^\/v[0-9.]+\//, '').replace(/\/$/, '')
   if (method === 'GET') {
@@ -770,6 +773,19 @@ const manage = async (body) => {
   check('A COPY WHOSE SOURCE BUTTON IS MISSING GETS LEARN_MORE, NOT BOOK_TRAVEL', [
     missingDup.body.creative_summary.cta_type, missingDup.body.creative_summary.cta_type === 'BOOK_TRAVEL', missingDup.posts.length,
   ], ['LEARN_MORE', false, 0])
+
+  const callCopy = await manage({ action: 'copy_published_ad', ad_id: 'website', cta_type: 'CALL_NOW', phone: '(555) 555-0123', dry_run: true })
+  const callCopyMissing = await manage({ action: 'copy_published_ad', ad_id: 'website', cta_type: 'CALL_NOW', dry_run: true })
+  const learnCopy = await manage({ action: 'copy_published_ad', ad_id: 'website', cta_type: 'LEARN_MORE', dry_run: true })
+  check('COPY CALL_NOW SENDS tel:+E164, A MISSING PHONE FAILS THE DRY RUN, AND LEARN_MORE IS UNCHANGED', [
+    callCopy.status, callCopy.body.call_to_action, callCopy.body.phone, callCopy.body.creative_summary.link, callCopy.posts.length,
+    callCopyMissing.status, /phone/i.test(callCopyMissing.body.error || ''), callCopyMissing.posts.length,
+    learnCopy.status, learnCopy.body.creative_summary.cta_type, learnCopy.body.creative_summary.link, learnCopy.body.call_to_action || null, learnCopy.posts.length,
+  ], [
+    200, { type: 'CALL_NOW', value: { link: 'tel:+15555550123' } }, '+*******0123', 'https://hometown.example/quote', 0,
+    400, true, 0,
+    200, 'LEARN_MORE', 'https://hometown.example/quote', null, 0,
+  ])
 
   const leadCtaBad = await manage({ action: 'copy_published_ad', ad_id: 'threelead', cta_type: 'SHOP_NOW', dry_run: true })
   const leadCtaOk = await manage({ action: 'copy_published_ad', ad_id: 'three', lead_form_id: NEW_FORM, target_ad_set_id: 'adset1', cta_type: 'SIGN_UP', dry_run: true })
@@ -1012,6 +1028,17 @@ function door() {
   const foreignDoor = door()
   const foreignMove = await foreignDoor.ask({ action: 'duplicate_ad', client_id: GID, ad_id: '120252377105250524', target_ad_set_id: 'adset-foreign', why })
   check('THE DOOR REFUSES A TARGET AD SET IN ANOTHER ACCOUNT', [foreignMove.status, /does not belong/.test(foreignMove.body.error), foreignDoor.tables.bot_actions.length], [400, true, 0])
+
+  const callDup = door()
+  const callDupDry = await callDup.ask({ action: 'duplicate_ad', client_id: GID, ad_id: 'website', cta_type: 'CALL_NOW', phone: '555-555-0123', why, dry_run: true })
+  check('DUPLICATE_AD CALL_NOW WITH A PHONE PASSES THE E.164 NUMBER AND WRITES NOTHING', [
+    callDupDry.status, callDupDry.body.dry_run, callDup.calls.find((c) => c.body?.action === 'copy_published_ad').body.phone, callDup.calls.find((c) => c.body?.action === 'copy_published_ad').body.cta_type, callDup.tables.bot_actions.length,
+  ], [200, true, '+15555550123', 'CALL_NOW', 0])
+  const callDupMissing = door()
+  const callDupNoPhone = await callDupMissing.ask({ action: 'duplicate_ad', client_id: GID, ad_id: 'website', cta_type: 'CALL_NOW', why, dry_run: true })
+  check('DUPLICATE_AD CALL_NOW WITH NO PHONE AND NO STORED PHONE FAILS THE DRY RUN', [
+    callDupNoPhone.status, /phone/i.test(callDupNoPhone.body.error || ''), callDupMissing.calls.filter((c) => c.body?.action === 'copy_published_ad').length, callDupMissing.tables.bot_actions.length,
+  ], [400, true, 0, 0])
 
   const copyDoor = door()
   const copyDryDoor = await copyDoor.ask({ action: 'update_ad_copy', client_id: GID, ad_id: 'three', primary_texts: ['New 1'], why, dry_run: true })

@@ -44,6 +44,7 @@ import { moreCopyToSave, optionLists, textOptionsForPublish } from '../../../src
 import { sniffImage } from './dropActions.js'
 import { handsLimits, mayAct } from './handsActions.js'
 import { isDryRun } from '../_shared/dryRun.js'
+import { callNowCta, resolveCallPhone, storedClientPhone } from '../_shared/callNowPhone.js'
 import { readLandingPages } from './landingPages.js'
 
 /** How many ads one publish call may carry. Each takes Meta several seconds. */
@@ -340,7 +341,7 @@ export const adSetsForBot = (list) =>
  *   save_static_copy { client_id, static_id, primary_texts, headlines,
  *                descriptions, why }
  *                              writes the 3/3/3 onto a static. Both gates.
- *   publish    { client_id, adset_id, ads: [{ creative, link?, primary_text?,
+ *   publish    { client_id, adset_id, ads: [{ creative, link?, phone?, primary_text?,
  *                headline?, description?, primary_texts?, headlines?,
  *                descriptions?, cta? }], turn_on?, dry_run? }
  *                              only a key whose hands are on.
@@ -479,6 +480,15 @@ export async function publishActions({ supabase, action, body, bot, key, client,
   const pages = await readLandingPages(supabase, client.id)
   const storedLink = await storedAdSetLink(supabase, client.id, adsetId)
   const fallback = resolveAdLink(storedLink, pages)
+  const websiteCall = adset.objective !== 'LEADS_FORM' && list.some((raw) => (clean(raw?.cta).toUpperCase() || 'LEARN_MORE') === 'CALL_NOW')
+  let storedPhone = ''
+  if (websiteCall) {
+    const [{ data: intake }, { data: ghl }] = await Promise.all([
+      supabase.from('onboarding_intake').select('phone_for_ads, contact_phone').eq('client_id', client.id).maybeSingle(),
+      supabase.from('ghl_setup').select('main_phone').eq('client_id', client.id).maybeSingle(),
+    ])
+    storedPhone = storedClientPhone(intake, ghl)
+  }
 
   // A copy ask, a full-EIN read, taking back a proposal, and taking a static off the board are not changes to an account. A failed try still counts.
   const used = (await today()).filter((a) => a.kind !== 'write_copy' && a.kind !== 'read_ein' && a.kind !== 'withdraw_proposal' && a.kind !== 'withdraw_static').length
@@ -512,6 +522,13 @@ export async function publishActions({ supabase, action, body, bot, key, client,
     if (!clean(copy.primary_text)) { refused.push({ creative: id, reason: 'It has no words yet. Ask for some with write_copy and send the ones you pick.' }); continue }
     const cta = clean(raw?.cta).toUpperCase() || 'LEARN_MORE'
     if (!CTAS.has(cta)) { refused.push({ creative: id, reason: `cta has to be one of ${[...CTAS].join(', ')}.` }); continue }
+    // Website CALL_NOW dials a phone. Form ads keep the form id on the button.
+    let phone = null
+    if (cta === 'CALL_NOW' && adset.objective !== 'LEADS_FORM') {
+      const resolvedPhone = resolveCallPhone(raw?.phone, storedPhone)
+      if (resolvedPhone.error) { refused.push({ creative: id, reason: resolvedPhone.error }); continue }
+      phone = resolvedPhone
+    }
     // link is the override. link_url on the call is ignored: that name is
     // what we send to meta-publish, and a Bot must not set it by sneaking
     // it onto the creative.
@@ -519,10 +536,11 @@ export async function publishActions({ supabase, action, body, bot, key, client,
     if (resolved.error) { refused.push({ creative: id, reason: resolved.error }); continue }
     picked.add(id)
     room -= cost
-    ads.push({ r, approvingThis, landing: resolved.landing_page, source: resolved.source, ad: { ...r.ad, primary_text: clean(copy.primary_text), headline: clean(copy.headline), description: clean(copy.description), ...(textOptionsForPublish(copy) || {}), ad_name: r.ad_name, cta, link_url: resolved.link, ...(form ? { lead_form_id: form.lead_form_id, lead_form_name: form.lead_form_name } : {}) } })
+    ads.push({ r, approvingThis, landing: resolved.landing_page, source: resolved.source, phone, ad: { ...r.ad, primary_text: clean(copy.primary_text), headline: clean(copy.headline), description: clean(copy.description), ...(textOptionsForPublish(copy) || {}), ad_name: r.ad_name, cta, link_url: resolved.link, ...(phone ? { phone: phone.e164 } : {}), ...(form ? { lead_form_id: form.lead_form_id, lead_form_name: form.lead_form_name } : {}) } })
   }
   if (!ads.length) {
     if (refused.length && refused.every((r) => r.reason === NO_LANDING_PAGE)) return { status: 400, body: { error: NO_LANDING_PAGE, refused } }
+    if (dry && refused.length && refused.every((row) => /phone/i.test(row.reason))) return { status: 400, body: { dry_run: true, ok: false, error: refused[0].reason, refused } }
     if (approving) {
       const gate = metaReinsBlock(key, client)
       if (gate && refused.length && refused.every((r) => r.reason === gate.body.error)) return { status: gate.status, body: { ...gate.body, refused } }
@@ -542,7 +560,7 @@ export async function publishActions({ supabase, action, body, bot, key, client,
     const facebookNotes = [...new Set(checks.map((c) => (c?.fallback === 'facebook_only' ? clean(c.note) || clean(c.placement_note) : '')).filter(Boolean))]
     const plans = checks.map((c) => c?.plan).filter(Boolean)
     const checked = `Meta checked it and nothing was saved. ${ads.map((a) => `${a.r.creative} would go to ${wentTo(a)}`).join(' ')}`
-    return { status: sent.ok ? 200 : 502, body: sent.ok ? { dry_run: true, ok: true, would_publish: ads.map((a) => ({ creative: a.r.creative, ad_name: a.ad.ad_name, link: a.ad.link_url, landing_page: a.landing })), ...(wouldApprove.length ? { would_approve: wouldApprove } : {}), landing_page: fallback.landing_page || null, into: String(adset.name || adsetId), refused, ...(facebookNotes.length ? { fallback: 'facebook_only' } : {}), ...(plans.length ? { plan: plans.length === 1 ? plans[0] : plans } : {}), note: [checked, ...facebookNotes].join(' ') } : { dry_run: true, ok: false, error: `It would not publish: ${clip(sent.error, 400)}`, refused } }
+    return { status: sent.ok ? 200 : 502, body: sent.ok ? { dry_run: true, ok: true, would_publish: ads.map((a) => ({ creative: a.r.creative, ad_name: a.ad.ad_name, link: a.ad.link_url, landing_page: a.landing, cta: a.ad.cta, ...(a.phone ? { phone: a.phone.masked, call_to_action: callNowCta(a.phone.tel) } : { call_to_action: { type: a.ad.cta, value: form ? { lead_gen_form_id: form.lead_form_id } : { link: a.ad.link_url } } }) })), ...(wouldApprove.length ? { would_approve: wouldApprove } : {}), landing_page: fallback.landing_page || null, into: String(adset.name || adsetId), refused, ...(facebookNotes.length ? { fallback: 'facebook_only' } : {}), ...(plans.length ? { plan: plans.length === 1 ? plans[0] : plans } : {}), note: [checked, ...facebookNotes].join(' ') } : { dry_run: true, ok: false, error: `It would not publish: ${clip(sent.error, 400)}`, refused } }
   }
 
   const results = Array.isArray(sent.data?.results) ? sent.data.results : []

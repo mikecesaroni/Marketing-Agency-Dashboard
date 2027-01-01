@@ -124,6 +124,7 @@ import { createAdSetFromScratch } from './adsetScratchActions.js'
 import { categoryAsk, categoryLog, copiedPlacesProblem, judgeSpecialAdCategories, restrictedSpecial, specialLocationProblem } from '../_shared/specialAdCategory.js'
 import { MIN_BUDGET, handsLimits, handsPowers, pauseMarks, spendsAChange } from './handsActions.js'
 import { isDryRun } from '../_shared/dryRun.js'
+import { callNowCta, resolveCallPhone, storedClientPhone } from '../_shared/callNowPhone.js'
 
 function categoryPhrase(special) {
   const names = (special?.special_ad_categories || []).filter((name) => name && name !== 'NONE')
@@ -2495,6 +2496,20 @@ async function duplicateAd({ supabase, client, body, bot, key, ask, post, now })
   if (pixelAsked && !/^\d{5,20}$/.test(pixelAsked)) return { status: 400, body: { error: 'pixel_id has to be the pixel’s id, digits only.' } }
   const pauseOriginal = body?.pause_original === true
   const dry = isDryRun(body?.dry_run)
+  let phoneAsked = ''
+  if (ctaAsked === 'CALL_NOW') {
+    const [{ data: intake }, { data: ghl }] = await Promise.all([
+      supabase.from('onboarding_intake').select('phone_for_ads, contact_phone').eq('client_id', client.id).maybeSingle(),
+      supabase.from('ghl_setup').select('main_phone').eq('client_id', client.id).maybeSingle(),
+    ])
+    const resolvedPhone = resolveCallPhone(body?.phone, storedClientPhone(intake, ghl))
+    if (resolvedPhone.error) return { status: 400, body: { error: resolvedPhone.error } }
+    phoneAsked = resolvedPhone.e164
+  } else if (body?.phone != null && String(body.phone).trim() !== '') {
+    const resolvedPhone = resolveCallPhone(body.phone, '')
+    if (resolvedPhone.error) return { status: 400, body: { error: resolvedPhone.error } }
+    phoneAsked = resolvedPhone.e164
+  }
   const copyBody = {
     action: 'copy_published_ad',
     client_id: client.id,
@@ -2505,6 +2520,7 @@ async function duplicateAd({ supabase, client, body, bot, key, ask, post, now })
     ...(linkAsked ? { link: checkPublishLink(linkAsked).url } : {}),
     ...(targetAsked ? { target_ad_set_id: targetAsked } : {}),
     ...(ctaAsked ? { cta_type: ctaAsked } : {}),
+    ...(phoneAsked ? { phone: phoneAsked } : {}),
     ...(pixelAsked ? { pixel_id: pixelAsked } : {}),
     ...(body?.name ? { name: String(body.name) } : {}),
   }
@@ -2532,6 +2548,8 @@ async function duplicateAd({ supabase, client, body, bot, key, ask, post, now })
         new_name: plan.new_name || null,
         new_status: plan.new_status || statusAsked,
         pause_original: pauseOriginal,
+        ...(plan.phone ? { phone: plan.phone } : {}),
+        ...(plan.call_to_action ? { call_to_action: plan.call_to_action } : ctaAsked === 'CALL_NOW' && phoneAsked ? { call_to_action: callNowCta(`tel:${phoneAsked}`) } : {}),
         note: `Nothing was written. ${DUPLICATE_NOTE}`,
       },
     }

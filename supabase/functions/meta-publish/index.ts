@@ -63,6 +63,7 @@ import {
 } from '../_shared/adPlacement.js'
 import { createCallerGuard } from '../_shared/callerGuard.js'
 import { imageBytes, libraryFileName, prepareFiles } from '../_shared/mediaLibrary.js'
+import { callNowCta, maskCallPhone, resolveCallPhone, storedClientPhone } from '../_shared/callNowPhone.js'
 
 const META_API_VERSION = 'v21.0'
 const GRAPH = `https://graph.facebook.com/${META_API_VERSION}`
@@ -714,6 +715,8 @@ type CreativeInput = {
   headlines?: string[]
   descriptions?: string[]
   ctaType: string
+  // tel:+E164 for CALL_NOW. Other buttons keep the https link.
+  callLink?: string
   spec: ObjectiveSpec
   leadFormId?: string
   // Which Instagram account represents the business on Instagram placements.
@@ -809,7 +812,7 @@ function textOptionsParams(input: CreativeInput, texts: TextLists, hashes: Recor
   }
   const callToAction = {
     type: ctaType,
-    value: spec.needs_form ? { lead_gen_form_id: leadFormId } : { link: linkUrl },
+    value: spec.needs_form ? { lead_gen_form_id: leadFormId } : { link: buttonLink(input) },
   }
   const story = {
     page_id: input.pageId,
@@ -888,7 +891,7 @@ function singleImageCreative(input: CreativeInput, sizeKey: string): Record<stri
         image_hash: hashes[sizeKey],
         call_to_action: {
           type: ctaType,
-          value: spec.needs_form ? { lead_gen_form_id: leadFormId } : { link: linkUrl },
+          value: spec.needs_form ? { lead_gen_form_id: leadFormId } : { link: buttonLink(input) },
         },
       },
     },
@@ -909,6 +912,43 @@ function singleImageCreative(input: CreativeInput, sizeKey: string): Record<stri
  */
 function facebookOnlyParams(input: CreativeInput): Record<string, unknown> {
   return singleImageCreative({ ...input, instagramUserId: undefined }, 'feed')
+}
+
+/** The link on a website button. CALL_NOW dials tel:+E164; every other button keeps the https page. */
+function buttonLink(input: { ctaType: string; linkUrl: string; callLink?: string }): string {
+  if (input.ctaType === 'CALL_NOW' && input.callLink) return input.callLink
+  return input.linkUrl
+}
+
+/** Intake phone_for_ads, then contact_phone, then ghl_setup main_phone. Empty when none is usable. */
+async function readStoredCallPhone(supabaseUrl: string, dbHeaders: Record<string, string>, clientId: string): Promise<string> {
+  let intake: Record<string, unknown> | null = null
+  let ghl: Record<string, unknown> | null = null
+  try {
+    const res = await fetch(
+      `${supabaseUrl}/rest/v1/onboarding_intake?select=phone_for_ads,contact_phone&client_id=eq.${encodeURIComponent(clientId)}&limit=1`,
+      { headers: dbHeaders }
+    )
+    if (res.ok) {
+      const rows = await res.json().catch(() => null)
+      intake = Array.isArray(rows) ? rows[0] || null : null
+    }
+  } catch {
+    intake = null
+  }
+  try {
+    const res = await fetch(
+      `${supabaseUrl}/rest/v1/ghl_setup?select=main_phone&client_id=eq.${encodeURIComponent(clientId)}&limit=1`,
+      { headers: dbHeaders }
+    )
+    if (res.ok) {
+      const rows = await res.json().catch(() => null)
+      ghl = Array.isArray(rows) ? rows[0] || null : null
+    }
+  } catch {
+    ghl = null
+  }
+  return storedClientPhone(intake, ghl)
 }
 
 /** What a dry run and a publish report when the 9:16 was left off. */
@@ -959,7 +999,7 @@ function creativeParams(input: CreativeInput): Record<string, unknown> {
           image_url: input.video.thumbUrl || undefined,
           call_to_action: {
             type: ctaType,
-            value: spec.needs_form ? { lead_gen_form_id: leadFormId } : { link: linkUrl },
+            value: spec.needs_form ? { lead_gen_form_id: leadFormId } : { link: buttonLink(input) },
           },
         },
       },
@@ -984,7 +1024,7 @@ function creativeParams(input: CreativeInput): Record<string, unknown> {
           // button opens the form in place instead of following the link.
           call_to_action: {
             type: ctaType,
-            value: spec.needs_form ? { lead_gen_form_id: leadFormId } : { link: linkUrl },
+            value: spec.needs_form ? { lead_gen_form_id: leadFormId } : { link: buttonLink(input) },
           },
         },
       },
@@ -1091,7 +1131,9 @@ function creativeParams(input: CreativeInput): Record<string, unknown> {
       call_to_action_types: [ctaType],
       call_to_actions: spec.needs_form
         ? [{ type: ctaType, value: { lead_gen_form_id: leadFormId } }]
-        : undefined,
+        : ctaType === 'CALL_NOW'
+          ? [callNowCta(buttonLink(input))]
+          : undefined,
       asset_customization_rules: rules,
     },
     degrees_of_freedom_spec: NO_ENHANCEMENTS,
@@ -1106,6 +1148,7 @@ type BuildAdInput = {
   linkUrl: string
   leadFormId?: string
   ctaType: string
+  callLink?: string
   adsetId: string
   instagramUserId?: string
   // size_key -> public bucket URL. One entry publishes a plain creative;
@@ -1200,6 +1243,7 @@ async function buildAd(input: BuildAdInput) {
     headlines: input.headlines,
     descriptions: input.descriptions,
     ctaType: input.ctaType,
+    callLink: input.callLink,
     spec: input.spec,
     leadFormId: input.leadFormId,
     instagramUserId: input.instagramUserId,
@@ -1326,6 +1370,7 @@ async function buildAd(input: BuildAdInput) {
       headline: input.headline,
       description: input.description,
       ctaType: input.ctaType,
+      callLink: input.callLink,
       spec: input.spec,
       leadFormId: input.leadFormId,
       instagramUserId: input.instagramUserId,
@@ -2175,6 +2220,7 @@ Deno.serve(async (req) => {
       cta?: string
       ad_name?: string
       link_url?: string
+      phone?: string
       lead_form_id?: string
       lead_form_name?: string
       // A Meta AdVideo id in THIS ad account, from register_video. Set instead
@@ -2312,6 +2358,9 @@ Deno.serve(async (req) => {
       headlines: listOf(a.headlines),
       descriptions: listOf(a.descriptions),
       cta: String(a.cta || cta).toUpperCase(),
+      phone: a.phone ?? body.phone ?? '',
+      call_link: '',
+      phone_e164: '',
       ad_name: a.ad_name ?? adName,
       lead_form_id: a.lead_form_id ?? leadFormId,
       lead_form_name: a.lead_form_name ?? leadFormName,
@@ -2362,6 +2411,14 @@ Deno.serve(async (req) => {
       }
       a.link_url = resolved.link
       adLinks.push({ link: resolved.link, landing_page: resolved.landing_page, source: resolved.source })
+      if (!spec.needs_form && a.cta === 'CALL_NOW') {
+        let stored = ''
+        if (!String(a.phone || '').trim()) stored = await readStoredCallPhone(supabaseUrl, dbHeaders, clientId)
+        const resolved = resolveCallPhone(a.phone, stored)
+        if (resolved.error) return json({ error: `${which}: ${resolved.error}` }, 400)
+        a.call_link = resolved.tel
+        a.phone_e164 = resolved.e164
+      }
       if (spec.needs_form && !a.lead_form_id) {
         return json(
           { error: `${which} needs an instant form — pick or create one before publishing.` },
@@ -2419,6 +2476,7 @@ Deno.serve(async (req) => {
             linkUrl: a.link_url,
             leadFormId: a.lead_form_id,
             ctaType: a.cta,
+            callLink: a.call_link || undefined,
             adsetId: '',
             images: a.images,
             video: a.video_id ? { id: a.video_id, thumbUrl: a.video_thumb_url } : undefined,
@@ -2439,6 +2497,9 @@ Deno.serve(async (req) => {
             landing_page: adLinks[i]?.landing_page || null,
             sizes: built.sizes,
             sent: built.validated,
+            ...(a.cta === 'CALL_NOW' && a.phone_e164
+              ? { phone: maskCallPhone(a.phone_e164), call_to_action: callNowCta(a.call_link) }
+              : { call_to_action: built.validated?.object_story_spec?.link_data?.call_to_action || built.validated?.object_story_spec?.video_data?.call_to_action || (built.validated?.asset_feed_spec?.call_to_actions || [])[0] || { type: a.cta, value: spec.needs_form ? { lead_gen_form_id: a.lead_form_id } : { link: a.link_url } } }),
             ...(built.note ? { note: built.note } : {}),
             ...(built.fallback ? { fallback: built.fallback } : {}),
             ...(built.placement_note ? { placement_note: built.placement_note } : {}),
@@ -2612,6 +2673,7 @@ Deno.serve(async (req) => {
           linkUrl: a.link_url,
           leadFormId: a.lead_form_id,
           ctaType: a.cta,
+          callLink: a.call_link || undefined,
           adsetId,
           images: a.images,
           video: a.video_id ? { id: a.video_id, thumbUrl: a.video_thumb_url } : undefined,

@@ -903,14 +903,14 @@ function pixelOnList(pixels, pixelId) {
 //#endregion
 //#region supabase/functions/_shared/adDescription.js
 const DESC_MAX = 255;
-const textOf$3 = (value) => String(value ?? "").trim();
+const textOf$4 = (value) => String(value ?? "").trim();
 function texts(arr) {
 	if (!Array.isArray(arr)) return [];
-	return arr.map((row) => textOf$3(typeof row === "string" ? row : row?.text)).filter(Boolean);
+	return arr.map((row) => textOf$4(typeof row === "string" ? row : row?.text)).filter(Boolean);
 }
 function feedRows(arr) {
 	if (!Array.isArray(arr)) return [];
-	return arr.map((row) => typeof row === "string" ? { text: row } : row).filter((row) => textOf$3(row?.text));
+	return arr.map((row) => typeof row === "string" ? { text: row } : row).filter((row) => textOf$4(row?.text));
 }
 /**
 * Put back bodies, titles, descriptions and links the rebuild dropped.
@@ -944,7 +944,7 @@ function keepTextOptions(source, payload, { keepDescriptions = true } = {}) {
 	return payload;
 }
 function first$1(...vals) {
-	const found = vals.map(textOf$3).find(Boolean);
+	const found = vals.map(textOf$4).find(Boolean);
 	return found ? [found] : [];
 }
 /** The description lines ad_copy would show for this creative. */
@@ -958,7 +958,7 @@ function shownDescriptions(creative) {
 	return first$1(link.description, video.link_description, story.template_data?.description);
 }
 function labelName(label) {
-	return label && typeof label === "object" ? textOf$3(label.name) : "";
+	return label && typeof label === "object" ? textOf$4(label.name) : "";
 }
 function feedCarriesCopy$1(feed) {
 	if (!feed || typeof feed !== "object") return false;
@@ -991,7 +991,7 @@ function replayValue(value) {
 /** Meta returns both halves of these pairs on read and refuses both on create. */
 function keepOneThumb(obj, hashKey, urlKey) {
 	if (!obj || typeof obj !== "object") return;
-	if (textOf$3(obj[hashKey])) delete obj[urlKey];
+	if (textOf$4(obj[hashKey])) delete obj[urlKey];
 }
 function stripRedundantThumbs(value) {
 	if (Array.isArray(value)) {
@@ -1018,7 +1018,7 @@ function enhancementsForReplay(spec) {
 }
 function replayCreative(creative) {
 	const payload = {};
-	const name = textOf$3(creative.name);
+	const name = textOf$4(creative.name);
 	if (name) payload.name = name.slice(0, 255);
 	if (creative.object_story_spec && typeof creative.object_story_spec === "object") {
 		const actor = creative.object_story_spec.instagram_actor_id;
@@ -1080,9 +1080,9 @@ function setStoryDescription(story, text) {
 }
 function syncExistingStoryDescription(story, text) {
 	if (!story) return;
-	if (story.link_data && textOf$3(story.link_data.description)) story.link_data.description = text;
-	if (story.video_data && textOf$3(story.video_data.link_description)) story.video_data.link_description = text;
-	if (story.template_data && textOf$3(story.template_data.description)) story.template_data.description = text;
+	if (story.link_data && textOf$4(story.link_data.description)) story.link_data.description = text;
+	if (story.video_data && textOf$4(story.video_data.link_description)) story.video_data.link_description = text;
+	if (story.template_data && textOf$4(story.template_data.description)) story.template_data.description = text;
 }
 /** What must stay put, so a caller can see the copy did not touch it. */
 function keptOf(creative) {
@@ -1101,7 +1101,7 @@ function keptOf(creative) {
 	const takeCta = (cta) => {
 		if (!cta || typeof cta !== "object") return;
 		if (cta.type && !ctas.includes(String(cta.type))) ctas.push(String(cta.type));
-		const form = textOf$3(cta.value?.lead_gen_form_id);
+		const form = textOf$4(cta.value?.lead_gen_form_id);
 		if (form && !leadForms.includes(form)) leadForms.push(form);
 	};
 	takeCta(link.call_to_action);
@@ -1110,15 +1110,15 @@ function keptOf(creative) {
 	for (const type of feed.call_to_action_types || []) if (type && !ctas.includes(String(type))) ctas.push(String(type));
 	const rules = Array.isArray(feed.asset_customization_rules) ? feed.asset_customization_rules : [];
 	return {
-		page_id: textOf$3(story.page_id) || null,
-		instagram_user_id: textOf$3(story.instagram_user_id) || null,
+		page_id: textOf$4(story.page_id) || null,
+		instagram_user_id: textOf$4(story.instagram_user_id) || null,
 		images,
 		videos,
 		primary_texts: texts(feed.bodies).length ? texts(feed.bodies) : first$1(link.message, video.message),
 		headlines: texts(feed.titles).length ? texts(feed.titles) : first$1(link.name, video.title),
 		lead_form_ids: leadForms,
 		call_to_action_types: ctas,
-		link: textOf$3(link.link) || textOf$3((feed.link_urls || [])[0]?.website_url) || null,
+		link: textOf$4(link.link) || textOf$4((feed.link_urls || [])[0]?.website_url) || null,
 		rules: rules.length,
 		description_labels: rules.map((rule) => labelName(rule.description_label)).filter(Boolean),
 		image_labels: rules.map((rule) => labelName(rule.image_label)).filter(Boolean)
@@ -1130,7 +1130,7 @@ function keptOf(creative) {
 * The creative argument is not modified.
 */
 function planAdDescription(creative, description) {
-	const text = textOf$3(description);
+	const text = textOf$4(description);
 	if (!text) return { error: "description is needed." };
 	if (text.length > DESC_MAX) return { error: `description has to be ${DESC_MAX} characters or fewer.` };
 	if (!creative || typeof creative !== "object") return { error: "This ad has no creative to copy. Nothing was changed." };
@@ -1237,7 +1237,7 @@ function leadFormFromCreative(creative) {
 }
 //#endregion
 //#region supabase/functions/_shared/adCopyDestination.js
-const textOf$2 = (value) => String(value ?? "").trim();
+const textOf$3 = (value) => String(value ?? "").trim();
 const WEBSITE_CTAS = /* @__PURE__ */ new Set([
 	"BOOK_TRAVEL",
 	"BOOK_NOW",
@@ -1274,19 +1274,19 @@ const WEBSITE_GOALS = /* @__PURE__ */ new Set([
 	"CONVERSATIONS"
 ]);
 function leadCtaType(current) {
-	const type = textOf$2(current).toUpperCase();
+	const type = textOf$3(current).toUpperCase();
 	if (LEAD_FORM_CTAS.has(type)) return type;
 	return "GET_QUOTE";
 }
 function websiteCtaType(asked, current) {
-	const named = textOf$2(asked).toUpperCase();
+	const named = textOf$3(asked).toUpperCase();
 	if (named) return named;
-	const type = textOf$2(current).toUpperCase();
+	const type = textOf$3(current).toUpperCase();
 	if (WEBSITE_CTAS.has(type)) return type;
 	return "LEARN_MORE";
 }
 function judgeCtaType(destination, asked) {
-	const type = textOf$2(asked).toUpperCase();
+	const type = textOf$3(asked).toUpperCase();
 	if (!type) return { error: "cta_type is needed." };
 	const lead = destination === "instant_form";
 	if (!(lead ? LEAD_FORM_CTAS : WEBSITE_CTAS).has(type)) return { error: lead ? `${type} is not a button a lead ad can use. Nothing was changed.` : `${type} is not a button a website ad can use. Nothing was changed.` };
@@ -1303,21 +1303,21 @@ function linkUrlsFor(feed, url) {
 }
 /** Write one CTA type onto every button the creative carries. */
 function applyCtaType(payload, type, destination, parsed = {}) {
-	const formId = textOf$2(parsed.lead_form_id);
-	const link = textOf$2(parsed.link);
+	const formId = textOf$3(parsed.lead_form_id);
+	const link = textOf$3(parsed.link);
 	const value = destination === "instant_form" ? {
 		lead_gen_form_id: formId,
 		...link ? { link } : {}
 	} : { link };
 	if (payload.asset_feed_spec && typeof payload.asset_feed_spec === "object") payload.asset_feed_spec.call_to_action_types = [type];
-	eachCta(payload, (cta) => setCta(cta && typeof cta === "object" ? cta : {}, type, destination === "instant_form" ? {
+	eachCta$1(payload, (cta) => setCta(cta && typeof cta === "object" ? cta : {}, type, destination === "instant_form" ? {
 		...cta?.value && typeof cta.value === "object" ? cta.value : {},
 		...value
-	} : { link: textOf$2(cta?.value?.link) || link }));
+	} : { link: textOf$3(cta?.value?.link) || link }));
 	if (payload.asset_feed_spec?.call_to_actions) payload.asset_feed_spec.call_to_actions = payload.asset_feed_spec.call_to_actions.map((row) => ({
 		...row && typeof row === "object" ? row : {},
 		type,
-		value: destination === "instant_form" ? { lead_gen_form_id: formId || textOf$2(row?.value?.lead_gen_form_id) } : { link: textOf$2(row?.value?.link) || link }
+		value: destination === "instant_form" ? { lead_gen_form_id: formId || textOf$3(row?.value?.lead_gen_form_id) } : { link: textOf$3(row?.value?.link) || link }
 	}));
 }
 /** Keep the source button when the destination allows it. Never invent BOOK_TRAVEL. */
@@ -1325,7 +1325,7 @@ function settleCopiedCta(payload, destination, asked) {
 	const parsed = leadFormFromCreative(payload);
 	const dest = destination === "instant_form" ? "instant_form" : "website";
 	let type;
-	if (textOf$2(asked)) {
+	if (textOf$3(asked)) {
 		const judged = judgeCtaType(dest, asked);
 		if (judged.error) return judged;
 		type = judged.type;
@@ -1344,9 +1344,9 @@ function facebookLink(url) {
 }
 /** External https link Meta still wants on a lead creative. Publish uses the landing page. */
 function leadPlaceholderLink(creative, fallback) {
-	const current = textOf$2(leadFormFromCreative(creative).link);
+	const current = textOf$3(leadFormFromCreative(creative).link);
 	if (current && /^https:\/\//i.test(current) && !facebookLink(current)) return current;
-	const extra = textOf$2(fallback);
+	const extra = textOf$3(fallback);
 	if (extra && /^https:\/\//i.test(extra) && !facebookLink(extra)) return extra;
 	if (current && /^https:\/\//i.test(current)) return current;
 	return extra || current || "";
@@ -1360,7 +1360,7 @@ function setCta(cta, type, value) {
 	cta.value = value;
 	return cta;
 }
-function eachCta(payload, visit) {
+function eachCta$1(payload, visit) {
 	const story = payload.object_story_spec;
 	if (story?.link_data) story.link_data.call_to_action = visit(story.link_data.call_to_action);
 	if (story?.video_data) story.video_data.call_to_action = visit(story.video_data.call_to_action);
@@ -1396,12 +1396,12 @@ function summaryOf(payload, destination) {
 * https link stays on the creative when Meta requires one.
 */
 function planCreativeToLeadForm(creative, leadFormId, placeholderLink, ctaType) {
-	const formId = textOf$2(leadFormId);
+	const formId = textOf$3(leadFormId);
 	if (!/^\d{5,30}$/.test(formId)) return { error: "lead_form_id has to be the form’s id from lead_forms." };
 	const payload = replayCreative(creative);
 	keepTextOptions(creative, payload);
 	const parsed = leadFormFromCreative(creative);
-	const asked = textOf$2(ctaType);
+	const asked = textOf$3(ctaType);
 	if (asked) {
 		const judged = judgeCtaType("instant_form", asked);
 		if (judged.error) return judged;
@@ -1415,7 +1415,7 @@ function planCreativeToLeadForm(creative, leadFormId, placeholderLink, ctaType) 
 		if (link) payload.asset_feed_spec.link_urls = linkUrlsFor(payload.asset_feed_spec, link);
 		payload.asset_feed_spec.call_to_action_types = [type];
 	}
-	eachCta(payload, (cta) => setCta(cta && typeof cta === "object" ? cta : {}, type, { lead_gen_form_id: formId }));
+	eachCta$1(payload, (cta) => setCta(cta && typeof cta === "object" ? cta : {}, type, { lead_gen_form_id: formId }));
 	keepTextOptions(creative, payload);
 	return {
 		creative: payload,
@@ -1424,7 +1424,7 @@ function planCreativeToLeadForm(creative, leadFormId, placeholderLink, ctaType) 
 		lead_form_id_after: formId,
 		destination: "instant_form",
 		summary: summaryOf(payload, "instant_form"),
-		page_id: textOf$2(payload.object_story_spec?.page_id) || textOf$2(creative?.object_story_spec?.page_id) || null
+		page_id: textOf$3(payload.object_story_spec?.page_id) || textOf$3(creative?.object_story_spec?.page_id) || null
 	};
 }
 /**
@@ -1433,12 +1433,12 @@ function planCreativeToLeadForm(creative, leadFormId, placeholderLink, ctaType) 
 * on the creative and on the button.
 */
 function planCreativeToWebsite(creative, link, ctaType) {
-	const url = textOf$2(link);
+	const url = textOf$3(link);
 	if (!/^https:\/\//i.test(url)) return { error: "link has to be an https address, like https://example.com/your-page." };
 	const payload = replayCreative(creative);
 	keepTextOptions(creative, payload);
 	const parsed = leadFormFromCreative(creative);
-	const asked = textOf$2(ctaType);
+	const asked = textOf$3(ctaType);
 	if (asked) {
 		const judged = judgeCtaType("website", asked);
 		if (judged.error) return judged;
@@ -1454,7 +1454,7 @@ function planCreativeToWebsite(creative, link, ctaType) {
 			value: { link: url }
 		}];
 	}
-	eachCta(payload, (cta) => setCta(cta && typeof cta === "object" ? cta : {}, type, { link: url }));
+	eachCta$1(payload, (cta) => setCta(cta && typeof cta === "object" ? cta : {}, type, { link: url }));
 	if (payload.asset_feed_spec?.call_to_actions) payload.asset_feed_spec.call_to_actions = [{
 		type,
 		value: { link: url }
@@ -1467,7 +1467,7 @@ function planCreativeToWebsite(creative, link, ctaType) {
 		lead_form_id_after: null,
 		destination: "website",
 		summary: summaryOf(payload, "website"),
-		page_id: textOf$2(payload.object_story_spec?.page_id) || textOf$2(creative?.object_story_spec?.page_id) || null
+		page_id: textOf$3(payload.object_story_spec?.page_id) || textOf$3(creative?.object_story_spec?.page_id) || null
 	};
 }
 function creativeDestination(creative) {
@@ -1478,7 +1478,7 @@ function creativeSummary(creative) {
 	return summaryOf(payload, leadFormFromCreative(payload).destination);
 }
 function adSetStatus(adset) {
-	return textOf$2(adset?.effective_status || adset?.status).toUpperCase();
+	return textOf$3(adset?.effective_status || adset?.status).toUpperCase();
 }
 /**
 * Whether this ad set can take a lead-form ad or a website ad.
@@ -1487,10 +1487,10 @@ function adSetStatus(adset) {
 function judgeAdSetForDestination(adset, destination, clientName) {
 	if (!adset?.id) return { error: `That ad set is not in ${clientName}'s ad account. Nothing was created.` };
 	const status = adSetStatus(adset);
-	const configured = textOf$2(adset.status).toUpperCase();
+	const configured = textOf$3(adset.status).toUpperCase();
 	if (status === "ARCHIVED" || status === "DELETED" || configured === "ARCHIVED" || configured === "DELETED") return { error: "That ad set is archived or deleted. Nothing was created." };
-	const goal = textOf$2(adset.optimization_goal).toUpperCase();
-	const dest = textOf$2(adset.destination_type).toUpperCase();
+	const goal = textOf$3(adset.optimization_goal).toUpperCase();
+	const dest = textOf$3(adset.destination_type).toUpperCase();
 	const leadSet = goal === "LEAD_GENERATION" || dest === "ON_AD";
 	const websiteSet = dest === "WEBSITE" || WEBSITE_GOALS.has(goal) || !leadSet && (dest === "UNDEFINED" || dest === "");
 	if (destination === "instant_form") {
@@ -1516,12 +1516,12 @@ function targetAdSetSummary(adset) {
 	if (!adset?.id) return null;
 	return {
 		id: String(adset.id),
-		name: textOf$2(adset.name) || null,
-		status: textOf$2(adset.status) || null,
-		effective_status: textOf$2(adset.effective_status) || null,
-		optimization_goal: textOf$2(adset.optimization_goal) || null,
-		destination_type: textOf$2(adset.destination_type) || null,
-		pixel_id: textOf$2(adset.promoted_object?.pixel_id) || null
+		name: textOf$3(adset.name) || null,
+		status: textOf$3(adset.status) || null,
+		effective_status: textOf$3(adset.effective_status) || null,
+		optimization_goal: textOf$3(adset.optimization_goal) || null,
+		destination_type: textOf$3(adset.destination_type) || null,
+		pixel_id: textOf$3(adset.promoted_object?.pixel_id) || null
 	};
 }
 //#endregion
@@ -1634,7 +1634,164 @@ function unreadAccountBusiness(note) {
 	};
 }
 //#endregion
+//#region supabase/functions/_shared/callNowPhone.js
+const textOf$2 = (value) => String(value ?? "").trim();
+const CALL_NOW_PHONE_NEEDED = "CALL_NOW needs a phone number. Pass phone on the ad, like +15555550123 or (555) 555-0123. If none is passed, the CRM uses the phone for ads on the intake form, then the contact phone, then the main phone on the GoHighLevel setup form.";
+const CALL_NOW_PHONE_INVALID = "phone is not a valid number. Use 10 digits, like 555-555-0123 or (555) 555-0123, or E.164 like +15555550123.";
+/** Digits only, with a leading + kept as the country-code mark. */
+function digitsOf(raw) {
+	return textOf$2(raw).replace(/^tel:/i, "").replace(/\D/g, "");
+}
+/**
+* A US/Canada number as E.164. 10 digits get +1. 11 digits starting with 1
+* become +1…. A leading + is kept when the rest is 10 to 15 digits.
+* { e164, tel } or { error }.
+*/
+function normalizeCallPhone(raw) {
+	const text = textOf$2(raw).replace(/^tel:/i, "").trim();
+	if (!text) return { error: CALL_NOW_PHONE_NEEDED };
+	const digits = digitsOf(text);
+	if (!digits) return { error: CALL_NOW_PHONE_INVALID };
+	let e164 = "";
+	if (digits.length === 10) e164 = `+1${digits}`;
+	else if (digits.length === 11 && digits.startsWith("1")) e164 = `+${digits}`;
+	else if (text.startsWith("+") && digits.length >= 10 && digits.length <= 15) e164 = `+${digits}`;
+	else return { error: CALL_NOW_PHONE_INVALID };
+	if (e164.startsWith("+1") && e164.length === 12) {
+		const area = e164[2];
+		const exchange = e164[5];
+		if (area === "0" || area === "1" || exchange === "0" || exchange === "1") return { error: CALL_NOW_PHONE_INVALID };
+	}
+	return {
+		e164,
+		tel: `tel:${e164}`
+	};
+}
+/** Last four digits kept, the rest starred. Fine to show on a dry run. */
+function maskCallPhone(e164) {
+	const digits = digitsOf(e164);
+	if (digits.length < 4) return "****";
+	return `${textOf$2(e164).startsWith("+") ? "+" : ""}${"*".repeat(Math.max(0, digits.length - 4))}${digits.slice(-4)}`;
+}
+/**
+* The client's stored phone, in order: intake phone_for_ads (the number
+* customers call, shown on ads), intake contact_phone, ghl_setup main_phone.
+* Invalid stored values are skipped. '' when none is usable.
+*/
+function storedClientPhone(intake, ghl) {
+	const candidates = [
+		intake?.phone_for_ads,
+		intake?.contact_phone,
+		ghl?.main_phone
+	];
+	for (const raw of candidates) {
+		if (!textOf$2(raw)) continue;
+		const got = normalizeCallPhone(raw);
+		if (got.e164) return got.e164;
+	}
+	return "";
+}
+/**
+* Resolve the phone a CALL_NOW ad will dial. asked wins when it is present.
+* Otherwise the stored client phone. { e164, tel, masked, source } or { error }.
+*/
+function resolveCallPhone(asked, stored) {
+	const askedText = textOf$2(asked);
+	if (askedText) {
+		const got = normalizeCallPhone(askedText);
+		if (got.error) return { error: got.error };
+		return {
+			e164: got.e164,
+			tel: got.tel,
+			masked: maskCallPhone(got.e164),
+			source: "asked"
+		};
+	}
+	const storedText = textOf$2(stored);
+	if (storedText) {
+		const got = normalizeCallPhone(storedText);
+		if (got.e164) return {
+			e164: got.e164,
+			tel: got.tel,
+			masked: maskCallPhone(got.e164),
+			source: "stored"
+		};
+	}
+	return { error: CALL_NOW_PHONE_NEEDED };
+}
+function callNowCta(tel) {
+	return {
+		type: "CALL_NOW",
+		value: { link: tel }
+	};
+}
+function eachCta(payload, visit) {
+	const story = payload?.object_story_spec;
+	if (story?.link_data) story.link_data.call_to_action = visit(story.link_data.call_to_action);
+	if (story?.video_data) story.video_data.call_to_action = visit(story.video_data.call_to_action);
+	if (story?.template_data) story.template_data.call_to_action = visit(story.template_data.call_to_action);
+	for (const child of story?.link_data?.child_attachments || []) child.call_to_action = visit(child.call_to_action);
+	for (const child of story?.template_data?.child_attachments || []) child.call_to_action = visit(child.call_to_action);
+	const feed = payload?.asset_feed_spec;
+	if (feed && typeof feed === "object") {
+		const rows = Array.isArray(feed.call_to_actions) ? feed.call_to_actions : [];
+		if (rows.length) feed.call_to_actions = rows.map((row) => visit(row));
+		else feed.call_to_actions = [visit(null)];
+	}
+	if (payload?.call_to_action) payload.call_to_action = visit(payload.call_to_action);
+}
+/**
+* Put tel:+E164 on every CALL_NOW button. The https website link on
+* link_data.link and asset_feed_spec.link_urls stays as it is.
+*/
+function applyCallNowPhone(payload, tel) {
+	if (!payload || typeof payload !== "object" || !tel) return payload;
+	eachCta(payload, (cta) => {
+		const next = cta && typeof cta === "object" ? cta : {};
+		next.type = "CALL_NOW";
+		const value = next.value && typeof next.value === "object" ? { ...next.value } : {};
+		value.link = tel;
+		delete value.lead_gen_form_id;
+		next.value = value;
+		return next;
+	});
+	if (payload.asset_feed_spec && typeof payload.asset_feed_spec === "object") {
+		payload.asset_feed_spec.call_to_action_types = ["CALL_NOW"];
+		payload.asset_feed_spec.call_to_actions = [callNowCta(tel)];
+	}
+	return payload;
+}
+/** The CALL_NOW button a dry run would send, or null. */
+function callNowFromCreative(creative) {
+	const story = creative?.object_story_spec || {};
+	const feed = creative?.asset_feed_spec || {};
+	const found = [
+		story.link_data?.call_to_action,
+		story.video_data?.call_to_action,
+		...Array.isArray(feed.call_to_actions) ? feed.call_to_actions : [],
+		creative?.call_to_action
+	].find((cta) => textOf$2(cta?.type).toUpperCase() === "CALL_NOW");
+	if (!found) return null;
+	return {
+		type: "CALL_NOW",
+		value: { link: textOf$2(found.value?.link) }
+	};
+}
+//#endregion
 //#region supabase/functions/_shared/adLeadFormSwap.js
+function finishWebsiteCallNow(plan, options, httpsLink) {
+	if (!plan || plan.error || !plan.creative) return plan;
+	const type = String(plan.summary?.cta_type || leadFormFromCreative(plan.creative).cta_type || "").toUpperCase();
+	if (plan.destination === "instant_form" || type !== "CALL_NOW") return plan;
+	if (options.call_tel) applyCallNowPhone(plan.creative, options.call_tel);
+	const summary = plan.summary || creativeSummary(plan.creative);
+	if (httpsLink && /^https:\/\//i.test(httpsLink)) summary.link = httpsLink;
+	return {
+		...plan,
+		summary,
+		call_to_action: callNowFromCreative(plan.creative)
+	};
+}
 const FORM_ID = /^\d{5,30}$/;
 const textOf$1 = (value) => String(value ?? "").trim();
 function isCarousel(story, feed) {
@@ -1752,10 +1909,10 @@ function planCopiedCreative(creative, leadFormId, options = {}) {
 	if (linkAsked && destination === "instant_form") {
 		const switched = planCreativeToWebsite(creative, linkAsked, options.cta_type);
 		if (switched.error) return switched;
-		return {
+		return finishWebsiteCallNow({
 			unchanged: false,
 			...switched
-		};
+		}, options, linkAsked);
 	}
 	if (formAsked && destination !== "instant_form") {
 		const switched = planCreativeToLeadForm(creative, formAsked, options.placeholder_link, options.cta_type);
@@ -1788,7 +1945,7 @@ function planCopiedCreative(creative, leadFormId, options = {}) {
 	if (settled.error) return settled;
 	keepTextOptions(creative, payload);
 	const after = leadFormFromCreative(payload);
-	return {
+	return finishWebsiteCallNow({
 		unchanged: false,
 		lead_form_id_before: parsed.lead_form_id,
 		lead_form_id_after: after.lead_form_id,
@@ -1797,7 +1954,7 @@ function planCopiedCreative(creative, leadFormId, options = {}) {
 		page_id: pageIdOf(creative) || null,
 		destination: after.destination,
 		summary: creativeSummary(payload)
-	};
+	}, options, parsed.link);
 }
 //#endregion
 //#region supabase/functions/_shared/adCopyEdit.js
@@ -2203,6 +2360,34 @@ function json(body, status = 200) {
 			...CORS
 		}
 	});
+}
+/** Intake phone_for_ads, then contact_phone, then ghl_setup main_phone. Empty when none is usable. */
+async function readStoredCallPhone(supabaseUrl, serviceKey, clientId) {
+	const headers = {
+		apikey: serviceKey,
+		Authorization: `Bearer ${serviceKey}`
+	};
+	let intake = null;
+	let ghl = null;
+	try {
+		const res = await fetch(`${supabaseUrl}/rest/v1/onboarding_intake?select=phone_for_ads,contact_phone&client_id=eq.${encodeURIComponent(clientId)}&limit=1`, { headers });
+		if (res.ok) {
+			const rows = await res.json().catch(() => null);
+			intake = Array.isArray(rows) ? rows[0] || null : null;
+		}
+	} catch {
+		intake = null;
+	}
+	try {
+		const res = await fetch(`${supabaseUrl}/rest/v1/ghl_setup?select=main_phone&client_id=eq.${encodeURIComponent(clientId)}&limit=1`, { headers });
+		if (res.ok) {
+			const rows = await res.json().catch(() => null);
+			ghl = Array.isArray(rows) ? rows[0] || null : null;
+		}
+	} catch {
+		ghl = null;
+	}
+	return storedClientPhone(intake, ghl);
 }
 var GraphError = class extends Error {
 	detail;
@@ -5034,14 +5219,50 @@ Deno.serve(async (req) => {
 			if (!sourceAdsetId) return json({ error: "This ad has no ad set. Nothing was changed." }, 400);
 			const targetAsked = String(body.target_ad_set_id || body.adset_id || "").trim();
 			const adsetId = targetAsked || sourceAdsetId;
+			const plannedCta = (ctaAsked || leadFormFromCreative(creative).cta_type || "").toUpperCase();
+			let callTel = "";
+			let phoneMasked = "";
+			if (plannedCta === "CALL_NOW" && !formAsked) {
+				let stored = "";
+				if (!String(body.phone || "").trim()) stored = await readStoredCallPhone(supabaseUrl, serviceKey, String(client.id));
+				const resolvedPhone = resolveCallPhone(body.phone, stored);
+				if (resolvedPhone.error) return json({
+					error: resolvedPhone.error,
+					ad_id: adId
+				}, 400);
+				callTel = resolvedPhone.tel || "";
+				phoneMasked = maskCallPhone(resolvedPhone.e164 || "");
+			}
 			const plan = planCopiedCreative(creative, formAsked || void 0, {
 				link: linkAsked || void 0,
-				cta_type: ctaAsked || void 0
+				cta_type: ctaAsked || void 0,
+				call_tel: callTel || void 0
 			});
 			if (plan.error) return json({
 				error: plan.error,
 				ad_id: adId
 			}, 400);
+			if (String(plan.summary?.cta_type || leadFormFromCreative(plan.creative || creative).cta_type || "").toUpperCase() === "CALL_NOW" && plan.destination !== "instant_form" && !callTel) {
+				let stored = "";
+				if (!String(body.phone || "").trim()) stored = await readStoredCallPhone(supabaseUrl, serviceKey, String(client.id));
+				const resolvedPhone = resolveCallPhone(body.phone, stored);
+				if (resolvedPhone.error) return json({
+					error: resolvedPhone.error,
+					ad_id: adId
+				}, 400);
+				callTel = resolvedPhone.tel || "";
+				phoneMasked = maskCallPhone(resolvedPhone.e164 || "");
+				const again = planCopiedCreative(creative, formAsked || void 0, {
+					link: linkAsked || void 0,
+					cta_type: ctaAsked || void 0,
+					call_tel: callTel
+				});
+				if (again.error) return json({
+					error: again.error,
+					ad_id: adId
+				}, 400);
+				Object.assign(plan, again);
+			}
 			if (formAsked) {
 				const formRead = await readLeadForm(formAsked, token);
 				const formError = formRead.error || judgeLeadForm(formRead.form, plan.page_id || pageIdOf(creative) || "");
@@ -5095,7 +5316,9 @@ Deno.serve(async (req) => {
 				pixel_id: pixelAsked || targetAdSetSummary(targetSet)?.pixel_id || null,
 				new_name: name,
 				new_status: status,
-				pause_original: pauseOriginal
+				pause_original: pauseOriginal,
+				...phoneMasked ? { phone: phoneMasked } : {},
+				...callTel ? { call_to_action: callNowCta(callTel) } : {}
 			};
 			if (dry) return json({
 				ok: true,

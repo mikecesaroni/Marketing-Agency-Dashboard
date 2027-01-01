@@ -11,6 +11,17 @@
 import { keptOf, keepTextOptions, replayCreative } from './adDescription.js'
 import { leadFormFromCreative } from './adLeadForm.js'
 import { creativeDestination, creativeSummary, planCreativeToLeadForm, planCreativeToWebsite, settleCopiedCta } from './adCopyDestination.js'
+import { applyCallNowPhone, callNowFromCreative } from './callNowPhone.js'
+
+function finishWebsiteCallNow(plan, options, httpsLink) {
+  if (!plan || plan.error || !plan.creative) return plan
+  const type = String(plan.summary?.cta_type || leadFormFromCreative(plan.creative).cta_type || '').toUpperCase()
+  if (plan.destination === 'instant_form' || type !== 'CALL_NOW') return plan
+  if (options.call_tel) applyCallNowPhone(plan.creative, options.call_tel)
+  const summary = plan.summary || creativeSummary(plan.creative)
+  if (httpsLink && /^https:\/\//i.test(httpsLink)) summary.link = httpsLink
+  return { ...plan, summary, call_to_action: callNowFromCreative(plan.creative) }
+}
 
 const FORM_ID = /^\d{5,30}$/
 
@@ -161,7 +172,7 @@ export function planCopiedCreative(creative, leadFormId, options = {}) {
   if (linkAsked && destination === 'instant_form') {
     const switched = planCreativeToWebsite(creative, linkAsked, options.cta_type)
     if (switched.error) return switched
-    return { unchanged: false, ...switched }
+    return finishWebsiteCallNow({ unchanged: false, ...switched }, options, linkAsked)
   }
   if (formAsked && destination !== 'instant_form') {
     const switched = planCreativeToLeadForm(creative, formAsked, options.placeholder_link, options.cta_type)
@@ -185,7 +196,7 @@ export function planCopiedCreative(creative, leadFormId, options = {}) {
   if (settled.error) return settled
   keepTextOptions(creative, payload)
   const after = leadFormFromCreative(payload)
-  return {
+  return finishWebsiteCallNow({
     unchanged: false,
     lead_form_id_before: parsed.lead_form_id,
     lead_form_id_after: after.lead_form_id,
@@ -194,5 +205,5 @@ export function planCopiedCreative(creative, leadFormId, options = {}) {
     page_id: pageIdOf(creative) || null,
     destination: after.destination,
     summary: creativeSummary(payload),
-  }
+  }, options, parsed.link)
 }
